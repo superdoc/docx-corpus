@@ -21,6 +21,7 @@ Usage:
 
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -189,6 +190,9 @@ def train_classifier(
 
     save_dir = os.path.join(output_dir, classifier_name)
 
+    # Warm up over 10% of the steps. Transformers 5 removed warmup_ratio, and
+    # 4.x only takes whole warmup_steps, so pass the step count.
+    total_steps = math.ceil(len(train_ds) / batch_size) * epochs
     training_args = TrainingArguments(
         output_dir=save_dir,
         num_train_epochs=epochs,
@@ -196,7 +200,7 @@ def train_classifier(
         per_device_eval_batch_size=batch_size * 2,
         learning_rate=lr,
         weight_decay=0.01,
-        warmup_ratio=0.1,
+        warmup_steps=math.ceil(0.1 * total_steps),
         eval_strategy="epoch",
         save_strategy="epoch",
         load_best_model_at_end=True,
@@ -386,6 +390,7 @@ def run_modal(args):
     def train_remote(labeled_jsonl: str, taxonomy: dict, **kwargs):
         """Self-contained training function running on Modal GPU."""
         import json
+        import math
         import os
         import urllib.request
         from collections import Counter
@@ -467,10 +472,11 @@ def run_modal(args):
             tds.set_format("torch"); vds.set_format("torch")
 
             sd = os.path.join(out, name)
+            warmup = math.ceil(0.1 * math.ceil(len(tds) / bs) * ep)
             args = TrainingArguments(
                 output_dir=sd, num_train_epochs=ep, per_device_train_batch_size=bs,
                 per_device_eval_batch_size=bs*2, learning_rate=lr, weight_decay=0.01,
-                warmup_ratio=0.1, eval_strategy="epoch", save_strategy="epoch",
+                warmup_steps=warmup, eval_strategy="epoch", save_strategy="epoch",
                 load_best_model_at_end=True, metric_for_best_model="f1_macro",
                 greater_is_better=True, save_total_limit=2, logging_steps=50,
                 fp16=torch.cuda.is_available(), report_to="none", seed=42,

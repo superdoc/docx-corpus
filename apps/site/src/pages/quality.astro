@@ -39,7 +39,7 @@ const description = 'Validation rules, deduplication, classification confidence 
 
   <section class="prose">
     <div class="section-label">Deduplication</div>
-    <p>Content-addressed by SHA-256 of the raw .docx bytes. Two URLs pointing at byte-identical files collapse to one storage record. Current dedup outcome: 241,993 duplicate records pointing at 1,101,537 unique-content uploads.</p>
+    <p>Deduplicated by SHA-256 of the downloaded .docx bytes. Two URLs pointing at byte-identical files collapse to one storage record. Current dedup outcome: 241,993 duplicate records pointing at 1,101,537 unique-content uploads.</p>
     <p><strong>Exact dedup only.</strong> Near-duplicates (same template with different filled-in values, or re-saved with metadata-only changes) are not detected.</p>
   </section>
 

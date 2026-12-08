@@ -307,6 +307,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
         ('clean', 'https://b.example/1.docx', 'C2', 'duplicate', 'legal', 'finance', 'en', 0.8),
         ('other', 'https://c.example/2.docx', 'C1', 'uploaded', 'forms', 'finance', 'en', 0.7)
     `;
+    await sql`
+      INSERT INTO document_corrections (raw_id, corrected_id, status, served_at) VALUES
+        ('raw', 'clean', 'corrected', NOW()),
+        ('other', 'other-corrected', 'corrected', NULL)
+    `;
   });
 
   afterAll(async () => {
@@ -328,6 +333,16 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
     expect(body.facets.types.map((t) => [t.id, t.count]).sort()).toEqual([
       ["forms", 1],
       ["legal", 1],
+    ]);
+  });
+
+  test("/documents gives the SHA-256 of the bytes each download serves", async () => {
+    const body = (await (await get("/documents")).json()) as {
+      documents: { id: string; sha256: string }[];
+    };
+    expect(body.documents).toMatchObject([
+      { id: "raw", sha256: "clean" },
+      { id: "other", sha256: "other" },
     ]);
   });
 

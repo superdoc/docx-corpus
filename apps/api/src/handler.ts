@@ -24,6 +24,7 @@ interface LanguageFacet {
 
 interface DocumentRow {
   id: string;
+  sha256: string;
   filename: string | null;
   document_type: string;
   document_topic: string;
@@ -394,6 +395,12 @@ function buildFilters(
 
 // ---------- /documents ----------
 
+// documents/{id}.docx serves the corrected bytes once a correction has been served in place.
+const SERVED_SHA256 = `COALESCE((
+  SELECT c.corrected_id FROM document_corrections c
+  WHERE c.raw_id = documents.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
+), documents.id)`;
+
 async function handleDocuments(
   query: QueryFn,
   filters: Filters,
@@ -408,8 +415,8 @@ async function handleDocuments(
   const [countResult, rows, typeCounts, topicCounts, langCounts] = await Promise.all([
     query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
     query(
-      `SELECT id, original_filename AS filename, document_type, document_topic,
-              language, word_count, classification_confidence
+      `SELECT id, ${SERVED_SHA256} AS sha256, original_filename AS filename, document_type,
+              document_topic, language, word_count, classification_confidence
        FROM documents WHERE ${where}
        ORDER BY classification_confidence DESC NULLS LAST
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
@@ -439,6 +446,7 @@ async function handleDocuments(
   const total = (countResult[0]?.total as number | undefined) ?? 0;
   const documents = (rows as DocumentRow[]).map((r) => ({
     id: r.id,
+    sha256: r.sha256,
     filename: r.filename,
     type: r.document_type,
     topic: r.document_topic,

@@ -16,6 +16,13 @@ uv run python sample.py --help
 
 The scripts read `DATABASE_URL` and `ANTHROPIC_API_KEY` from the project root `.env`. `ANTHROPIC_API_KEY` is only needed for `label.py`.
 
+These scripts used to live in `scripts/classification/`. If a checkout still has trained models or JSONL files there, move them here from the repository root, because `corpus classify` now looks for `./models` in `ml/`:
+
+```bash
+mv scripts/classification/models ml/models
+mv scripts/classification/*.jsonl ml/
+```
+
 ### Steps
 
 ```bash

@@ -6,3 +6,4 @@ dist
 corpus/
 packages/extractor/python/.venv
 ml/.venv
+scripts/classification/.venv

@@ -19,7 +19,7 @@ Options
 
 Setup
   Install uv (https://docs.astral.sh/uv/).
-  huggingface-cli login   # Required for --push
+  uv run --project ml --no-default-groups hf auth login   # Required for --push
 
 Examples
   corpus export                    # Dry run: export parquet locally

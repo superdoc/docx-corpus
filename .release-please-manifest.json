@@ -1,0 +1,4 @@
+{
+  "apps/cli": "0.21.0",
+  "apps/cdx-filter": "0.26.0"
+}

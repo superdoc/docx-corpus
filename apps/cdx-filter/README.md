@@ -63,12 +63,10 @@ aws lambda create-function \
 
 ### 3. Update (after code changes)
 
+Run from `apps/cdx-filter`. This rebuilds `function.zip` and uploads it to the existing function in `us-east-1`:
+
 ```bash
-bun run build
-aws lambda update-function-code \
-  --function-name cdx-filter \
-  --region us-east-1 \
-  --zip-file fileb://function.zip
+bun run deploy
 ```
 
 ## Monitor

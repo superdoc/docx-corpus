@@ -9,19 +9,11 @@
     "start": "bun run index.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "build": "bun build index.ts --outdir dist --target bun",
-    "release": "semantic-release"
+    "build": "bun build index.ts --outdir dist --target bun"
   },
   "dependencies": {
     "@docx-corpus/scraper": "workspace:*",
     "@docx-corpus/extractor": "workspace:*",
     "@docx-corpus/shared": "workspace:*"
-  },
-  "devDependencies": {
-    "@semantic-release/commit-analyzer": "^13.0.1",
-    "@semantic-release/exec": "^7.1.0",
-    "@semantic-release/git": "^10.0.1",
-    "@semantic-release/github": "^12.0.2",
-    "semantic-release": "^25.0.2"
   }
 }

@@ -120,8 +120,10 @@ def get_classification_stats() -> dict:
         with conn.cursor() as cur:
             cur.execute(f"""
                 SELECT
-                    COUNT(*)::int as total,
-                    COUNT(*) FILTER (WHERE classification_model IS NOT NULL)::int as classified,
+                    COUNT(*) FILTER (WHERE status = 'uploaded')::int as total,
+                    COUNT(*) FILTER (
+                        WHERE status = 'uploaded' AND classification_model IS NOT NULL
+                    )::int as classified,
                     COUNT(*) FILTER (WHERE {PENDING_WHERE})::int as remaining
                 FROM documents
             """)

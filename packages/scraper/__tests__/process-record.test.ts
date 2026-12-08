@@ -222,6 +222,12 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       ]);
     });
 
+    test("count as new while the original URL still serves the uncorrected bytes", async () => {
+      await sql`UPDATE document_corrections SET served_at = NULL`;
+      await run(URL_B, "C1", returns(DOCX));
+      expect(await outcomes()).toEqual(["uploaded"]);
+    });
+
     test("count as new when the correction was not made", async () => {
       await sql`UPDATE document_corrections SET status = 'skipped', corrected_id = NULL`;
       await run(URL_B, "C1", returns(DOCX));

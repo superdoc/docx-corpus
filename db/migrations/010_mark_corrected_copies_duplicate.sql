@@ -11,7 +11,12 @@
 -- raw rows share one corrected_id, the lowest raw_id is kept, matching
 -- getDocument in packages/shared/db.ts.
 --
--- Only uploaded copies are touched, so rerunning it changes nothing.
+-- A copy is only marked once its raw row's URL serves the corrected bytes
+-- (served_at is set), and only if that leaves it in the public catalog: a
+-- classified copy stays while its raw row has no document_type.
+--
+-- Only uploaded copies are touched. Rerunning it marks only the copies that
+-- have become eligible since the last run.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -20,14 +25,15 @@ UPDATE documents AS copy
 SET status = 'duplicate',
     error_message = 'duplicate content of ' || kept.raw_id
 FROM (
-  SELECT DISTINCT ON (c.corrected_id) c.corrected_id, c.raw_id
+  SELECT DISTINCT ON (c.corrected_id) c.corrected_id, c.raw_id, raw.document_type
   FROM document_corrections c
   JOIN documents raw ON raw.id = c.raw_id AND raw.status = 'uploaded'
-  WHERE c.status = 'corrected'
+  WHERE c.status = 'corrected' AND c.served_at IS NOT NULL
   ORDER BY c.corrected_id, c.raw_id
 ) AS kept
 WHERE copy.id = kept.corrected_id
   AND copy.id <> kept.raw_id
-  AND copy.status = 'uploaded';
+  AND copy.status = 'uploaded'
+  AND (kept.document_type IS NOT NULL OR copy.document_type IS NULL);
 
 COMMIT;

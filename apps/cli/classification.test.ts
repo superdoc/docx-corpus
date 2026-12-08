@@ -88,6 +88,13 @@ describe.skipIf(!url)("getClassificationStats", () => {
     await insert("not-extracted", {});
     await insert("duplicate-copy", { extracted: true, word_count: 40, status: "duplicate" });
     await insert("duplicate-copy-no-text", { extracted: true, word_count: 0, status: "duplicate" });
+    await insert("duplicate-copy-classified", {
+      extracted: true,
+      word_count: 40,
+      document_type: "legal",
+      classification_model: "xlm-roberta-base-2.0.0",
+      status: "duplicate",
+    });
 
     expect(await db.getClassificationStats()).toEqual({
       classified: 2,

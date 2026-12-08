@@ -10,12 +10,14 @@ import {
   header,
   keyValue,
   logError,
+  type R2Config,
   type Storage,
   section,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { type CdxRecord, streamCdxFromR2 } from "./commoncrawl/cdx-r2";
+import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./commoncrawl/crawls";
 import { getLatestCrawlId } from "./commoncrawl/index";
 import { fetchWarcRecord, type WarcResult } from "./commoncrawl/warc";
 import type { Config } from "./config";
@@ -136,12 +138,52 @@ export interface ScrapeOptions {
   verbose?: boolean;
   force?: boolean;
   retryFailed?: boolean;
+  allowPartial?: boolean;
   crawlIds?: string[];
   version: string;
 }
 
-export async function scrape(options: ScrapeOptions) {
-  const { config, verbose, force, retryFailed, crawlIds, version } = options;
+export interface ScrapeDeps {
+  createDb: (
+    url: string,
+  ) => Promise<
+    Pick<
+      DbClient,
+      | "recordOutcome"
+      | "getDocument"
+      | "getProcessedUrlHashes"
+      | "getUrlsForCrawl"
+      | "upsertDuplicateBatch"
+    >
+  >;
+  createStorage: (r2: R2Config) => Storage;
+  streamCdx: (r2: R2Config, crawlId: string) => AsyncIterable<CdxRecord>;
+  crawlCompleteness: (r2: R2Config, crawlId: string) => Promise<CrawlCompleteness>;
+  generateManifest: typeof generateManifest;
+}
+
+const defaultDeps: ScrapeDeps = {
+  createDb,
+  createStorage: createR2Storage,
+  streamCdx: streamCdxFromR2,
+  crawlCompleteness: (r2, crawlId) => getCrawlCompleteness(crawlId, r2CrawlDeps(r2)),
+  generateManifest,
+};
+
+function incompleteCrawlMessage({ crawlId, status, expected, missing }: CrawlCompleteness) {
+  if (status === "unfiltered") {
+    return `${crawlId} has not been filtered. Run \`corpus cdx-filter --crawl ${crawlId}\` first.`;
+  }
+  return (
+    `${crawlId} is partially filtered (${missing.length} of ${expected.length} CDX shards missing). ` +
+    `Run \`corpus cdx-filter --crawl ${crawlId}\` to filter the missing shards, ` +
+    "or pass --allow-partial to scrape what is there."
+  );
+}
+
+/** Rejects, after flushing what it processed, when a crawl's CDX stream fails; the manifest is then left as it was. */
+export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultDeps) {
+  const { config, verbose, force, retryFailed, allowPartial, crawlIds, version } = options;
   const startTime = Date.now();
   const { r2 } = config;
   if (!r2) {
@@ -159,224 +201,250 @@ export async function scrape(options: ScrapeOptions) {
   };
   process.on("SIGINT", cleanup);
   process.on("SIGTERM", cleanup);
+  try {
+    header("docx-corpus", version);
 
-  header("docx-corpus", version);
-
-  // Resolve crawl IDs: from param, config, or fetch latest
-  let resolvedCrawlIds: string[];
-  if (crawlIds !== undefined) {
-    if (crawlIds.length === 0) {
-      throw new Error("crawlIds array is empty");
-    }
-    resolvedCrawlIds = crawlIds;
-  } else if (config.crawl.id) {
-    resolvedCrawlIds = [config.crawl.id];
-  } else {
-    resolvedCrawlIds = [await getLatestCrawlId()];
-  }
-
-  section("Configuration");
-  keyValue("Storage", `R2 (${r2.bucket})`);
-  keyValue("Crawl(s)", resolvedCrawlIds.join(", "));
-  keyValue("Workers", config.crawl.concurrency);
-  if (force) keyValue("Force", "re-process all URLs");
-  if (retryFailed) keyValue("Retry", "re-download failed URLs");
-  if (verbose) keyValue("Verbose", "enabled");
-  blank();
-
-  const storage = createR2Storage(r2);
-
-  const db = await createDb(config.database.url);
-
-  // Pre-load known URL hashes for fast skip checking
-  // --retry-failed: exclude failed URLs so they get re-downloaded
-  // --force: skip loading entirely, re-process all URLs
-  section("Loading");
-  const processedHashes = force
-    ? new Set<string>()
-    : await db.getProcessedUrlHashes({ excludeFailed: retryFailed });
-  keyValue("Processed", `${processedHashes.size} hashes`);
-
-  // Aggregate stats across all crawls
-  const totalStats = { saved: 0, skipped: 0, failed: 0 };
-
-  // Process each crawl
-  for (const crawlId of resolvedCrawlIds) {
-    // Pre-load URLs already tracked under this crawl for cross-crawl dedup
-    const crawlUrls = force ? new Set<string>() : await db.getUrlsForCrawl(crawlId);
-    keyValue("Crawl URLs", `${crawlUrls.size} tracked in ${crawlId}`);
-
-    const crawlStartTime = Date.now();
-
-    // Per-crawl stats
-    const stats = {
-      saved: 0,
-      skipped: 0,
-      failed: 0,
-      discovered: 0,
-    };
-
-    // Parallel download setup
-    const downloadLimit = pLimit(config.crawl.concurrency);
-    const rateLimiter = createRateLimiter({
-      initialRps: config.crawl.rateLimitRps,
-      minRps: config.crawl.minRps,
-      maxRps: config.crawl.maxRps,
-    });
-
-    // Track throughput (reset per crawl)
-    let lastThroughputUpdate = crawlStartTime;
-    let docsAtLastUpdate = 0;
-    let currentDocsPerSec = 0;
-
-    // Track line count for clearing
-    let prevLineCount = 2;
-
-    // Error logging for verbose mode
-    const onError = verbose
-      ? (_status: number, url: string, message: string) => {
-          clearLines(prevLineCount);
-          logError(`${message} - ${url}`);
-          prevLineCount = 0;
-        }
-      : undefined;
-
-    // Progress update function
-    const updateProgress = () => {
-      const now = Date.now();
-      const elapsed = (now - lastThroughputUpdate) / 1000;
-      if (elapsed >= 1) {
-        currentDocsPerSec = (stats.saved - docsAtLastUpdate) / elapsed;
-        lastThroughputUpdate = now;
-        docsAtLastUpdate = stats.saved;
+    // Resolve crawl IDs: from param, config, or fetch latest
+    let resolvedCrawlIds: string[];
+    if (crawlIds !== undefined) {
+      if (crawlIds.length === 0) {
+        throw new Error("crawlIds array is empty");
       }
+      resolvedCrawlIds = crawlIds;
+    } else if (config.crawl.id) {
+      resolvedCrawlIds = [config.crawl.id];
+    } else {
+      resolvedCrawlIds = [await getLatestCrawlId()];
+    }
 
-      const { errorCount } = rateLimiter.getStats();
+    section("Configuration");
+    keyValue("Storage", `R2 (${r2.bucket})`);
+    keyValue("Crawl(s)", resolvedCrawlIds.join(", "));
+    keyValue("Workers", config.crawl.concurrency);
+    if (force) keyValue("Force", "re-process all URLs");
+    if (retryFailed) keyValue("Retry", "re-download failed URLs");
+    if (verbose) keyValue("Verbose", "enabled");
+    if (allowPartial) keyValue("Partial", "allowed");
+    blank();
 
-      const lines = formatProgress({
-        saved: stats.saved,
-        total: Infinity,
-        docsPerSec: currentDocsPerSec,
-        currentRps: rateLimiter.getCurrentRps(),
-        discovered: stats.discovered,
-        skipped: stats.skipped,
-        failed: stats.failed,
-        retried: errorCount,
-        elapsedMs: Date.now() - crawlStartTime,
+    for (const crawlId of resolvedCrawlIds) {
+      const completeness = await deps.crawlCompleteness(r2, crawlId);
+      if (completeness.status === "complete") continue;
+      if (completeness.status === "partial" && allowPartial) {
+        keyValue(
+          "Warning",
+          `${crawlId} is missing ${completeness.missing.length} of ${completeness.expected.length} CDX shards`,
+        );
+        continue;
+      }
+      throw new ConfigError(incompleteCrawlMessage(completeness));
+    }
+
+    const storage = deps.createStorage(r2);
+
+    const db = await deps.createDb(config.database.url);
+
+    // Pre-load known URL hashes for fast skip checking
+    // --retry-failed: exclude failed URLs so they get re-downloaded
+    // --force: skip loading entirely, re-process all URLs
+    section("Loading");
+    const processedHashes = force
+      ? new Set<string>()
+      : await db.getProcessedUrlHashes({ excludeFailed: retryFailed });
+    keyValue("Processed", `${processedHashes.size} hashes`);
+
+    // Aggregate stats across all crawls
+    const totalStats = { saved: 0, skipped: 0, failed: 0 };
+    const streamFailures: string[] = [];
+
+    // Process each crawl
+    for (const crawlId of resolvedCrawlIds) {
+      // Pre-load URLs already tracked under this crawl for cross-crawl dedup
+      const crawlUrls = force ? new Set<string>() : await db.getUrlsForCrawl(crawlId);
+      keyValue("Crawl URLs", `${crawlUrls.size} tracked in ${crawlId}`);
+
+      const crawlStartTime = Date.now();
+
+      // Per-crawl stats
+      const stats = {
+        saved: 0,
+        skipped: 0,
+        failed: 0,
+        discovered: 0,
+      };
+
+      // Parallel download setup
+      const downloadLimit = pLimit(config.crawl.concurrency);
+      const rateLimiter = createRateLimiter({
+        initialRps: config.crawl.rateLimitRps,
+        minRps: config.crawl.minRps,
+        maxRps: config.crawl.maxRps,
       });
 
-      prevLineCount = writeMultiLineProgress(lines, prevLineCount);
-    };
+      // Track throughput (reset per crawl)
+      let lastThroughputUpdate = crawlStartTime;
+      let docsAtLastUpdate = 0;
+      let currentDocsPerSec = 0;
 
-    blank();
-    section(`Processing ${crawlId}`);
-    updateProgress();
+      // Track line count for clearing
+      let prevLineCount = 2;
 
-    const tasks: Set<Promise<void>> = new Set();
-
-    // Batch cross-crawl dup inserts to avoid per-record DB round trips
-    type DupRecord = { id: string; sourceUrl: string; crawlId: string; filename: string };
-    const pendingDups: DupRecord[] = [];
-    const DUP_BATCH_SIZE = 100;
-
-    const flushDups = async () => {
-      if (pendingDups.length === 0) return;
-      const batch = pendingDups.splice(0);
-      await db.upsertDuplicateBatch(batch);
-    };
-
-    try {
-      for await (const record of streamCdxFromR2(r2, crawlId)) {
-        stats.discovered++;
-
-        // Fast skip: URL already processed (outside downloadLimit for instant throughput)
-        if (!force && processedHashes.has(md5Url(record.url))) {
-          stats.skipped++;
-          // Queue cross-crawl dup record if URL exists in DB but not under this crawl
-          if (!crawlUrls.has(record.url)) {
-            pendingDups.push({
-              id: `dup-${urlCrawlHash(record.url, crawlId)}`,
-              sourceUrl: record.url,
-              crawlId,
-              filename: extractFilename(record.url),
-            });
-            crawlUrls.add(record.url);
-            if (pendingDups.length >= DUP_BATCH_SIZE) {
-              await flushDups();
-            }
-          }
-          updateProgress();
-          continue;
-        }
-
-        updateProgress();
-
-        const task = downloadLimit(async () => {
-          try {
-            await rateLimiter.acquire();
-            await processRecord(record, {
-              db,
-              storage,
-              config,
-              crawlId,
-              stats,
-              rateLimiter,
-              processedHashes,
-              onError,
-            });
-            crawlUrls.add(record.url);
-            updateProgress();
-          } catch (err) {
-            stats.failed++;
+      // Error logging for verbose mode
+      const onError = verbose
+        ? (_status: number, url: string, message: string) => {
             clearLines(prevLineCount);
-            logError(
-              `Error processing ${record.url}: ${err instanceof Error ? err.message : String(err)}`,
-            );
+            logError(`${message} - ${url}`);
             prevLineCount = 0;
           }
-        }).finally(() => tasks.delete(task));
+        : undefined;
 
-        tasks.add(task);
-
-        if (tasks.size >= config.crawl.concurrency * 2) {
-          await Promise.race(tasks);
+      // Progress update function
+      const updateProgress = () => {
+        const now = Date.now();
+        const elapsed = (now - lastThroughputUpdate) / 1000;
+        if (elapsed >= 1) {
+          currentDocsPerSec = (stats.saved - docsAtLastUpdate) / elapsed;
+          lastThroughputUpdate = now;
+          docsAtLastUpdate = stats.saved;
         }
+
+        const { errorCount } = rateLimiter.getStats();
+
+        const lines = formatProgress({
+          saved: stats.saved,
+          total: Infinity,
+          docsPerSec: currentDocsPerSec,
+          currentRps: rateLimiter.getCurrentRps(),
+          discovered: stats.discovered,
+          skipped: stats.skipped,
+          failed: stats.failed,
+          retried: errorCount,
+          elapsedMs: Date.now() - crawlStartTime,
+        });
+
+        prevLineCount = writeMultiLineProgress(lines, prevLineCount);
+      };
+
+      blank();
+      section(`Processing ${crawlId}`);
+      updateProgress();
+
+      const tasks: Set<Promise<void>> = new Set();
+
+      // Batch cross-crawl dup inserts to avoid per-record DB round trips
+      type DupRecord = { id: string; sourceUrl: string; crawlId: string; filename: string };
+      const pendingDups: DupRecord[] = [];
+      const DUP_BATCH_SIZE = 100;
+
+      const flushDups = async () => {
+        if (pendingDups.length === 0) return;
+        const batch = pendingDups.splice(0);
+        await db.upsertDuplicateBatch(batch);
+      };
+
+      try {
+        for await (const record of deps.streamCdx(r2, crawlId)) {
+          stats.discovered++;
+
+          // Fast skip: URL already processed (outside downloadLimit for instant throughput)
+          if (!force && processedHashes.has(md5Url(record.url))) {
+            stats.skipped++;
+            // Queue cross-crawl dup record if URL exists in DB but not under this crawl
+            if (!crawlUrls.has(record.url)) {
+              pendingDups.push({
+                id: `dup-${urlCrawlHash(record.url, crawlId)}`,
+                sourceUrl: record.url,
+                crawlId,
+                filename: extractFilename(record.url),
+              });
+              crawlUrls.add(record.url);
+              if (pendingDups.length >= DUP_BATCH_SIZE) {
+                await flushDups();
+              }
+            }
+            updateProgress();
+            continue;
+          }
+
+          updateProgress();
+
+          const task = downloadLimit(async () => {
+            try {
+              await rateLimiter.acquire();
+              await processRecord(record, {
+                db,
+                storage,
+                config,
+                crawlId,
+                stats,
+                rateLimiter,
+                processedHashes,
+                onError,
+              });
+              crawlUrls.add(record.url);
+              updateProgress();
+            } catch (err) {
+              stats.failed++;
+              clearLines(prevLineCount);
+              logError(
+                `Error processing ${record.url}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+              prevLineCount = 0;
+            }
+          }).finally(() => tasks.delete(task));
+
+          tasks.add(task);
+
+          if (tasks.size >= config.crawl.concurrency * 2) {
+            await Promise.race(tasks);
+          }
+        }
+      } catch (err) {
+        clearLines(prevLineCount);
+        const message = err instanceof Error ? err.message : String(err);
+        logError(`CDX stream error: ${message}`);
+        streamFailures.push(`${crawlId}: ${message}`);
+        prevLineCount = 0;
       }
-    } catch (err) {
+
+      // Flush remaining cross-crawl dup records
+      await flushDups();
+      await Promise.all(tasks);
       clearLines(prevLineCount);
-      logError(`CDX stream error: ${err instanceof Error ? err.message : String(err)}`);
-      prevLineCount = 0;
+
+      // Accumulate totals
+      totalStats.saved += stats.saved;
+      totalStats.skipped += stats.skipped;
+      totalStats.failed += stats.failed;
     }
 
-    // Flush remaining cross-crawl dup records
-    await flushDups();
-    await Promise.all(tasks);
-    clearLines(prevLineCount);
-
-    // Accumulate totals
-    totalStats.saved += stats.saved;
-    totalStats.skipped += stats.skipped;
-    totalStats.failed += stats.failed;
-  }
-
-  blank();
-  section("Summary");
-  keyValue("Saved", totalStats.saved);
-  keyValue("Skipped", totalStats.skipped);
-  keyValue("Failed", totalStats.failed);
-  blank();
-
-  const manifest = await generateManifest(config.database.url, config.storage.localPath, r2);
-  if (manifest) {
-    section("Manifest");
-    keyValue("Documents", manifest.count);
-    keyValue("File", "manifest.txt");
-    keyValue("Uploaded", "R2");
     blank();
+    section("Summary");
+    keyValue("Saved", totalStats.saved);
+    keyValue("Skipped", totalStats.skipped);
+    keyValue("Failed", totalStats.failed);
+    blank();
+
+    if (streamFailures.length > 0) {
+      throw new Error(
+        `CDX stream failed, so the manifest was not regenerated:\n  ${streamFailures.join("\n  ")}`,
+      );
+    }
+
+    const manifest = await deps.generateManifest(config.database.url, config.storage.localPath, r2);
+    if (manifest) {
+      section("Manifest");
+      keyValue("Documents", manifest.count);
+      keyValue("File", "manifest.txt");
+      keyValue("Uploaded", "R2");
+      blank();
+    }
+
+    const duration = Date.now() - startTime;
+    console.log(`Done in ${formatDuration(duration)}`);
+  } finally {
+    clearInterval(keepAlive);
+    process.off("SIGINT", cleanup);
+    process.off("SIGTERM", cleanup);
   }
-
-  clearInterval(keepAlive);
-
-  const duration = Date.now() - startTime;
-  console.log(`Done in ${formatDuration(duration)}`);
 }

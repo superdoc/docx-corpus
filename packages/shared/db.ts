@@ -75,6 +75,11 @@ export interface DbClient {
   recordOutcome(doc: Partial<DocumentRecord> & OutcomeKey): Promise<void>;
   // The document whose URL serves bytes hashing to `sha256`: a raw document already serving its correction before an exact match.
   getDocument(sha256: string): Promise<Pick<DocumentRecord, "id" | "source_url"> | null>;
+  // The removed document a capture would bring back: same bytes (raw or corrected) or same URL.
+  findRemoved(
+    sha256: string,
+    url: string,
+  ): Promise<(Pick<DocumentRecord, "id" | "removal_reason"> & { match: "content" | "url" }) | null>;
   getProcessedUrlHashes(opts?: { excludeFailed?: boolean }): Promise<Set<string>>;
   upsertDuplicateBatch(
     records: { id: string; sourceUrl: string; crawlId: string; filename: string }[],
@@ -176,10 +181,30 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       return rows[0] || null;
     },
 
+    async findRemoved(sha256: string, url: string) {
+      const rows = await sql<{ id: string; removal_reason: string; match: "content" | "url" }[]>`
+        SELECT id, removal_reason, match FROM (
+          SELECT d.id, d.removal_reason, 'content' AS match, 0 AS rank
+          FROM document_corrections c JOIN documents d ON d.id = c.raw_id
+          WHERE c.corrected_id = ${sha256} AND c.status = 'corrected' AND d.status = 'removed'
+          UNION ALL
+          SELECT id, removal_reason, 'content', 1 FROM documents
+          WHERE id = ${sha256} AND status = 'removed'
+          UNION ALL
+          SELECT id, removal_reason, 'url', 2 FROM documents
+          WHERE source_url = ${url} AND status = 'removed'
+        ) matches
+        ORDER BY rank, id
+        LIMIT 1
+      `;
+      return rows[0] || null;
+    },
+
     async getProcessedUrlHashes(opts?: { excludeFailed?: boolean }) {
       const rows = opts?.excludeFailed
         ? await sql<{ h: string }[]>`
-            SELECT md5(source_url) as h FROM documents WHERE status IN ('uploaded', 'duplicate')
+            SELECT md5(source_url) as h FROM documents
+            WHERE status IN ('uploaded', 'duplicate', 'removed')
           `
         : await sql<{ h: string }[]>`
             SELECT md5(source_url) as h FROM documents

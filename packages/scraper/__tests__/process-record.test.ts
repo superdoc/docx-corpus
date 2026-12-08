@@ -13,10 +13,14 @@ import { computeHash } from "../validation";
 // TEST_DATABASE_URL at real data. They skip when it is unset.
 const url = process.env.TEST_DATABASE_URL;
 
+const stored: string[] = [];
 const storage: Storage = {
   read: async () => null,
   write: async () => {},
-  writeIfNotExists: async () => true,
+  writeIfNotExists: async (key) => {
+    stored.push(key);
+    return true;
+  },
   delete: async () => {},
 };
 
@@ -31,6 +35,7 @@ const DOCX = new Uint8Array([
 const URL_A = "https://a.example/x.docx";
 const URL_B = "https://b.example/x.docx";
 const URL_C = "https://c.example/x.docx";
+const EDITED_DOCX = new Uint8Array([...DOCX, ...new TextEncoder().encode("edited")]);
 
 const returns = (content: Uint8Array) => async (): Promise<WarcResult> => ({
   content,
@@ -233,6 +238,82 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       await sql`UPDATE document_corrections SET status = 'skipped', corrected_id = NULL`;
       await run(URL_B, "C1", returns(DOCX));
       expect(await outcomes()).toEqual(["uploaded"]);
+    });
+  });
+
+  describe("a removed document", () => {
+    let removedId: string;
+
+    beforeEach(async () => {
+      removedId = await computeHash(DOCX);
+      stored.length = 0;
+      await sql`DELETE FROM document_corrections`;
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, removed_at, removal_reason)
+        VALUES (${removedId}, ${URL_A}, 'C0', 'removed', NOW(), 'Owner request')
+      `;
+    });
+
+    async function outcomes() {
+      const result = await sql<
+        { source_url: string; status: string; error_message: string; removal_reason: string }[]
+      >`
+        SELECT source_url, status, error_message, removal_reason FROM documents
+        WHERE id <> ${removedId} ORDER BY source_url
+      `;
+      return result.map(
+        (r) => `${r.source_url} ${r.status} (${r.removal_reason}) ${r.error_message}`,
+      );
+    }
+
+    test("is not stored again from another URL", async () => {
+      await run(URL_B, "C1", returns(DOCX));
+      expect(stored).toEqual([]);
+      expect(await outcomes()).toEqual([
+        `${URL_B} removed (Owner request) duplicate content of ${removedId}`,
+      ]);
+    });
+
+    test("is not stored again from its own URL", async () => {
+      await run(URL_A, "C1", returns(DOCX));
+      expect(stored).toEqual([]);
+      expect(await outcomes()).toEqual([
+        `${URL_A} removed (Owner request) duplicate content of ${removedId}`,
+      ]);
+    });
+
+    test("keeps its URL down after the file there changes", async () => {
+      await run(URL_A, "C1", returns(EDITED_DOCX));
+      expect(stored).toEqual([]);
+      expect(await outcomes()).toEqual([
+        `${URL_A} removed (Owner request) same URL as ${removedId}`,
+      ]);
+    });
+
+    test("is not stored again as the corrected bytes it served", async () => {
+      await sql`UPDATE documents SET id = 'raw-id', source_url = ${URL_C} WHERE id = ${removedId}`;
+      await sql`
+        INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)
+        VALUES ('raw-id', ${removedId}, 'corrected', NOW())
+      `;
+      await run(URL_B, "C1", returns(DOCX));
+      expect(stored).toEqual([]);
+      const [row] = await sql<{ status: string; error_message: string }[]>`
+        SELECT status, error_message FROM documents WHERE source_url = ${URL_B}
+      `;
+      expect(row).toEqual({ status: "removed", error_message: "duplicate content of raw-id" });
+    });
+
+    test("leaves other files and URLs alone", async () => {
+      await run(URL_B, "C1", returns(EDITED_DOCX));
+      expect(stored).toEqual([`documents/${await computeHash(EDITED_DOCX)}.docx`]);
+    });
+
+    test("stays in the URLs a retry of failed captures skips", async () => {
+      await run(URL_B, "C1", returns(DOCX));
+      const skipped = await db.getProcessedUrlHashes({ excludeFailed: true });
+      const md5 = (u: string) => new Bun.CryptoHasher("md5").update(u).digest("hex");
+      expect([URL_A, URL_B].map((u) => skipped.has(md5(u)))).toEqual([true, true]);
     });
   });
 });

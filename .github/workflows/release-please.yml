@@ -4,13 +4,15 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     outputs:
       cdx_filter_released: ${{ steps.release.outputs['apps/cdx-filter--release_created'] }}
       cdx_filter_tag: ${{ steps.release.outputs['apps/cdx-filter--tag_name'] }}
@@ -24,6 +26,8 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.cdx_filter_released == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

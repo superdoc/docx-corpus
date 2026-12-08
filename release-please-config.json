@@ -3,7 +3,6 @@
   "release-type": "node",
   "include-component-in-tag": true,
   "packages": {
-    "apps/cli": { "component": "cli" },
     "apps/cdx-filter": { "component": "cdx-filter" }
   }
 }

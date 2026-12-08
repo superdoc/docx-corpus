@@ -37,16 +37,16 @@ export async function runStatus(args: string[]) {
     keyValue("pending", extractionStats.pending);
     keyValue("errors", extractionStats.errors);
 
-    // LLM Classification stats
-    const llmStats = await db.getLLMClassificationStats();
+    const classificationStats = await db.getClassificationStats();
     blank();
     section("Classification (ML)");
-    keyValue("classified", llmStats.classified);
-    keyValue("pending", llmStats.pending);
-    if (Object.keys(llmStats.byType).length > 0) {
+    keyValue("classified", classificationStats.classified);
+    keyValue("pending", classificationStats.pending);
+    keyValue("no text", classificationStats.noText);
+    if (Object.keys(classificationStats.byType).length > 0) {
       blank();
       section("By type");
-      for (const [type, count] of Object.entries(llmStats.byType)) {
+      for (const [type, count] of Object.entries(classificationStats.byType)) {
         keyValue(type, count);
       }
     }

@@ -37,6 +37,16 @@ DEFAULT_BATCH_SIZE = 128
 DEFAULT_MAX_LENGTH = 512
 DEFAULT_MAX_CHARS = 2000
 
+# Documents still waiting for a classifier label. `corpus status` and
+# `corpus classify` count pending documents with CLASSIFICATION_PENDING_WHERE
+# in packages/shared/db.ts; apps/cli/classification.test.ts keeps them equal.
+PENDING_WHERE = """
+    extracted_at IS NOT NULL
+    AND extraction_error IS NULL
+    AND word_count > 0
+    AND classification_model IS NULL
+"""
+
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -65,6 +75,23 @@ def load_classifier(model_dir: str, device: torch.device):
     return tokenizer, model
 
 
+def unclassified_query(
+    columns: str, languages: list[str] | None, limit: int | None,
+) -> tuple[str, list]:
+    """Build the query selecting pending documents."""
+    query = f"SELECT {columns} FROM documents WHERE {PENDING_WHERE}"
+    params: list = []
+    if languages:
+        placeholders = ",".join(["%s"] * len(languages))
+        query += f" AND language IN ({placeholders})"
+        params.extend(languages)
+    query += " ORDER BY random()"
+    if limit:
+        query += " LIMIT %s"
+        params.append(limit)
+    return query, params
+
+
 def get_unclassified_documents(
     languages: list[str] | None = None,
     limit: int | None = None,
@@ -73,24 +100,9 @@ def get_unclassified_documents(
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            query = """
-                SELECT id, source_url, original_filename, word_count, language
-                FROM documents
-                WHERE extracted_at IS NOT NULL
-                  AND extraction_error IS NULL
-                  AND word_count > 0
-                  AND classification_model IS NULL
-            """
-            params: list = []
-            if languages:
-                placeholders = ",".join(["%s"] * len(languages))
-                query += f" AND language IN ({placeholders})"
-                params.extend(languages)
-            query += " ORDER BY random()"
-            if limit:
-                query += " LIMIT %s"
-                params.append(limit)
-            cur.execute(query, params)
+            cur.execute(*unclassified_query(
+                "id, source_url, original_filename, word_count, language", languages, limit,
+            ))
             return [
                 {"id": r[0], "source_url": r[1], "original_filename": r[2],
                  "word_count": r[3], "language": r[4]}
@@ -105,18 +117,15 @@ def get_classification_stats() -> dict:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("""
+            cur.execute(f"""
                 SELECT
                     COUNT(*)::int as total,
-                    COUNT(CASE WHEN classification_model IS NOT NULL THEN 1 END)::int as classified,
-                    COUNT(CASE WHEN extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 THEN 1 END)::int as classifiable
+                    COUNT(*) FILTER (WHERE classification_model IS NOT NULL)::int as classified,
+                    COUNT(*) FILTER (WHERE {PENDING_WHERE})::int as remaining
                 FROM documents
             """)
             row = cur.fetchone()
-            return {
-                "total": row[0], "classified": row[1],
-                "classifiable": row[2], "remaining": row[2] - row[1],
-            }
+            return {"total": row[0], "classified": row[1], "remaining": row[2]}
     finally:
         conn.close()
 
@@ -204,8 +213,8 @@ def run_local(args):
     topic_tokenizer, topic_model = load_classifier(topic_model_dir, device)
 
     stats = get_classification_stats()
-    print(f"\nCorpus: {stats['total']:,} total, {stats['classifiable']:,} classifiable, "
-          f"{stats['classified']:,} done, {stats['remaining']:,} remaining")
+    print(f"\nCorpus: {stats['total']:,} total, "
+          f"{stats['classified']:,} classified, {stats['remaining']:,} remaining")
 
     languages = [l.strip() for l in args.languages.split(",")] if args.languages else None
     docs = get_unclassified_documents(languages=languages, limit=args.limit)
@@ -273,25 +282,12 @@ def run_modal(args):
     gpu = gpu_map.get(args.gpu.lower(), args.gpu)
 
     @app.function(image=inference_image, timeout=300, secrets=[db_secret])
-    def fetch_unclassified_ids(languages: list[str] | None, limit: int | None) -> list[str]:
+    def fetch_unclassified_ids(query: str, params: list) -> list[str]:
         import os
         import psycopg2
         conn = psycopg2.connect(os.environ["DATABASE_URL"])
         try:
             with conn.cursor() as cur:
-                query = """
-                    SELECT id FROM documents
-                    WHERE extracted_at IS NOT NULL AND extraction_error IS NULL
-                      AND word_count > 0 AND classification_model IS NULL
-                """
-                params = []
-                if languages:
-                    query += f" AND language IN ({','.join(['%s'] * len(languages))})"
-                    params.extend(languages)
-                query += " ORDER BY random()"
-                if limit:
-                    query += " LIMIT %s"
-                    params.append(limit)
                 cur.execute(query, params)
                 return [r[0] for r in cur.fetchall()]
         finally:
@@ -416,7 +412,8 @@ def run_modal(args):
 
     with app.run():
         print("Fetching unclassified document IDs...")
-        all_ids = fetch_unclassified_ids.remote(languages=languages, limit=args.limit)
+        query, params = unclassified_query("id", languages, args.limit)
+        all_ids = fetch_unclassified_ids.remote(query=query, params=params)
         print(f"  Found {len(all_ids):,} documents to classify")
         if not all_ids:
             print("Nothing to classify!")

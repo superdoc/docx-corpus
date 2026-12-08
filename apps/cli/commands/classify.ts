@@ -9,8 +9,9 @@ Usage
   corpus classify [options]
 
 Runs the trained XLM-RoBERTa classifiers on all unclassified documents.
-Wraps scripts/classification/classify.py — requires Python 3.11+ with
-classification dependencies installed.
+Wraps scripts/classification/classify.py, run with uv in the
+scripts/classification project. uv installs its dependencies on first run.
+Documents extracted with no words are reported as "no text" and skipped.
 
 Options
   --models-dir, -m <dir>   Path to trained models (default: ./models)
@@ -22,8 +23,8 @@ Options
   --help, -h               Show this help
 
 Setup
-  cd scripts/classification
-  pip install -e .    # or: uv pip install -e .
+  Install uv (https://docs.astral.sh/uv/). --modal also installs the
+  project's modal extra and needs Modal set up (see scripts/classification).
 
 Examples
   corpus classify                              # Classify all pending
@@ -46,12 +47,12 @@ export async function runClassify(args: string[]) {
   const db = await createDb(loadDatabaseUrl());
 
   try {
-    // Show current classification state
-    const stats = await db.getLLMClassificationStats();
+    const stats = await db.getClassificationStats();
     header("docx-corpus", "classify");
     section("Current state");
     keyValue("classified", stats.classified);
     keyValue("pending", stats.pending);
+    keyValue("no text", stats.noText);
     blank();
 
     if (stats.pending === 0) {
@@ -59,11 +60,15 @@ export async function runClassify(args: string[]) {
       return;
     }
 
-    // Build Python command
     const scriptDir = resolve(import.meta.dir, "../../../scripts/classification");
     const scriptPath = resolve(scriptDir, "classify.py");
 
     const pythonArgs = [
+      "uv",
+      "run",
+      "--project",
+      scriptDir,
+      ...(flags.modal ? ["--extra", "modal"] : []),
       "python",
       scriptPath,
       "--models-dir",
@@ -92,7 +97,6 @@ export async function runClassify(args: string[]) {
     if (flags.languages) console.log(`Languages: ${flags.languages}`);
     blank();
 
-    // Run Python classifier as subprocess
     const proc = Bun.spawn(pythonArgs, {
       cwd: scriptDir,
       stdio: ["inherit", "inherit", "inherit"],
@@ -105,12 +109,12 @@ export async function runClassify(args: string[]) {
       process.exit(1);
     }
 
-    // Show updated stats
     blank();
-    const updated = await db.getLLMClassificationStats();
+    const updated = await db.getClassificationStats();
     section("Updated state");
     keyValue("classified", updated.classified);
     keyValue("pending", updated.pending);
+    keyValue("no text", updated.noText);
   } finally {
     await db.close();
   }

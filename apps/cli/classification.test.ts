@@ -1,0 +1,110 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
+import { CLASSIFICATION_PENDING_WHERE, createDb, type DbClient } from "@docx-corpus/shared";
+import { SQL } from "bun";
+
+const clauses = (predicate: string) =>
+  predicate
+    .split(/\bAND\b/i)
+    .map((clause) => clause.trim().replace(/\s+/g, " "))
+    .sort();
+
+describe("classification pending definition", () => {
+  test("matches the documents classify.py selects", async () => {
+    const classifyPy = await Bun.file(
+      resolve(import.meta.dir, "../../scripts/classification/classify.py"),
+    ).text();
+    const pythonPredicate = classifyPy.match(/^PENDING_WHERE = """([\s\S]*?)"""/m)?.[1];
+
+    expect(pythonPredicate).toBeDefined();
+    expect(clauses(CLASSIFICATION_PENDING_WHERE)).toEqual(clauses(pythonPredicate ?? ""));
+  });
+});
+
+// These tests delete every row in `documents`, so never point TEST_DATABASE_URL at real data.
+// They skip when it is unset.
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("getClassificationStats", () => {
+  let db: DbClient;
+  let sql: SQL;
+
+  beforeEach(async () => {
+    db ??= await createDb(url as string);
+    sql ??= new SQL({ url: url as string });
+    await sql`DELETE FROM documents`;
+  });
+
+  afterAll(async () => {
+    await db?.close();
+    await sql?.close();
+  });
+
+  async function insert(
+    id: string,
+    fields: {
+      extracted?: boolean;
+      word_count?: number | null;
+      extraction_error?: string;
+      document_type?: string;
+      classification_model?: string;
+    },
+  ) {
+    await sql`
+      INSERT INTO documents (
+        id, source_url, crawl_id, status, extracted_at, word_count, extraction_error,
+        document_type, classification_model
+      ) VALUES (
+        ${id}, ${`https://example.com/${id}.docx`}, 'CC-MAIN-TEST', 'uploaded',
+        ${fields.extracted ? new Date() : null}, ${fields.word_count ?? null},
+        ${fields.extraction_error ?? null}, ${fields.document_type ?? null},
+        ${fields.classification_model ?? null}
+      )
+    `;
+  }
+
+  test("counts zero-word documents as no text, not pending", async () => {
+    await insert("classified", {
+      extracted: true,
+      word_count: 120,
+      document_type: "legal",
+      classification_model: "xlm-roberta-base-2.0.0",
+    });
+    await insert("classified-without-words", {
+      extracted: true,
+      word_count: 0,
+      document_type: "forms",
+      classification_model: "claude-sonnet-4-20250514",
+    });
+    await insert("pending", { extracted: true, word_count: 40 });
+    await insert("zero-words", { extracted: true, word_count: 0 });
+    await insert("no-word-count", { extracted: true, word_count: null });
+    await insert("extraction-error", {
+      extracted: true,
+      word_count: 0,
+      extraction_error: "Document processing timed out after 30s",
+    });
+    await insert("not-extracted", {});
+
+    expect(await db.getClassificationStats()).toEqual({
+      classified: 2,
+      pending: 1,
+      noText: 2,
+      byType: { legal: 1, forms: 1 },
+    });
+  });
+
+  test("pending is zero once every document with words is classified", async () => {
+    await insert("classified", {
+      extracted: true,
+      word_count: 120,
+      document_type: "legal",
+      classification_model: "xlm-roberta-base-2.0.0",
+    });
+    await insert("zero-words", { extracted: true, word_count: 0 });
+
+    const stats = await db.getClassificationStats();
+    expect(stats.pending).toBe(0);
+    expect(stats.noText).toBe(1);
+  });
+});

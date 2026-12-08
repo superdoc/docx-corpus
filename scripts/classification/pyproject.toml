@@ -17,3 +17,17 @@ dependencies = [
     "accelerate>=1.0.0",
     "sentencepiece>=0.1.99",
 ]
+
+[project.optional-dependencies]
+# Only for `--modal` runs of train.py and classify.py.
+modal = ["modal>=1.0.0"]
+
+# GPU runs go through Modal, which builds its own image; local Linux runs
+# (including the Docker image) use CPU-only torch instead of the CUDA build.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

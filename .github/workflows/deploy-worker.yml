@@ -5,7 +5,10 @@ on:
   push:
     branches: [main]
     paths:
+      - ".github/workflows/deploy-worker.yml"
       - "apps/api/**"
+      - "packages/shared/taxonomy.ts"
+      - "bun.lock"
 
 jobs:
   deploy:
@@ -16,7 +19,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
-      - run: bun install --cwd apps/api
+      - run: bun install --frozen-lockfile
 
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
@@ -24,6 +27,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
+          packageManager: bun
           secrets: |
             DATABASE_URL
         env:

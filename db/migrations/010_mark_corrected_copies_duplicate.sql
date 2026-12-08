@@ -1,6 +1,6 @@
 -- Migration 010: mark later copies of corrected documents as duplicates
 --
--- serve_corrected_inplace.py (migration 008) overwrote documents/{raw_id}.docx
+-- scripts/serve_corrected_inplace.py overwrote documents/{raw_id}.docx
 -- with the corrected bytes, whose SHA-256 is corrected_id. Where a later scrape
 -- had already stored those same clean bytes as a document of its own
 -- (id = corrected_id), the corpus lists one file twice.

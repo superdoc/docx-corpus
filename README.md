@@ -90,13 +90,15 @@ bun run typecheck
 bun test
 ```
 
-The scraper's database tests run only when `TEST_DATABASE_URL` is set. They delete every row in `documents`, so point it at a separate database:
+The database tests run only when `TEST_DATABASE_URL` is set. They delete every row in `documents` and `document_corrections`, so point it at a separate database:
 
 ```bash
 docker exec docx-corpus-postgres-1 createdb -U postgres docx_corpus_test 2>/dev/null || true
 docker exec -i docx-corpus-postgres-1 psql -U postgres -d docx_corpus_test < db/schema.sql
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun test
 ```
+
+`db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. Existing databases run the migrations they haven't run, in order, with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f <file>`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have.
 
 | Path | What |
 |---|---|
@@ -107,7 +109,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 | `packages/*` | Scraper, extractor, and shared database and storage code |
 | `scripts/classification` | Classifier training and inference ([details](scripts/classification/README.md)) |
 | `scripts/export-hf.py` | Hugging Face export |
-| `db/schema.sql` | Postgres schema; `db/migrations/` for existing databases |
+| `db/schema.sql` | Postgres schema; `db/migrations/` brings existing databases up to it |
 
 ## Docker
 

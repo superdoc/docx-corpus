@@ -1,3 +1,14 @@
+import {
+  DOCUMENT_TYPES,
+  type DocumentType,
+  isDocumentType,
+  isTopic,
+  TOPIC_LABELS,
+  TOPICS,
+  type Topic,
+  TYPE_LABELS,
+} from "@docx-corpus/shared/taxonomy";
+
 export type Row = Record<string, any>;
 export type QueryFn = (text: string, params?: unknown[]) => Promise<Row[]>;
 
@@ -12,8 +23,8 @@ export interface HandlerDeps {
   cache?: { store: ResponseCache; waitUntil: (promise: Promise<unknown>) => void };
 }
 
-interface Facet {
-  id: string;
+interface Facet<Id extends string> {
+  id: Id;
   count: number;
 }
 
@@ -26,37 +37,12 @@ interface DocumentRow {
   id: string;
   sha256: string;
   filename: string | null;
-  document_type: string;
-  document_topic: string;
+  document_type: DocumentType;
+  document_topic: Topic;
   language: string | null;
   word_count: number | null;
   classification_confidence: number | null;
 }
-
-const TYPE_LABELS: Record<string, string> = {
-  legal: "Legal",
-  forms: "Forms",
-  reports: "Reports",
-  policies: "Policies",
-  educational: "Educational",
-  correspondence: "Correspondence",
-  technical: "Technical",
-  administrative: "Administrative",
-  creative: "Creative",
-  reference: "Reference",
-};
-
-const TOPIC_LABELS: Record<string, string> = {
-  government: "Government",
-  education: "Education",
-  healthcare: "Healthcare",
-  finance: "Finance",
-  legal_judicial: "Legal / Judicial",
-  technology: "Technology",
-  environment: "Environment",
-  nonprofit: "Nonprofit",
-  general: "General",
-};
 
 const LANG_NAMES: Record<string, string> = {
   en: "English",
@@ -114,8 +100,8 @@ class InvalidParameter extends Error {
 }
 
 interface Filters {
-  type?: string;
-  topic?: string;
+  type?: DocumentType;
+  topic?: Topic;
   lang?: string;
   minConfidence?: number;
 }
@@ -139,23 +125,22 @@ function parseInteger(
   return value;
 }
 
-function parseEnum(
+function parseEnum<T extends string>(
   params: URLSearchParams,
   name: string,
-  labels: Record<string, string>,
-): string | undefined {
+  values: readonly T[],
+  isValue: (value: string) => value is T,
+): T | undefined {
   const raw = params.get(name);
   if (raw === null || raw === "") return undefined;
-  if (!Object.hasOwn(labels, raw)) {
-    throw new InvalidParameter(name, `one of ${Object.keys(labels).join(", ")}`);
-  }
+  if (!isValue(raw)) throw new InvalidParameter(name, `one of ${values.join(", ")}`);
   return raw;
 }
 
 function parseFilters(params: URLSearchParams): Filters {
   const filters: Filters = {
-    type: parseEnum(params, "type", TYPE_LABELS),
-    topic: parseEnum(params, "topic", TOPIC_LABELS),
+    type: parseEnum(params, "type", DOCUMENT_TYPES, isDocumentType),
+    topic: parseEnum(params, "topic", TOPICS, isTopic),
   };
 
   const lang = params.get("lang");
@@ -324,8 +309,8 @@ async function handleStats(query: QueryFn): Promise<Response> {
   ]);
 
   const hero = heroRows[0] ?? { total: 0, languages: 0, avg_confidence: null };
-  const types = typeRows as Facet[];
-  const topics = topicRows as Facet[];
+  const types = typeRows as Facet<DocumentType>[];
+  const topics = topicRows as Facet<Topic>[];
   const languages = langRows as LanguageFacet[];
   const totalClassified = types.reduce((s, t) => s + t.count, 0);
 
@@ -340,13 +325,13 @@ async function handleStats(query: QueryFn): Promise<Response> {
       },
       types: types.map((t) => ({
         id: t.id,
-        label: TYPE_LABELS[t.id] || t.id,
+        label: TYPE_LABELS[t.id],
         count: t.count,
         percentage: percentage(t.count, totalClassified),
       })),
       topics: topics.map((t) => ({
         id: t.id,
-        label: TOPIC_LABELS[t.id] || t.id,
+        label: TOPIC_LABELS[t.id],
         count: t.count,
         percentage: percentage(t.count, totalClassified),
       })),
@@ -458,14 +443,14 @@ async function handleDocuments(
   const languages = langCounts as LanguageFacet[];
   const langTotal = languages.reduce((s, l) => s + l.count, 0);
   const facets = {
-    types: (typeCounts as Facet[]).map((t) => ({
+    types: (typeCounts as Facet<DocumentType>[]).map((t) => ({
       id: t.id,
-      label: TYPE_LABELS[t.id] || t.id,
+      label: TYPE_LABELS[t.id],
       count: t.count,
     })),
-    topics: (topicCounts as Facet[]).map((t) => ({
+    topics: (topicCounts as Facet<Topic>[]).map((t) => ({
       id: t.id,
-      label: TOPIC_LABELS[t.id] || t.id,
+      label: TOPIC_LABELS[t.id],
       count: t.count,
     })),
     languages: languages.map((l) => ({

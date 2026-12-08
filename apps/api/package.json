@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json"
   },
   "dependencies": {
+    "@docx-corpus/shared": "workspace:*",
     "@neondatabase/serverless": "^1.0.2"
   },
   "devDependencies": {

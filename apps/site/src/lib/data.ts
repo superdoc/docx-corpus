@@ -1,3 +1,4 @@
+import { type DocumentType, TOPIC_LABELS, type Topic, TYPE_LABELS } from '@docx-corpus/shared/taxonomy';
 import { neon } from '@neondatabase/serverless';
 
 const DATABASE_URL = import.meta.env.DATABASE_URL;
@@ -7,33 +8,10 @@ if (!DATABASE_URL) {
 
 const sql = neon(DATABASE_URL);
 
-export interface TypeFacet { id: string; label: string; count: number; }
-export interface TopicFacet { id: string; label: string; count: number; }
+export { TOPIC_LABELS, TYPE_LABELS };
 
-export const TYPE_LABELS: Record<string, string> = {
-  legal: 'Legal',
-  forms: 'Forms',
-  reports: 'Reports',
-  policies: 'Policies',
-  educational: 'Educational',
-  correspondence: 'Correspondence',
-  technical: 'Technical',
-  administrative: 'Administrative',
-  creative: 'Creative',
-  reference: 'Reference',
-};
-
-export const TOPIC_LABELS: Record<string, string> = {
-  government: 'Government',
-  education: 'Education',
-  healthcare: 'Healthcare',
-  finance: 'Finance',
-  legal_judicial: 'Legal / Judicial',
-  technology: 'Technology',
-  environment: 'Environment',
-  nonprofit: 'Nonprofit',
-  general: 'General',
-};
+export interface TypeFacet { id: DocumentType; label: string; count: number; }
+export interface TopicFacet { id: Topic; label: string; count: number; }
 
 // Per-facet descriptive copy. `description` is what's in this slice;
 // `useCases` is what researchers do with it. Both feed the "What's in this slice"
@@ -41,7 +19,7 @@ export const TOPIC_LABELS: Record<string, string> = {
 // and for user trust before download.
 export interface FacetCopy { description: string; useCases: string; }
 
-export const TYPE_COPY: Record<string, FacetCopy> = {
+export const TYPE_COPY: Record<DocumentType, FacetCopy> = {
   legal: {
     description: 'Documents classified as legal in nature. Examples include statutes and regulations, court filings, terms of service, privacy policies, employment agreements, NDAs, licensing terms, regulatory filings, and standard contracts.',
     useCases: 'Useful for: contract classification benchmarks, named-entity recognition on legal text, multilingual legal NLP, retrieval-augmented generation over legal corpora, OOXML parsing of complex tabular and styled legal documents.',
@@ -84,7 +62,7 @@ export const TYPE_COPY: Record<string, FacetCopy> = {
   },
 };
 
-export const TOPIC_COPY: Record<string, FacetCopy> = {
+export const TOPIC_COPY: Record<Topic, FacetCopy> = {
   government: {
     description: 'Documents classified as government in topic. Examples include public administration records, regulatory filings, agency policies and procedures, RFPs and tenders, meeting minutes and agendas, official forms and applications, public reports, civic notices, and judicial documents.',
     useCases: 'Useful for: civic-tech and govtech applications, public policy NLP, multilingual government text classification, retrieval over public records, document structure benchmarking on real-world forms and policy templates.',
@@ -130,8 +108,9 @@ export async function getCorpusStats() {
 }
 
 // Types and topics are queried the same way; only the column and its labels differ.
-type FacetColumn = 'document_type' | 'document_topic';
-const LABELS: Record<FacetColumn, Record<string, string>> = {
+interface FacetIds { document_type: DocumentType; document_topic: Topic; }
+type FacetColumn = keyof FacetIds;
+const LABELS: { [C in FacetColumn]: Record<FacetIds[C], string> } = {
   document_type: TYPE_LABELS,
   document_topic: TOPIC_LABELS,
 };
@@ -140,7 +119,7 @@ const other = (column: FacetColumn): FacetColumn =>
 // `column` is always one of the two literals above, never user input.
 const col = (column: FacetColumn) => sql.unsafe(column);
 
-async function countBy(column: FacetColumn, where?: { column: FacetColumn; value: string }) {
+async function countBy<C extends FacetColumn>(column: C, where?: { column: FacetColumn; value: string }) {
   const rows = (where
     ? await sql`
         SELECT ${col(column)} AS id, COUNT(*)::int AS count
@@ -155,17 +134,17 @@ async function countBy(column: FacetColumn, where?: { column: FacetColumn; value
         WHERE status = 'uploaded' AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
         ORDER BY count DESC
-      `) as { id: string; count: number }[];
-  return rows.map(r => ({ id: r.id, label: LABELS[column][r.id] ?? r.id, count: r.count }));
+      `) as { id: FacetIds[C]; count: number }[];
+  return rows.map(r => ({ id: r.id, label: LABELS[column][r.id], count: r.count }));
 }
 
 export const getTypeFacets = (): Promise<TypeFacet[]> => countBy('document_type');
 export const getTopicFacets = (): Promise<TopicFacet[]> => countBy('document_topic');
 
 // Topic breakdown within a single type (and vice versa).
-export const getTopicsForType = (typeId: string): Promise<TopicFacet[]> =>
+export const getTopicsForType = (typeId: DocumentType): Promise<TopicFacet[]> =>
   countBy('document_topic', { column: 'document_type', value: typeId });
-export const getTypesForTopic = (topicId: string): Promise<TypeFacet[]> =>
+export const getTypesForTopic = (topicId: Topic): Promise<TypeFacet[]> =>
   countBy('document_type', { column: 'document_topic', value: topicId });
 
 // Sample documents for a single type/topic facet. Ordered by confidence
@@ -173,8 +152,8 @@ export const getTypesForTopic = (topicId: string): Promise<TypeFacet[]> =>
 export interface SampleDocument {
   id: string;
   filename: string | null;
-  type: string;
-  topic: string;
+  type: DocumentType;
+  topic: Topic;
   language: string | null;
   confidence: number;
 }
@@ -190,8 +169,8 @@ async function getSamples(column: FacetColumn, value: string, limit: number) {
   ` as SampleDocument[];
 }
 
-export const getSamplesByType = (typeId: string, limit = 5) => getSamples('document_type', typeId, limit);
-export const getSamplesByTopic = (topicId: string, limit = 5) => getSamples('document_topic', topicId, limit);
+export const getSamplesByType = (typeId: DocumentType, limit = 5) => getSamples('document_type', typeId, limit);
+export const getSamplesByTopic = (topicId: Topic, limit = 5) => getSamples('document_topic', topicId, limit);
 
 // Per-facet language breakdown with API-style percentages (denominator =
 // sum of the top-N languages for the facet, matching what the API returns
@@ -225,9 +204,9 @@ async function getLanguagesForFacet(
   return { languages, denominator, distinct: (distinctRow as { n: number }[])[0].n };
 }
 
-export const getLanguagesForType = (typeId: string, limit = 20) =>
+export const getLanguagesForType = (typeId: DocumentType, limit = 20) =>
   getLanguagesForFacet('document_type', typeId, limit);
-export const getLanguagesForTopic = (topicId: string, limit = 20) =>
+export const getLanguagesForTopic = (topicId: Topic, limit = 20) =>
   getLanguagesForFacet('document_topic', topicId, limit);
 
 // Confidence histogram: 8 ranges from below-0.3 to 0.9-1.0.

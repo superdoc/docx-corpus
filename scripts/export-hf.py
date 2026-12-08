@@ -18,9 +18,11 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import tempfile
 from pathlib import Path
+from string import Template
 
 import psycopg2
 import pyarrow as pa
@@ -34,7 +36,11 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 REPO_ID = "superdoc-dev/docx-corpus"
 R2_BASE = "https://docxcorp.us/documents"
 
-DATASET_CARD = """\
+TAXONOMY = json.loads((Path(__file__).parent / "classification" / "taxonomy.json").read_text())
+DOCUMENT_TYPES = [t["id"] for t in TAXONOMY["document_types"]]
+TOPICS = [t["id"] for t in TAXONOMY["topics"]]
+
+DATASET_CARD_TEMPLATE = Template("""\
 ---
 license: odc-by
 task_categories:
@@ -72,7 +78,7 @@ pretty_name: docx-corpus
 
 # docx-corpus
 
-The largest classified corpus of Word documents. 736K+ `.docx` files from the public web, classified into 10 document types and 9 topics across 76 languages.
+The largest classified corpus of Word documents. 736K+ `.docx` files from the public web, classified into $type_count document types and $topic_count topics across 76 languages.
 
 ## Dataset Description
 
@@ -85,8 +91,8 @@ This dataset contains metadata for publicly available `.docx` files collected fr
 | `id` | string | Stable document identifier, used in `url`. It is the SHA-256 of the file as first scraped, which for some files is no longer the file served (see below) |
 | `sha256` | string | SHA-256 of the file `url` serves today; check downloads against it |
 | `filename` | string | Original filename from the source URL |
-| `type` | string | Document type (10 classes) |
-| `topic` | string | Document topic (9 classes) |
+| `type` | string | Document type ($type_count classes) |
+| `topic` | string | Document topic ($topic_count classes) |
 | `language` | string | Detected language (ISO 639-1 code) |
 | `word_count` | int | Number of words in the document |
 | `confidence` | float | Classification confidence (min of type and topic) |
@@ -94,11 +100,11 @@ This dataset contains metadata for publicly available `.docx` files collected fr
 
 ### Document Types
 
-legal, forms, reports, policies, educational, correspondence, technical, administrative, creative, reference
+$types
 
 ### Topics
 
-government, education, healthcare, finance, legal_judicial, technology, environment, nonprofit, general
+$topics
 
 ### Identifiers and hashes
 
@@ -137,7 +143,13 @@ wget -i manifest.txt -P ./corpus/
 - **Website**: [docxcorp.us](https://docxcorp.us)
 - **GitHub**: [superdoc/docx-corpus](https://github.com/superdoc/docx-corpus)
 - **Built by**: 🦋 [SuperDoc](https://superdoc.dev)
-"""
+""")
+DATASET_CARD = DATASET_CARD_TEMPLATE.substitute(
+    type_count=len(DOCUMENT_TYPES),
+    topic_count=len(TOPICS),
+    types=", ".join(DOCUMENT_TYPES),
+    topics=", ".join(TOPICS),
+)
 
 
 def export_parquet(output_path: str) -> int:

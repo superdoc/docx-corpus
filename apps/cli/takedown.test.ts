@@ -189,6 +189,15 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     );
   });
 
+  test("a URL or id of an uploaded clean copy removes the documents serving its bytes", async () => {
+    const cleanUrl = "https://b.example/clean.docx";
+    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = 'clean'`;
+    const byUrl = await db.getTakedownPlan({ ids: [], urls: [cleanUrl] });
+    expect(ids(byUrl)).toEqual(sameFile);
+    expect(byUrl.fileIds).toEqual(["clean", "raw", "sibling"]);
+    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(byUrl);
+  });
+
   test("names nothing for an unknown id or URL", async () => {
     expect(await db.getTakedownPlan({ ids: ["nope"], urls: ["https://x.example/"] })).toEqual({
       rows: [],

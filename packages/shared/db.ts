@@ -284,7 +284,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         FROM documents d
         LEFT JOIN document_corrections c ON c.raw_id = d.id AND c.status = 'corrected'
         WHERE d.status IN ('uploaded', 'removed')
-          AND (d.id IN (SELECT id FROM seeds) OR c.corrected_id IN (SELECT corrected_id FROM corrected))
+          AND (d.id IN (SELECT id FROM seeds)
+               OR c.corrected_id IN (SELECT id FROM seeds)
+               OR c.corrected_id IN (SELECT corrected_id FROM corrected))
       `;
       const fileIds = [
         ...new Set(files.flatMap((f) => (f.corrected_id ? [f.id, f.corrected_id] : [f.id]))),

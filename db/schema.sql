@@ -5,7 +5,7 @@
 -- db/schema.test.ts checks that this file already contains what each does.
 
 CREATE TABLE IF NOT EXISTS documents (
-    id TEXT PRIMARY KEY,                               -- SHA-256 of the file as scraped; dup-/failed- prefixed for rows without stored content
+    id TEXT PRIMARY KEY,                               -- SHA-256 of the file as scraped; dup-/failed-/removed- prefixed for rows without stored content
     source_url TEXT NOT NULL,
     crawl_id TEXT NOT NULL,
     original_filename TEXT,
@@ -33,7 +33,15 @@ CREATE TABLE IF NOT EXISTS documents (
     classification_confidence REAL,
     classification_model VARCHAR(100),
 
-    CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate')),
+    -- Takedown (corpus takedown); the reason says why, never who asked
+    removed_at TIMESTAMP WITH TIME ZONE,
+    removal_reason TEXT,
+
+    CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate', 'removed')),
+    CONSTRAINT removal_recorded CHECK (
+      status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)
+    ),
+    CONSTRAINT short_removal_reason CHECK (char_length(removal_reason) <= 200),
     -- The IDs in scripts/classification/taxonomy.json (see migration 011).
     CONSTRAINT valid_document_type CHECK (
       document_type IS NULL OR document_type IN (

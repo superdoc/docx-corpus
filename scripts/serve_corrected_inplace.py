@@ -59,9 +59,10 @@ and confirms it exists and its size matches corrected_file_size_bytes, so a clea
 dry-run is strong evidence the --commit sweep will succeed.
 
 Exit codes:
-  0 on success (rows that fail individually stay served_at NULL and are reported
-    for retry)
-  1 on fatal errors (missing env, DB unreachable, R2 unreachable)
+  0 when the sweep finishes, even if rows failed. Failed rows stay served_at NULL
+    and are reported for retry. R2 errors, including an unreachable endpoint, are
+    per-row failures, so check the failed count.
+  1 on fatal errors (missing env, DB unreachable)
 """
 from __future__ import annotations
 

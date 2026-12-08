@@ -60,10 +60,36 @@ CREATE TABLE IF NOT EXISTS document_corrections (
     corrected_file_size_bytes BIGINT,
     correction_type TEXT NOT NULL DEFAULT 'warc_trailing_crlf',
     inspected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    corrected_at TIMESTAMPTZ
+    corrected_at TIMESTAMPTZ,
+    served_at TIMESTAMPTZ                              -- raw key overwritten in place with corrected bytes (migration 008)
 );
 
 CREATE INDEX IF NOT EXISTS idx_document_corrections_status
   ON document_corrections(status);
 CREATE INDEX IF NOT EXISTS idx_document_corrections_corrected_id
   ON document_corrections(corrected_id);
+-- Resume checkpoint for the in-place serve sweep (serve_corrected_inplace.py).
+CREATE INDEX IF NOT EXISTS idx_document_corrections_unserved
+  ON document_corrections(raw_id)
+  WHERE status = 'corrected' AND served_at IS NULL;
+
+-- Font usage scan results (see migration 007). One row per uploaded
+-- document: fonts declared in word/fontTable.xml plus the resolved
+-- default body font. Doubles as the scanner's resume checkpoint.
+CREATE TABLE IF NOT EXISTS document_fonts (
+    document_id VARCHAR(255) PRIMARY KEY,
+    primary_font TEXT,
+    theme_minor_font TEXT,
+    theme_major_font TEXT,
+    declared_fonts TEXT[],
+    scan_status TEXT NOT NULL,                         -- ok | truncated | zip_error | missing
+    scan_error TEXT,
+    scanned_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_fonts_primary
+  ON document_fonts(primary_font) WHERE primary_font IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_document_fonts_declared
+  ON document_fonts USING GIN (declared_fonts);
+CREATE INDEX IF NOT EXISTS idx_document_fonts_status
+  ON document_fonts(scan_status);

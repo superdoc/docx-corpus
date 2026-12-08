@@ -224,42 +224,58 @@ describe("/stats", () => {
 });
 
 describe("caching", () => {
-  for (const path of ["/stats", "/documents", "/manifest"]) {
+  for (const path of ["/stats", "/manifest"]) {
     test(`${path} is publicly cacheable`, async () => {
       const res = await handleRequest(request(path), deps());
       expect(res.headers.get("Cache-Control")).toBe("public, max-age=3600");
     });
   }
 
+  test("/documents pages are not cacheable", async () => {
+    const res = await handleRequest(request("/documents?page=2"), deps());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBeNull();
+  });
+
   test("errors are not cacheable", async () => {
     const res = await handleRequest(request("/documents?limit=x"), deps());
     expect(res.headers.get("Cache-Control")).toBeNull();
   });
 
-  test("equivalent queries share one cache entry and skip the database", async () => {
+  test("/stats shares one cache entry across query strings and skips the database", async () => {
     const { query, calls } = fakeQuery();
     const { cache, entries, settle } = fakeCache();
 
     const first = await handleRequest(
-      request("/documents?lang=en&type=legal&utm=x", { origin: "http://localhost:4321" }),
+      request("/stats?utm=x", { origin: "http://localhost:4321" }),
       deps({ query, cache }),
     );
     expect(first.status).toBe(200);
     await settle();
     const queriesAfterFirst = calls.length;
-    expect([...entries.keys()]).toEqual([
-      "https://api.docxcorp.us/documents?type=legal&lang=en&page=1&limit=25",
-    ]);
+    expect([...entries.keys()]).toEqual(["https://api.docxcorp.us/stats"]);
 
-    const second = await handleRequest(
-      request("/documents?type=legal&lang=en&page=1&limit=25"),
-      deps({ query, cache }),
-    );
+    const second = await handleRequest(request("/stats"), deps({ query, cache }));
     expect(second.status).toBe(200);
     expect(calls.length).toBe(queriesAfterFirst);
     expect(second.headers.get("Access-Control-Allow-Origin")).toBe(SITE);
     expect(await second.json()).toEqual(await first.json());
   });
+
+  for (const path of ["/documents?type=legal", "/manifest?type=legal"]) {
+    test(`${path} bypasses the response cache`, async () => {
+      const { query, calls } = fakeQuery();
+      const { cache, entries, settle } = fakeCache();
+
+      await (await handleRequest(request(path), deps({ query, cache }))).text();
+      await settle();
+      const queriesAfterFirst = calls.length;
+      expect(entries.size).toBe(0);
+
+      await (await handleRequest(request(path), deps({ query, cache }))).text();
+      expect(calls.length).toBe(2 * queriesAfterFirst);
+    });
+  }
 
   test("failed responses are not cached", async () => {
     const query = async () => {

@@ -184,19 +184,6 @@ function parsePagination(params: URLSearchParams): Pagination {
   };
 }
 
-function normalizedQuery(filters: Filters, pagination?: Pagination): string {
-  const params = new URLSearchParams();
-  if (filters.type) params.set("type", filters.type);
-  if (filters.topic) params.set("topic", filters.topic);
-  if (filters.lang) params.set("lang", filters.lang);
-  if (filters.minConfidence) params.set("min_confidence", String(filters.minConfidence));
-  if (pagination) {
-    params.set("page", String(pagination.page));
-    params.set("limit", String(pagination.limit));
-  }
-  return params.toString();
-}
-
 // ---------- responses ----------
 
 function allowedOrigin(requestOrigin: string | null, configured: string): string {
@@ -233,13 +220,12 @@ function percentage(count: number, total: number): number {
 
 async function cached(
   request: Request,
-  query: string,
   deps: HandlerDeps,
   build: () => Promise<Response>,
 ): Promise<Response> {
   if (!deps.cache) return build();
   const url = new URL(request.url);
-  const key = new Request(`${url.origin}${url.pathname}${query ? `?${query}` : ""}`);
+  const key = new Request(`${url.origin}${url.pathname}`);
   const hit = await deps.cache.store.match(key);
   if (hit) return hit;
   const response = await build();
@@ -279,21 +265,19 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
   switch (url.pathname) {
     case "/stats":
       if (isHead) return json(null, 200, true);
-      return cached(request, "", deps, () => handleStats(deps.query));
+      return cached(request, deps, () => handleStats(deps.query));
+    // Uncached: independently cached pages could mix catalog snapshots and repeat or skip rows.
     case "/documents": {
       const filters = parseFilters(url.searchParams);
       const pagination = parsePagination(url.searchParams);
-      if (isHead) return json(null, 200, true);
-      return cached(request, normalizedQuery(filters, pagination), deps, () =>
-        handleDocuments(deps.query, filters, pagination),
-      );
+      if (isHead) return json(null, 200);
+      return handleDocuments(deps.query, filters, pagination);
     }
+    // Bypasses the Cache API: a cache write can outrun a slow client and buffer the stream in memory.
     case "/manifest": {
       const filters = parseFilters(url.searchParams);
       if (isHead) return new Response(null, { status: 200, headers: manifestHeaders(filters) });
-      return cached(request, normalizedQuery(filters), deps, () =>
-        handleManifest(deps.query, filters),
-      );
+      return handleManifest(deps.query, filters);
     }
     default:
       return json({ error: "Not found" }, 404);
@@ -484,7 +468,7 @@ async function handleDocuments(
     })),
   };
 
-  return json({ documents, total, page, pages: Math.ceil(total / limit), facets }, 200, true);
+  return json({ documents, total, page, pages: Math.ceil(total / limit), facets }, 200);
 }
 
 // ---------- /manifest ----------

@@ -64,8 +64,7 @@ def is_failure(entry: dict) -> bool:
     if "error" in entry:
         return True
     return (
-        entry.get("reasoning") == LEGACY_PARSE_FAILURE_REASONING
-        and entry.get("confidence") == 0.0
+        entry.get("reasoning") == LEGACY_PARSE_FAILURE_REASONING and entry.get("confidence") == 0.0
     )
 
 

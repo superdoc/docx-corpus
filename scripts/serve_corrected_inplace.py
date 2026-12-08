@@ -64,6 +64,7 @@ Exit codes:
     per-row failures, so check the failed count.
   1 on fatal errors (missing env, DB unreachable)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -79,9 +80,7 @@ from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 
-DOCX_CONTENT_TYPE = (
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-)
+DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 @dataclass
@@ -132,7 +131,7 @@ def select_batch(conn, batch_size: int, cursor_id: str, id_end: str | None) -> l
     sql = f"""
         SELECT raw_id, corrected_id, corrected_file_size_bytes
         FROM document_corrections
-        WHERE {' AND '.join(where)}
+        WHERE {" AND ".join(where)}
         ORDER BY raw_id
         LIMIT %s
     """
@@ -155,8 +154,11 @@ def process_one(s3, bucket: str, row: Row, commit: bool, verify: bool) -> Result
         if not commit:
             head = s3.head_object(Bucket=bucket, Key=src)
             if row.corrected_size is not None and head["ContentLength"] != row.corrected_size:
-                return Result(row.raw_id, False,
-                              f"source size {head['ContentLength']} != recorded {row.corrected_size}")
+                return Result(
+                    row.raw_id,
+                    False,
+                    f"source size {head['ContentLength']} != recorded {row.corrected_size}",
+                )
             return Result(row.raw_id, True)
 
         # REPLACE (not COPY) so the served object always carries the docx content
@@ -171,8 +173,11 @@ def process_one(s3, bucket: str, row: Row, commit: bool, verify: bool) -> Result
         if verify:
             head = s3.head_object(Bucket=bucket, Key=dst)
             if row.corrected_size is not None and head["ContentLength"] != row.corrected_size:
-                return Result(row.raw_id, False,
-                              f"dest size {head['ContentLength']} != expected {row.corrected_size}")
+                return Result(
+                    row.raw_id,
+                    False,
+                    f"dest size {head['ContentLength']} != expected {row.corrected_size}",
+                )
         return Result(row.raw_id, True)
     except ClientError as e:
         return Result(row.raw_id, False, e.response["Error"].get("Code", "unknown"))
@@ -193,17 +198,31 @@ def mark_served(conn, raw_ids: list[str]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--commit", action="store_true",
-                    help="Overwrite raw R2 objects in place. Without this flag, runs a read-only preflight.")
+    ap.add_argument(
+        "--commit",
+        action="store_true",
+        help="Overwrite raw R2 objects in place. Without this flag, runs a read-only preflight.",
+    )
     ap.add_argument("--batch", type=int, default=1000, help="DB select batch size (default 1000).")
-    ap.add_argument("--workers", type=int, default=32, help="Concurrent R2 operations (default 32).")
+    ap.add_argument(
+        "--workers", type=int, default=32, help="Concurrent R2 operations (default 32)."
+    )
     ap.add_argument("--limit", type=int, default=None, help="Cap objects processed this run.")
-    ap.add_argument("--no-verify", action="store_true",
-                    help="Skip the post-copy HEAD size check (faster, less safe).")
-    ap.add_argument("--id-start", default="",
-                    help="Lower bound (exclusive) on raw_id for sharding. Hex string; default '' (all).")
-    ap.add_argument("--id-end", default=None,
-                    help="Upper bound (exclusive) on raw_id. Use 'g' as the topmost bound to include all 'f...' ids.")
+    ap.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="Skip the post-copy HEAD size check (faster, less safe).",
+    )
+    ap.add_argument(
+        "--id-start",
+        default="",
+        help="Lower bound (exclusive) on raw_id for sharding. Hex string; default '' (all).",
+    )
+    ap.add_argument(
+        "--id-end",
+        default=None,
+        help="Upper bound (exclusive) on raw_id. Use 'g' as the topmost bound to include all 'f...' ids.",
+    )
     ap.add_argument("--verbose", action="store_true", help="Print each failure to stderr.")
     args = ap.parse_args(argv)
 
@@ -237,8 +256,11 @@ def main(argv: list[str] | None = None) -> int:
         last_progress = now
         rate = total / max(now - start, 1e-6)
         head = cursor_id[:12] if cursor_id else "(start)"
-        print(f"[{total} processed] ok={counts['ok']} failed={counts['failed']} "
-              f"({rate:.0f}/s) cursor>{head}", file=sys.stderr)
+        print(
+            f"[{total} processed] ok={counts['ok']} failed={counts['failed']} "
+            f"({rate:.0f}/s) cursor>{head}",
+            file=sys.stderr,
+        )
 
     try:
         with ThreadPoolExecutor(max_workers=args.workers) as ex:
@@ -249,9 +271,9 @@ def main(argv: list[str] | None = None) -> int:
                 if not rows:
                     break
 
-                results = list(ex.map(
-                    lambda r: process_one(s3, bucket, r, args.commit, verify), rows
-                ))
+                results = list(
+                    ex.map(lambda r: process_one(s3, bucket, r, args.commit, verify), rows)
+                )
 
                 served_ok: list[str] = []
                 for res in results:
@@ -277,13 +299,20 @@ def main(argv: list[str] | None = None) -> int:
 
     elapsed = time.monotonic() - start
     mode = "committed" if args.commit else "preflight (dry-run)"
-    print(f"\n{mode}: {counts['ok']} ok, {counts['failed']} failed, "
-          f"{total} processed in {elapsed:.0f}s", file=sys.stderr)
+    print(
+        f"\n{mode}: {counts['ok']} ok, {counts['failed']} failed, "
+        f"{total} processed in {elapsed:.0f}s",
+        file=sys.stderr,
+    )
     if counts["failed"]:
-        print("failed rows kept served_at NULL; re-run to retry (use --verbose to list them).",
-              file=sys.stderr)
+        print(
+            "failed rows kept served_at NULL; re-run to retry (use --verbose to list them).",
+            file=sys.stderr,
+        )
     if not args.commit:
-        print("(dry-run preflight; pass --commit to overwrite raw objects in place)", file=sys.stderr)
+        print(
+            "(dry-run preflight; pass --commit to overwrite raw objects in place)", file=sys.stderr
+        )
     return 0
 
 

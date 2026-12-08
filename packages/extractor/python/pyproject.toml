@@ -6,3 +6,7 @@ dependencies = [
     "docling>=2.0.0",
     "lingua-language-detector>=2.0.0",
 ]
+
+[tool.ruff]
+extend = "../../../ml/pyproject.toml"
+target-version = "py310"

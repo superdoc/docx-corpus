@@ -4,6 +4,7 @@
 Reads file paths from stdin (one per line), outputs JSON per line to stdout.
 This avoids the overhead of spawning a new Python process for each document.
 """
+
 import json
 import sys
 import warnings
@@ -47,7 +48,7 @@ def detect_language(text: str, min_chars: int = 50) -> tuple[str, float]:
 @contextlib.contextmanager
 def suppress_stderr():
     """Temporarily suppress stderr to hide Docling's verbose output."""
-    with open(os.devnull, 'w') as devnull:
+    with open(os.devnull, "w") as devnull:
         old_stderr = sys.stderr
         sys.stderr = devnull
         try:
@@ -60,8 +61,7 @@ def strip_image_data(extraction: dict) -> dict:
     """Remove base64 image data from extraction to reduce size."""
     if "pictures" in extraction:
         extraction["pictures"] = [
-            {k: v for k, v in pic.items() if k != "image"}
-            for pic in extraction["pictures"]
+            {k: v for k, v in pic.items() if k != "image"} for pic in extraction["pictures"]
         ]
     return extraction
 
@@ -87,16 +87,16 @@ def smart_extract_text(doc) -> str:
             cells = []
             for cell in row:
                 # Use cell.text attribute if available, otherwise empty
-                if hasattr(cell, 'text') and cell.text:
+                if hasattr(cell, "text") and cell.text:
                     cells.append(cell.text)
             if cells:
-                rows.append(' | '.join(cells))
+                rows.append(" | ".join(cells))
         if rows:
-            table_texts.append('\n'.join(rows))
+            table_texts.append("\n".join(rows))
 
     # Combine non-table content with table text
     if table_texts:
-        return non_table_content + '\n\n' + '\n\n'.join(table_texts)
+        return non_table_content + "\n\n" + "\n\n".join(table_texts)
     return non_table_content
 
 
@@ -144,7 +144,10 @@ def main():
 
         try:
             if not Path(file_path).exists():
-                print(json.dumps({"success": False, "error": f"File not found: {file_path}"}), flush=True)
+                print(
+                    json.dumps({"success": False, "error": f"File not found: {file_path}"}),
+                    flush=True,
+                )
                 continue
 
             # Suppress stderr during extraction to hide Docling's verbose output

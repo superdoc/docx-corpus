@@ -145,7 +145,9 @@ def evaluate_corpus(languages: list[str] | None = None):
             print(f"{'=' * 60}")
             print(f"  Total documents: {total:,}")
             print(f"  Extracted: {extracted:,}")
-            print(f"  Classified: {classified:,} ({100 * classified / max(extracted, 1):.1f}% of extracted)")
+            print(
+                f"  Classified: {classified:,} ({100 * classified / max(extracted, 1):.1f}% of extracted)"
+            )
 
             if classified == 0:
                 print("\n  No classified documents yet.")
@@ -266,17 +268,11 @@ def main():
     subparsers = parser.add_subparsers(dest="command", help="Evaluation mode")
 
     # Labels subcommand
-    labels_parser = subparsers.add_parser(
-        "labels", help="Evaluate LLM-labeled data"
-    )
-    labels_parser.add_argument(
-        "--input", type=str, required=True, help="Labeled JSONL file"
-    )
+    labels_parser = subparsers.add_parser("labels", help="Evaluate LLM-labeled data")
+    labels_parser.add_argument("--input", type=str, required=True, help="Labeled JSONL file")
 
     # Corpus subcommand
-    corpus_parser = subparsers.add_parser(
-        "corpus", help="Evaluate corpus classification from DB"
-    )
+    corpus_parser = subparsers.add_parser("corpus", help="Evaluate corpus classification from DB")
     corpus_parser.add_argument(
         "--languages",
         type=str,
@@ -299,11 +295,7 @@ def main():
         evaluate_labels(args.input, taxonomy)
 
     elif args.command == "corpus":
-        languages = (
-            [l.strip() for l in args.languages.split(",")]
-            if args.languages
-            else None
-        )
+        languages = [l.strip() for l in args.languages.split(",")] if args.languages else None
         evaluate_corpus(languages=languages)
 
 

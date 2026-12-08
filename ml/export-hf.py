@@ -184,17 +184,19 @@ def export_parquet(output_path: str) -> int:
                 hashes.append(row[7])
                 urls.append(f"{R2_BASE}/{row[0]}.docx")
 
-        table = pa.table({
-            "id": pa.array(ids, type=pa.string()),
-            "sha256": pa.array(hashes, type=pa.string()),
-            "filename": pa.array(filenames, type=pa.string()),
-            "type": pa.array(types, type=pa.string()),
-            "topic": pa.array(topics, type=pa.string()),
-            "language": pa.array(languages, type=pa.string()),
-            "word_count": pa.array(word_counts, type=pa.int32()),
-            "confidence": pa.array(confidences, type=pa.float32()),
-            "url": pa.array(urls, type=pa.string()),
-        })
+        table = pa.table(
+            {
+                "id": pa.array(ids, type=pa.string()),
+                "sha256": pa.array(hashes, type=pa.string()),
+                "filename": pa.array(filenames, type=pa.string()),
+                "type": pa.array(types, type=pa.string()),
+                "topic": pa.array(topics, type=pa.string()),
+                "language": pa.array(languages, type=pa.string()),
+                "word_count": pa.array(word_counts, type=pa.int32()),
+                "confidence": pa.array(confidences, type=pa.float32()),
+                "url": pa.array(urls, type=pa.string()),
+            }
+        )
 
         pq.write_table(table, output_path, compression="zstd")
         return len(ids)
@@ -238,7 +240,9 @@ def push_to_hub(parquet_path: str, private: bool = False):
 
 def main():
     parser = argparse.ArgumentParser(description="Export docx-corpus to HuggingFace")
-    parser.add_argument("--push", action="store_true", help="Push to HuggingFace (default: local export only)")
+    parser.add_argument(
+        "--push", action="store_true", help="Push to HuggingFace (default: local export only)"
+    )
     parser.add_argument("--private", action="store_true", help="Create as private dataset")
     parser.add_argument("--output", default="docx-corpus.parquet", help="Local parquet output path")
     args = parser.parse_args()

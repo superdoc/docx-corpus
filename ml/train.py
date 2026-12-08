@@ -172,13 +172,18 @@ def train_classifier(
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
     model = AutoModelForSequenceClassification.from_pretrained(
-        model_name, num_labels=num_labels, id2label=id2label, label2id=label2id,
+        model_name,
+        num_labels=num_labels,
+        id2label=id2label,
+        label2id=label2id,
     )
 
     def tokenize(examples):
         return tokenizer(
-            examples["text"], truncation=True,
-            max_length=max_length, padding="max_length",
+            examples["text"],
+            truncation=True,
+            max_length=max_length,
+            padding="max_length",
         )
 
     train_ds = Dataset.from_dict({"text": train_texts, "label": train_labels})
@@ -217,8 +222,11 @@ def train_classifier(
     print(f"  Class weights: {[f'{w:.2f}' for w in class_weights.tolist()]}")
 
     trainer = WeightedTrainer(
-        class_weights=class_weights, model=model, args=training_args,
-        train_dataset=train_ds, eval_dataset=val_ds,
+        class_weights=class_weights,
+        model=model,
+        args=training_args,
+        train_dataset=train_ds,
+        eval_dataset=val_ds,
         compute_metrics=compute_metrics,
         callbacks=[EarlyStoppingCallback(early_stopping_patience=2)],
     )
@@ -236,7 +244,8 @@ def train_classifier(
     preds = trainer.predict(val_ds)
     pred_labels = np.argmax(preds.predictions, axis=-1)
     report = classification_report(
-        val_ds["label"], pred_labels,
+        val_ds["label"],
+        pred_labels,
         target_names=[id2label[i] for i in range(num_labels)],
     )
     print(f"\nClassification Report ({classifier_name}):\n{report}")
@@ -254,8 +263,21 @@ def train_classifier(
 
 
 def run_training_pipeline(
-    docs, texts, taxonomy, type2id, id2type, topic2id, id2topic,
-    output_dir, model_name, epochs, lr, batch_size, max_length, val_split, seed,
+    docs,
+    texts,
+    taxonomy,
+    type2id,
+    id2type,
+    topic2id,
+    id2topic,
+    output_dir,
+    model_name,
+    epochs,
+    lr,
+    batch_size,
+    max_length,
+    val_split,
+    seed,
 ):
     """Train both classifiers locally and write training_config.json."""
     # Prepare datasets
@@ -270,33 +292,65 @@ def run_training_pipeline(
     print(f"\nSplitting: {1 - val_split:.0%} train / {val_split:.0%} val")
 
     type_train_t, type_val_t, type_train_l, type_val_l = train_test_split(
-        type_texts, type_labels, test_size=val_split,
-        random_state=seed, stratify=type_labels,
+        type_texts,
+        type_labels,
+        test_size=val_split,
+        random_state=seed,
+        stratify=type_labels,
     )
     topic_train_t, topic_val_t, topic_train_l, topic_val_l = train_test_split(
-        topic_texts, topic_labels, test_size=val_split,
-        random_state=seed, stratify=topic_labels,
+        topic_texts,
+        topic_labels,
+        test_size=val_split,
+        random_state=seed,
+        stratify=topic_labels,
     )
 
     os.makedirs(output_dir, exist_ok=True)
 
     type_results = train_classifier(
-        type_train_t, type_train_l, type_val_t, type_val_l,
-        len(type2id), id2type, type2id, output_dir,
-        model_name, epochs, lr, batch_size, max_length, "document_type",
+        type_train_t,
+        type_train_l,
+        type_val_t,
+        type_val_l,
+        len(type2id),
+        id2type,
+        type2id,
+        output_dir,
+        model_name,
+        epochs,
+        lr,
+        batch_size,
+        max_length,
+        "document_type",
     )
 
     topic_results = train_classifier(
-        topic_train_t, topic_train_l, topic_val_t, topic_val_l,
-        len(topic2id), id2topic, topic2id, output_dir,
-        model_name, epochs, lr, batch_size, max_length, "topic",
+        topic_train_t,
+        topic_train_l,
+        topic_val_t,
+        topic_val_l,
+        len(topic2id),
+        id2topic,
+        topic2id,
+        output_dir,
+        model_name,
+        epochs,
+        lr,
+        batch_size,
+        max_length,
+        "topic",
     )
 
     print(f"\n{'=' * 60}")
     print("Training Complete")
     print(f"{'=' * 60}")
-    print(f"  Document Type — Acc: {type_results['eval_accuracy']:.4f}, F1: {type_results['eval_f1_macro']:.4f}")
-    print(f"  Topic         — Acc: {topic_results['eval_accuracy']:.4f}, F1: {topic_results['eval_f1_macro']:.4f}")
+    print(
+        f"  Document Type — Acc: {type_results['eval_accuracy']:.4f}, F1: {type_results['eval_f1_macro']:.4f}"
+    )
+    print(
+        f"  Topic         — Acc: {topic_results['eval_accuracy']:.4f}, F1: {topic_results['eval_f1_macro']:.4f}"
+    )
 
     config = {
         "base_model": model_name,
@@ -349,9 +403,21 @@ def run_local(args):
     print(f"  Got text for {sum(1 for t in all_texts.values() if t)}/{len(docs)} docs")
 
     config = run_training_pipeline(
-        docs, all_texts, taxonomy, type2id, id2type, topic2id, id2topic,
-        args.output_dir, args.model, args.epochs, args.lr,
-        args.batch_size, args.max_length, args.val_split, args.seed,
+        docs,
+        all_texts,
+        taxonomy,
+        type2id,
+        id2type,
+        topic2id,
+        id2topic,
+        args.output_dir,
+        args.model,
+        args.epochs,
+        args.lr,
+        args.batch_size,
+        args.max_length,
+        args.val_split,
+        args.seed,
     )
 
     print(f"\n  Models saved to: {args.output_dir}/")
@@ -370,9 +436,8 @@ def run_modal(args):
 
     app = modal.App("docx-classifier-training")
 
-    training_image = (
-        modal.Image.debian_slim(python_version="3.11")
-        .pip_install("torch", "transformers", "datasets", "scikit-learn", "accelerate", "numpy")
+    training_image = modal.Image.debian_slim(python_version="3.11").pip_install(
+        "torch", "transformers", "datasets", "scikit-learn", "accelerate", "numpy"
     )
     model_volume = modal.Volume.from_name("classifier-models", create_if_missing=True)
 
@@ -402,8 +467,11 @@ def run_modal(args):
         from sklearn.metrics import accuracy_score, classification_report, f1_score
         from sklearn.model_selection import train_test_split
         from transformers import (
-            AutoModelForSequenceClassification, AutoTokenizer,
-            EarlyStoppingCallback, Trainer, TrainingArguments,
+            AutoModelForSequenceClassification,
+            AutoTokenizer,
+            EarlyStoppingCallback,
+            Trainer,
+            TrainingArguments,
         )
 
         TEXT_BASE_URL = "https://docxcorp.us/extracted"
@@ -421,8 +489,10 @@ def run_modal(args):
 
         def fetch_texts_parallel(docs, max_chars):
             results = {}
+
             def fetch_one(did):
                 return did, fetch_text(did, max_chars)
+
             with ThreadPoolExecutor(max_workers=40) as ex:
                 for did, text in ex.map(fetch_one, [d["id"] for d in docs]):
                     results[did] = text
@@ -455,52 +525,87 @@ def run_modal(args):
         def _class_weights(labels, n):
             counts = Counter(labels)
             total = len(labels)
-            return torch.tensor([total / (n * counts.get(i, 1)) for i in range(n)], dtype=torch.float32)
+            return torch.tensor(
+                [total / (n * counts.get(i, 1)) for i in range(n)], dtype=torch.float32
+            )
 
-        def _train_one(train_t, train_l, val_t, val_l, n_labels, id2l, l2id, out, mname, ep, lr, bs, ml, name):
-            print(f"\n{'='*60}\nTraining: {name}\n  Train: {len(train_t)}, Val: {len(val_t)}, Classes: {n_labels}")
-            print(f"  Device: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'}")
+        def _train_one(
+            train_t, train_l, val_t, val_l, n_labels, id2l, l2id, out, mname, ep, lr, bs, ml, name
+        ):
+            print(
+                f"\n{'=' * 60}\nTraining: {name}\n  Train: {len(train_t)}, Val: {len(val_t)}, Classes: {n_labels}"
+            )
+            print(
+                f"  Device: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'}"
+            )
 
             tok = AutoTokenizer.from_pretrained(mname)
-            mdl = AutoModelForSequenceClassification.from_pretrained(mname, num_labels=n_labels, id2label=id2l, label2id=l2id)
+            mdl = AutoModelForSequenceClassification.from_pretrained(
+                mname, num_labels=n_labels, id2label=id2l, label2id=l2id
+            )
 
             def tokenize(ex):
                 return tok(ex["text"], truncation=True, max_length=ml, padding="max_length")
 
-            tds = Dataset.from_dict({"text": train_t, "label": train_l}).map(tokenize, batched=True, remove_columns=["text"])
-            vds = Dataset.from_dict({"text": val_t, "label": val_l}).map(tokenize, batched=True, remove_columns=["text"])
-            tds.set_format("torch"); vds.set_format("torch")
+            tds = Dataset.from_dict({"text": train_t, "label": train_l}).map(
+                tokenize, batched=True, remove_columns=["text"]
+            )
+            vds = Dataset.from_dict({"text": val_t, "label": val_l}).map(
+                tokenize, batched=True, remove_columns=["text"]
+            )
+            tds.set_format("torch")
+            vds.set_format("torch")
 
             sd = os.path.join(out, name)
             warmup = math.ceil(0.1 * math.ceil(len(tds) / bs) * ep)
             args = TrainingArguments(
-                output_dir=sd, num_train_epochs=ep, per_device_train_batch_size=bs,
-                per_device_eval_batch_size=bs*2, learning_rate=lr, weight_decay=0.01,
-                warmup_steps=warmup, eval_strategy="epoch", save_strategy="epoch",
-                load_best_model_at_end=True, metric_for_best_model="f1_macro",
-                greater_is_better=True, save_total_limit=2, logging_steps=50,
-                fp16=torch.cuda.is_available(), report_to="none", seed=42,
+                output_dir=sd,
+                num_train_epochs=ep,
+                per_device_train_batch_size=bs,
+                per_device_eval_batch_size=bs * 2,
+                learning_rate=lr,
+                weight_decay=0.01,
+                warmup_steps=warmup,
+                eval_strategy="epoch",
+                save_strategy="epoch",
+                load_best_model_at_end=True,
+                metric_for_best_model="f1_macro",
+                greater_is_better=True,
+                save_total_limit=2,
+                logging_steps=50,
+                fp16=torch.cuda.is_available(),
+                report_to="none",
+                seed=42,
             )
             cw = _class_weights(train_l, n_labels)
             trainer = _WeightedTrainer(
-                class_weights=cw, model=mdl, args=args,
-                train_dataset=tds, eval_dataset=vds, compute_metrics=_compute_metrics,
+                class_weights=cw,
+                model=mdl,
+                args=args,
+                train_dataset=tds,
+                eval_dataset=vds,
+                compute_metrics=_compute_metrics,
                 callbacks=[EarlyStoppingCallback(early_stopping_patience=2)],
             )
             trainer.train()
             res = trainer.evaluate()
             best = os.path.join(sd, "best")
-            trainer.save_model(best); tok.save_pretrained(best)
+            trainer.save_model(best)
+            tok.save_pretrained(best)
 
             preds = trainer.predict(vds)
             pl = np.argmax(preds.predictions, axis=-1)
-            report = classification_report(vds["label"], pl, target_names=[id2l[i] for i in range(n_labels)])
+            report = classification_report(
+                vds["label"], pl, target_names=[id2l[i] for i in range(n_labels)]
+            )
             print(f"\nClassification Report ({name}):\n{report}")
             return res
 
         # --- Main pipeline ---
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        print(f"Device: {device} ({torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu'})")
+        print(
+            f"Device: {device} ({torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu'})"
+        )
 
         docs = [json.loads(l) for l in labeled_jsonl.strip().split("\n") if l.strip()]
         print(f"Loaded {len(docs)} documents")
@@ -519,7 +624,8 @@ def run_modal(args):
             for d in docs:
                 t, lab = texts.get(d["id"], ""), d.get(field, "")
                 if t and lab in lmap:
-                    it.append(t); il.append(lmap[lab])
+                    it.append(t)
+                    il.append(lmap[lab])
             return it, il
 
         tt, tl = prep("document_type", type2id)
@@ -528,7 +634,9 @@ def run_modal(args):
         vs = kwargs.get("val_split", 0.15)
         sd = kwargs.get("seed", 42)
         ttt, tvt, ttl, tvl = train_test_split(tt, tl, test_size=vs, random_state=sd, stratify=tl)
-        tptt, tpvt, tptl, tpvl = train_test_split(tpt, tpl, test_size=vs, random_state=sd, stratify=tpl)
+        tptt, tpvt, tptl, tpvl = train_test_split(
+            tpt, tpl, test_size=vs, random_state=sd, stratify=tpl
+        )
 
         out = "/models"
         os.makedirs(out, exist_ok=True)
@@ -538,13 +646,47 @@ def run_modal(args):
         bs = kwargs.get("batch_size", 16)
         ml = kwargs.get("max_length", 512)
 
-        tr = _train_one(ttt, ttl, tvt, tvl, len(type2id), id2type, type2id, out, mn, ep, lr, bs, ml, "document_type")
-        tpr = _train_one(tptt, tptl, tpvt, tpvl, len(topic2id), id2topic, topic2id, out, mn, ep, lr, bs, ml, "topic")
+        tr = _train_one(
+            ttt,
+            ttl,
+            tvt,
+            tvl,
+            len(type2id),
+            id2type,
+            type2id,
+            out,
+            mn,
+            ep,
+            lr,
+            bs,
+            ml,
+            "document_type",
+        )
+        tpr = _train_one(
+            tptt,
+            tptl,
+            tpvt,
+            tpvl,
+            len(topic2id),
+            id2topic,
+            topic2id,
+            out,
+            mn,
+            ep,
+            lr,
+            bs,
+            ml,
+            "topic",
+        )
 
         config = {
-            "base_model": mn, "taxonomy": taxonomy["name"],
-            "taxonomy_version": taxonomy["version"], "total_docs": len(docs),
-            "epochs": ep, "learning_rate": lr, "batch_size": bs,
+            "base_model": mn,
+            "taxonomy": taxonomy["name"],
+            "taxonomy_version": taxonomy["version"],
+            "total_docs": len(docs),
+            "epochs": ep,
+            "learning_rate": lr,
+            "batch_size": bs,
             "results": {
                 "document_type": {"accuracy": tr["eval_accuracy"], "f1_macro": tr["eval_f1_macro"]},
                 "topic": {"accuracy": tpr["eval_accuracy"], "f1_macro": tpr["eval_f1_macro"]},
@@ -572,10 +714,16 @@ def run_modal(args):
 
     with app.run():
         config = train_remote.remote(
-            labeled_jsonl=labeled_jsonl, taxonomy=taxonomy,
-            model_name=args.model, epochs=args.epochs, lr=args.lr,
-            batch_size=args.batch_size, max_length=args.max_length,
-            val_split=args.val_split, max_chars=args.max_chars, seed=args.seed,
+            labeled_jsonl=labeled_jsonl,
+            taxonomy=taxonomy,
+            model_name=args.model,
+            epochs=args.epochs,
+            lr=args.lr,
+            batch_size=args.batch_size,
+            max_length=args.max_length,
+            val_split=args.val_split,
+            max_chars=args.max_chars,
+            seed=args.seed,
         )
 
         print("\n--- Results ---")

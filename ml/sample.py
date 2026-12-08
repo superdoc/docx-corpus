@@ -88,9 +88,7 @@ def get_language_counts(languages: list[str]) -> dict[str, int]:
         conn.close()
 
 
-def stratified_sample(
-    docs: list[dict], n: int, seed: int = 42
-) -> list[dict]:
+def stratified_sample(docs: list[dict], n: int, seed: int = 42) -> list[dict]:
     """
     Stratified sample by word count terciles and source domain diversity.
 
@@ -106,9 +104,9 @@ def stratified_sample(
     sorted_docs = sorted(docs, key=lambda d: d["word_count"])
     third = len(sorted_docs) // 3
     bins = [
-        sorted_docs[:third],           # short
-        sorted_docs[third : 2 * third], # medium
-        sorted_docs[2 * third :],       # long
+        sorted_docs[:third],  # short
+        sorted_docs[third : 2 * third],  # medium
+        sorted_docs[2 * third :],  # long
     ]
 
     # Sample proportionally from each bin with domain diversity
@@ -123,9 +121,7 @@ def stratified_sample(
     return result
 
 
-def _diverse_sample(
-    docs: list[dict], n: int, rng: random.Random
-) -> list[dict]:
+def _diverse_sample(docs: list[dict], n: int, rng: random.Random) -> list[dict]:
     """Sample n documents, preferring diverse source domains."""
     if len(docs) <= n:
         return docs
@@ -165,9 +161,7 @@ def _diverse_sample(
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Create stratified sample for LLM labeling"
-    )
+    parser = argparse.ArgumentParser(description="Create stratified sample for LLM labeling")
     parser.add_argument(
         "--total", type=int, default=3500, help="Total documents to sample (default: 3500)"
     )
@@ -253,7 +247,7 @@ def main():
         if word_counts:
             print(
                 f"  Word count: min={min(word_counts):,}, "
-                f"median={sorted(word_counts)[len(word_counts)//2]:,}, "
+                f"median={sorted(word_counts)[len(word_counts) // 2]:,}, "
                 f"max={max(word_counts):,}"
             )
 

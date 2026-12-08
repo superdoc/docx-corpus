@@ -257,8 +257,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       const urlList = sql.array(urls, "TEXT");
       // A row stores a file when it is a published (or since removed) document under its
       // content hash; dup-, failed- and removed- rows store nothing. A row whose content
-      // duplicates a document names it in error_message. Raw documents whose corrections
-      // have the same bytes serve the same file.
+      // duplicates a document names it in error_message. Raw documents whose served
+      // corrections have the same bytes serve the same file; until served_at is set, a raw
+      // document still serves its own bytes.
       const files = await sql<{ id: string; corrected_id: string | null }[]>`
         WITH named AS (
           SELECT id, status, error_message FROM documents
@@ -266,7 +267,8 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           UNION
           SELECT d.id, d.status, d.error_message
           FROM document_corrections c JOIN documents d ON d.id = c.raw_id
-          WHERE c.status = 'corrected' AND c.corrected_id = ANY(${idList})
+          WHERE c.status = 'corrected' AND c.served_at IS NOT NULL
+            AND c.corrected_id = ANY(${idList})
         ),
         seeds AS (
           SELECT CASE
@@ -286,8 +288,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         LEFT JOIN document_corrections c ON c.raw_id = d.id AND c.status = 'corrected'
         WHERE d.status IN ('uploaded', 'removed')
           AND (d.id IN (SELECT id FROM seeds)
-               OR c.corrected_id IN (SELECT id FROM seeds)
-               OR c.corrected_id IN (SELECT corrected_id FROM corrected))
+               OR (c.served_at IS NOT NULL
+                   AND (c.corrected_id IN (SELECT id FROM seeds)
+                        OR c.corrected_id IN (SELECT corrected_id FROM corrected))))
       `;
       const fileIds = [
         ...new Set(files.flatMap((f) => (f.corrected_id ? [f.id, f.corrected_id] : [f.id]))),

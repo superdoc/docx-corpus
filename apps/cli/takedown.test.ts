@@ -198,6 +198,15 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(byUrl);
   });
 
+  test("a clean copy leaves out documents whose correction is not served yet", async () => {
+    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = 'clean'`;
+    await sql`UPDATE document_corrections SET served_at = NULL WHERE raw_id = 'sibling'`;
+    const byUrl = await db.getTakedownPlan({ ids: [], urls: ["https://b.example/clean.docx"] });
+    expect(ids(byUrl)).toEqual(["clean", "dup-copy", "raw"]);
+    expect(byUrl.fileIds).toEqual(["clean", "raw"]);
+    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(byUrl);
+  });
+
   test("names nothing for an unknown id or URL", async () => {
     expect(await db.getTakedownPlan({ ids: ["nope"], urls: ["https://x.example/"] })).toEqual({
       rows: [],

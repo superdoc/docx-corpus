@@ -16,7 +16,7 @@
 </p>
 
 > [!IMPORTANT]
-> Documents scraped before [`477d1b9`](https://github.com/superdoc/docx-corpus/commit/477d1b9) can end with 4 extra bytes after the ZIP data, which makes Word for Mac report unreadable content ([#8](https://github.com/superdoc/docx-corpus/issues/8)). New scrapes are fixed. To check or repair older local copies, run `python3 scripts/fix_trailing_warc_bytes.py`.
+> Files downloaded before 2026-06-12 can end with 4 extra bytes after the ZIP data, which makes Word for Mac report unreadable content ([#8](https://github.com/superdoc/docx-corpus/issues/8)). The served files were repaired on that date, at the same URL and under the same `id`. To check or repair a copy downloaded before then, run `python3 scripts/fix_trailing_warc_bytes.py`. A repaired file's SHA-256 differs from its `id`; compare downloads with the `sha256` field in the API and the Hugging Face dataset.
 
 ## Get the data
 

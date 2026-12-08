@@ -95,9 +95,9 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   // Compute hash and save
   const hash = await computeHash(result.content);
 
-  // Check if already exists by hash (different URL, same file content)
-  const existingByHash = await db.getDocument(hash);
-  if (existingByHash && existingByHash.source_url !== record.url) {
+  // Same content under another URL, or the corrected bytes of an earlier document
+  const existing = await db.getDocument(hash);
+  if (existing && (existing.id !== hash || existing.source_url !== record.url)) {
     stats.skipped++;
     await db.recordOutcome({
       id: `dup-${scopedId}`,
@@ -105,7 +105,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       crawl_id: crawlId,
       original_filename: extractFilename(record.url),
       status: "duplicate",
-      error_message: `duplicate content of ${hash}`,
+      error_message: `duplicate content of ${existing.id}`,
     });
     return;
   }

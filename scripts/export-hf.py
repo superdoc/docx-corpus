@@ -102,7 +102,7 @@ government, education, healthcare, finance, legal_judicial, technology, environm
 
 ### Identifiers and hashes
 
-Most files scraped before 2026-05-14 ended with 4 stray bytes after the ZIP data, which made Word for Mac report unreadable content. On 2026-06-12 they were replaced, at the same URLs, by the same files without those bytes. Their `id` did not change, so `id` and `sha256` differ for them. For every other file they are equal.
+Most files scraped before 2026-05-14 ended with 4 stray bytes after the ZIP data, which made Word for Mac report unreadable content. On 2026-06-12 every one of them that could be trimmed safely was replaced, at the same URL, by the same file without those bytes. Their `id` did not change, so `id` and `sha256` differ for them. For every other file they are equal.
 
 ## Download Files
 

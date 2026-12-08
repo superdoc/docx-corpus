@@ -16,11 +16,11 @@ uv run python sample.py --help
 
 The scripts read `DATABASE_URL` and `ANTHROPIC_API_KEY` from the project root `.env`. `ANTHROPIC_API_KEY` is only needed for `label.py`.
 
-These scripts used to live in `scripts/classification/`. If a checkout still has trained models or JSONL files there, move them here from the repository root, because `corpus classify` now looks for `./models` in `ml/`:
+These scripts used to live in `scripts/classification/`. If a checkout still has trained models or JSONL files there, move them here from the repository root, because `corpus classify` now looks for `./models` in `ml/`. The first command only works while `ml/models` doesn't exist; otherwise `mv` nests the old checkpoints in `ml/models/models`. If both exist, keep the old ones where they are and pass their absolute path with `corpus classify --models-dir`. `mv -n` skips any JSONL file that already exists in `ml/`:
 
 ```bash
-mv scripts/classification/models ml/models
-mv scripts/classification/*.jsonl ml/
+test ! -e ml/models && mv scripts/classification/models ml/models
+mv -n scripts/classification/*.jsonl ml/
 ```
 
 ### Steps

@@ -17,6 +17,7 @@ const storage: Storage = {
   read: async () => null,
   write: async () => {},
   writeIfNotExists: async () => true,
+  delete: async () => {},
 };
 
 const INVALID = new TextEncoder().encode("not a docx file ".repeat(10));

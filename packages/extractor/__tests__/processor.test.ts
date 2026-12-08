@@ -65,6 +65,7 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
       files.set(key, content);
     },
     writeIfNotExists: async () => true,
+    delete: async () => {},
   };
   const outputs = (id: string) =>
     [`extracted/${id}.txt`, `extracted/${id}.json`].filter((key) => files.has(key));

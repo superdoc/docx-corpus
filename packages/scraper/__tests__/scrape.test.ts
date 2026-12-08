@@ -54,6 +54,7 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
       read: async () => null,
       write: async () => {},
       writeIfNotExists: async () => true,
+      delete: async () => {},
     }),
     streamCdx: async function* () {},
     crawlCompleteness: async () => completeness("complete"),

@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Storage } from "./types";
 
@@ -28,6 +28,10 @@ export function createLocalStorage(basePath: string): Storage {
       await mkdir(dirname(filePath), { recursive: true });
       await Bun.write(filePath, content);
       return true;
+    },
+
+    async delete(key: string): Promise<void> {
+      await rm(join(basePath, key), { force: true });
     },
   };
 }

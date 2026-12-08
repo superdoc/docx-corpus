@@ -1,5 +1,10 @@
 export { ConfigError, loadDatabaseUrl, loadR2Config, loadStorage } from "./config";
-export { CLASSIFICATION_PENDING_WHERE, createDb, type DbClient } from "./db";
+export {
+  CLASSIFICATION_PENDING_WHERE,
+  createDb,
+  type DbClient,
+  type TakedownPlan,
+} from "./db";
 export { createR2Client, createR2Storage, type R2Config, type Storage } from "./storage";
 export {
   blank,

@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -71,6 +72,10 @@ export function createR2Storage(config: R2Config): Storage {
       if (await exists(key)) return false;
       await storage.write(key, content);
       return true;
+    },
+
+    async delete(key: string): Promise<void> {
+      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
   };
 

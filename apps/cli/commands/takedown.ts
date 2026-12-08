@@ -1,0 +1,133 @@
+import {
+  ConfigError,
+  createDb,
+  createR2Storage,
+  type DbClient,
+  loadDatabaseUrl,
+  loadR2Config,
+  type Storage,
+  type TakedownPlan,
+} from "@docx-corpus/shared";
+import { parseFlags } from "../flags";
+
+const HELP = `
+corpus takedown - Remove documents on request
+
+Usage
+  corpus takedown --id <id> --reason <text> [--delete]
+  corpus takedown --url <url> --reason <text> [--delete]
+
+Marks the named documents removed and deletes their published files from R2:
+documents/{id}.docx, extracted/{id}.txt, and extracted/{id}.json, for the
+document's id and for the corrected bytes served in its place. Without --delete
+it only prints what it would change.
+
+An --id is the document's id (or the SHA-256 the API lists for it). A --url
+removes every row scraped from that URL. Either way, every row for the same
+file is removed too: captures of the same bytes from other URLs, the document
+they duplicate, and raw documents whose corrected bytes are the same.
+
+Removed rows stay in the database, so later scrapes skip the same bytes from
+any URL and anything from a removed URL. Rerunning a takedown is safe.
+
+Options
+  --id <id>           Document to remove (repeatable)
+  --url <url>         Source URL to remove (repeatable)
+  --reason <text>     Why, in at most 200 characters. Never name who asked.
+  --delete            Mark the rows removed and delete the files
+  --help, -h          Show this help
+
+Environment Variables
+  DATABASE_URL        PostgreSQL connection string (required)
+  CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
+                      R2 bucket holding the published files (required with --delete)
+
+Examples
+  corpus takedown --id 3f2a... --reason "Site owner request"
+  corpus takedown --url https://example.com/a.docx --reason "Author request" --delete
+`;
+
+const PUBLIC_BASE = "https://docxcorp.us/";
+const MAX_REASON_LENGTH = 200;
+
+export interface TakedownDeps {
+  openDb: () => Promise<Pick<DbClient, "getTakedownPlan" | "markRemoved" | "close">>;
+  openStorage: () => Pick<Storage, "delete">;
+  log: (line: string) => void;
+}
+
+const defaultDeps: TakedownDeps = {
+  openDb: () => createDb(loadDatabaseUrl()),
+  openStorage: () => {
+    const r2 = loadR2Config();
+    if (!r2) throw new ConfigError("takedown --delete needs R2 credentials: the files are in R2");
+    return createR2Storage(r2);
+  },
+  log: (line) => console.log(line),
+};
+
+/** The published objects that hold a stored file's bytes and extracted text. */
+export function publishedKeys(fileId: string): string[] {
+  return [`documents/${fileId}.docx`, `extracted/${fileId}.txt`, `extracted/${fileId}.json`];
+}
+
+function unmatched(plan: TakedownPlan, ids: string[], urls: string[]): string[] {
+  const found = new Set([...plan.rows.map((r) => r.id), ...plan.fileIds]);
+  const foundUrls = new Set(plan.rows.map((r) => r.source_url));
+  return [...ids.filter((id) => !found.has(id)), ...urls.filter((url) => !foundUrls.has(url))];
+}
+
+export async function runTakedown(args: string[], deps: TakedownDeps = defaultDeps) {
+  const flags = parseFlags(args, HELP, {
+    id: { type: "string", multiple: true },
+    url: { type: "string", multiple: true },
+    reason: { type: "string" },
+    delete: { type: "boolean", default: false },
+  });
+  const ids = flags.id ?? [];
+  const urls = flags.url ?? [];
+  const reason = flags.reason?.trim() ?? "";
+  if (ids.length === 0 && urls.length === 0) {
+    throw new ConfigError("takedown needs at least one --id or --url");
+  }
+  if (!reason) throw new ConfigError("takedown needs a --reason");
+  if ([...reason].length > MAX_REASON_LENGTH) {
+    throw new ConfigError(`--reason must be at most ${MAX_REASON_LENGTH} characters`);
+  }
+
+  const storage = flags.delete ? deps.openStorage() : null;
+  const db = await deps.openDb();
+  try {
+    const plan = await db.getTakedownPlan({ ids, urls });
+    const missing = unmatched(plan, ids, urls);
+    if (missing.length > 0) {
+      throw new ConfigError(`no document matches ${missing.join(", ")}`);
+    }
+    const keys = plan.fileIds.flatMap(publishedKeys);
+
+    const { log } = deps;
+    log(storage ? "Takedown" : "Takedown (dry run; pass --delete to apply)");
+    log(`Reason: ${reason}`);
+    log("");
+    log(`Rows to mark removed (${plan.rows.length}):`);
+    for (const row of plan.rows) log(`  ${row.id}  ${row.status}  ${row.source_url}`);
+    log(`Files to delete if present (${keys.length}):`);
+    for (const key of keys) log(`  ${key}`);
+
+    if (!storage) return;
+
+    const marked = await db.markRemoved(
+      plan.rows.map((r) => r.id),
+      reason,
+    );
+    for (const key of keys) await storage.delete(key);
+
+    log("");
+    log(`Marked ${marked} rows removed and deleted ${keys.length} files.`);
+    log("Purge these URLs from the CDN cache:");
+    for (const key of keys) log(`  ${PUBLIC_BASE}${key}`);
+    log("The next `corpus export --push` drops them from Hugging Face.");
+  } finally {
+    await db.close();
+  }
+}

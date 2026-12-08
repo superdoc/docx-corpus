@@ -8,6 +8,7 @@ import { runExport } from "./commands/export";
 import { runExtract } from "./commands/extract";
 import { runScrape } from "./commands/scrape";
 import { runStatus } from "./commands/status";
+import { runTakedown } from "./commands/takedown";
 import { version as VERSION } from "./package.json";
 
 const HELP = `
@@ -24,6 +25,7 @@ Commands
   crawls      List available CDX-filtered crawls from R2
   export      Export corpus metadata to HuggingFace
   status      Show corpus statistics
+  takedown    Remove documents on request
 
 Options
   --help, -h       Show help for a command
@@ -36,6 +38,7 @@ Examples
   corpus classify                      # Classify all pending
   corpus export --push                 # Push to HuggingFace
   corpus status                        # Show pipeline stats
+  corpus takedown --url <url> --reason "Owner request"   # Dry run a removal
 `;
 
 async function main() {
@@ -75,6 +78,9 @@ async function main() {
       break;
     case "status":
       await runStatus(commandArgs);
+      break;
+    case "takedown":
+      await runTakedown(commandArgs);
       break;
     default:
       console.error(`Unknown command: ${command}`);

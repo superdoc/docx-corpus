@@ -308,6 +308,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
         ('other', 'https://c.example/2.docx', 'C1', 'uploaded', 'forms', 'finance', 'en', 0.7)
     `;
     await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, document_topic,
+                             language, classification_confidence, removed_at, removal_reason) VALUES
+        ('gone', 'https://d.example/3.docx', 'C1', 'removed', 'reports', 'healthcare', 'de', 0.95,
+         NOW(), 'Owner request')
+    `;
+    await sql`
       INSERT INTO document_corrections (raw_id, corrected_id, status, served_at) VALUES
         ('raw', 'clean', 'corrected', NOW()),
         ('other', 'other-corrected', 'corrected', NULL)

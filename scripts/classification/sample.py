@@ -24,9 +24,11 @@ DEFAULT_LANGUAGES = ["en", "ru", "cs", "pl", "es"]
 
 
 def get_documents_for_language(
-    language: str, limit: int = 100000
+    language: str, seed: int, limit: int = 100000
 ) -> list[dict]:
-    """Fetch extracted documents for a given language."""
+    """Fetch extracted documents for a given language, in an order fixed by
+    `seed`: hashing the seed with each id gives the same candidates for the
+    same seed and rows, whatever the table's physical order."""
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -38,10 +40,10 @@ def get_documents_for_language(
                   AND extraction_error IS NULL
                   AND language = %s
                   AND word_count > 0
-                ORDER BY random()
+                ORDER BY md5(%s || ':' || id), id
                 LIMIT %s
                 """,
-                (language, limit),
+                (language, str(seed), limit),
             )
             return [
                 {
@@ -233,7 +235,7 @@ def main():
     for lang, n_samples in allocations.items():
         print(f"\nSampling {n_samples} from {lang}...")
         # Fetch more than needed to allow stratification
-        docs = get_documents_for_language(lang, limit=min(n_samples * 10, 100000))
+        docs = get_documents_for_language(lang, args.seed, limit=min(n_samples * 10, 100000))
         if exclude_ids:
             docs = [d for d in docs if d["id"] not in exclude_ids]
         print(f"  Fetched {len(docs):,} candidates")

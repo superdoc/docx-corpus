@@ -48,6 +48,7 @@ describe.skipIf(!url)("getClassificationStats", () => {
       extraction_error?: string;
       document_type?: string;
       classification_model?: string;
+      status?: "uploaded" | "duplicate";
     },
   ) {
     await sql`
@@ -55,7 +56,7 @@ describe.skipIf(!url)("getClassificationStats", () => {
         id, source_url, crawl_id, status, extracted_at, word_count, extraction_error,
         document_type, classification_model
       ) VALUES (
-        ${id}, ${`https://example.com/${id}.docx`}, 'CC-MAIN-TEST', 'uploaded',
+        ${id}, ${`https://example.com/${id}.docx`}, 'CC-MAIN-TEST', ${fields.status ?? "uploaded"},
         ${fields.extracted ? new Date() : null}, ${fields.word_count ?? null},
         ${fields.extraction_error ?? null}, ${fields.document_type ?? null},
         ${fields.classification_model ?? null}
@@ -85,6 +86,8 @@ describe.skipIf(!url)("getClassificationStats", () => {
       extraction_error: "Document processing timed out after 30s",
     });
     await insert("not-extracted", {});
+    await insert("duplicate-copy", { extracted: true, word_count: 40, status: "duplicate" });
+    await insert("duplicate-copy-no-text", { extracted: true, word_count: 0, status: "duplicate" });
 
     expect(await db.getClassificationStats()).toEqual({
       classified: 2,

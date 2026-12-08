@@ -53,10 +53,10 @@ interface OutcomeKey {
 // Must select exactly the documents PENDING_WHERE in scripts/classification/classify.py
 // selects; apps/cli/classification.test.ts checks that the two match.
 export const CLASSIFICATION_PENDING_WHERE =
-  "extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 AND classification_model IS NULL";
+  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 AND classification_model IS NULL";
 
 const CLASSIFICATION_NO_TEXT_WHERE =
-  "extracted_at IS NOT NULL AND extraction_error IS NULL AND COALESCE(word_count, 0) = 0 AND classification_model IS NULL";
+  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND COALESCE(word_count, 0) = 0 AND classification_model IS NULL";
 
 export interface DbClient {
   // Scraping

@@ -39,6 +39,7 @@ from transformers import (
 )
 
 from common import fetch_documents_text_parallel, load_taxonomy
+from label_records import is_failure
 
 DEFAULT_MODEL = "xlm-roberta-base"
 DEFAULT_EPOCHS = 5
@@ -55,14 +56,19 @@ DEFAULT_OUTPUT_DIR = "./models"
 
 
 def load_labeled_data(input_path: str, min_confidence: float = 0.0) -> list[dict]:
-    """Load labeled documents, optionally filtering by confidence."""
+    """Load labeled documents, skipping failure records and optionally filtering by confidence."""
     docs = []
+    failures = 0
     with open(input_path) as f:
         for line in f:
             if line.strip():
                 entry = json.loads(line)
-                if entry.get("confidence", 0) >= min_confidence:
+                if is_failure(entry):
+                    failures += 1
+                elif entry.get("confidence", 0) >= min_confidence:
                     docs.append(entry)
+    if failures:
+        print(f"  Skipped {failures} failure records (labeling responses that were not labels)")
     return docs
 
 
@@ -367,7 +373,8 @@ def run_modal(args):
     model_volume = modal.Volume.from_name("classifier-models", create_if_missing=True)
 
     # Read local files to send to Modal
-    labeled_jsonl = Path(args.input).read_text()
+    labeled_docs = load_labeled_data(args.input, min_confidence=args.min_confidence)
+    labeled_jsonl = "\n".join(json.dumps(d) for d in labeled_docs)
     taxonomy_path = Path(__file__).parent / "taxonomy.json"
     with open(taxonomy_path) as f:
         taxonomy = json.load(f)
@@ -490,7 +497,6 @@ def run_modal(args):
         print(f"Device: {device} ({torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu'})")
 
         docs = [json.loads(l) for l in labeled_jsonl.strip().split("\n") if l.strip()]
-        docs = [d for d in docs if d.get("confidence", 0) >= kwargs.get("min_confidence", 0)]
         print(f"Loaded {len(docs)} documents")
 
         texts = fetch_texts_parallel(docs, kwargs.get("max_chars", 2000))
@@ -554,7 +560,7 @@ def run_modal(args):
         return files
 
     print(f"Submitting training job to Modal ({gpu} GPU)...")
-    print(f"  Input: {args.input} ({labeled_jsonl.count(chr(10))} lines)")
+    print(f"  Input: {args.input} ({len(labeled_docs)} labels)")
     print(f"  Model: {args.model}, Epochs: {args.epochs}")
     print()
 
@@ -563,8 +569,7 @@ def run_modal(args):
             labeled_jsonl=labeled_jsonl, taxonomy=taxonomy,
             model_name=args.model, epochs=args.epochs, lr=args.lr,
             batch_size=args.batch_size, max_length=args.max_length,
-            val_split=args.val_split, min_confidence=args.min_confidence,
-            max_chars=args.max_chars, seed=args.seed,
+            val_split=args.val_split, max_chars=args.max_chars, seed=args.seed,
         )
 
         print("\n--- Results ---")

@@ -140,7 +140,7 @@ To have a document removed, email [help@docxcorp.us](mailto:help@docxcorp.us) wi
 - **Website**: [docxcorp.us](https://docxcorp.us)
 - **GitHub**: [superdoc/docx-corpus](https://github.com/superdoc/docx-corpus)
 - **Built by**: 🦋 [SuperDoc](https://superdoc.dev)
-""")
+""")  # noqa: E501 -- Markdown paragraphs; wrapping them changes the published card
 DATASET_CARD = DATASET_CARD_TEMPLATE.substitute(
     type_count=len(DOCUMENT_TYPES),
     topic_count=len(TOPICS),

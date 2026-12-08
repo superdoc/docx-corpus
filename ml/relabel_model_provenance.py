@@ -23,7 +23,6 @@ import sys
 import psycopg2
 from dotenv import load_dotenv
 
-
 RENAMES = {
     # old value -> new value
     "modernbert-2.0.0": "xlm-roberta-base-2.0.0",
@@ -63,11 +62,14 @@ def main():
                         "SELECT COUNT(*) FROM documents WHERE classification_model = %s",
                         (old,),
                     )
-                    (n,) = cur.fetchone()
+                    row = cur.fetchone()
+                    assert row is not None
+                    (n,) = row
                     print(f"[dry-run] would update {n:,} rows: {old!r} -> {new!r}")
                 else:
                     cur.execute(
-                        "UPDATE documents SET classification_model = %s WHERE classification_model = %s",
+                        "UPDATE documents SET classification_model = %s"
+                        " WHERE classification_model = %s",
                         (new, old),
                     )
                     print(f"updated {cur.rowcount:,} rows: {old!r} -> {new!r}")

@@ -139,6 +139,7 @@ def get_classification_stats() -> dict:
                 FROM documents
             """)
             row = cur.fetchone()
+            assert row is not None
             return {"total": row[0], "classified": row[1], "remaining": row[2]}
     finally:
         conn.close()
@@ -165,7 +166,7 @@ def classify_batch(
     confidences, pred_ids = torch.max(probs, dim=-1)
     return [
         (model.config.id2label[int(pid)], float(conf))
-        for pid, conf in zip(pred_ids.cpu().numpy(), confidences.cpu().numpy())
+        for pid, conf in zip(pred_ids.cpu().numpy(), confidences.cpu().numpy(), strict=True)
     ]
 
 
@@ -202,7 +203,7 @@ def process_batch(
             "confidence": min(tc, tpc),
             "model": model_name,
         }
-        for doc, (dt, tc), (tp, tpc) in zip(valid_docs, type_results, topic_results)
+        for doc, (dt, tc), (tp, tpc) in zip(valid_docs, type_results, topic_results, strict=True)
     ]
 
 
@@ -249,7 +250,7 @@ def run_local(args):
         f"{stats['classified']:,} classified, {stats['remaining']:,} remaining"
     )
 
-    languages = [l.strip() for l in args.languages.split(",")] if args.languages else None
+    languages = [code.strip() for code in args.languages.split(",")] if args.languages else None
     docs = get_unclassified_documents(languages=languages, limit=args.limit)
     print(f"Found {len(docs):,} documents to classify")
     if not docs:
@@ -323,6 +324,7 @@ def run_modal(args):
     @app.function(image=inference_image, timeout=300, secrets=[db_secret])
     def fetch_unclassified_ids(query: str, params: list) -> list[str]:
         import os
+
         import psycopg2
 
         conn = psycopg2.connect(os.environ["DATABASE_URL"])
@@ -352,6 +354,7 @@ def run_modal(args):
         import time
         import urllib.request
         from concurrent.futures import ThreadPoolExecutor
+
         import psycopg2
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
@@ -379,7 +382,7 @@ def run_modal(args):
             conn = psycopg2.connect(os.environ["DATABASE_URL"])
             try:
                 with conn.cursor() as cur:
-                    for l in labels:
+                    for label in labels:
                         cur.execute(
                             """
                             UPDATE documents SET document_type=%s, document_topic=%s,
@@ -387,11 +390,11 @@ def run_modal(args):
                             WHERE id=%s
                         """,
                             (
-                                l["document_type"],
-                                l["document_topic"],
-                                l["confidence"],
-                                l["model"],
-                                l["id"],
+                                label["document_type"],
+                                label["document_topic"],
+                                label["confidence"],
+                                label["model"],
+                                label["id"],
                             ),
                         )
                 conn.commit()
@@ -434,7 +437,7 @@ def run_modal(args):
             confs, preds = torch.max(probs, dim=-1)
             return [
                 (mdl.config.id2label[int(p)], float(c))
-                for p, c in zip(preds.cpu().numpy(), confs.cpu().numpy())
+                for p, c in zip(preds.cpu().numpy(), confs.cpu().numpy(), strict=True)
             ]
 
         total_classified = 0
@@ -448,7 +451,7 @@ def run_modal(args):
             if not valid:
                 total_errors += len(batch)
                 continue
-            vids, vtxts = zip(*valid)
+            vids, vtxts = zip(*valid, strict=True)
             vtxts = list(vtxts)
             tr = infer(vtxts, type_tok, type_mdl)
             tpr = infer(vtxts, topic_tok, topic_mdl)
@@ -460,7 +463,7 @@ def run_modal(args):
                     "confidence": min(tc, tpc),
                     "model": model_name,
                 }
-                for did, (dt, tc), (tp, tpc) in zip(vids, tr, tpr)
+                for did, (dt, tc), (tp, tpc) in zip(vids, tr, tpr, strict=True)
             ]
             if labels and not dry_run:
                 save_batch(labels)
@@ -471,13 +474,15 @@ def run_modal(args):
                 rate = total_classified / elapsed if elapsed > 0 else 0
                 pct = (i + len(batch)) / len(doc_ids) * 100
                 print(
-                    f"  [Worker {worker_id}] [{pct:5.1f}%] {total_classified:,} done, {rate:.0f} docs/s"
+                    f"  [Worker {worker_id}] [{pct:5.1f}%] {total_classified:,} done,"
+                    f" {rate:.0f} docs/s"
                 )
 
         elapsed = time.time() - start
         rate = total_classified / elapsed if elapsed > 0 else 0
         print(
-            f"  [Worker {worker_id}] DONE — {total_classified:,} in {elapsed:.0f}s ({rate:.0f} docs/s)"
+            f"  [Worker {worker_id}] DONE — {total_classified:,} in {elapsed:.0f}s"
+            f" ({rate:.0f} docs/s)"
         )
         return {
             "worker_id": worker_id,
@@ -487,7 +492,7 @@ def run_modal(args):
             "docs_per_second": round(rate, 1),
         }
 
-    languages = [l.strip() for l in args.languages.split(",")] if args.languages else None
+    languages = [code.strip() for code in args.languages.split(",")] if args.languages else None
     n_workers = args.workers
 
     print(f"Modal parallel classification ({gpu} GPU, {n_workers} workers)")

@@ -5,24 +5,23 @@ Reads file paths from stdin (one per line), outputs JSON per line to stdout.
 This avoids the overhead of spawning a new Python process for each document.
 """
 
+import contextlib
 import json
+import logging
+import os
 import sys
 import warnings
-import logging
 from pathlib import Path
 
-# Suppress all warnings and logging from Docling and its dependencies
+# Suppress all warnings and logging from Docling and its dependencies. This
+# runs before importing them because they warn at import time.
 warnings.filterwarnings("ignore")
 logging.disable(logging.CRITICAL)  # Disable all logging
 
-import os
-import contextlib
-
-from docling.document_converter import DocumentConverter
-from docling.datamodel.base_models import InputFormat
-from docling_core.types.doc.labels import DocItemLabel
-
-from lingua import LanguageDetectorBuilder
+from docling.datamodel.base_models import InputFormat  # noqa: E402
+from docling.document_converter import DocumentConverter  # noqa: E402
+from docling_core.types.doc.labels import DocItemLabel  # noqa: E402
+from lingua import LanguageDetectorBuilder  # noqa: E402
 
 # Build detector once at module load (includes all languages)
 _detector = LanguageDetectorBuilder.from_all_languages().build()

@@ -33,7 +33,7 @@ RUN cd packages/extractor/python && uv venv && \
 # and `corpus export` run their scripts with `uv run` in this project, which
 # reuses this environment.
 COPY ml/pyproject.toml ml/uv.lock ml/.python-version ./ml/
-RUN cd ml && uv sync --frozen --no-cache
+RUN cd ml && uv sync --frozen --no-cache --no-default-groups --group classify
 
 # Copy all source files
 COPY tsconfig.base.json ./

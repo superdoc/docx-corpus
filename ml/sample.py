@@ -183,7 +183,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     args = parser.parse_args()
 
-    languages = [l.strip() for l in args.languages.split(",")]
+    languages = [code.strip() for code in args.languages.split(",")]
 
     # Load exclusion set
     exclude_ids: set[str] = set()
@@ -203,7 +203,7 @@ def main():
     counts = get_language_counts(languages)
     total_docs = sum(counts.values())
 
-    print(f"\nLanguage distribution:")
+    print("\nLanguage distribution:")
     for lang, count in sorted(counts.items(), key=lambda x: -x[1]):
         pct = 100 * count / total_docs
         print(f"  {lang}: {count:,} ({pct:.1f}%)")
@@ -221,11 +221,11 @@ def main():
     if allocated != args.total:
         diff = args.total - allocated
         # Add/remove from largest language
-        largest = max(allocations, key=allocations.get)
+        largest = max(allocations, key=allocations.__getitem__)
         allocations[largest] = max(1, allocations[largest] + diff)
 
     print(f"\nSample allocation (total={args.total}):")
-    for lang in sorted(allocations, key=lambda l: -allocations[l]):
+    for lang in sorted(allocations, key=lambda code: -allocations[code]):
         print(f"  {lang}: {allocations[lang]}")
 
     # Sample from each language

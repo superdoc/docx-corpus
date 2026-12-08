@@ -25,7 +25,12 @@ DOC = {
 MODEL = "claude-haiku-4-5"
 
 
-def response(doc_type="legal", topic="finance", type_conf=0.9, topic_conf=0.7):
+def response(
+    doc_type: object = "legal",
+    topic: object = "finance",
+    type_conf: object = 0.9,
+    topic_conf: object = 0.7,
+) -> str:
     return json.dumps(
         {
             "document_type": {"id": doc_type, "confidence": type_conf},

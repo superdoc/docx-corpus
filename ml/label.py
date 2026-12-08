@@ -69,7 +69,7 @@ def build_classification_prompt(taxonomy: dict, text: str, filename: str | None)
 5. Provide confidence scores (0.0-1.0) for each choice
 
 Respond with ONLY this JSON:
-{{"document_type": {{"id": "<type_id>", "confidence": <0.0-1.0>}}, "topic": {{"id": "<topic_id>", "confidence": <0.0-1.0>}}, "reasoning": "<1 sentence>"}}"""
+{{"document_type": {{"id": "<type_id>", "confidence": <0.0-1.0>}}, "topic": {{"id": "<topic_id>", "confidence": <0.0-1.0>}}, "reasoning": "<1 sentence>"}}"""  # noqa: E501 -- one-line JSON the model is asked to reproduce
 
 
 def load_existing_results(output_path: str) -> dict[str, dict]:
@@ -179,7 +179,10 @@ async def label_documents(
                         max_tokens=256,
                         messages=[{"role": "user", "content": prompt}],
                     )
-                    result = label_record(doc, response.content[0].text, taxonomy, model)
+                    block = response.content[0]
+                    if not isinstance(block, anthropic.types.TextBlock):
+                        raise TypeError(f"expected a text block, got {block.type}")
+                    result = label_record(doc, block.text, taxonomy, model)
                     pbar.update(1)
                     if is_failure(result):
                         append_result(failures_path, result)

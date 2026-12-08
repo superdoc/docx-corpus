@@ -37,7 +37,7 @@ class CandidateTrimmedTests(unittest.TestCase):
     def test_with_crlfcrlf_tail_returns_trimmed(self):
         data = make_minimal_docx() + b"\r\n\r\n"
         candidate, status = fixer.candidate_trimmed(data)
-        self.assertIsNotNone(candidate)
+        assert candidate is not None
         self.assertEqual(status, "trimmed")
         self.assertEqual(len(candidate), len(data) - 4)
         # The trimmed candidate must still be a valid ZIP

@@ -8,7 +8,7 @@ Labels each document with a type (10 classes) and a topic (9 classes). An LLM la
 
 ### Setup
 
-Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from this directory; uv installs the locked dependencies on first run, including the `classify` dependency group. On Linux, torch comes from the CPU-only index.
+Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from this directory; uv installs the locked dependencies, including every dependency group, on first run. On Linux, torch comes from the CPU-only index.
 
 ```bash
 uv run python sample.py --help
@@ -46,10 +46,10 @@ Tests for label response handling: `python3 -I test_label_records.py`.
 
 ### Modal (cloud GPUs)
 
-`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Run them with `uv run --group modal`. Set up Modal once:
+`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Set up Modal once:
 
 ```bash
-uv run --group modal modal setup
+uv run modal setup
 modal secret create docx-db DATABASE_URL="postgres://..."
 ```
 

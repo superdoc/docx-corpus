@@ -36,7 +36,10 @@ modal = ["modal>=1.0.0"]
 
 [tool.uv]
 package = false
-default-groups = ["classify", "dev"]
+# Everything by default, so a contributor gets a working setup and pyright can
+# resolve every import. `corpus classify`, `corpus export` and the Docker
+# image pick only the groups they need.
+default-groups = "all"
 
 # GPU runs go through Modal, which builds its own image; local Linux runs
 # (including the Docker image) use CPU-only torch instead of the CUDA build.
@@ -63,3 +66,10 @@ exclude = ["**/.venv", "**/__pycache__"]
 typeCheckingMode = "standard"
 venvPath = "."
 venv = ".venv"
+executionEnvironments = [
+    { root = "../scripts" },
+    # Docling and lingua live in the extractor's own environment, whose lock
+    # pulls CUDA torch; installing it here only to resolve them isn't worth it.
+    { root = "../packages/extractor/python", pythonVersion = "3.10", reportMissingImports = "none" },
+    { root = "." },
+]

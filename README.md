@@ -89,6 +89,7 @@ Set these in `.env`. See [`.env.example`](.env.example) for the rest.
 bun run lint
 bun run typecheck
 bun test
+bun run check:python   # ruff, pyright and the Python tests; needs uv
 ```
 
 The database tests run only when `TEST_DATABASE_URL` is set. They delete every row in `documents` and `document_corrections`, so point it at a separate database:

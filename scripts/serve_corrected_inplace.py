@@ -197,7 +197,7 @@ def mark_served(conn, raw_ids: list[str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument(
         "--commit",
         action="store_true",
@@ -221,7 +221,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--id-end",
         default=None,
-        help="Upper bound (exclusive) on raw_id. Use 'g' as the topmost bound to include all 'f...' ids.",
+        help=(
+            "Upper bound (exclusive) on raw_id. Use 'g' as the topmost bound to include"
+            " all 'f...' ids."
+        ),
     )
     ap.add_argument("--verbose", action="store_true", help="Print each failure to stderr.")
     args = ap.parse_args(argv)

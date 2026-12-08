@@ -134,7 +134,7 @@ class WeightedTrainer(Trainer):
         super().__init__(**kwargs)
         self.class_weights = class_weights
 
-    def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         labels = inputs.pop("labels")
         outputs = model(**inputs)
         logits = outputs.logits
@@ -241,13 +241,15 @@ def train_classifier(
     trainer.save_model(best_dir)
     tokenizer.save_pretrained(best_dir)
 
-    preds = trainer.predict(val_ds)
+    # Trainer.predict accepts a datasets.Dataset, but its annotation names only torch's Dataset.
+    preds = trainer.predict(val_ds)  # pyright: ignore[reportArgumentType]
     pred_labels = np.argmax(preds.predictions, axis=-1)
     report = classification_report(
         val_ds["label"],
         pred_labels,
         target_names=[id2label[i] for i in range(num_labels)],
     )
+    assert isinstance(report, str)  # a dict only with output_dict=True
     print(f"\nClassification Report ({classifier_name}):\n{report}")
 
     report_path = os.path.join(save_dir, "eval_report.txt")
@@ -291,19 +293,25 @@ def run_training_pipeline(
 
     print(f"\nSplitting: {1 - val_split:.0%} train / {val_split:.0%} val")
 
-    type_train_t, type_val_t, type_train_l, type_val_l = train_test_split(
-        type_texts,
-        type_labels,
-        test_size=val_split,
-        random_state=seed,
-        stratify=type_labels,
+    type_train_t, type_val_t, type_train_l, type_val_l = map(
+        list,
+        train_test_split(
+            type_texts,
+            type_labels,
+            test_size=val_split,
+            random_state=seed,
+            stratify=type_labels,
+        ),
     )
-    topic_train_t, topic_val_t, topic_train_l, topic_val_l = train_test_split(
-        topic_texts,
-        topic_labels,
-        test_size=val_split,
-        random_state=seed,
-        stratify=topic_labels,
+    topic_train_t, topic_val_t, topic_train_l, topic_val_l = map(
+        list,
+        train_test_split(
+            topic_texts,
+            topic_labels,
+            test_size=val_split,
+            random_state=seed,
+            stratify=topic_labels,
+        ),
     )
 
     os.makedirs(output_dir, exist_ok=True)
@@ -346,10 +354,12 @@ def run_training_pipeline(
     print("Training Complete")
     print(f"{'=' * 60}")
     print(
-        f"  Document Type — Acc: {type_results['eval_accuracy']:.4f}, F1: {type_results['eval_f1_macro']:.4f}"
+        f"  Document Type — Acc: {type_results['eval_accuracy']:.4f},"
+        f" F1: {type_results['eval_f1_macro']:.4f}"
     )
     print(
-        f"  Topic         — Acc: {topic_results['eval_accuracy']:.4f}, F1: {topic_results['eval_f1_macro']:.4f}"
+        f"  Topic         — Acc: {topic_results['eval_accuracy']:.4f},"
+        f" F1: {topic_results['eval_f1_macro']:.4f}"
     )
 
     config = {
@@ -504,7 +514,7 @@ def run_modal(args):
                 super().__init__(**kw)
                 self.class_weights = class_weights
 
-            def compute_loss(self, model, inputs, return_outputs=False, **kw):
+            def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
                 labels = inputs.pop("labels")
                 outputs = model(**inputs)
                 logits = outputs.logits
@@ -533,7 +543,8 @@ def run_modal(args):
             train_t, train_l, val_t, val_l, n_labels, id2l, l2id, out, mname, ep, lr, bs, ml, name
         ):
             print(
-                f"\n{'=' * 60}\nTraining: {name}\n  Train: {len(train_t)}, Val: {len(val_t)}, Classes: {n_labels}"
+                f"\n{'=' * 60}\nTraining: {name}\n"
+                f"  Train: {len(train_t)}, Val: {len(val_t)}, Classes: {n_labels}"
             )
             print(
                 f"  Device: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'}"
@@ -593,7 +604,7 @@ def run_modal(args):
             trainer.save_model(best)
             tok.save_pretrained(best)
 
-            preds = trainer.predict(vds)
+            preds = trainer.predict(vds)  # pyright: ignore[reportArgumentType]
             pl = np.argmax(preds.predictions, axis=-1)
             report = classification_report(
                 vds["label"], pl, target_names=[id2l[i] for i in range(n_labels)]
@@ -604,20 +615,21 @@ def run_modal(args):
         # --- Main pipeline ---
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         print(
-            f"Device: {device} ({torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu'})"
+            f"Device: {device}"
+            f" ({torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu'})"
         )
 
-        docs = [json.loads(l) for l in labeled_jsonl.strip().split("\n") if l.strip()]
+        docs = [json.loads(line) for line in labeled_jsonl.strip().split("\n") if line.strip()]
         print(f"Loaded {len(docs)} documents")
 
         texts = fetch_texts_parallel(docs, kwargs.get("max_chars", 2000))
 
         type_labels = [t["id"] for t in taxonomy["document_types"]]
         topic_labels = [t["id"] for t in taxonomy["topics"]]
-        type2id = {l: i for i, l in enumerate(type_labels)}
-        id2type = {i: l for l, i in type2id.items()}
-        topic2id = {l: i for i, l in enumerate(topic_labels)}
-        id2topic = {i: l for l, i in topic2id.items()}
+        type2id = {label: i for i, label in enumerate(type_labels)}
+        id2type = {i: label for label, i in type2id.items()}
+        topic2id = {label: i for i, label in enumerate(topic_labels)}
+        id2topic = {i: label for label, i in topic2id.items()}
 
         def prep(field, lmap):
             it, il = [], []

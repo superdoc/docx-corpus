@@ -50,9 +50,9 @@ import struct
 import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 EXPECTED_TAIL = b"\r\n\r\n"
 EOCD_SIG = b"PK\x05\x06"
@@ -229,7 +229,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--sha256",
         action="store_true",
-        help="Print the SHA-256 of the trimmed body to stdout for each file that would be (or was) trimmed.",
+        help=(
+            "Print the SHA-256 of the trimmed body to stdout for each file that would be"
+            " (or was) trimmed."
+        ),
     )
     ap.add_argument("--verbose", action="store_true", help="Print per-file outcome to stderr.")
     args = ap.parse_args(argv)

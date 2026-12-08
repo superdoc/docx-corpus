@@ -346,6 +346,23 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
     ]);
   });
 
+  test("/documents leaves documents without a topic out of the topic facet", async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, language)
+      VALUES ('no-topic', 'https://d.example/3.docx', 'C1', 'uploaded', 'forms', 'en')
+    `;
+    try {
+      const body = (await (await get("/documents")).json()) as {
+        total: number;
+        facets: { topics: { id: string; label: string; count: number }[] };
+      };
+      expect(body.total).toBe(3);
+      expect(body.facets.topics).toEqual([{ id: "finance", label: "Finance", count: 2 }]);
+    } finally {
+      await sql`DELETE FROM documents WHERE id = 'no-topic'`;
+    }
+  });
+
   test("/stats counts only uploaded documents", async () => {
     const body = (await (await get("/stats")).json()) as {
       types: { id: string; count: number }[];

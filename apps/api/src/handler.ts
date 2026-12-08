@@ -38,7 +38,7 @@ interface DocumentRow {
   sha256: string;
   filename: string | null;
   document_type: DocumentType;
-  document_topic: Topic;
+  document_topic: Topic | null;
   language: string | null;
   word_count: number | null;
   classification_confidence: number | null;
@@ -415,7 +415,7 @@ async function handleDocuments(
     ),
     query(
       `SELECT document_topic AS id, COUNT(*)::int AS count
-       FROM documents WHERE ${topicFacet.where}
+       FROM documents WHERE ${topicFacet.where} AND document_topic IS NOT NULL
        GROUP BY document_topic ORDER BY count DESC`,
       topicFacet.params,
     ),

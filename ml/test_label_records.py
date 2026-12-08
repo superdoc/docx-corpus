@@ -2,7 +2,7 @@
 stdlib unittest tests for label_records (label.py's response handling).
 
 Run with:
-  python3 -I scripts/classification/test_label_records.py
+  python3 -I ml/test_label_records.py
 """
 
 import json

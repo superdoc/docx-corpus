@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS documents (
       status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)
     ),
     CONSTRAINT short_removal_reason CHECK (char_length(removal_reason) <= 200),
-    -- The IDs in scripts/classification/taxonomy.json (see migration 011).
+    -- The IDs in ml/taxonomy.json (see migration 011).
     CONSTRAINT valid_document_type CHECK (
       document_type IS NULL OR document_type IN (
         'legal', 'forms', 'reports', 'policies', 'educational',

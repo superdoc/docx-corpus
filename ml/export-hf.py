@@ -1,20 +1,13 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "psycopg2-binary>=2.9.0",
-#     "pyarrow>=18.0.0",
-#     "huggingface_hub>=0.27.0",
-#     "python-dotenv>=1.0.0",
-#     "tqdm>=4.66.0",
-# ]
-# ///
 """
 Export docx-corpus metadata to HuggingFace as a Parquet dataset.
 
-Usage:
-    uv run scripts/export-hf.py                    # dry-run: export parquet locally
-    uv run scripts/export-hf.py --push             # export and push to HuggingFace
-    uv run scripts/export-hf.py --push --private   # push as private dataset
+Usage, from the repo root (wraps this script):
+    bun run corpus export                    # dry-run: export parquet locally
+    bun run corpus export --push             # export and push to HuggingFace
+    bun run corpus export --push --private   # push as private dataset
+
+Or from ml/:
+    uv run --no-default-groups export-hf.py --push
 """
 
 import argparse
@@ -36,7 +29,7 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 REPO_ID = "superdoc-dev/docx-corpus"
 R2_BASE = "https://docxcorp.us/documents"
 
-TAXONOMY = json.loads((Path(__file__).parent / "classification" / "taxonomy.json").read_text())
+TAXONOMY = json.loads((Path(__file__).parent / "taxonomy.json").read_text())
 DOCUMENT_TYPES = [t["id"] for t in TAXONOMY["document_types"]]
 TOPICS = [t["id"] for t in TAXONOMY["topics"]]
 
@@ -259,7 +252,7 @@ def main():
         push_to_hub(args.output, private=args.private)
     else:
         print("Dry run — use --push to upload to HuggingFace")
-        print(f"  uv run scripts/export-hf.py --push")
+        print("  bun run corpus export --push")
 
 
 if __name__ == "__main__":

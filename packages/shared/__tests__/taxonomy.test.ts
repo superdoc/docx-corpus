@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import taxonomy from "../../../scripts/classification/taxonomy.json";
+import taxonomy from "../../../ml/taxonomy.json";
 import { DOCUMENT_TYPES, isDocumentType, isTopic, TOPICS } from "../taxonomy";
 
 test("document types match taxonomy.json in order", () => {

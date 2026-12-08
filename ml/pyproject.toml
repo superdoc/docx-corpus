@@ -1,26 +1,35 @@
 [project]
-name = "docx-corpus-classifier"
+name = "docx-corpus-ml"
 version = "0.1.0"
-description = "ML classification pipeline for docx-corpus"
+description = "Classification pipeline and Hugging Face export for docx-corpus"
 requires-python = ">=3.11"
+# What export-hf.py needs. The classifier's heavier dependencies are in the
+# classify group.
 dependencies = [
-    "anthropic>=0.39.0",
+    "huggingface_hub>=0.27.0",
     "psycopg2-binary>=2.9.0",
+    "pyarrow>=18.0.0",
     "python-dotenv>=1.0.0",
-    "numpy>=1.26.0",
     "tqdm>=4.66.0",
-    # ML / Training
-    "transformers>=4.47.0",
-    "torch>=2.5.0",
-    "datasets>=3.0.0",
-    "scikit-learn>=1.5.0",
-    "accelerate>=1.0.0",
-    "sentencepiece>=0.1.99",
 ]
 
-[project.optional-dependencies]
+[dependency-groups]
+classify = [
+    "accelerate>=1.0.0",
+    "anthropic>=0.39.0",
+    "datasets>=3.0.0",
+    "numpy>=1.26.0",
+    "scikit-learn>=1.5.0",
+    "sentencepiece>=0.1.99",
+    "torch>=2.5.0",
+    "transformers>=4.47.0",
+]
 # Only for `--modal` runs of train.py and classify.py.
 modal = ["modal>=1.0.0"]
+
+[tool.uv]
+package = false
+default-groups = ["classify"]
 
 # GPU runs go through Modal, which builds its own image; local Linux runs
 # (including the Docker image) use CPU-only torch instead of the CUDA build.

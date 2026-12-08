@@ -32,5 +32,5 @@ coverage/
 .DS_Store
 
 # Classification pipeline artifacts
-scripts/classification/models/
-scripts/classification/*.jsonl
+ml/models/
+ml/*.jsonl

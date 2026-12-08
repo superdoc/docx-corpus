@@ -425,47 +425,56 @@ wheels = [
 ]
 
 [[package]]
-name = "docx-corpus-classifier"
+name = "docx-corpus-ml"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "huggingface-hub" },
+    { name = "psycopg2-binary" },
+    { name = "pyarrow" },
+    { name = "python-dotenv" },
+    { name = "tqdm" },
+]
+
+[package.dev-dependencies]
+classify = [
     { name = "accelerate" },
     { name = "anthropic" },
     { name = "datasets" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "psycopg2-binary" },
-    { name = "python-dotenv" },
     { name = "scikit-learn" },
     { name = "sentencepiece" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
-    { name = "tqdm" },
     { name = "transformers" },
 ]
-
-[package.optional-dependencies]
 modal = [
     { name = "modal" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "huggingface-hub", specifier = ">=0.27.0" },
+    { name = "psycopg2-binary", specifier = ">=2.9.0" },
+    { name = "pyarrow", specifier = ">=18.0.0" },
+    { name = "python-dotenv", specifier = ">=1.0.0" },
+    { name = "tqdm", specifier = ">=4.66.0" },
+]
+
+[package.metadata.requires-dev]
+classify = [
     { name = "accelerate", specifier = ">=1.0.0" },
     { name = "anthropic", specifier = ">=0.39.0" },
     { name = "datasets", specifier = ">=3.0.0" },
-    { name = "modal", marker = "extra == 'modal'", specifier = ">=1.0.0" },
     { name = "numpy", specifier = ">=1.26.0" },
-    { name = "psycopg2-binary", specifier = ">=2.9.0" },
-    { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "scikit-learn", specifier = ">=1.5.0" },
     { name = "sentencepiece", specifier = ">=0.1.99" },
     { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.5.0" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.5.0", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "tqdm", specifier = ">=4.66.0" },
     { name = "transformers", specifier = ">=4.47.0" },
 ]
-provides-extras = ["modal"]
+modal = [{ name = "modal", specifier = ">=1.0.0" }]
 
 [[package]]
 name = "filelock"
@@ -663,8 +672,8 @@ name = "httpcore2"
 version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
 wheels = [

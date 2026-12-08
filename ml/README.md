@@ -1,10 +1,14 @@
-# Classification
+# ML
+
+The classification pipeline and the Hugging Face export, in one uv project pinned to Python 3.11.
+
+## Classification
 
 Labels each document with a type (10 classes) and a topic (9 classes). An LLM labels a small sample, a classifier is trained on it, and the classifier labels the whole corpus. See [`taxonomy.json`](taxonomy.json) for the classes.
 
-## Setup
+### Setup
 
-Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from this directory; uv installs the locked dependencies on first run. On Linux, torch comes from the CPU-only index.
+Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from this directory; uv installs the locked dependencies on first run, including the `classify` dependency group. On Linux, torch comes from the CPU-only index.
 
 ```bash
 uv run python sample.py --help
@@ -12,7 +16,7 @@ uv run python sample.py --help
 
 The scripts read `DATABASE_URL` and `ANTHROPIC_API_KEY` from the project root `.env`. `ANTHROPIC_API_KEY` is only needed for `label.py`.
 
-## Steps
+### Steps
 
 ```bash
 # 1. Sample documents, stratified by language, length, and source domain (same --seed, same sample)
@@ -40,13 +44,17 @@ Tests for label response handling: `python3 -I test_label_records.py`.
 
 `bun run corpus classify` from the repo root runs step 4.
 
-## Modal (cloud GPUs)
+### Modal (cloud GPUs)
 
-`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Run them with `uv run --extra modal`. Set up Modal once:
+`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Run them with `uv run --group modal`. Set up Modal once:
 
 ```bash
-uv run --extra modal modal setup
+uv run --group modal modal setup
 modal secret create docx-db DATABASE_URL="postgres://..."
 ```
 
 Models are stored in the Modal volume `classifier-models`.
+
+## Hugging Face export
+
+`export-hf.py` writes the classified documents' metadata to a Parquet file and, with `--push`, uploads it to the Hugging Face dataset. It needs only the project's base dependencies. Run it with `bun run corpus export` from the repo root, or with `uv run --no-default-groups export-hf.py` from this directory.

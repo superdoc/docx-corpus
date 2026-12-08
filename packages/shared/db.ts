@@ -61,7 +61,7 @@ interface OutcomeKey {
   status: DocumentStatus;
 }
 
-// Must select exactly the documents PENDING_WHERE in scripts/classification/classify.py
+// Must select exactly the documents PENDING_WHERE in ml/classify.py
 // selects; apps/cli/classification.test.ts checks that the two match.
 export const CLASSIFICATION_PENDING_WHERE =
   "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 AND classification_model IS NULL";
@@ -104,7 +104,7 @@ export interface DbClient {
   ): Promise<{ id: string }[]>;
 
   // Stats
-  // pending: what scripts/classification/classify.py will classify.
+  // pending: what ml/classify.py will classify.
   // noText: extracted without error but with no words, so never classified.
   getClassificationStats(): Promise<{
     classified: number;

@@ -8,8 +8,8 @@ Usage
   corpus export [options]
 
 Exports classified document metadata to a Parquet file and optionally
-pushes to HuggingFace. Wraps scripts/export-hf.py — requires Python 3.11+
-with uv (dependencies are inline in the script).
+pushes to HuggingFace. Wraps ml/export-hf.py, run with uv in the ml
+project. uv installs its dependencies on first run.
 
 Options
   --push                Push to HuggingFace (default: local export only)
@@ -18,7 +18,7 @@ Options
   --help, -h            Show this help
 
 Setup
-  uv is recommended (dependencies are declared inline in the script).
+  Install uv (https://docs.astral.sh/uv/).
   huggingface-cli login   # Required for --push
 
 Examples
@@ -33,9 +33,10 @@ export async function runExport(args: string[]) {
     private: { type: "boolean", default: false },
     output: { type: "string", short: "o", default: "docx-corpus.parquet" },
   });
-  const scriptPath = resolve(import.meta.dir, "../../../scripts/export-hf.py");
+  const projectDir = resolve(import.meta.dir, "../../../ml");
+  const scriptPath = resolve(projectDir, "export-hf.py");
 
-  const uvArgs = ["uv", "run", scriptPath];
+  const uvArgs = ["uv", "run", "--project", projectDir, "--no-default-groups", scriptPath];
 
   if (flags.push) uvArgs.push("--push");
   if (flags.private) uvArgs.push("--private");

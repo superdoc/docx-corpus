@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
-import taxonomy from "../scripts/classification/taxonomy.json";
+import taxonomy from "../ml/taxonomy.json";
 
 const dbDir = new URL("./", import.meta.url);
 const read = (path: string) => Bun.file(new URL(path, dbDir)).text();
@@ -38,7 +38,7 @@ async function latestMigrationDefining(name: string) {
   return latest;
 }
 
-describe("taxonomy CHECK constraints match scripts/classification/taxonomy.json", () => {
+describe("taxonomy CHECK constraints match ml/taxonomy.json", () => {
   for (const [name, { column, ids }] of Object.entries(constraints)) {
     test(`${name} in db/schema.sql`, async () => {
       expect(allowedValues(await read("schema.sql"), name, column)).toEqual(ids);

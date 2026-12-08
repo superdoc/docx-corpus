@@ -1,10 +1,3 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "psycopg2-binary>=2.9.0",
-#     "python-dotenv>=1.0.0",
-# ]
-# ///
 """
 One-off backfill: rename mislabeled `classification_model` values.
 
@@ -19,8 +12,8 @@ format that `classify.py` now writes for new rows. Rows from other
 labellers (e.g. `claude-sonnet-4-*` LLM training samples) are left alone.
 
 Usage:
-    uv run scripts/classification/relabel_model_provenance.py --dry-run
-    uv run scripts/classification/relabel_model_provenance.py --apply
+    uv run python relabel_model_provenance.py --dry-run
+    uv run python relabel_model_provenance.py --apply
 """
 
 import argparse

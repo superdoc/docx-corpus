@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS documents (
     crawl_id VARCHAR(100) NOT NULL,
     original_filename TEXT,
     file_size_bytes BIGINT,
-    status VARCHAR(50) NOT NULL DEFAULT 'pending',
+    status VARCHAR(50) NOT NULL,
     error_message TEXT,
     is_valid_docx BOOLEAN,
     discovered_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
@@ -29,7 +29,20 @@ CREATE TABLE IF NOT EXISTS documents (
     classification_confidence REAL,
     classification_model VARCHAR(50),
 
-    CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate'))
+    CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate')),
+    -- The IDs in scripts/classification/taxonomy.json (see migration 011).
+    CONSTRAINT valid_document_type CHECK (
+      document_type IS NULL OR document_type IN (
+        'legal', 'forms', 'reports', 'policies', 'educational',
+        'correspondence', 'technical', 'administrative', 'creative', 'reference'
+      )
+    ),
+    CONSTRAINT valid_document_topic CHECK (
+      document_topic IS NULL OR document_topic IN (
+        'government', 'education', 'healthcare', 'finance', 'legal_judicial',
+        'technology', 'environment', 'nonprofit', 'general'
+      )
+    )
 );
 
 -- Index for common queries

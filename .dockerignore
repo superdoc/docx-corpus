@@ -5,3 +5,4 @@ dist
 .env*
 corpus/
 packages/extractor/python/.venv
+scripts/classification/.venv

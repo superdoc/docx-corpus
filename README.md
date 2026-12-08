@@ -79,7 +79,7 @@ Set these in `.env`. See [`.env.example`](.env.example) for the rest.
 | Variable | Needed for |
 |---|---|
 | `DATABASE_URL` | Every command |
-| `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | `scrape`, `crawls`, and `cdx-filter` without `--crawl`. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). |
+| `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | `scrape`, `crawls`, and `cdx-filter`, which checks R2 for filtered shards so it invokes only the missing ones. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). |
 | `AWS_PROFILE` or `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` | `cdx-filter`. Needs `lambda:InvokeFunction` on the `cdx-filter` function. |
 | `ANTHROPIC_API_KEY` | Labeling training data for classification |
 

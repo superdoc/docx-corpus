@@ -156,6 +156,28 @@ describe("worker crashes", () => {
     });
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
   });
+
+  test("a worker that does not finish starting within the start budget is killed", async () => {
+    const c = corpus({ a: "ok" });
+    const pidFile = join(scratch, "pid");
+    const hanging = pythonWorkerFactory([process.execPath, SERVER, "hang-on-start", pidFile]);
+
+    await expect(
+      run(c, { startWorker: hanging, timeouts: { startMs: 1_000 } }),
+    ).rejects.toMatchObject({ unprocessed: 1, reason: expect.stringContaining("did not start") });
+
+    const pid = Number(await Bun.file(pidFile).text());
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 50 && alive(); i++) await Bun.sleep(20);
+    expect(alive()).toBe(false);
+  });
 });
 
 describe("malformed responses", () => {
@@ -164,9 +186,27 @@ describe("malformed responses", () => {
     "incomplete",
   ])("a %s response replaces the worker, retries once, then records the protocol error", async (behavior) => {
     const c = corpus({ a: behavior, b: "ok" });
+    const extracts: { worker: number; doc: string }[] = [];
+    let starts = 0;
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      const id = ++starts;
+      const worker = await fakePython();
+      return {
+        extract: async (path) => {
+          extracts.push({ worker: id, doc: path.split("/").pop() ?? path });
+          return worker.extract(path);
+        },
+        stop: () => worker.stop(),
+      };
+    };
 
-    await run(c, { startWorker: fakePython });
+    await run(c, { startWorker });
 
+    expect(extracts).toEqual([
+      { worker: 1, doc: "a.docx" },
+      { worker: 2, doc: "a.docx" },
+      { worker: 3, doc: "b.docx" },
+    ]);
     expect(c.rows.get("a")).toEqual({ extracted: false, error: MALFORMED_RESPONSE });
     expect(c.outputs("a")).toEqual([]);
     expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
@@ -185,6 +225,23 @@ describe("malformed responses", () => {
 
     expect(c.rows.get("a")).toEqual({ extracted: false, error: "Docling failed" });
     expect(starts).toBe(1);
+  });
+});
+
+describe("recording errors", () => {
+  test.each([
+    ["is rejected", () => Promise.reject(new Error("connection lost"))],
+    ["misses its deadline", () => new Promise<void>(() => {})],
+  ])("a document whose error write %s is left unprocessed and fails the run", async (_, write) => {
+    const c = corpus({ a: "fail", b: "ok" });
+    c.db.updateExtractionError = write;
+
+    const result = run(c, { startWorker: fakePython, timeouts: { errorWriteMs: 50 } });
+
+    await expect(result).rejects.toBeInstanceOf(IncompleteExtractionError);
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2 });
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+    expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
   });
 });
 

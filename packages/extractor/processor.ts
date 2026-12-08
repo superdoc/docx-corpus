@@ -209,11 +209,13 @@ async function processBatch(
     prevLineCount = writeMultiLineProgress(lines, prevLineCount);
   };
 
-  /** Starts a worker within the start budget; one that arrives later is stopped. */
+  /** Starts a worker within the start budget; past it, startup is cancelled and a late worker stopped. */
   const start = async (): Promise<ExtractionWorker> => {
-    const starting = startWorker();
+    const cancel = new AbortController();
+    const starting = startWorker(cancel.signal);
     const worker = await within(starting, timeouts.startMs);
     if (worker) return worker;
+    cancel.abort();
     starting.then((late) => late.stop()).catch(() => {});
     throw new WorkerError(`Worker did not start within ${timeouts.startMs / 1000}s`);
   };
@@ -308,10 +310,21 @@ async function processBatch(
       if (verbose) console.log(`  Extracted: ${doc.id} (${outcome.wordCount} words)`);
       return;
     }
-    await within(
-      db.updateExtractionError(doc.id, outcome.error).catch(() => {}),
+    const saved = await within(
+      db.updateExtractionError(doc.id, outcome.error).then(
+        () => true,
+        (err) => {
+          if (verbose)
+            console.error(`  Could not record error for ${doc.id}: ${errorMessage(err)}`);
+          return false;
+        },
+      ),
       timeouts.errorWriteMs,
     );
+    if (!saved) {
+      if (verbose) console.error(`  Unrecorded: ${doc.id}: ${outcome.error}`);
+      return;
+    }
     failed++;
     if (verbose) console.error(`  Failed: ${doc.id}: ${outcome.error}`);
   };

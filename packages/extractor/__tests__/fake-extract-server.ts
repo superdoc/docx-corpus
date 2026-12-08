@@ -4,6 +4,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const out = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 
 if (process.argv[2] === "die-on-start") process.exit(1);
+if (process.argv[2] === "hang-on-start") {
+  writeFileSync(process.argv[3], String(process.pid));
+  out({ ready: true });
+  setInterval(() => {}, 1_000);
+  await new Promise(() => {});
+}
 
 out({ ready: true });
 out({ initialized: true });

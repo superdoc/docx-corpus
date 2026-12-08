@@ -35,7 +35,8 @@ export interface ExtractionWorker {
   stop(): Promise<void>;
 }
 
-export type WorkerFactory = () => Promise<ExtractionWorker>;
+/** Starts a worker. Aborting the signal cancels a worker that is still starting. */
+export type WorkerFactory = (signal?: AbortSignal) => Promise<ExtractionWorker>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -116,16 +117,20 @@ class PythonWorker implements ExtractionWorker {
     this.lines = readLines(proc.stdout);
   }
 
-  static async start(command: string[]): Promise<PythonWorker> {
-    const worker = new PythonWorker(
-      Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "inherit" }),
-    );
+  static async start(command: string[], signal?: AbortSignal): Promise<PythonWorker> {
+    const proc = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const worker = new PythonWorker(proc);
+    const cancel = () => proc.kill("SIGKILL");
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
+      if (signal?.aborted) throw new WorkerError("Worker start was cancelled");
       await worker.expectSignal("ready");
       await worker.expectSignal("initialized");
     } catch (err) {
       await worker.stop();
       throw err;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
     return worker;
   }
@@ -173,5 +178,5 @@ class PythonWorker implements ExtractionWorker {
 
 /** Starts extract_server.py workers; tests pass a different command that speaks the same protocol. */
 export function pythonWorkerFactory(command: string[] = PYTHON_COMMAND): WorkerFactory {
-  return () => PythonWorker.start(command);
+  return (signal) => PythonWorker.start(command, signal);
 }

@@ -66,33 +66,31 @@ jobs:
   python:
     runs-on: ubuntu-latest
 
-    defaults:
-      run:
-        working-directory: ml
+    env:
+      UV_PROJECT: ml
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          working-directory: ml
           enable-cache: true
-          cache-dependency-glob: uv.lock
+          cache-dependency-glob: ml/uv.lock
 
       - run: uv sync --locked
 
       - name: Lint
-        run: uv run --locked ruff check . ../scripts ../packages/extractor/python
+        run: uv run --locked ruff check
 
       - name: Format
-        run: uv run --locked ruff format --check . ../scripts ../packages/extractor/python
+        run: uv run --locked ruff format --check
 
       - name: Type check
         run: uv run --locked pyright
 
       - name: Test (label records)
-        run: uv run --locked python -I test_label_records.py
+        run: uv run --locked python -I ml/test_label_records.py
 
       # The fixer is stdlib-only, so run it on the runner's Python, outside the ml environment.
       - name: Test (WARC fixer)
-        run: python3 -I ../scripts/test_fix_trailing_warc_bytes.py
+        run: python3 -I scripts/test_fix_trailing_warc_bytes.py

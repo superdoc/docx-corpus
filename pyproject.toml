@@ -1,0 +1,29 @@
+# Ruff and pyright settings for every Python file in the repo: ml/, scripts/,
+# and the extractor's server. Run them from the repo root with the tools from
+# the ml project, as `bun run check:python` does. The Python projects
+# themselves are ml/ and packages/extractor/python.
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# The scripts import their siblings as top-level modules.
+src = ["ml", "scripts"]
+# Ruff also formats Python blocks in Markdown; docs are left to the docs tooling.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]
+
+[tool.pyright]
+include = ["ml", "scripts", "packages/extractor/python"]
+exclude = ["**/.venv", "**/__pycache__"]
+typeCheckingMode = "standard"
+venvPath = "ml"
+venv = ".venv"
+executionEnvironments = [
+    { root = "scripts" },
+    # Docling and lingua live in the extractor's own environment, whose lock
+    # pulls CUDA torch; installing it here only to resolve them isn't worth it.
+    { root = "packages/extractor/python", pythonVersion = "3.10", reportMissingImports = "none" },
+    { root = "ml" },
+]

@@ -8,5 +8,5 @@ dependencies = [
 ]
 
 [tool.ruff]
-extend = "../../../ml/pyproject.toml"
+extend = "../../../pyproject.toml"
 target-version = "py310"

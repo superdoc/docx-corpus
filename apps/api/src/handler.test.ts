@@ -371,14 +371,18 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
 
   test("/stats counts only uploaded documents", async () => {
     const body = (await (await get("/stats")).json()) as {
+      hero: { total_documents: number; languages: number };
       types: { id: string; count: number }[];
       topics: { id: string; count: number }[];
+      languages: { code: string; count: number }[];
     };
+    expect(body.hero).toMatchObject({ total_documents: 2, languages: 1 });
     expect(body.types.map((t) => [t.id, t.count]).sort()).toEqual([
       ["forms", 1],
       ["legal", 1],
     ]);
     expect(body.topics.map((t) => [t.id, t.count])).toEqual([["finance", 2]]);
+    expect(body.languages.map((l) => [l.code, l.count])).toEqual([["en", 2]]);
   });
 
   test("/manifest lists only uploaded documents", async () => {

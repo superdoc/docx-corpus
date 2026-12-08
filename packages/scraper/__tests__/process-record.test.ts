@@ -60,7 +60,12 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     await sql?.close();
   });
 
-  function run(source: string, crawlId: string, fetch: ProcessContext["fetch"]) {
+  function run(
+    source: string,
+    crawlId: string,
+    fetch: ProcessContext["fetch"],
+    ctxDb: ProcessContext["db"] = db,
+  ) {
     const record: CdxRecord = {
       url: source,
       mime: "",
@@ -71,7 +76,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       filename: "f",
     };
     return processRecord(record, {
-      db,
+      db: ctxDb,
       storage,
       config: { crawl: { timeoutMs: 1000 } } as Config,
       crawlId,
@@ -302,6 +307,14 @@ describe.skipIf(!url)("processRecord outcomes", () => {
         SELECT status, error_message FROM documents WHERE source_url = ${URL_B}
       `;
       expect(row).toEqual({ status: "removed", error_message: "duplicate content of raw-id" });
+    });
+
+    test("stays removed when a scrape that passed the removal check records it afterward", async () => {
+      await run(URL_A, "C1", returns(DOCX), { ...db, findRemoved: async () => null });
+      const [row] = await sql<{ status: string; removal_reason: string }[]>`
+        SELECT status, removal_reason FROM documents WHERE id = ${removedId}
+      `;
+      expect(row).toEqual({ status: "removed", removal_reason: "Owner request" });
     });
 
     test("leaves other files and URLs alone", async () => {

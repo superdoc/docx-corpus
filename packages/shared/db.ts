@@ -128,7 +128,8 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
 
   await sql.unsafe(
     `INSERT INTO documents (${columns.join(", ")}) VALUES (${placeholders})
-     ON CONFLICT (id) DO UPDATE SET ${updateClauses}`,
+     ON CONFLICT (id) DO UPDATE SET ${updateClauses}
+     WHERE documents.status IS DISTINCT FROM 'removed'`,
     values as unknown[],
   );
 }

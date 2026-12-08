@@ -28,7 +28,9 @@ file is removed too: captures of the same bytes from other URLs, the document
 they duplicate, and raw documents whose corrected bytes are the same.
 
 Removed rows stay in the database, so later scrapes skip the same bytes from
-any URL and anything from a removed URL. Rerunning a takedown is safe.
+any URL and anything from a removed URL. Rerunning a takedown is safe. Stop
+running scrapes before passing --delete: a scrape already past its removal
+check can store the file again after it is deleted.
 
 Options
   --id <id>           Document to remove (repeatable)

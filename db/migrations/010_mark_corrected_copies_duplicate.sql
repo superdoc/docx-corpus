@@ -16,7 +16,9 @@
 -- classified copy stays while its raw row has no document_type.
 --
 -- Only uploaded copies are touched. Rerunning it marks only the copies that
--- have become eligible since the last run.
+-- have become eligible since the last run. A copy it skips is listed twice
+-- once its raw row is classified or served, so rerun this file after every
+-- `corpus classify` run and after any later serve_corrected_inplace.py --commit.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';

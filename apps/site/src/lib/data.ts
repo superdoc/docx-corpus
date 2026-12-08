@@ -124,8 +124,8 @@ export const TOPIC_COPY: Record<string, FacetCopy> = {
 };
 
 export async function getCorpusStats() {
-  const [{ total }] = await sql`SELECT COUNT(*)::int AS total FROM documents WHERE document_type IS NOT NULL`;
-  const [{ langs }] = await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE document_type IS NOT NULL AND language IS NOT NULL`;
+  const [{ total }] = await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;
+  const [{ langs }] = await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL AND language IS NOT NULL`;
   return { totalClassified: total as number, languageCount: langs as number };
 }
 
@@ -145,14 +145,14 @@ async function countBy(column: FacetColumn, where?: { column: FacetColumn; value
     ? await sql`
         SELECT ${col(column)} AS id, COUNT(*)::int AS count
         FROM documents
-        WHERE ${col(where.column)} = ${where.value} AND ${col(column)} IS NOT NULL
+        WHERE status = 'uploaded' AND ${col(where.column)} = ${where.value} AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
         ORDER BY count DESC
       `
     : await sql`
         SELECT ${col(column)} AS id, COUNT(*)::int AS count
         FROM documents
-        WHERE ${col(column)} IS NOT NULL
+        WHERE status = 'uploaded' AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
         ORDER BY count DESC
       `) as { id: string; count: number }[];
@@ -184,7 +184,7 @@ async function getSamples(column: FacetColumn, value: string, limit: number) {
     SELECT id, original_filename AS filename, document_type AS type,
            document_topic AS topic, language, classification_confidence AS confidence
     FROM documents
-    WHERE ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
+    WHERE status = 'uploaded' AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
     ORDER BY classification_confidence DESC NULLS LAST
     LIMIT ${limit}
   ` as SampleDocument[];
@@ -208,12 +208,12 @@ async function getLanguagesForFacet(
     sql`
       SELECT language AS code, COUNT(*)::int AS count
       FROM documents
-      WHERE ${col(column)} = ${value} AND language IS NOT NULL
+      WHERE status = 'uploaded' AND ${col(column)} = ${value} AND language IS NOT NULL
       GROUP BY language
       ORDER BY count DESC
       LIMIT ${limit}
     `,
-    sql`SELECT COUNT(DISTINCT language)::int AS n FROM documents WHERE ${col(column)} = ${value} AND language IS NOT NULL`,
+    sql`SELECT COUNT(DISTINCT language)::int AS n FROM documents WHERE status = 'uploaded' AND ${col(column)} = ${value} AND language IS NOT NULL`,
   ]);
   const top = rows as { code: string; count: number }[];
   const denominator = top.reduce((s, r) => s + r.count, 0);
@@ -249,7 +249,7 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
       END AS bucket,
       COUNT(*)::int AS count
     FROM documents
-    WHERE document_type IS NOT NULL AND classification_confidence IS NOT NULL
+    WHERE status = 'uploaded' AND document_type IS NOT NULL AND classification_confidence IS NOT NULL
     GROUP BY bucket
   ` as { bucket: string; count: number }[];
 

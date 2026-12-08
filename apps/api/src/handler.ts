@@ -299,12 +299,12 @@ async function handleStats(query: QueryFn): Promise<Response> {
     `),
     query(`
       SELECT document_type AS id, COUNT(*)::int AS count
-      FROM documents WHERE document_type IS NOT NULL
+      FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL
       GROUP BY document_type ORDER BY count DESC
     `),
     query(`
       SELECT document_topic AS id, COUNT(*)::int AS count
-      FROM documents WHERE document_topic IS NOT NULL
+      FROM documents WHERE status = 'uploaded' AND document_topic IS NOT NULL
       GROUP BY document_topic ORDER BY count DESC
     `),
     query(`
@@ -374,7 +374,7 @@ function buildFilters(
   filters: Filters,
   exclude?: keyof typeof FILTER_COLUMNS,
 ): { where: string; params: unknown[]; paramIndex: number } {
-  const conditions: string[] = ["document_type IS NOT NULL"];
+  const conditions: string[] = ["status = 'uploaded'", "document_type IS NOT NULL"];
   const params: unknown[] = [];
 
   for (const [key, column] of Object.entries(FILTER_COLUMNS)) {

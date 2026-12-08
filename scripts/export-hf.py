@@ -146,7 +146,7 @@ def export_parquet(output_path: str) -> int:
                 SELECT id, original_filename, document_type, document_topic,
                        language, word_count, classification_confidence
                 FROM documents
-                WHERE document_type IS NOT NULL
+                WHERE status = 'uploaded' AND document_type IS NOT NULL
                 ORDER BY id
             """)
 

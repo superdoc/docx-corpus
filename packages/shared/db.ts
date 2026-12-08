@@ -66,6 +66,11 @@ export interface DbClient {
   updateExtraction(data: ExtractionData): Promise<void>;
   updateExtractionError(id: string, error: string): Promise<void>;
   getUnextractedDocuments(limit?: number): Promise<{ id: string }[]>;
+  /** Unextracted uploaded documents whose recorded extraction error is exactly one of `errors`. */
+  getDocumentsWithExtractionErrors(
+    errors: readonly string[],
+    limit?: number,
+  ): Promise<{ id: string }[]>;
 
   // Stats
   getLLMClassificationStats(): Promise<{
@@ -214,6 +219,18 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         WHERE status = 'uploaded'
           AND extracted_at IS NULL
           AND extraction_error IS NULL
+        ORDER BY uploaded_at ASC
+        LIMIT ${limit ?? null}
+      `;
+    },
+
+    async getDocumentsWithExtractionErrors(errors: readonly string[], limit?: number) {
+      if (errors.length === 0) return [];
+      return sql<{ id: string }[]>`
+        SELECT id FROM documents
+        WHERE status = 'uploaded'
+          AND extracted_at IS NULL
+          AND extraction_error IN ${sql([...errors])}
         ORDER BY uploaded_at ASC
         LIMIT ${limit ?? null}
       `;

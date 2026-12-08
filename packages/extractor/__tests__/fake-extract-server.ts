@@ -1,0 +1,45 @@
+// Speaks extract_server.py's stdin/stdout protocol. Each input file's content picks the behavior.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+const out = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
+
+if (process.argv[2] === "die-on-start") process.exit(1);
+
+out({ ready: true });
+out({ initialized: true });
+
+for await (const line of console) {
+  const path = line.trim();
+  if (!path) continue;
+  const [behavior, arg] = readFileSync(path, "utf8").split(":");
+
+  if (behavior === "crash-once" && !existsSync(arg)) {
+    writeFileSync(arg, "");
+    process.exit(1);
+  }
+  if (behavior === "crash") process.exit(1);
+  if (behavior === "hang") await new Promise(() => {});
+  if (behavior === "malformed") {
+    process.stdout.write("Some library printed this to stdout\n");
+    continue;
+  }
+  if (behavior === "incomplete") {
+    out({ success: true, text: "missing counts" });
+    continue;
+  }
+  if (behavior === "fail") {
+    out({ success: false, error: "Docling failed" });
+    continue;
+  }
+  out({
+    success: true,
+    text: `text of ${path}`,
+    wordCount: 3,
+    charCount: 20,
+    tableCount: 0,
+    imageCount: 0,
+    language: "en",
+    languageConfidence: 0.9,
+    extraction: { name: "doc" },
+  });
+}

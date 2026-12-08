@@ -15,6 +15,7 @@ Usage:
 import argparse
 import json
 import random
+from collections.abc import Collection
 from urllib.parse import urlparse
 
 from common import get_db_connection
@@ -24,11 +25,13 @@ DEFAULT_LANGUAGES = ["en", "ru", "cs", "pl", "es"]
 
 
 def get_documents_for_language(
-    language: str, seed: int, limit: int = 100000
+    language: str, seed: int, limit: int = 100000, exclude_ids: Collection[str] = ()
 ) -> list[dict]:
     """Fetch extracted documents for a given language, in an order fixed by
     `seed`: hashing the seed with each id gives the same candidates for the
-    same seed and rows, whatever the table's physical order."""
+    same seed and rows, whatever the table's physical order. Excluded ids are
+    filtered before LIMIT, so reusing a seed with --exclude still fills the
+    candidate pool."""
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -40,10 +43,11 @@ def get_documents_for_language(
                   AND extraction_error IS NULL
                   AND language = %s
                   AND word_count > 0
+                  AND NOT (id = ANY(%s::text[]))
                 ORDER BY md5(%s || ':' || id), id
                 LIMIT %s
                 """,
-                (language, str(seed), limit),
+                (language, list(exclude_ids), str(seed), limit),
             )
             return [
                 {
@@ -235,9 +239,9 @@ def main():
     for lang, n_samples in allocations.items():
         print(f"\nSampling {n_samples} from {lang}...")
         # Fetch more than needed to allow stratification
-        docs = get_documents_for_language(lang, args.seed, limit=min(n_samples * 10, 100000))
-        if exclude_ids:
-            docs = [d for d in docs if d["id"] not in exclude_ids]
+        docs = get_documents_for_language(
+            lang, args.seed, limit=min(n_samples * 10, 100000), exclude_ids=exclude_ids
+        )
         print(f"  Fetched {len(docs):,} candidates")
 
         sampled = stratified_sample(docs, n_samples, seed=args.seed)

@@ -108,32 +108,33 @@ Most files scraped before 2026-05-14 ended with 4 stray bytes after the ZIP data
 
 ## Download Files
 
-Each row includes a `url` column pointing to the `.docx` file on our CDN. You can download files directly:
-
-Without a key, file downloads are limited to 100 per IP address per day; for bulk downloads, get a free key at https://docxcorp.us/keys and send it as `Authorization: Bearer $$DOCXCORPUS_KEY`.
+Each row includes a `url` column pointing to the `.docx` file on our CDN. Without a key, file downloads are limited to 100 per IP address per UTC day, and further downloads return 429 until 00:00 UTC. For more, get a free key at https://docxcorp.us/keys and send it as `Authorization: Bearer $$DOCXCORPUS_KEY`:
 
 ```python
 import hashlib
+import os
 
 from datasets import load_dataset
 import requests
 
 ds = load_dataset("superdoc-dev/docx-corpus", split="train")
+headers = {"Authorization": f"Bearer {os.environ['DOCXCORPUS_KEY']}"}
 
 # Filter and download
 legal_en = ds.filter(lambda x: x["type"] == "legal" and x["language"] == "en")
 for row in legal_en:
-    resp = requests.get(row["url"])
+    resp = requests.get(row["url"], headers=headers)
+    resp.raise_for_status()
     assert hashlib.sha256(resp.content).hexdigest() == row["sha256"]
     with open(f"corpus/{row['id']}.docx", "wb") as f:
         f.write(resp.content)
 ```
 
-Or use the manifest API for bulk downloads:
+Or use the manifest API for bulk downloads. A manifest fetched with your key lists signed URLs that download without the header for 7 days:
 
 ```bash
-curl "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt
-wget -i manifest.txt -P ./corpus/
+curl -H "Authorization: Bearer $$DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt
+wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
 ## Removal requests

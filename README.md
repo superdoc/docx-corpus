@@ -31,7 +31,7 @@ curl "https://api.docxcorp.us/documents?type=legal&lang=en&min_confidence=0.8"
 # Download a filtered set with your free key from https://docxcorp.us/keys
 export DOCXCORPUS_KEY=dxc_...
 curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt
-wget -i manifest.txt -P ./corpus/
+wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
 Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Downloading `.docx` files without a key is limited to 100 files per IP address per UTC day, after which downloads return 429. A [free key](https://docxcorp.us/keys) lifts the limit: send it as `Authorization: Bearer $DOCXCORPUS_KEY`, or fetch the manifest with it, which signs each URL for 7 days so `wget -i` needs no header.

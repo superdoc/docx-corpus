@@ -938,15 +938,16 @@ const structuredData = {
         <summary>How to download</summary>
         <div class="guide-content">
           <p>Use the filters above to select a subset, then click <strong>Download manifest</strong> to get a text file
-            with one URL per line.</p>
+            with one URL per line. Without a key, each IP address can download 100 files per UTC day. For more, get a
+            <a href={routes.keys()}>free key</a> and fetch the manifest with it: its URLs are signed and need no header.</p>
           <pre><code># Download all files in the manifest
-wget -i manifest.txt -P ./corpus/
+wget --content-disposition -i manifest.txt -P ./corpus/
 
 # Or with curl
 xargs -n 1 curl -O &lt; manifest.txt
 
-# Or fetch directly via the API
-curl "https://api.docxcorp.us/manifest?type=legal&amp;lang=en&amp;min_confidence=0.8" -o manifest.txt</code></pre>
+# Or fetch a signed manifest via the API with your key
+curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&amp;lang=en&amp;min_confidence=0.8" -o manifest.txt</code></pre>
         </div>
       </details>
 

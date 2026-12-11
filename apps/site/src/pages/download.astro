@@ -63,7 +63,7 @@ export DOCXCORPUS_KEY=dxc_...
 curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en&amp;min_confidence=0.8"</span> -o manifest.txt
 
 <span class="c"># Bulk download (parallel 4)</span>
-xargs -n 1 -P 4 -a manifest.txt wget -q -P ./corpus/
+xargs -n 1 -P 4 -a manifest.txt wget -q --content-disposition -P ./corpus/
 
 <span class="c"># Full classified set ({totalClassified.toLocaleString()} URLs, ~{manifestMB} MB text file)</span>
 curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest"</span> -o all.txt</pre>

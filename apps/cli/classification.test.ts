@@ -1,7 +1,15 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { CLASSIFICATION_PENDING_WHERE, createDb, type DbClient } from "@docx-corpus/shared";
+import {
+  CHARS_PER_WORD,
+  ConfigError,
+  classificationPendingWhere,
+  createDb,
+  type DbClient,
+  DEFAULT_MIN_WORDS,
+} from "@docx-corpus/shared";
 import { SQL } from "bun";
+import { classifyScriptArgs, parseClassifyFlags } from "./commands/classify";
 
 const clauses = (predicate: string) =>
   predicate
@@ -9,13 +17,57 @@ const clauses = (predicate: string) =>
     .map((clause) => clause.trim().replace(/\s+/g, " "))
     .sort();
 
+const classifyPy = await Bun.file(resolve(import.meta.dir, "../../ml/classify.py")).text();
+
 describe("classification pending definition", () => {
-  test("matches the documents classify.py selects", async () => {
-    const classifyPy = await Bun.file(resolve(import.meta.dir, "../../ml/classify.py")).text();
+  test("matches the documents classify.py selects", () => {
     const pythonPredicate = classifyPy.match(/^PENDING_WHERE = """([\s\S]*?)"""/m)?.[1];
 
     expect(pythonPredicate).toBeDefined();
-    expect(clauses(CLASSIFICATION_PENDING_WHERE)).toEqual(clauses(pythonPredicate ?? ""));
+    expect(clauses(classificationPendingWhere(7))).toEqual(
+      clauses(
+        (pythonPredicate ?? "")
+          .replace("{min_words}", "7")
+          .replace("{min_chars}", String(7 * CHARS_PER_WORD)),
+      ),
+    );
+  });
+
+  test("uses the same default minimum word count as classify.py", () => {
+    expect(classifyPy.match(/^DEFAULT_MIN_WORDS = (\d+)$/m)?.[1]).toBe(String(DEFAULT_MIN_WORDS));
+    expect(classifyPy.match(/^CHARS_PER_WORD = (\d+)$/m)?.[1]).toBe(String(CHARS_PER_WORD));
+  });
+
+  test("rejects a minimum word count that is not a positive integer", () => {
+    expect(() => classificationPendingWhere(0)).toThrow(RangeError);
+    expect(() => classificationPendingWhere(2.5)).toThrow(RangeError);
+  });
+});
+
+describe("corpus classify flags", () => {
+  test("pass --limit and the default --min-words to classify.py", () => {
+    expect(classifyScriptArgs(parseClassifyFlags(["--limit", "2000"]))).toEqual([
+      "--models-dir",
+      "./models",
+      "--batch-size",
+      "128",
+      "--min-words",
+      String(DEFAULT_MIN_WORDS),
+      "--limit",
+      "2000",
+    ]);
+  });
+
+  test("pass --min-words through and omit --limit when unset", () => {
+    const args = classifyScriptArgs(parseClassifyFlags(["--min-words", "3", "-l", "en"]));
+    expect(args).toContain("3");
+    expect(args).not.toContain("--limit");
+    expect(args.slice(-2)).toEqual(["--languages", "en"]);
+  });
+
+  test("reject a non-positive --limit or --min-words", () => {
+    expect(() => parseClassifyFlags(["--limit", "0"])).toThrow(ConfigError);
+    expect(() => parseClassifyFlags(["--min-words", "-1"])).toThrow(ConfigError);
   });
 });
 
@@ -43,6 +95,7 @@ describe.skipIf(!url)("getClassificationStats", () => {
     fields: {
       extracted?: boolean;
       word_count?: number | null;
+      char_count?: number | null;
       extraction_error?: string;
       document_type?: string;
       classification_model?: string;
@@ -51,12 +104,12 @@ describe.skipIf(!url)("getClassificationStats", () => {
   ) {
     await sql`
       INSERT INTO documents (
-        id, source_url, crawl_id, status, extracted_at, word_count, extraction_error,
+        id, source_url, crawl_id, status, extracted_at, word_count, char_count, extraction_error,
         document_type, classification_model
       ) VALUES (
         ${id}, ${`https://example.com/${id}.docx`}, 'CC-MAIN-TEST', ${fields.status ?? "uploaded"},
         ${fields.extracted ? new Date() : null}, ${fields.word_count ?? null},
-        ${fields.extraction_error ?? null}, ${fields.document_type ?? null},
+        ${fields.char_count ?? null}, ${fields.extraction_error ?? null}, ${fields.document_type ?? null},
         ${fields.classification_model ?? null}
       )
     `;
@@ -98,8 +151,42 @@ describe.skipIf(!url)("getClassificationStats", () => {
       classified: 2,
       pending: 1,
       noText: 2,
+      tooShort: 0,
       byType: { legal: 1, forms: 1 },
     });
+  });
+
+  test("counts documents under the minimum word count as too short, not pending", async () => {
+    await insert("one-word", { extracted: true, word_count: 1 });
+    await insert("nine-words", { extracted: true, word_count: 9 });
+    await insert("ten-words", { extracted: true, word_count: 10 });
+    await insert("short-but-classified", {
+      extracted: true,
+      word_count: 3,
+      document_type: "creative",
+      classification_model: "xlm-roberta-base-2.0.0",
+    });
+    await insert("short-with-error", {
+      extracted: true,
+      word_count: 3,
+      extraction_error: "Python process closed unexpectedly",
+    });
+    await insert("zero-words", { extracted: true, word_count: 0 });
+
+    const stats = await db.getClassificationStats();
+    expect(stats).toMatchObject({ classified: 1, pending: 1, noText: 1, tooShort: 2 });
+
+    expect(await db.getClassificationStats(2)).toMatchObject({ pending: 2, tooShort: 1 });
+    expect(await db.getClassificationStats(1)).toMatchObject({ pending: 3, tooShort: 0 });
+  });
+
+  test("counts text written without spaces as pending when it has enough characters", async () => {
+    await insert("chinese-paragraph", { extracted: true, word_count: 1, char_count: 56 });
+    await insert("short-caption", { extracted: true, word_count: 4, char_count: 22 });
+    await insert("no-char-count", { extracted: true, word_count: 4, char_count: null });
+
+    expect(await db.getClassificationStats()).toMatchObject({ pending: 1, tooShort: 2 });
+    expect(await db.getClassificationStats(20)).toMatchObject({ pending: 0, tooShort: 3 });
   });
 
   test("pending is zero once every document with words is classified", async () => {

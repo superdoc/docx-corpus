@@ -1,8 +1,10 @@
 export { ConfigError, loadDatabaseUrl, loadR2Config, loadStorage } from "./config";
 export {
-  CLASSIFICATION_PENDING_WHERE,
+  CHARS_PER_WORD,
+  classificationPendingWhere,
   createDb,
   type DbClient,
+  DEFAULT_MIN_WORDS,
   type TakedownPlan,
 } from "./db";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";

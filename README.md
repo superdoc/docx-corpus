@@ -80,7 +80,7 @@ Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are de
 |---|---|---|
 | `default` | Local development | `DATABASE_URL`, which defaults to the docker compose Postgres and needs no vault |
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
-| `deploy` | GitHub Actions and the `docx-corpus-api` and `docx-corpus-site` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| `deploy` | GitHub Actions and the `docx-corpus-api` Worker | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
 
 ```bash
 bun run corpus status                                          # Local, with .env
@@ -93,12 +93,13 @@ secretspec run --profile production -- bun run corpus status   # Production
 [keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the API Worker, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
 
 ```bash
-keypin check                                       # What's missing, and when each key is due
+keypin check                                       # What's missing or unpublished
+keypin status                                      # When each key is due
 keypin publish --all --profile deploy              # After saving a key with secretspec set
 keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
 ```
 
-The R2 keys have no issuer yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile deploy`, publish them, then revoke the old pair.
+The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, [give the pair to the cdx-filter Lambda](apps/cdx-filter/README.md#rotate-the-r2-keys), then revoke the old pair.
 
 ## Development
 
@@ -132,11 +133,13 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 
 ## Docker
 
-The image idles so you can `docker exec` into it for long runs. Its `.env` needs a `DATABASE_URL` the container can reach (`localhost` is the container itself). Without R2 credentials, `extract` uses `/app/corpus`, so mount a volume there.
+The image idles so you can `docker exec` into it for long runs. Its `DATABASE_URL` must be one the container can reach (`localhost` is the container itself). Without R2 credentials, `extract` uses `/app/corpus`, so mount a volume there. To run it against production, start it through secretspec and pass the keys by name, which `docker run` reads from its own environment and prefers over `.env`:
 
 ```bash
 docker build -t docx-corpus .
-docker run -d --name docx-corpus --env-file .env -v "$PWD/corpus:/app/corpus" docx-corpus
+docker run -d --name docx-corpus --env-file .env -v "$PWD/corpus:/app/corpus" docx-corpus   # Local
+secretspec run --profile production -- docker run -d --name docx-corpus --env-file .env \
+  -e DATABASE_URL -e CLOUDFLARE_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY docx-corpus   # Production
 docker exec -it docx-corpus bun run corpus scrape --crawl 3
 ```
 

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import {
   blank,
+  CHARS_PER_WORD,
   createDb,
   type DbClient,
   DEFAULT_MIN_WORDS,
@@ -21,8 +22,9 @@ Runs the trained XLM-RoBERTa classifiers on all unclassified documents.
 Wraps ml/classify.py, run with uv in the ml project. uv installs its
 dependencies on first run.
 Documents extracted with no words are reported as "no text", and those with
-fewer than --min-words words as "too short"; both are skipped. The command
-exits non-zero if the text of any document could not be fetched or classified.
+fewer than --min-words words and ${CHARS_PER_WORD} characters per word as "too
+short"; both are skipped. The command exits non-zero if the text of any
+document could not be fetched or classified.
 
 Options
   --models-dir, -m <dir>   Path to trained models (default: ./models)

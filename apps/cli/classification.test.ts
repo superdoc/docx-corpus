@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import {
+  CHARS_PER_WORD,
   ConfigError,
   classificationPendingWhere,
   createDb,
@@ -24,12 +25,17 @@ describe("classification pending definition", () => {
 
     expect(pythonPredicate).toBeDefined();
     expect(clauses(classificationPendingWhere(7))).toEqual(
-      clauses((pythonPredicate ?? "").replace("{min_words}", "7")),
+      clauses(
+        (pythonPredicate ?? "")
+          .replace("{min_words}", "7")
+          .replace("{min_chars}", String(7 * CHARS_PER_WORD)),
+      ),
     );
   });
 
   test("uses the same default minimum word count as classify.py", () => {
     expect(classifyPy.match(/^DEFAULT_MIN_WORDS = (\d+)$/m)?.[1]).toBe(String(DEFAULT_MIN_WORDS));
+    expect(classifyPy.match(/^CHARS_PER_WORD = (\d+)$/m)?.[1]).toBe(String(CHARS_PER_WORD));
   });
 
   test("rejects a minimum word count that is not a positive integer", () => {
@@ -89,6 +95,7 @@ describe.skipIf(!url)("getClassificationStats", () => {
     fields: {
       extracted?: boolean;
       word_count?: number | null;
+      char_count?: number | null;
       extraction_error?: string;
       document_type?: string;
       classification_model?: string;
@@ -97,12 +104,12 @@ describe.skipIf(!url)("getClassificationStats", () => {
   ) {
     await sql`
       INSERT INTO documents (
-        id, source_url, crawl_id, status, extracted_at, word_count, extraction_error,
+        id, source_url, crawl_id, status, extracted_at, word_count, char_count, extraction_error,
         document_type, classification_model
       ) VALUES (
         ${id}, ${`https://example.com/${id}.docx`}, 'CC-MAIN-TEST', ${fields.status ?? "uploaded"},
         ${fields.extracted ? new Date() : null}, ${fields.word_count ?? null},
-        ${fields.extraction_error ?? null}, ${fields.document_type ?? null},
+        ${fields.char_count ?? null}, ${fields.extraction_error ?? null}, ${fields.document_type ?? null},
         ${fields.classification_model ?? null}
       )
     `;
@@ -171,6 +178,15 @@ describe.skipIf(!url)("getClassificationStats", () => {
 
     expect(await db.getClassificationStats(2)).toMatchObject({ pending: 2, tooShort: 1 });
     expect(await db.getClassificationStats(1)).toMatchObject({ pending: 3, tooShort: 0 });
+  });
+
+  test("counts text written without spaces as pending when it has enough characters", async () => {
+    await insert("chinese-paragraph", { extracted: true, word_count: 1, char_count: 56 });
+    await insert("short-caption", { extracted: true, word_count: 4, char_count: 22 });
+    await insert("no-char-count", { extracted: true, word_count: 4, char_count: null });
+
+    expect(await db.getClassificationStats()).toMatchObject({ pending: 1, tooShort: 2 });
+    expect(await db.getClassificationStats(20)).toMatchObject({ pending: 0, tooShort: 3 });
   });
 
   test("pending is zero once every document with words is classified", async () => {

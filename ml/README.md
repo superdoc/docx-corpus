@@ -45,7 +45,7 @@ uv run python evaluate.py corpus
 
 `label.py` writes responses that are not a valid label (unparsable, or a type or topic outside the taxonomy) to `labeled_docs.failures.jsonl` instead of the output, and labels those documents again on the next run. `train.py` and `evaluate.py` skip failure records, including the `general`/`general` placeholders with confidence 0.0 that older versions wrote to the output.
 
-`classify.py` classifies extracted documents with at least `--min-words` words (default 10) and exits 1 when any document's text can't be fetched, printing the count and a few examples. `corpus status` reports unclassified documents with no words as "no text" and those with fewer words as "too short".
+`classify.py` classifies extracted documents with at least `--min-words` words (default 10) or 5 characters per required word, so text written without spaces, such as Chinese, still counts. It exits 1 when any document's text can't be fetched, printing the count and a few examples. `corpus status` reports unclassified documents with no words as "no text" and those with fewer words and characters as "too short".
 
 Tests for label response handling: `python3 -I test_label_records.py`.
 

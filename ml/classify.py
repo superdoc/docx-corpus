@@ -38,17 +38,23 @@ DEFAULT_MAX_LENGTH = 512
 DEFAULT_MAX_CHARS = 2000
 # Shorter documents, such as image-only files, stay unclassified.
 DEFAULT_MIN_WORDS = 10
+# word_count splits on whitespace, so text written without spaces (Chinese,
+# Japanese, Thai) has few words. A document with CHARS_PER_WORD characters
+# for each required word is long enough too.
+CHARS_PER_WORD = 5
 ERROR_EXAMPLES = 5
 
-# Documents still waiting for a classifier label, with {min_words} filled in
-# by pending_where. `corpus status` and `corpus classify` count pending
-# documents with classificationPendingWhere in packages/shared/db.ts;
-# apps/cli/classification.test.ts keeps them and DEFAULT_MIN_WORDS equal.
+# Documents still waiting for a classifier label, with {min_words} and
+# {min_chars} filled in by pending_where. `corpus status` and `corpus classify`
+# count pending documents with classificationPendingWhere in
+# packages/shared/db.ts; apps/cli/classification.test.ts keeps them,
+# DEFAULT_MIN_WORDS and CHARS_PER_WORD equal.
 PENDING_WHERE = """
     status = 'uploaded'
     AND extracted_at IS NOT NULL
     AND extraction_error IS NULL
-    AND word_count >= {min_words}
+    AND word_count > 0
+    AND (word_count >= {min_words} OR COALESCE(char_count, 0) >= {min_chars})
     AND classification_model IS NULL
 """
 
@@ -88,17 +94,16 @@ def positive_int(value: str) -> int:
 
 
 def pending_where(min_words: int) -> str:
-    """PENDING_WHERE for documents with at least `min_words` words."""
+    """PENDING_WHERE for documents with at least `min_words` words or
+    `min_words` * CHARS_PER_WORD characters."""
     if not isinstance(min_words, int) or min_words < 1:
         raise ValueError(f"min_words must be a positive integer, got {min_words!r}")
-    return PENDING_WHERE.format(min_words=min_words)
+    return PENDING_WHERE.format(min_words=min_words, min_chars=min_words * CHARS_PER_WORD)
 
 
 def too_short_where(min_words: int) -> str:
-    """Documents PENDING_WHERE leaves out only for having 1 to `min_words` - 1 words."""
-    return pending_where(min_words).replace(
-        f"word_count >= {min_words}", f"word_count BETWEEN 1 AND {min_words - 1}"
-    )
+    """Documents PENDING_WHERE leaves out only for having too few words and characters."""
+    return pending_where(min_words).replace("AND (word_count >=", "AND NOT (word_count >=")
 
 
 def unclassified_query(
@@ -294,7 +299,8 @@ def run_local(args):
     print(
         f"\nCorpus: {stats['total']:,} total, "
         f"{stats['classified']:,} classified, {stats['remaining']:,} remaining, "
-        f"{stats['too_short']:,} skipped with under {args.min_words} words"
+        f"{stats['too_short']:,} skipped with under {args.min_words} words "
+        f"and {args.min_words * CHARS_PER_WORD} characters"
     )
 
     languages = [code.strip() for code in args.languages.split(",")] if args.languages else None
@@ -619,7 +625,10 @@ def main():
         "--min-words",
         type=positive_int,
         default=DEFAULT_MIN_WORDS,
-        help=f"Leave documents with fewer words unclassified (default: {DEFAULT_MIN_WORDS})",
+        help=(
+            f"Leave documents with fewer words and fewer than {CHARS_PER_WORD} characters "
+            f"per word unclassified (default: {DEFAULT_MIN_WORDS})"
+        ),
     )
     parser.add_argument("--db-batch-size", type=int, default=500)
     parser.add_argument("--dry-run", action="store_true")

@@ -1,5 +1,6 @@
 import {
   blank,
+  CHARS_PER_WORD,
   createDb,
   DEFAULT_MIN_WORDS,
   header,
@@ -17,7 +18,8 @@ Usage
   corpus status
 
 Classification counts unclassified documents with no words as "no text" and
-those with fewer than ${DEFAULT_MIN_WORDS} words as "too short"; corpus classify skips both.
+those with fewer than ${DEFAULT_MIN_WORDS} words and ${DEFAULT_MIN_WORDS * CHARS_PER_WORD} characters as "too short";
+corpus classify skips both.
 
 Environment Variables
   DATABASE_URL   PostgreSQL connection string (required)

@@ -1,5 +1,6 @@
 export { ConfigError, loadDatabaseUrl, loadR2Config, loadStorage } from "./config";
 export {
+  CHARS_PER_WORD,
   classificationPendingWhere,
   createDb,
   type DbClient,

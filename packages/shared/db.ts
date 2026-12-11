@@ -64,24 +64,27 @@ interface OutcomeKey {
 /** Documents with fewer words stay unclassified; DEFAULT_MIN_WORDS in ml/classify.py. */
 export const DEFAULT_MIN_WORDS = 10;
 
+/** Characters per required word that also make a document long enough; CHARS_PER_WORD in ml/classify.py. */
+export const CHARS_PER_WORD = 5;
+
 const UNCLASSIFIED_TEXT_WHERE =
   "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
 
-function minWordsSql(minWords: number): number {
+function longEnoughSql(minWords: number): string {
   if (!Number.isInteger(minWords) || minWords < 1) {
     throw new RangeError(`minWords must be a positive integer, got ${minWords}`);
   }
-  return minWords;
+  return `(word_count >= ${minWords} OR COALESCE(char_count, 0) >= ${minWords * CHARS_PER_WORD})`;
 }
 
 // Must select exactly the documents PENDING_WHERE in ml/classify.py
 // selects; apps/cli/classification.test.ts checks that the two match.
 export function classificationPendingWhere(minWords: number): string {
-  return `${UNCLASSIFIED_TEXT_WHERE} AND word_count >= ${minWordsSql(minWords)}`;
+  return `${UNCLASSIFIED_TEXT_WHERE} AND word_count > 0 AND ${longEnoughSql(minWords)}`;
 }
 
 const classificationTooShortWhere = (minWords: number) =>
-  `${UNCLASSIFIED_TEXT_WHERE} AND word_count BETWEEN 1 AND ${minWordsSql(minWords) - 1}`;
+  `${UNCLASSIFIED_TEXT_WHERE} AND word_count > 0 AND NOT ${longEnoughSql(minWords)}`;
 
 const CLASSIFICATION_NO_TEXT_WHERE = `${UNCLASSIFIED_TEXT_WHERE} AND COALESCE(word_count, 0) = 0`;
 
@@ -122,7 +125,8 @@ export interface DbClient {
   // Stats
   // pending: what ml/classify.py will classify with --min-words minWords (default DEFAULT_MIN_WORDS).
   // noText: extracted without error but with no words, so never classified.
-  // tooShort: extracted with 1 to minWords - 1 words, so left unclassified.
+  // tooShort: extracted with words, but fewer than minWords words and
+  // minWords * CHARS_PER_WORD characters, so left unclassified.
   getClassificationStats(minWords?: number): Promise<{
     classified: number;
     pending: number;

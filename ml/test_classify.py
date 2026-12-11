@@ -23,15 +23,16 @@ import common  # noqa: E402
 
 
 class PendingQueryTests(unittest.TestCase):
-    def test_pending_documents_need_the_minimum_word_count(self):
+    def test_pending_documents_need_the_minimum_words_or_characters(self):
         where = classify.pending_where(10)
-        self.assertIn("word_count >= 10", where)
-        self.assertNotIn("{min_words}", where)
+        self.assertIn("AND word_count > 0", where)
+        self.assertIn("AND (word_count >= 10 OR COALESCE(char_count, 0) >= 50)", where)
+        self.assertNotIn("{", where)
 
-    def test_too_short_documents_have_one_to_min_words_minus_one_words(self):
+    def test_too_short_documents_have_words_but_too_few_words_and_characters(self):
         where = classify.too_short_where(10)
-        self.assertIn("word_count BETWEEN 1 AND 9", where)
-        self.assertNotIn("word_count >=", where)
+        self.assertIn("AND word_count > 0", where)
+        self.assertIn("AND NOT (word_count >= 10 OR COALESCE(char_count, 0) >= 50)", where)
         self.assertIn("classification_model IS NULL", where)
 
     def test_query_applies_languages_limit_and_min_words(self):

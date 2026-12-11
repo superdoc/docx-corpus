@@ -4,5 +4,5 @@
     "noEmit": true,
     "lib": ["ESNext", "DOM"]
   },
-  "include": ["src/handler.ts", "src/**/*.test.ts"]
+  "include": ["src/handler.ts", "src/metering.ts", "src/usage-store.ts", "src/**/*.test.ts"]
 }

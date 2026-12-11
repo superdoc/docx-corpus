@@ -1,3 +1,5 @@
+import { clientKind, type Meter, utcDay } from "./metering";
+
 export type ByteRange = { offset: number; length?: number } | { suffix: number };
 
 export interface StoredObject {
@@ -21,6 +23,9 @@ export interface DocumentBucket {
 
 export interface HandlerDeps {
   bucket: DocumentBucket;
+  meter: Meter;
+  now: () => Date;
+  waitUntil: (promise: Promise<unknown>) => void;
 }
 
 const DOCUMENT_PATH = /^\/documents\/([0-9a-f]{64})\.docx$/;
@@ -68,6 +73,7 @@ async function serveDocument(request: Request, key: string, deps: HandlerDeps): 
   const headers = objectHeaders(request, object);
   object.writeHttpMetadata(headers);
   const span = range ? resolveRange(range, object.size) : null;
+  if (!isHead && (!span || span.start === 0)) meterDownload(request, deps);
   if (span) {
     headers.set("Content-Range", `bytes ${span.start}-${span.end}/${object.size}`);
     return new Response(object.body, { status: 206, headers });
@@ -79,6 +85,23 @@ async function serveDocument(request: Request, key: string, deps: HandlerDeps): 
     return new Response(null, { status: 200, headers });
   }
   return new Response(object.body, { status: 200, headers });
+}
+
+function meterDownload(request: Request, deps: HandlerDeps): void {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip) return;
+  const download = {
+    ip,
+    kind: clientKind(request.headers.get("User-Agent")),
+    day: utcDay(deps.now()),
+  };
+  deps.waitUntil(
+    Promise.resolve()
+      .then(() => deps.meter.record(download))
+      .catch((error: unknown) => {
+        console.error("Metering failed:", error instanceof Error ? error.message : error);
+      }),
+  );
 }
 
 export function parseRange(header: string | null): ByteRange | undefined {

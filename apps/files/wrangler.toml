@@ -7,3 +7,11 @@ routes = [{ pattern = "docxcorp.us/documents/*", zone_name = "docxcorp.us" }]
 [[r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "docx-corpus"
+
+[[durable_objects.bindings]]
+name = "USAGE"
+class_name = "UsageCounter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UsageCounter"]

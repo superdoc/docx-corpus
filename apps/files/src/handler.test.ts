@@ -7,6 +7,7 @@ import {
   type StoredObject,
   type StoredObjectBody,
 } from "./handler";
+import type { Download, Meter } from "./metering";
 
 const ID = "5078747afec134839ca5009f296730a89e0c877e9d00085186a7c6c307ce784c";
 const URL_PATH = `/documents/${ID}.docx`;
@@ -92,8 +93,28 @@ function request(path: string, init: RequestInit = {}): Request {
   return new Request(`https://docxcorp.us${path}`, init);
 }
 
+function fakeMeter() {
+  const recorded: Download[] = [];
+  const meter: Meter = {
+    async record(download) {
+      recorded.push(download);
+      return recorded.length;
+    },
+    async usage() {
+      return { retention_days: 30, days: [] };
+    },
+  };
+  return { meter, recorded };
+}
+
 function deps(overrides: Partial<HandlerDeps> = {}): HandlerDeps {
-  return { bucket: fakeBucket().bucket, ...overrides };
+  return {
+    bucket: fakeBucket().bucket,
+    meter: fakeMeter().meter,
+    now: () => new Date("2026-12-11T12:00:00Z"),
+    waitUntil: () => {},
+    ...overrides,
+  };
 }
 
 async function bytesOf(response: Response): Promise<Uint8Array> {
@@ -381,4 +402,110 @@ test("other methods are 405", async () => {
   const response = await handleRequest(request(URL_PATH, { method: "POST" }), deps());
   expect(response.status).toBe(405);
   expect(response.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
+});
+
+describe("download metering", () => {
+  const IP = "203.0.113.7";
+
+  async function download(init: RequestInit = {}, overrides: Partial<HandlerDeps> = {}) {
+    const { meter, recorded } = fakeMeter();
+    const pending: Promise<unknown>[] = [];
+    const headers = new Headers(init.headers);
+    if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", IP);
+    const response = await handleRequest(
+      request(URL_PATH, { ...init, headers }),
+      deps({ meter, waitUntil: (promise) => pending.push(promise), ...overrides }),
+    );
+    await Promise.all(pending);
+    return { response, recorded, pending };
+  }
+
+  test("records a GET with the client's IP, kind and UTC day", async () => {
+    const { recorded } = await download(
+      { headers: { "User-Agent": "Wget/1.21.4" } },
+      { now: () => new Date("2026-12-11T23:59:59.999-03:00") },
+    );
+    expect(recorded).toEqual([{ ip: IP, kind: "curl-wget", day: "2026-12-12" }]);
+  });
+
+  test("records through waitUntil without holding the response", async () => {
+    const pending: Promise<unknown>[] = [];
+    const meter: Meter = {
+      record: () => new Promise(() => {}),
+      usage: async () => ({ retention_days: 30, days: [] }),
+    };
+    const headers = { "CF-Connecting-IP": IP };
+    const response = await handleRequest(
+      request(URL_PATH, { headers }),
+      deps({ meter, waitUntil: (promise) => pending.push(promise) }),
+    );
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+    expect(pending).toHaveLength(1);
+  });
+
+  test("records a range that starts at byte 0", async () => {
+    const { recorded } = await download({ headers: { Range: "bytes=0-99" } });
+    expect(recorded).toHaveLength(1);
+  });
+
+  test("records a stale If-Range once", async () => {
+    const { response, recorded } = await download({
+      headers: { Range: "bytes=10-20", "If-Range": '"stale"' },
+    });
+    expect(response.status).toBe(200);
+    expect(recorded).toHaveLength(1);
+  });
+
+  const uncounted: [string, RequestInit][] = [
+    ["HEAD", { method: "HEAD" }],
+    ["a resumed range", { headers: { Range: "bytes=500-" } }],
+    ["a suffix range", { headers: { Range: "bytes=-10" } }],
+    ["304", { headers: { "If-None-Match": ETAG } }],
+    ["412", { headers: { "If-Match": '"other"' } }],
+    ["416", { headers: { Range: "bytes=5000-" } }],
+  ];
+
+  for (const [name, init] of uncounted) {
+    test(`does not record ${name}`, async () => {
+      const { recorded, pending } = await download(init);
+      expect(recorded).toEqual([]);
+      expect(pending).toEqual([]);
+    });
+  }
+
+  test("does not record a missing document", async () => {
+    const { meter, recorded } = fakeMeter();
+    const headers = { "CF-Connecting-IP": IP };
+    await handleRequest(request(`/documents/${"b".repeat(64)}.docx`, { headers }), deps({ meter }));
+    expect(recorded).toEqual([]);
+  });
+
+  test("does not record a request without CF-Connecting-IP", async () => {
+    const { meter, recorded } = fakeMeter();
+    await handleRequest(request(URL_PATH), deps({ meter }));
+    expect(recorded).toEqual([]);
+  });
+
+  const failures: [string, Meter["record"]][] = [
+    ["rejects", async () => Promise.reject(new Error("storage unavailable"))],
+    [
+      "throws",
+      () => {
+        throw new Error("METER_SECRET is not set");
+      },
+    ],
+  ];
+
+  for (const [name, record] of failures) {
+    test(`still serves the file when metering ${name}`, async () => {
+      const meter: Meter = { record, usage: async () => ({ retention_days: 30, days: [] }) };
+      const { response, pending } = await download({}, { meter });
+      expect(response.status).toBe(200);
+      expect(await bytesOf(response)).toEqual(BYTES);
+      expect(await Promise.allSettled(pending)).toEqual([
+        { status: "fulfilled", value: undefined },
+      ]);
+    });
+  }
 });

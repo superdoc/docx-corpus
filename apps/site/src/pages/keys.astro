@@ -58,7 +58,7 @@ const BUILDING = [
 
     <div id="keys-answers" hidden>
       <div class="section-label">About you</div>
-      <p>A few questions before your first key. SuperDoc uses the answers to see who uses the corpus.</p>
+      <p id="answers-intro">A few questions before your first key. SuperDoc uses the answers to see who uses the corpus.</p>
       <form id="answers-form" class="key-form">
         <label for="name">Name <span class="muted">(optional)</span></label>
         <input id="name" name="name" autocomplete="name" maxlength="200" />
@@ -73,7 +73,8 @@ const BUILDING = [
         <label for="building_note">Anything to add? <span class="muted">(optional)</span></label>
         <textarea id="building_note" name="building_note" rows="3" maxlength="500"></textarea>
         <label class="choice"><input type="checkbox" name="contact_opt_in" /> SuperDoc may email me about what I'm building.</label>
-        <button type="submit">Get my key</button>
+        <button type="submit" id="answers-submit">Get my key</button>
+        <button type="button" id="answers-cancel" class="link-button" hidden>Cancel</button>
       </form>
       <p id="answers-error" class="error" role="alert"></p>
     </div>
@@ -84,14 +85,15 @@ const BUILDING = [
         <p>Copy it now. We store only a hash, so this page can't show it again.</p>
         <pre class="key-value"><code id="new-key-value"></code></pre>
         <button type="button" id="copy-key">Copy key</button>
+        <span id="copy-status" class="muted" role="status"></span>
         <pre class="key-value">export DOCXCORPUS_KEY=<span data-key-example></span></pre>
       </div>
 
       <div class="section-label">Your keys</div>
-      <p class="muted">Signed in as <span id="signed-in-as"></span>. <button type="button" id="sign-out" class="link-button">Sign out</button></p>
+      <p class="muted">Signed in as <span id="signed-in-as"></span>. <button type="button" id="edit-answers" class="link-button">Change your answers</button> · <button type="button" id="sign-out" class="link-button">Sign out</button></p>
       <div class="table-scroll">
         <table>
-          <thead><tr><th>Key</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+          <thead><tr><th>Key</th><th>Created</th><th>Last used</th><th><span class="visually-hidden">Status</span></th></tr></thead>
           <tbody id="keys-rows"></tbody>
         </table>
       </div>
@@ -117,7 +119,7 @@ wget -i manifest.txt -P ./corpus/</pre>
 
   <section class="prose">
     <div class="section-label">What we store</div>
-    <p>Your email from sign-in, your answers above, a hash of each key, and how many files each key downloads per day. They stay in the docx-corpus database. SuperDoc emails you only if you tick the box. To delete your account, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
+    <p>Your email from sign-in, your answers above, a hash of each key, and how many files each key downloads per day. They stay in the docx-corpus database. SuperDoc emails you only if you tick the box, and you can untick it under Change your answers. To delete your account, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
   </section>
 </WidePageLayout>
 
@@ -126,6 +128,11 @@ wget -i manifest.txt -P ./corpus/</pre>
 </script>
 
 <style is:global>
+  .keys-app [hidden] { display: none !important; }
+  .keys-app .visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
   .keys-app .muted { color: var(--muted); }
   .keys-app .error { color: var(--coral-text); min-height: 1em; }
   .keys-app .key-form { display: flex; flex-direction: column; gap: 8px; max-width: 420px; margin-bottom: 12px; }
@@ -148,6 +155,7 @@ wget -i manifest.txt -P ./corpus/</pre>
   .keys-app button:disabled { opacity: 0.5; cursor: not-allowed; }
   .keys-app button.link-button { border: none; background: none; padding: 0; color: var(--coral-text); }
   .keys-app button.link-button:hover { text-decoration: underline; }
+  .keys-app button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
   .keys-app #new-key { margin-bottom: 40px; }
   .keys-app .key-value { word-break: break-all; white-space: pre-wrap; }
   .keys-app table { margin-bottom: 16px; }

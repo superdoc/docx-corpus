@@ -35,6 +35,14 @@ function show(state: State): void {
   for (const name of STATES) element(`keys-${name}`).hidden = name !== state;
 }
 
+/** Moves focus into whichever state is showing, so keyboard users don't start over at the top. */
+function focusShownState(): void {
+  const shown = STATES.map((name) => element(`keys-${name}`)).find((node) => !node.hidden);
+  shown
+    ?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')
+    ?.focus();
+}
+
 function message(id: string, text: string): void {
   element(id).textContent = text;
 }
@@ -69,8 +77,8 @@ function companyGuess(clerk: Clerk): string {
 function fillAnswers(clerk: Clerk, account: Account | null): void {
   const form = element<HTMLFormElement>('answers-form');
   const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
-  field('name').value = account?.name ?? clerk.user?.fullName ?? '';
-  field('company').value = account?.company ?? companyGuess(clerk);
+  field('name').value = account ? (account.name ?? '') : (clerk.user?.fullName ?? '');
+  field('company').value = account ? (account.company ?? '') : companyGuess(clerk);
   field('building_note').value = account?.building_note ?? '';
   field('contact_opt_in').checked = account?.contact_opt_in ?? false;
   const choice = form.querySelector<HTMLInputElement>(
@@ -79,7 +87,12 @@ function fillAnswers(clerk: Clerk, account: Account | null): void {
   if (choice) choice.checked = true;
 }
 
-function renderKeys(clerk: Clerk, data: AccountResponse, refresh: () => Promise<void>): void {
+function renderKeys(
+  clerk: Clerk,
+  data: AccountResponse,
+  refresh: () => Promise<void>,
+  onRevoked: (prefix: string) => void,
+): void {
   const body = element<HTMLTableSectionElement>('keys-rows');
   body.replaceChildren();
   for (const key of data.keys) {
@@ -98,6 +111,7 @@ function renderKeys(clerk: Clerk, data: AccountResponse, refresh: () => Promise<
     revoke.type = 'button';
     revoke.className = 'link-button';
     revoke.textContent = 'Revoke';
+    revoke.setAttribute('aria-label', `Revoke ${key.prefix}`);
     revoke.addEventListener('click', async () => {
       if (!confirm(`Revoke ${key.prefix}? Downloads with it stop working within a few minutes.`)) {
         return;
@@ -105,7 +119,9 @@ function renderKeys(clerk: Clerk, data: AccountResponse, refresh: () => Promise<
       revoke.disabled = true;
       try {
         await api(clerk, 'DELETE', `keys/${key.prefix}`);
+        onRevoked(key.prefix);
         await refresh();
+        element('create-key').focus();
       } catch (error) {
         revoke.disabled = false;
         message('keys-error', describe(error));
@@ -125,6 +141,8 @@ function showNewKey(key: string): void {
   for (const node of document.querySelectorAll<HTMLElement>('[data-key-example]')) {
     node.textContent = key;
   }
+  message('copy-status', '');
+  element('copy-key').focus();
 }
 
 async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<void> {
@@ -161,6 +179,7 @@ async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<vo
     try {
       await verify(code);
       await onSignedIn();
+      focusShownState();
     } catch (error) {
       message('signin-error', describe(error));
     } finally {
@@ -189,14 +208,40 @@ async function start(): Promise<void> {
     return show('unavailable');
   }
 
+  let account: Account | null = null;
+  let shownKeyPrefix: string | null = null;
+
+  function editAnswers(editing: boolean): void {
+    fillAnswers(clerk, account);
+    element('answers-intro').hidden = editing;
+    element('answers-submit').textContent = editing ? 'Save answers' : 'Get my key';
+    element('answers-cancel').hidden = !editing;
+    message('answers-error', '');
+    show('answers');
+  }
+
   async function refresh(): Promise<void> {
     const data = await api<AccountResponse>(clerk, 'GET', 'account');
-    if (!data.account) {
-      fillAnswers(clerk, null);
-      return show('answers');
-    }
-    renderKeys(clerk, data, refresh);
+    account = data.account;
+    if (!account) return editAnswers(false);
+    renderKeys(clerk, data, refresh, (prefix) => {
+      if (prefix !== shownKeyPrefix) return;
+      element('new-key').hidden = true;
+      shownKeyPrefix = null;
+    });
     show('keys');
+  }
+
+  async function createKey(): Promise<void> {
+    const created = await api<{ key: string; prefix: string }>(clerk, 'POST', 'keys');
+    shownKeyPrefix = created.prefix;
+    try {
+      await refresh();
+    } catch (error) {
+      show('keys');
+      message('keys-error', describe(error));
+    }
+    showNewKey(created.key);
   }
 
   async function signedIn(): Promise<void> {
@@ -215,6 +260,7 @@ async function start(): Promise<void> {
     const data = new FormData(answers);
     const button = answers.querySelector('button[type="submit"]') as HTMLButtonElement | null;
     if (button) button.disabled = true;
+    const firstTime = account === null;
     try {
       await api(clerk, 'PUT', 'account', {
         name: data.get('name'),
@@ -223,9 +269,11 @@ async function start(): Promise<void> {
         building_note: data.get('building_note'),
         contact_opt_in: data.get('contact_opt_in') === 'on',
       });
-      const created = await api<{ key: string }>(clerk, 'POST', 'keys');
-      await refresh();
-      showNewKey(created.key);
+      if (firstTime) await createKey();
+      else {
+        await refresh();
+        element('edit-answers').focus();
+      }
     } catch (error) {
       message('answers-error', describe(error));
     } finally {
@@ -233,20 +281,35 @@ async function start(): Promise<void> {
     }
   });
 
-  element('create-key').addEventListener('click', async () => {
+  element('answers-cancel').addEventListener('click', () => {
+    show('keys');
+    element('edit-answers').focus();
+  });
+
+  element('edit-answers').addEventListener('click', () => {
+    editAnswers(true);
+    element<HTMLInputElement>('name').focus();
+  });
+
+  const createButton = element<HTMLButtonElement>('create-key');
+  createButton.addEventListener('click', async () => {
     message('keys-error', '');
+    createButton.disabled = true;
     try {
-      const created = await api<{ key: string }>(clerk, 'POST', 'keys');
-      await refresh();
-      showNewKey(created.key);
+      await createKey();
     } catch (error) {
       message('keys-error', describe(error));
+      createButton.disabled = false;
     }
   });
 
   element('copy-key').addEventListener('click', async () => {
-    await navigator.clipboard.writeText(element('new-key-value').textContent ?? '');
-    element('copy-key').textContent = 'Copied';
+    try {
+      await navigator.clipboard.writeText(element('new-key-value').textContent ?? '');
+      message('copy-status', 'Copied.');
+    } catch {
+      message('copy-status', "Couldn't copy. Select the key and copy it yourself.");
+    }
   });
 
   element('sign-out').addEventListener('click', async () => {

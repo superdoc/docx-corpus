@@ -243,10 +243,13 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getProcessedUrlHashes(opts?: { excludeFailed?: boolean }) {
+      // A stored file found unreadable (migration 014) is settled, so a retry skips its URL too.
       const rows = opts?.excludeFailed
         ? await sql<{ h: string }[]>`
             SELECT md5(source_url) as h FROM documents
             WHERE status IN ('uploaded', 'duplicate', 'removed')
+               OR (status = 'failed'
+                   AND error_message = ANY(${sql.array([...QUARANTINE_MESSAGES], "TEXT")}))
           `
         : await sql<{ h: string }[]>`
             SELECT md5(source_url) as h FROM documents

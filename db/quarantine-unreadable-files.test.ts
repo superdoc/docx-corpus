@@ -162,6 +162,18 @@ describe.skipIf(!url)("migration 014", () => {
     expect(row).toEqual({ status: "uploaded", crawl_id: "C2" });
   });
 
+  test("retrying failed URLs skips the documents it failed", async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message) VALUES
+        ('failed-fetch', 'https://example.com/fetch.docx', 'C1', 'failed', 'Request timeout')
+    `;
+    await sql.unsafe(migration);
+    const md5 = (s: string) => new Bun.CryptoHasher("md5").update(s).digest("hex");
+    const skipped = await db.getProcessedUrlHashes({ excludeFailed: true });
+    expect(skipped.has(md5("https://example.com/truncated.docx"))).toBe(true);
+    expect(skipped.has(md5("https://example.com/fetch.docx"))).toBe(false);
+  });
+
   test("a takedown still deletes the stored file", async () => {
     await sql.unsafe(migration);
     const plan = await db.getTakedownPlan({ ids: [], urls: ["https://example.com/truncated.docx"] });

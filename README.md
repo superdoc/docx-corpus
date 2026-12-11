@@ -74,7 +74,7 @@ Run `bun run corpus <command> --help` for every option.
 
 ## Configuration
 
-Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. Local development needs no secrets: `.env` points `DATABASE_URL` at the docker compose Postgres. Each profile is a separate set of production keys:
+Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. If that vault isn't in your default 1Password account, set `OP_ACCOUNT` to the account's sign-in address so secretspec and keypin look there. Local development needs no secrets: `.env` points `DATABASE_URL` at the docker compose Postgres. Each profile is a separate set of production keys:
 
 | Profile | Used by | Keys |
 |---|---|---|

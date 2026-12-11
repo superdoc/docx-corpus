@@ -30,6 +30,7 @@ interface DocumentRecord {
   document_topic: string | null;
   classification_confidence: number | null;
   classification_model: string | null;
+  classified_at: string | null;
 
   // Takedown
   removed_at: string | null;

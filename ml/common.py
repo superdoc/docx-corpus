@@ -92,7 +92,8 @@ def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
                             document_type = %s,
                             document_topic = %s,
                             classification_confidence = %s,
-                            classification_model = %s
+                            classification_model = %s,
+                            classified_at = NOW()
                         WHERE id = %s
                         """,
                         (

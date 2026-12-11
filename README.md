@@ -96,7 +96,7 @@ Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are de
 | Profile | Used by | Keys |
 |---|---|---|
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
-| `deploy` | GitHub Actions and the `docx-corpus-api` Worker | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| `deploy` | GitHub Actions and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `URL_SIGNING_SECRET`, and the [files Worker's keys](apps/files/README.md#secrets) |
 
 ```bash
 bun run corpus status                                          # Local, with .env
@@ -105,7 +105,7 @@ secretspec run --profile production -- bun run corpus status   # Production
 
 `scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` and `scrape --fetch lambda` invoke their Lambdas with the `docx-corpus-operator` access key in the `production` profile, which may invoke, deploy and update only `cdx-filter` and `cc-fetch`. The AWS SDK prefers `AWS_PROFILE` over that key, so leave it unset in your shell and `.env` to use the key, or set it to use a profile of your own instead, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
 
-[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the API Worker, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
+[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the Workers, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
 
 ```bash
 keypin check                                       # What's missing or unpublished

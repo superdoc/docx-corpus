@@ -12,7 +12,7 @@ import { runTakedown, type TakedownDeps } from "./commands/takedown";
 const URL_A = "https://a.example/1.docx";
 const URL_B = "https://b.example/1.docx";
 
-function fakeDeps(plan: TakedownPlan, { r2 = true } = {}) {
+function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
   const calls: string[] = [];
   const output: string[] = [];
   const deps: TakedownDeps = {
@@ -30,6 +30,7 @@ function fakeDeps(plan: TakedownPlan, { r2 = true } = {}) {
       if (!r2) throw new ConfigError("no R2");
       return {
         delete: async (key) => {
+          if (key === failDelete) throw new Error(`could not delete ${key}`);
           calls.push(`delete ${key}`);
         },
       };
@@ -84,6 +85,19 @@ describe("corpus takedown", () => {
     ]);
     expect(output).toContain("Rewrote manifest.txt with 41 documents.");
     expect(output).toContain("  https://docxcorp.us/documents/raw.docx");
+  });
+
+  test("still rewrites the manifest when a file fails to delete, then reports the failure", async () => {
+    const { deps, calls } = fakeDeps(plan, { failDelete: "extracted/clean.txt" });
+    await expect(
+      runTakedown(["--id", "raw", "--reason", "Owner request", "--delete"], deps),
+    ).rejects.toThrow("could not delete extracted/clean.txt");
+    expect(calls).toEqual([
+      "mark dup-1,raw (Owner request)",
+      "delete documents/clean.docx",
+      "manifest",
+      "close",
+    ]);
   });
 
   test("changes nothing when --delete has no R2 credentials", async () => {

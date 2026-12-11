@@ -136,8 +136,12 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
       plan.rows.map((r) => r.id),
       reason,
     );
-    for (const key of keys) await storage.delete(key);
-    const listed = await deps.publishManifest();
+    let listed: number;
+    try {
+      for (const key of keys) await storage.delete(key);
+    } finally {
+      listed = await deps.publishManifest();
+    }
 
     log("");
     log(`Marked ${marked} rows removed and deleted ${keys.length} files.`);

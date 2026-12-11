@@ -74,14 +74,30 @@ Run `bun run corpus <command> --help` for every option.
 
 ## Configuration
 
-Set these in `.env`. See [`.env.example`](.env.example) for the rest.
+Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. Local development needs no secrets: `.env` points `DATABASE_URL` at the docker compose Postgres. Each profile is a separate set of production keys:
 
-| Variable | Needed for |
-|---|---|
-| `DATABASE_URL` | Every command |
-| `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | `scrape`, `crawls`, and `cdx-filter`, which checks R2 for filtered shards so it invokes only the missing ones. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). |
-| `AWS_PROFILE` or `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` | `cdx-filter`. Needs `lambda:InvokeFunction` on the `cdx-filter` function. |
-| `ANTHROPIC_API_KEY` | Labeling training data for classification |
+| Profile | Used by | Keys |
+|---|---|---|
+| `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
+| `deploy` | GitHub Actions and the `docx-corpus-api` Worker | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+
+```bash
+bun run corpus status                                          # Local, with .env
+secretspec run --profile production -- bun run corpus status   # Production
+```
+
+`scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` also needs AWS credentials (`AWS_PROFILE`) with `lambda:InvokeFunction` on the `cdx-filter` function, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
+
+[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the API Worker, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
+
+```bash
+keypin check                                       # What's missing or unpublished
+keypin status                                      # When each key is due
+keypin publish --all --profile deploy              # After saving a key with secretspec set
+keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
+```
+
+The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, [give the pair to the cdx-filter Lambda](apps/cdx-filter/README.md#rotate-the-r2-keys), and revoke the old pair 15 minutes after its update reports `Successful`.
 
 ## Development
 
@@ -115,11 +131,13 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 
 ## Docker
 
-The image idles so you can `docker exec` into it for long runs. Its `.env` needs a `DATABASE_URL` the container can reach (`localhost` is the container itself). Without R2 credentials, `extract` uses `/app/corpus`, so mount a volume there.
+The image idles so you can `docker exec` into it for long runs. Its `DATABASE_URL` must be one the container can reach (`localhost` is the container itself). Without R2 credentials, `extract` uses `/app/corpus`, so mount a volume there. To run it against production, start it through secretspec and pass the keys by name, which `docker run` reads from its own environment and prefers over `.env`:
 
 ```bash
 docker build -t docx-corpus .
-docker run -d --name docx-corpus --env-file .env -v "$PWD/corpus:/app/corpus" docx-corpus
+docker run -d --name docx-corpus --env-file .env -v "$PWD/corpus:/app/corpus" docx-corpus   # Local
+secretspec run --profile production -- docker run -d --name docx-corpus --env-file .env \
+  -e DATABASE_URL -e CLOUDFLARE_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY docx-corpus   # Production
 docker exec -it docx-corpus bun run corpus scrape --crawl 3
 ```
 

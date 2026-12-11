@@ -15,7 +15,7 @@ Two deliberate differences: a missing object returns a plain-text 404 instead of
 
 ## Metering
 
-An anonymous download is counted when the request arrives, before the bucket is read: every `GET` without a key that may return the file from its first byte, meaning no `Range`, a range that starts at 0, or a suffix range. So a request that turns out to be a 304, 412 or 404 counts too. `HEAD` and ranges that start later don't count, so `wget -c` and parallel range downloaders count one file once. A stale `If-Range` that turns a later range into the whole file counts once.
+An anonymous download is counted when the request arrives, before the bucket is read: every `GET` without a key, whatever it returns, so a 304, 412, 416 or 404 counts too. Ranges count as well, because a .docx always starts with the same byte and a range from byte 1 is the whole file. So resuming with `wget -c` costs one more, and a parallel range downloader costs one per part; a key avoids both. `HEAD` doesn't count, and a stale `If-Range` that turns a range into the whole file counts once.
 
 - **Limit.** When the count passes `ANON_DAILY_LIMIT` (a `[vars]` entry in [`wrangler.toml`](wrangler.toml), 100 by default), the request gets a 429 without reading the bucket. Its `Retry-After` is the seconds until 00:00 UTC, and its plain-text body says what happened, that a free key at docxcorp.us/keys lifts the limit, and how to send one. Refused requests keep counting. If the meter fails, the file is served and the error is logged.
 - **Client.** The `CF-Connecting-IP` address, with IPv6 cut to its /64. The Worker hashes it with HMAC-SHA256 under a daily key, `HMAC(METER_SECRET, <UTC date>)`. Raw IPs are never stored or logged, and hashes from different days can't be linked.

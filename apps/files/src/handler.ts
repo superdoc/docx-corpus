@@ -139,7 +139,7 @@ async function serveDocument(
 ): Promise<Response> {
   const isHead = request.method === "HEAD";
   const range = isHead ? undefined : parseRange(request.headers.get("Range"));
-  if (!downloader && !metered && !isHead && (!range || !("offset" in range) || !range.offset)) {
+  if (!downloader && !metered && !isHead) {
     const refused = await meterAnonymous(request, deps);
     if (refused) return refused;
     metered = true;

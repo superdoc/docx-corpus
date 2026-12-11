@@ -516,7 +516,7 @@ describe("download metering", () => {
     expect(order).toEqual(["record", "get"]);
   });
 
-  test("records a range that starts at byte 0, and a suffix range", async () => {
+  test("records a range that starts at byte 0 and a suffix range", async () => {
     expect((await download({ headers: { Range: "bytes=0-99" } })).recorded).toHaveLength(1);
     expect((await download({ headers: { Range: "bytes=-10" } })).recorded).toHaveLength(1);
   });
@@ -543,18 +543,16 @@ describe("download metering", () => {
     expect(recorded).toHaveLength(2);
   });
 
-  const uncounted: [string, RequestInit][] = [
-    ["HEAD", { method: "HEAD" }],
-    ["a resumed range", { headers: { Range: "bytes=500-" } }],
-    ["a range starting past the end", { headers: { Range: "bytes=5000-" } }],
-  ];
+  test("counts every ranged GET, so a range from byte 1 can't skip the meter", async () => {
+    for (const range of ["bytes=1-", "bytes=500-", "bytes=5000-"]) {
+      expect((await download({ headers: { Range: range } })).recorded).toHaveLength(1);
+    }
+  });
 
-  for (const [name, init] of uncounted) {
-    test(`does not record ${name}`, async () => {
-      const { recorded } = await download(init);
-      expect(recorded).toEqual([]);
-    });
-  }
+  test("does not record HEAD", async () => {
+    const { recorded } = await download({ method: "HEAD" });
+    expect(recorded).toEqual([]);
+  });
 
   test("does not record a request without CF-Connecting-IP", async () => {
     const { meter, recorded } = fakeMeter();
@@ -662,8 +660,10 @@ describe("anonymous daily limit", () => {
     expect((await attempt(10, {}, 10)).response.status).toBe(200);
   });
 
-  test("a resumed range or HEAD is never refused", async () => {
-    expect((await attempt(500, { headers: { Range: "bytes=500-" } })).response.status).toBe(206);
+  test("a ranged GET over the limit is refused, HEAD never is", async () => {
+    for (const range of ["bytes=1-", "bytes=500-", "bytes=-10"]) {
+      expect((await attempt(101, { headers: { Range: range } })).response.status).toBe(429);
+    }
     expect((await attempt(500, { method: "HEAD" })).response.status).toBe(200);
   });
 

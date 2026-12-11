@@ -94,6 +94,11 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     return result.map((r) => `${r.crawl_id} ${r.status} ${r.source_url}`).sort();
   }
 
+  test("two URLs with the same new content at once keep one upload and one duplicate", async () => {
+    await Promise.all([run(URL_A, "C1", returns(DOCX)), run(URL_B, "C1", returns(DOCX))]);
+    expect(await rows()).toEqual([`C1 duplicate ${URL_B}`, `C1 uploaded ${URL_A}`]);
+  });
+
   test("two URLs with the same invalid content keep one record each", async () => {
     await run(URL_A, "C1", returns(INVALID));
     await run(URL_B, "C1", returns(INVALID));

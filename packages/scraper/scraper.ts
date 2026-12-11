@@ -92,12 +92,33 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   }
 
   try {
-    await recordDocx(record, fetched, ctx, scopedId, filename);
+    await oneAtATime(fetched.sha256, () => recordDocx(record, fetched, ctx, scopedId, filename));
   } catch (err) {
     await fetched.discard().catch(() => {});
     throw err;
   }
 }
+
+/** Runs `fn` once every earlier call with the same key has settled. */
+function keyedQueue() {
+  const tails = new Map<string, Promise<void>>();
+  return <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const result = (tails.get(key) ?? Promise.resolve()).then(fn);
+    const tail = result.then(
+      () => {},
+      () => {},
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    return result;
+  };
+}
+
+// Captures of the same bytes take turns, so the first is recorded under the hash and the others
+// see it and become duplicates instead of replacing its source URL.
+const oneAtATime = keyedQueue();
 
 async function recordDocx(
   record: CdxRecord,

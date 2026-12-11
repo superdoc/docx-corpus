@@ -245,6 +245,7 @@ describe("processRecord with cc-fetch results", () => {
     result: Omit<CcFetchResult, "url">,
     staging: Staging,
     db: Partial<Pick<DbClient, "getDocument" | "findRemoved">> = {},
+    onOutcome: (doc: Outcome) => void = () => {},
   ) {
     const outcomes: Outcome[] = [];
     const stats = { saved: 0, skipped: 0, failed: 0 };
@@ -258,6 +259,7 @@ describe("processRecord with cc-fetch results", () => {
       db: {
         recordOutcome: async (doc) => {
           outcomes.push(doc);
+          onOutcome(doc);
         },
         getDocument: db.getDocument ?? (async () => null),
         findRemoved: db.findRemoved ?? (async () => null),
@@ -419,14 +421,28 @@ describe("processRecord with cc-fetch results", () => {
     const urlA = "https://a.example/x.docx";
     const urlB = "https://b.example/x.docx";
 
-    test("both accepted: documents/ gets the bytes and both staged copies are gone", async () => {
+    test("new bytes: the first is uploaded, the second a duplicate of it, and both staged copies are gone", async () => {
       const bucket = fakeBucket([STAGED, STAGED_2]);
-      const [a, b] = await Promise.all([
-        run(urlA, staged(STAGED), bucket.staging),
-        run(urlB, staged(STAGED_2), bucket.staging),
+      const rows = new Map<string, string>();
+      const db = {
+        getDocument: async (sha256: string) => {
+          await Bun.sleep(1);
+          const source_url = rows.get(sha256);
+          return source_url === undefined ? null : { id: sha256, source_url };
+        },
+      };
+      const tracked = (url: string, key: string) =>
+        run(url, staged(key), bucket.staging, db, (o) => {
+          if (o.status === "uploaded") rows.set(o.id, o.source_url);
+        });
+      const [a, b] = await Promise.all([tracked(urlA, STAGED), tracked(urlB, STAGED_2)]);
+      expect([...a.outcomes, ...b.outcomes].map((o) => o.status)).toEqual([
+        "uploaded",
+        "duplicate",
       ]);
-      expect([...a.outcomes, ...b.outcomes].map((o) => o.status)).toEqual(["uploaded", "uploaded"]);
-      expect([a.stats, b.stats].map((s) => s.saved).sort()).toEqual([0, 1]);
+      expect(b.outcomes[0]).toMatchObject({ error_message: `duplicate content of ${SHA}` });
+      expect(rows).toEqual(new Map([[SHA, urlA]]));
+      expect([a.stats, b.stats].map((s) => s.saved)).toEqual([1, 0]);
       expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
       expect(bucket.log.filter((l) => l.includes(" documents/") && l.startsWith("delete"))).toEqual(
         [],

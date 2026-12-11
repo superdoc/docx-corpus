@@ -190,8 +190,7 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
     throw new Error("Invalid WARC record: no HTTP header separator found");
   }
 
-  // Parse HTTP headers
-  const httpHeaders = decoder.decode(httpData.slice(0, httpHeaderEnd));
+  const httpHeaders = decodeHttpHeaders(httpData.slice(0, httpHeaderEnd));
   const httpLines = httpHeaders.split("\r\n");
 
   let httpContentLength: number | null = null;
@@ -221,6 +220,15 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
     contentLength: content.length,
     ...(contentDisposition ? { contentDisposition } : {}),
   };
+}
+
+/** HTTP header bytes as UTF-8, or as ISO-8859-1 when they are not valid UTF-8. */
+function decodeHttpHeaders(data: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return Array.from(data, (byte) => String.fromCharCode(byte)).join("");
+  }
 }
 
 /**

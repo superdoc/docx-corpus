@@ -42,6 +42,7 @@ Environment Variables
   R2_ACCESS_KEY_ID        R2 access key
   R2_SECRET_ACCESS_KEY    R2 secret key
   R2_BUCKET_NAME          R2 bucket (default: docx-corpus)
+  R2_ENDPOINT             S3-compatible endpoint to use in place of R2 (e.g. local)
   EXTRACT_WORKERS         Worker count (default: 4)
 
 Examples

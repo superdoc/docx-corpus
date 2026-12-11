@@ -6,6 +6,7 @@ import {
   createR2Storage,
   type DbClient,
   DOCUMENTS_PREFIX,
+  describeR2,
   formatDuration,
   formatProgress,
   generateManifest,
@@ -240,7 +241,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     }
 
     section("Configuration");
-    keyValue("Storage", `R2 (${r2.bucket})`);
+    keyValue("Storage", describeR2(r2));
     keyValue("Crawl(s)", resolvedCrawlIds.join(", "));
     keyValue("Workers", config.crawl.concurrency);
     if (force) keyValue("Force", "re-process all URLs");

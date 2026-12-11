@@ -16,7 +16,8 @@ from dotenv import load_dotenv
 env_path = Path(__file__).parent.parent / ".env"
 load_dotenv(env_path)
 
-TEXT_BASE_URL = "https://docxcorp.us/extracted"
+DEFAULT_TEXT_BASE_URL = "https://docxcorp.us/extracted"
+TEXT_BASE_URL = (os.getenv("EXTRACTED_TEXT_BASE_URL") or DEFAULT_TEXT_BASE_URL).rstrip("/")
 
 
 def get_db_connection():

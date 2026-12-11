@@ -99,7 +99,7 @@ Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are de
 | Profile | Used by | Keys |
 |---|---|---|
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
-| `deploy` | GitHub Actions and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `URL_SIGNING_SECRET`, and the [files Worker's keys](apps/files/README.md#secrets) |
+| `deploy` | GitHub Actions, including the site build, and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `METER_SECRET`, `USAGE_TOKEN`, `FILES_DATABASE_URL` (the files Worker's role), `URL_SIGNING_SECRET`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` |
 
 ```bash
 bun run corpus status                                          # Local, with .env

@@ -99,7 +99,7 @@ keypin publish --all --profile deploy              # After saving a key with sec
 keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
 ```
 
-The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, [give the pair to the cdx-filter Lambda](apps/cdx-filter/README.md#rotate-the-r2-keys), then revoke the old pair.
+The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, [give the pair to the cdx-filter Lambda](apps/cdx-filter/README.md#rotate-the-r2-keys), and revoke the old pair once its update reports `Successful`.
 
 ## Development
 

@@ -2,6 +2,15 @@ import { SQL } from "bun";
 
 type DocumentStatus = "uploaded" | "failed" | "duplicate" | "removed";
 
+/** The error_message values db/migrations/014_quarantine_unreadable_files.sql gives the stored files it fails. */
+export const QUARANTINE_MESSAGES = [
+  "stored file is truncated: no end of central directory",
+  "stored file is corrupt: zip integrity check failed",
+  "stored file is corrupt: unexpected bytes after the zip archive",
+] as const;
+
+const QUARANTINE_LIST = QUARANTINE_MESSAGES.map((m) => `'${m.replaceAll("'", "''")}'`).join(", ");
+
 interface DocumentRecord {
   id: string; // SHA-256 hash
   source_url: string;
@@ -149,10 +158,15 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
     .map((key) => `${key} = EXCLUDED.${key}`)
     .join(", ");
 
+  // Removed documents, and stored files found unreadable (migration 014), keep their status
+  // when the same bytes are scraped again; other failed rows are retried.
   await sql.unsafe(
     `INSERT INTO documents (${columns.join(", ")}) VALUES (${placeholders})
      ON CONFLICT (id) DO UPDATE SET ${updateClauses}
-     WHERE documents.status IS DISTINCT FROM 'removed'`,
+     WHERE documents.status IS DISTINCT FROM 'removed'
+       AND NOT (documents.status = 'failed'
+                AND documents.error_message IS NOT NULL
+                AND documents.error_message IN (${QUARANTINE_LIST}))`,
     values as unknown[],
   );
 }
@@ -167,16 +181,20 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       await sql.begin(async (tx) => {
         // Serialize captures of the same URL in the same crawl until commit.
         await tx`SELECT pg_advisory_xact_lock(hashtext(${doc.source_url}), hashtext(${doc.crawl_id}))`;
+        // A stored file found unreadable (migration 014) is a settled outcome, like a success:
+        // it is never replaced, and a failure never sits beside it.
+        const quarantined = sql.array([...QUARANTINE_MESSAGES], "TEXT");
         await tx`
           DELETE FROM documents
           WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
             AND status = 'failed' AND id <> ${doc.id}
+            AND (error_message IS NULL OR error_message <> ALL(${quarantined}))
         `;
         if (doc.status === "failed") {
           const [settled] = await tx`
             SELECT 1 FROM documents
             WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-              AND status <> 'failed'
+              AND (status <> 'failed' OR error_message = ANY(${quarantined}))
             LIMIT 1
           `;
           // A failure never replaces or sits beside a success; drop any row under its own ID too.
@@ -225,10 +243,13 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getProcessedUrlHashes(opts?: { excludeFailed?: boolean }) {
+      // A stored file found unreadable (migration 014) is settled, so a retry skips its URL too.
       const rows = opts?.excludeFailed
         ? await sql<{ h: string }[]>`
             SELECT md5(source_url) as h FROM documents
             WHERE status IN ('uploaded', 'duplicate', 'removed')
+               OR (status = 'failed'
+                   AND error_message = ANY(${sql.array([...QUARANTINE_MESSAGES], "TEXT")}))
           `
         : await sql<{ h: string }[]>`
             SELECT md5(source_url) as h FROM documents
@@ -278,11 +299,11 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     async getTakedownPlan({ ids, urls }) {
       const idList = sql.array(ids, "TEXT");
       const urlList = sql.array(urls, "TEXT");
-      // A row stores a file when it is a published (or since removed) document under its
-      // content hash; dup-, failed- and removed- rows store nothing. A row whose content
-      // duplicates a document names it in error_message. Raw documents whose served
-      // corrections have the same bytes serve the same file; until served_at is set, a raw
-      // document still serves its own bytes.
+      // A published, failed or removed row under its content hash may store a file: an unreadable
+      // one (migration 014) does, a legacy failure may not, and its keys are deleted if present.
+      // dup-, failed- and removed- rows store nothing. A row whose content duplicates a document
+      // names it in error_message. Raw documents whose served corrections have the same bytes
+      // serve the same file; until served_at is set, a raw document still serves its own bytes.
       const files = await sql<{ id: string; corrected_id: string | null }[]>`
         WITH named AS (
           SELECT id, status, error_message FROM documents
@@ -300,7 +321,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
                  END AS id
           FROM named
           WHERE error_message LIKE 'duplicate content of %'
-             OR (status IN ('uploaded', 'removed') AND id !~ '^(dup|failed|removed)-')
+             OR (status IN ('uploaded', 'failed', 'removed') AND id !~ '^(dup|failed|removed)-')
         ),
         corrected AS (
           SELECT corrected_id FROM document_corrections
@@ -309,7 +330,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         SELECT d.id, c.corrected_id
         FROM documents d
         LEFT JOIN document_corrections c ON c.raw_id = d.id AND c.status = 'corrected'
-        WHERE d.status IN ('uploaded', 'removed')
+        WHERE d.status IN ('uploaded', 'failed', 'removed')
           AND (d.id IN (SELECT id FROM seeds)
                OR (c.served_at IS NOT NULL
                    AND (c.corrected_id IN (SELECT id FROM seeds)

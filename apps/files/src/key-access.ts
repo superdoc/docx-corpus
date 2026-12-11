@@ -3,7 +3,7 @@ import type { KeyDirectory } from "./accounts";
 
 export const KEY_CACHE_TTL_MS = 60_000;
 export const KEY_CACHE_STALE_MS = 60 * 60_000;
-const MAX_ENTRIES = 10_000;
+export const MAX_ENTRIES = 10_000;
 
 interface Entry<V> {
   value: V;
@@ -32,7 +32,11 @@ export class LookupCache<V> {
     if (inFlight) return inFlight;
     const loading = this.load(key)
       .then((value) => {
-        if (this.entries.size >= MAX_ENTRIES) this.entries.clear();
+        this.entries.delete(key);
+        if (this.entries.size >= MAX_ENTRIES) {
+          const oldest = this.entries.keys().next().value;
+          if (oldest !== undefined) this.entries.delete(oldest);
+        }
         this.entries.set(key, { value, loadedAt: this.now() });
         return value;
       })

@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { generateKey, hashKey } from "@docx-corpus/shared/download-keys";
 import type { KeyDirectory } from "./accounts";
-import { createKeyAccess, KEY_CACHE_STALE_MS, KEY_CACHE_TTL_MS, LookupCache } from "./key-access";
+import {
+  createKeyAccess,
+  KEY_CACHE_STALE_MS,
+  KEY_CACHE_TTL_MS,
+  LookupCache,
+  MAX_ENTRIES,
+} from "./key-access";
 
 function clock() {
   let now = 0;
@@ -45,6 +51,21 @@ describe("LookupCache", () => {
     time.advance(KEY_CACHE_STALE_MS);
     await expect(cache.get("a")).rejects.toThrow("database unavailable");
     await expect(cache.get("b")).rejects.toThrow("database unavailable");
+  });
+
+  test("a flood of unknown keys evicts the least recently loaded entries, not every entry", async () => {
+    const loads: string[] = [];
+    const cache = new LookupCache(async (key) => {
+      loads.push(key);
+      return key;
+    }, clock().now);
+    await cache.get("first");
+    await cache.get("real");
+    for (let i = 0; i < MAX_ENTRIES - 1; i++) await cache.get(`unknown-${i}`);
+    loads.length = 0;
+    await cache.get("real");
+    await cache.get("first");
+    expect(loads).toEqual(["first"]);
   });
 
   test("delete forgets a value at once", async () => {

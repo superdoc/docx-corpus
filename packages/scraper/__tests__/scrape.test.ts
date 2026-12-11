@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
-import { type ScrapeDeps, scrape } from "../scraper";
+import { createRateLimiter } from "../rate-limiter";
+import { type ProcessContext, processRecord, type ScrapeDeps, scrape } from "../scraper";
 
 const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
 const config: Config = {
@@ -104,5 +105,56 @@ describe("scrape", () => {
     await expect(scrape(options, deps)).rejects.toThrow("C: R2 connection reset");
     expect(calls.duplicates).toEqual([url]);
     expect(calls.manifest).toBe(0);
+  });
+});
+
+describe("processRecord filenames", () => {
+  const DOCX = new Uint8Array([
+    0x50,
+    0x4b,
+    0x03,
+    0x04,
+    ...new TextEncoder().encode("[Content_Types].xml word/document.xml ".repeat(4)),
+  ]);
+  const word = "https://www.legislation.gov.au/F2020L01234/latest/word";
+
+  async function filenameFor(url: string, fetch: ProcessContext["fetch"]) {
+    const filenames: (string | null | undefined)[] = [];
+    await processRecord(record(url), {
+      db: {
+        recordOutcome: async (doc) => {
+          filenames.push(doc.original_filename);
+        },
+        getDocument: async () => null,
+        findRemoved: async () => null,
+      },
+      storage: {
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      },
+      config,
+      crawlId: "C",
+      stats: { saved: 0, skipped: 0, failed: 0 },
+      rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
+      processedHashes: new Set(),
+      fetch,
+    });
+    return filenames;
+  }
+
+  test("come from the response's Content-Disposition", async () => {
+    const fetch = async () => ({
+      content: DOCX,
+      contentLength: DOCX.length,
+      contentDisposition: 'attachment; filename="F2020L01234.docx"',
+    });
+    expect(await filenameFor(word, fetch)).toEqual(["F2020L01234.docx"]);
+  });
+
+  test("are unknown.docx when neither the response nor the URL names the file", async () => {
+    const fetch = async () => ({ content: DOCX, contentLength: DOCX.length });
+    expect(await filenameFor(word, fetch)).toEqual(["unknown.docx"]);
   });
 });

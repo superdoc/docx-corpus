@@ -75,6 +75,16 @@ describe("parseWarcRecord", () => {
     expect(result.contentLength).toBe(5);
   });
 
+  test("returns the HTTP Content-Disposition header", () => {
+    const header = 'HTTP/1.1 200 OK\r\ncontent-disposition: attachment; filename="a.docx"\r\n\r\n';
+    expect(parseWarcRecord(warcRecord(header, "x")).contentDisposition).toBe(
+      'attachment; filename="a.docx"',
+    );
+    expect(
+      parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "x")).contentDisposition,
+    ).toBeUndefined();
+  });
+
   test("handles binary body content", () => {
     const binaryBody = new Uint8Array([0x00, 0xff, 0x50, 0x4b, 0x03, 0x04]);
     const result = parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", binaryBody));

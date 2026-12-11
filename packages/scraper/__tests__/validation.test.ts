@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeHash, extractFilename, validateDocx } from "../validation";
+import { computeHash, validateDocx } from "../validation";
 
 describe("validateDocx", () => {
   // Helper to create minimal valid DOCX-like data
@@ -91,41 +91,6 @@ describe("validateDocx", () => {
 
     const result = validateDocx(data);
     expect(result.isValid).toBe(true);
-  });
-});
-
-describe("extractFilename", () => {
-  test("extracts simple filename from URL", () => {
-    expect(extractFilename("https://example.com/doc.docx")).toBe("doc.docx");
-  });
-
-  test("extracts filename from URL with path", () => {
-    expect(extractFilename("https://example.com/files/reports/doc.docx")).toBe("doc.docx");
-  });
-
-  test("decodes URL-encoded filename", () => {
-    expect(extractFilename("https://example.com/my%20doc.docx")).toBe("my doc.docx");
-  });
-
-  test("decodes complex URL encoding", () => {
-    expect(extractFilename("https://example.com/file%26name%3D1.docx")).toBe("file&name=1.docx");
-  });
-
-  test("handles URL with query parameters", () => {
-    // URL.pathname strips query params, so only the filename is returned
-    expect(extractFilename("https://example.com/doc.docx?v=1")).toBe("doc.docx");
-  });
-
-  test("returns unknown.docx for URL without path", () => {
-    expect(extractFilename("https://example.com/")).toBe("unknown.docx");
-  });
-
-  test("returns unknown.docx for invalid URL", () => {
-    expect(extractFilename("not a valid url")).toBe("unknown.docx");
-  });
-
-  test("handles URL with trailing slash", () => {
-    expect(extractFilename("https://example.com/files/")).toBe("unknown.docx");
   });
 });
 

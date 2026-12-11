@@ -24,6 +24,7 @@ export interface DocumentBucket {
 export interface HandlerDeps {
   bucket: DocumentBucket;
   meter: Meter;
+  usageToken?: string;
   now: () => Date;
   waitUntil: (promise: Promise<unknown>) => void;
 }
@@ -38,6 +39,7 @@ const CACHE_CONTROL = "max-age=14400";
 
 export async function handleRequest(request: Request, deps: HandlerDeps): Promise<Response> {
   const { pathname } = new URL(request.url);
+  if (pathname === "/documents/usage") return usage(request, deps);
   if (request.method === "OPTIONS") return preflight(request);
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD, OPTIONS" } });
@@ -102,6 +104,32 @@ function meterDownload(request: Request, deps: HandlerDeps): void {
         console.error("Metering failed:", error instanceof Error ? error.message : error);
       }),
   );
+}
+
+async function usage(request: Request, deps: HandlerDeps): Promise<Response> {
+  const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
+  if (!(await bearerMatches(request.headers.get("Authorization"), deps.usageToken))) {
+    return new Response("Unauthorized\n", {
+      status: 401,
+      headers: { ...headers, "WWW-Authenticate": "Bearer" },
+    });
+  }
+  if (request.method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...headers, Allow: "GET" } });
+  }
+  return Response.json(await deps.meter.usage(), { headers });
+}
+
+async function bearerMatches(header: string | null, token: string | undefined): Promise<boolean> {
+  if (!token || !header?.startsWith("Bearer ")) return false;
+  const encoder = new TextEncoder();
+  const digest = async (value: string) =>
+    new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  const given = await digest(header.slice("Bearer ".length));
+  const expected = await digest(token);
+  let difference = 0;
+  for (let i = 0; i < expected.length; i++) difference |= (given[i] ?? 0) ^ (expected[i] ?? 0);
+  return difference === 0;
 }
 
 export function parseRange(header: string | null): ByteRange | undefined {

@@ -7,6 +7,7 @@ interface Env {
   DOCUMENTS: R2Bucket;
   USAGE: DurableObjectNamespace<UsageCounter>;
   METER_SECRET?: string;
+  USAGE_TOKEN?: string;
 }
 
 export class UsageCounter extends DurableObject<Env> {
@@ -50,6 +51,7 @@ export default {
     return handleRequest(request, {
       bucket: env.DOCUMENTS,
       meter,
+      usageToken: env.USAGE_TOKEN,
       now: () => new Date(),
       waitUntil: (promise) => ctx.waitUntil(promise),
     });

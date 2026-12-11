@@ -509,3 +509,57 @@ describe("download metering", () => {
     });
   }
 });
+
+describe("usage report", () => {
+  const TOKEN = "usage-token";
+  const REPORT = {
+    retention_days: 30,
+    days: [
+      {
+        day: "2026-12-11",
+        downloads: 3,
+        clients: 1,
+        limits: [{ limit: 10, clients_over: 0, downloads_over: 0 }],
+        client_kinds: [{ kind: "python" as const, downloads: 3, share: 1 }],
+      },
+    ],
+  };
+  const meter: Meter = { record: async () => 0, usage: async () => REPORT };
+
+  function usageRequest(init: RequestInit = {}) {
+    return handleRequest(request("/documents/usage", init), deps({ meter, usageToken: TOKEN }));
+  }
+
+  test("returns the aggregate report for the right bearer token", async () => {
+    const response = await usageRequest({ headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual(REPORT);
+  });
+
+  for (const authorization of [null, "Bearer wrong", `Basic ${TOKEN}`, TOKEN, "Bearer "]) {
+    test(`is 401 with Authorization: ${authorization}`, async () => {
+      const headers = authorization === null ? undefined : { Authorization: authorization };
+      const response = await usageRequest({ headers });
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toBe("Bearer");
+      expect(await response.text()).not.toContain("2026-12-11");
+    });
+  }
+
+  test("is 401 for every token when no token is configured", async () => {
+    const response = await handleRequest(
+      request("/documents/usage", { headers: { Authorization: "Bearer " } }),
+      deps({ meter }),
+    );
+    expect(response.status).toBe(401);
+  });
+
+  test("only answers GET", async () => {
+    const response = await usageRequest({
+      method: "POST",
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(response.status).toBe(405);
+  });
+});

@@ -17,7 +17,7 @@
     "setup:extractor": "bun run --cwd packages/extractor setup",
     "prepare": "lefthook install",
     "test:growth": "node --test tests/growth-attribution.test.mjs",
-    "check:python": "uv run --project ml --locked ruff check && uv run --project ml --locked ruff format --check && uv run --project ml --locked pyright && uv run --project ml --locked python -I ml/test_label_records.py && python3 -I scripts/test_fix_trailing_warc_bytes.py"
+    "check:python": "uv run --project ml --locked ruff check && uv run --project ml --locked ruff format --check && uv run --project ml --locked pyright && uv run --project ml --locked python -I ml/test_label_records.py && uv run --project ml --locked python -I ml/test_export_hf.py && python3 -I scripts/test_fix_trailing_warc_bytes.py"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.6",

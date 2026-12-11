@@ -2,6 +2,15 @@ import { SQL } from "bun";
 
 type DocumentStatus = "uploaded" | "failed" | "duplicate" | "removed";
 
+/** The error_message values db/migrations/014_quarantine_unreadable_files.sql gives the stored files it fails. */
+export const QUARANTINE_MESSAGES = [
+  "stored file is truncated: no end of central directory",
+  "stored file is corrupt: zip integrity check failed",
+  "stored file is corrupt: unexpected bytes after the zip archive",
+] as const;
+
+const QUARANTINE_LIST = QUARANTINE_MESSAGES.map((m) => `'${m.replaceAll("'", "''")}'`).join(", ");
+
 interface DocumentRecord {
   id: string; // SHA-256 hash
   source_url: string;
@@ -150,12 +159,14 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
     .join(", ");
 
   // Removed documents, and stored files found unreadable (migration 014), keep their status
-  // when the same bytes are scraped again.
+  // when the same bytes are scraped again; other failed rows are retried.
   await sql.unsafe(
     `INSERT INTO documents (${columns.join(", ")}) VALUES (${placeholders})
      ON CONFLICT (id) DO UPDATE SET ${updateClauses}
      WHERE documents.status IS DISTINCT FROM 'removed'
-       AND (documents.status IS DISTINCT FROM 'failed' OR documents.id LIKE 'failed-%')`,
+       AND NOT (documents.status = 'failed'
+                AND documents.error_message IS NOT NULL
+                AND documents.error_message IN (${QUARANTINE_LIST}))`,
     values as unknown[],
   );
 }
@@ -170,18 +181,20 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       await sql.begin(async (tx) => {
         // Serialize captures of the same URL in the same crawl until commit.
         await tx`SELECT pg_advisory_xact_lock(hashtext(${doc.source_url}), hashtext(${doc.crawl_id}))`;
-        // Only failed- rows are failed captures; a failed row under a content hash is a stored
-        // file found unreadable (migration 014) and stays, like a success.
+        // A stored file found unreadable (migration 014) is a settled outcome, like a success:
+        // it is never replaced, and a failure never sits beside it.
+        const quarantined = sql.array([...QUARANTINE_MESSAGES], "TEXT");
         await tx`
           DELETE FROM documents
           WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-            AND status = 'failed' AND id LIKE 'failed-%' AND id <> ${doc.id}
+            AND status = 'failed' AND id <> ${doc.id}
+            AND (error_message IS NULL OR error_message <> ALL(${quarantined}))
         `;
         if (doc.status === "failed") {
           const [settled] = await tx`
             SELECT 1 FROM documents
             WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-              AND (status <> 'failed' OR id NOT LIKE 'failed-%')
+              AND (status <> 'failed' OR error_message = ANY(${quarantined}))
             LIMIT 1
           `;
           // A failure never replaces or sits beside a success; drop any row under its own ID too.

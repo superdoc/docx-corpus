@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { createDb, type DbClient } from "../packages/shared/db";
+import { createDb, type DbClient, QUARANTINE_MESSAGES } from "../packages/shared/db";
 import { SQL } from "bun";
 
 // Needs a database with db/schema.sql applied. Deletes every row in `documents` and
@@ -16,7 +16,13 @@ const undo = migration
   .join("\n");
 
 const notValid = (id: string) => `Input document ${id}.docx is not valid.`;
-const TRUNCATED = "stored file is truncated: no end of central directory";
+const [TRUNCATED, CORRUPT, EXCESS] = QUARANTINE_MESSAGES;
+
+test("migration 014 writes and undoes exactly the messages db.ts keeps failed", () => {
+  const quoted = (sql: string) => [...sql.matchAll(/'(stored file [^']*)'/g)].map((m) => m[1]);
+  expect(quoted(migration.split("BEGIN;")[1])).toEqual([...QUARANTINE_MESSAGES]);
+  expect(quoted(undo)).toEqual([...QUARANTINE_MESSAGES]);
+});
 
 describe.skipIf(!url)("migration 014", () => {
   let sql: SQL;
@@ -86,8 +92,8 @@ describe.skipIf(!url)("migration 014", () => {
   ];
   const after = [
     "corrected uploaded",
-    "corrupt failed stored file is corrupt: zip integrity check failed",
-    "excess failed stored file is corrupt: unexpected bytes after the zip archive",
+    `corrupt failed ${CORRUPT}`,
+    `excess failed ${EXCESS}`,
     "excess-readable uploaded",
     "not-valid-unflagged uploaded",
     `truncated failed ${TRUNCATED}`,
@@ -137,6 +143,23 @@ describe.skipIf(!url)("migration 014", () => {
       error_message: "Request timeout",
     });
     expect(await outcomes()).toEqual(after);
+  });
+
+  test("storing the same bytes again recovers a failed document the migration did not fail", async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message) VALUES
+        ('backfilled', 'https://example.com/backfilled.docx', 'C1', 'failed',
+         'backfill: valid docx but not uploaded to R2')
+    `;
+    await sql.unsafe(migration);
+    await db.recordOutcome({
+      id: "backfilled",
+      source_url: "https://example.com/backfilled.docx",
+      crawl_id: "C2",
+      status: "uploaded",
+    });
+    const [row] = await sql`SELECT status, crawl_id FROM documents WHERE id = 'backfilled'`;
+    expect(row).toEqual({ status: "uploaded", crawl_id: "C2" });
   });
 
   test("a takedown still deletes the stored file", async () => {

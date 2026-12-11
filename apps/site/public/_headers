@@ -1,6 +1,2 @@
 /*
   Cache-Control: public, max-age=300, stale-while-revalidate=3600
-
-/_astro/*
-  ! Cache-Control
-  Cache-Control: public, max-age=31536000, immutable

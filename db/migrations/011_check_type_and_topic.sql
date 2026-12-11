@@ -1,6 +1,6 @@
 -- Migration 011: limit document_type and document_topic to the taxonomy
 --
--- The allowed values are the IDs in scripts/classification/taxonomy.json;
+-- The allowed values are the IDs in ml/taxonomy.json;
 -- db/taxonomy-constraints.test.ts fails if they differ. A taxonomy change
 -- needs a new migration that drops and re-adds both constraints.
 --

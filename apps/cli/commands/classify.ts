@@ -9,8 +9,8 @@ Usage
   corpus classify [options]
 
 Runs the trained XLM-RoBERTa classifiers on all unclassified documents.
-Wraps scripts/classification/classify.py, run with uv in the
-scripts/classification project. uv installs its dependencies on first run.
+Wraps ml/classify.py, run with uv in the ml project. uv installs its
+dependencies on first run.
 Documents extracted with no words are reported as "no text" and skipped.
 
 Options
@@ -24,7 +24,7 @@ Options
 
 Setup
   Install uv (https://docs.astral.sh/uv/). --modal also installs the
-  project's modal extra and needs Modal set up (see scripts/classification).
+  project's modal group and needs Modal set up (see ml/README.md).
 
 Examples
   corpus classify                              # Classify all pending
@@ -60,7 +60,7 @@ export async function runClassify(args: string[]) {
       return;
     }
 
-    const scriptDir = resolve(import.meta.dir, "../../../scripts/classification");
+    const scriptDir = resolve(import.meta.dir, "../../../ml");
     const scriptPath = resolve(scriptDir, "classify.py");
 
     const pythonArgs = [
@@ -68,7 +68,10 @@ export async function runClassify(args: string[]) {
       "run",
       "--project",
       scriptDir,
-      ...(flags.modal ? ["--extra", "modal"] : []),
+      "--no-default-groups",
+      "--group",
+      "classify",
+      ...(flags.modal ? ["--group", "modal"] : []),
       "python",
       scriptPath,
       "--models-dir",

@@ -89,6 +89,7 @@ Set these in `.env`. See [`.env.example`](.env.example) for the rest.
 bun run lint
 bun run typecheck
 bun test
+bun run check:python   # ruff, pyright and the Python tests; needs uv
 ```
 
 The database tests run only when `TEST_DATABASE_URL` is set. They delete every row in `documents` and `document_corrections`, so point it at a separate database:
@@ -108,8 +109,8 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 | `apps/api` | Cloudflare Worker for api.docxcorp.us |
 | `apps/site` | Static Astro site for docxcorp.us |
 | `packages/*` | Scraper, extractor, and shared database and storage code |
-| `scripts/classification` | Classifier training and inference ([details](scripts/classification/README.md)) |
-| `scripts/export-hf.py` | Hugging Face export |
+| `ml` | Classifier training and inference, and the Hugging Face export ([details](ml/README.md)) |
+| `scripts` | The WARC trailing-bytes fixer and the one-off scripts that repaired the stored files |
 | `db/schema.sql` | Postgres schema; `db/migrations/` brings existing databases up to it |
 
 ## Docker

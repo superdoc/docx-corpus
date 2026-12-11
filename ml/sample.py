@@ -88,9 +88,7 @@ def get_language_counts(languages: list[str]) -> dict[str, int]:
         conn.close()
 
 
-def stratified_sample(
-    docs: list[dict], n: int, seed: int = 42
-) -> list[dict]:
+def stratified_sample(docs: list[dict], n: int, seed: int = 42) -> list[dict]:
     """
     Stratified sample by word count terciles and source domain diversity.
 
@@ -106,9 +104,9 @@ def stratified_sample(
     sorted_docs = sorted(docs, key=lambda d: d["word_count"])
     third = len(sorted_docs) // 3
     bins = [
-        sorted_docs[:third],           # short
-        sorted_docs[third : 2 * third], # medium
-        sorted_docs[2 * third :],       # long
+        sorted_docs[:third],  # short
+        sorted_docs[third : 2 * third],  # medium
+        sorted_docs[2 * third :],  # long
     ]
 
     # Sample proportionally from each bin with domain diversity
@@ -123,9 +121,7 @@ def stratified_sample(
     return result
 
 
-def _diverse_sample(
-    docs: list[dict], n: int, rng: random.Random
-) -> list[dict]:
+def _diverse_sample(docs: list[dict], n: int, rng: random.Random) -> list[dict]:
     """Sample n documents, preferring diverse source domains."""
     if len(docs) <= n:
         return docs
@@ -165,9 +161,7 @@ def _diverse_sample(
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Create stratified sample for LLM labeling"
-    )
+    parser = argparse.ArgumentParser(description="Create stratified sample for LLM labeling")
     parser.add_argument(
         "--total", type=int, default=3500, help="Total documents to sample (default: 3500)"
     )
@@ -189,7 +183,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     args = parser.parse_args()
 
-    languages = [l.strip() for l in args.languages.split(",")]
+    languages = [code.strip() for code in args.languages.split(",")]
 
     # Load exclusion set
     exclude_ids: set[str] = set()
@@ -209,7 +203,7 @@ def main():
     counts = get_language_counts(languages)
     total_docs = sum(counts.values())
 
-    print(f"\nLanguage distribution:")
+    print("\nLanguage distribution:")
     for lang, count in sorted(counts.items(), key=lambda x: -x[1]):
         pct = 100 * count / total_docs
         print(f"  {lang}: {count:,} ({pct:.1f}%)")
@@ -227,11 +221,11 @@ def main():
     if allocated != args.total:
         diff = args.total - allocated
         # Add/remove from largest language
-        largest = max(allocations, key=allocations.get)
+        largest = max(allocations, key=allocations.__getitem__)
         allocations[largest] = max(1, allocations[largest] + diff)
 
     print(f"\nSample allocation (total={args.total}):")
-    for lang in sorted(allocations, key=lambda l: -allocations[l]):
+    for lang in sorted(allocations, key=lambda code: -allocations[code]):
         print(f"  {lang}: {allocations[lang]}")
 
     # Sample from each language
@@ -253,7 +247,7 @@ def main():
         if word_counts:
             print(
                 f"  Word count: min={min(word_counts):,}, "
-                f"median={sorted(word_counts)[len(word_counts)//2]:,}, "
+                f"median={sorted(word_counts)[len(word_counts) // 2]:,}, "
                 f"max={max(word_counts):,}"
             )
 

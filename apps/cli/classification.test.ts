@@ -11,9 +11,7 @@ const clauses = (predicate: string) =>
 
 describe("classification pending definition", () => {
   test("matches the documents classify.py selects", async () => {
-    const classifyPy = await Bun.file(
-      resolve(import.meta.dir, "../../scripts/classification/classify.py"),
-    ).text();
+    const classifyPy = await Bun.file(resolve(import.meta.dir, "../../ml/classify.py")).text();
     const pythonPredicate = classifyPy.match(/^PENDING_WHERE = """([\s\S]*?)"""/m)?.[1];
 
     expect(pythonPredicate).toBeDefined();

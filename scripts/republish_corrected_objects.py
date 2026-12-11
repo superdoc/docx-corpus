@@ -41,6 +41,7 @@ Exit codes:
   0 on success
   1 on real errors (fatal: missing env, DB unreachable, R2 unreachable)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -78,7 +79,7 @@ def map_status(fixer_status: str) -> tuple[str, str | None]:
     if fixer_status == "already-clean":
         return ("already_clean", None)
     if fixer_status.startswith("skipped-"):
-        return ("skipped", fixer_status[len("skipped-"):])
+        return ("skipped", fixer_status[len("skipped-") :])
     return ("skipped", fixer_status)
 
 
@@ -99,8 +100,11 @@ def open_r2():
 
 
 def select_batch(
-    conn, batch_size: int, retry_errors: bool,
-    id_start: str | None = None, id_end: str | None = None,
+    conn,
+    batch_size: int,
+    retry_errors: bool,
+    id_start: str | None = None,
+    id_end: str | None = None,
 ) -> list[str]:
     """Return up to batch_size raw_ids that haven't been inspected yet
     (or that have status='error' if retry_errors=True). Ordered by id
@@ -186,23 +190,34 @@ def inspect(s3, bucket: str, raw_id: str) -> Inspection:
         data = r2_get(s3, bucket, key)
     except ClientError as e:
         return Inspection(
-            raw_id=raw_id, raw_size=0, candidate=None,
-            fixer_status="error", error=f"r2 get: {e.response['Error'].get('Code', 'unknown')}",
+            raw_id=raw_id,
+            raw_size=0,
+            candidate=None,
+            fixer_status="error",
+            error=f"r2 get: {e.response['Error'].get('Code', 'unknown')}",
         )
     try:
         candidate, status = fixer.candidate_trimmed(data)
     except Exception as e:
         return Inspection(
-            raw_id=raw_id, raw_size=len(data), candidate=None,
-            fixer_status="error", error=f"inspect: {type(e).__name__}: {e}",
+            raw_id=raw_id,
+            raw_size=len(data),
+            candidate=None,
+            fixer_status="error",
+            error=f"inspect: {type(e).__name__}: {e}",
         )
     return Inspection(raw_id=raw_id, raw_size=len(data), candidate=candidate, fixer_status=status)
 
 
 def upsert_correction_row(
-    conn, *, raw_id: str, corrected_id: str | None,
-    status: str, reason: str | None,
-    raw_size: int | None, corrected_size: int | None,
+    conn,
+    *,
+    raw_id: str,
+    corrected_id: str | None,
+    status: str,
+    reason: str | None,
+    raw_size: int | None,
+    corrected_size: int | None,
     is_corrected: bool,
 ) -> None:
     """Insert or update a document_corrections row. UPSERT so --retry-errors
@@ -224,32 +239,52 @@ def upsert_correction_row(
             corrected_at = EXCLUDED.corrected_at
     """
     with conn.cursor() as cur:
-        cur.execute(sql, (
-            raw_id, corrected_id, status, reason,
-            raw_size, corrected_size,
-            "NOW()" if is_corrected else None,
-        ))
+        cur.execute(
+            sql,
+            (
+                raw_id,
+                corrected_id,
+                status,
+                reason,
+                raw_size,
+                corrected_size,
+                "NOW()" if is_corrected else None,
+            ),
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--commit", action="store_true",
-                    help="Write R2 objects and DB rows. Without this flag, runs as dry-run.")
-    ap.add_argument("--batch", type=int, default=100,
-                    help="DB batch size for raw_id selection (default 100).")
-    ap.add_argument("--limit", type=int, default=None,
-                    help="Cap total objects processed in this run.")
-    ap.add_argument("--retry-errors", action="store_true",
-                    help="Also revisit raw_ids with status='error' from prior runs.")
-    ap.add_argument("--id-start", default=None,
-                    help="Lower bound (inclusive) on raw_id for sharding. Hex string. "
-                         "Run multiple shards in parallel with disjoint ranges, e.g. "
-                         "8 shards: 0-2, 2-4, 4-6, 6-8, 8-a, a-c, c-e, e-g.")
-    ap.add_argument("--id-end", default=None,
-                    help="Upper bound (exclusive) on raw_id. Use 'g' as the topmost "
-                         "exclusive bound to capture all 'f...' IDs.")
-    ap.add_argument("--verbose", action="store_true",
-                    help="Print per-file outcome to stderr.")
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    ap.add_argument(
+        "--commit",
+        action="store_true",
+        help="Write R2 objects and DB rows. Without this flag, runs as dry-run.",
+    )
+    ap.add_argument(
+        "--batch", type=int, default=100, help="DB batch size for raw_id selection (default 100)."
+    )
+    ap.add_argument(
+        "--limit", type=int, default=None, help="Cap total objects processed in this run."
+    )
+    ap.add_argument(
+        "--retry-errors",
+        action="store_true",
+        help="Also revisit raw_ids with status='error' from prior runs.",
+    )
+    ap.add_argument(
+        "--id-start",
+        default=None,
+        help="Lower bound (inclusive) on raw_id for sharding. Hex string. "
+        "Run multiple shards in parallel with disjoint ranges, e.g. "
+        "8 shards: 0-2, 2-4, 4-6, 6-8, 8-a, a-c, c-e, e-g.",
+    )
+    ap.add_argument(
+        "--id-end",
+        default=None,
+        help="Upper bound (exclusive) on raw_id. Use 'g' as the topmost "
+        "exclusive bound to capture all 'f...' IDs.",
+    )
+    ap.add_argument("--verbose", action="store_true", help="Print per-file outcome to stderr.")
     args = ap.parse_args(argv)
 
     load_dotenv()
@@ -287,8 +322,11 @@ def main(argv: list[str] | None = None) -> int:
             remaining = None if args.limit is None else args.limit - total_processed
             batch_size = min(args.batch, remaining) if remaining is not None else args.batch
             ids = select_batch(
-                conn, batch_size, args.retry_errors,
-                id_start=args.id_start, id_end=args.id_end,
+                conn,
+                batch_size,
+                args.retry_errors,
+                id_start=args.id_start,
+                id_end=args.id_end,
             )
             if not ids:
                 break
@@ -301,9 +339,13 @@ def main(argv: list[str] | None = None) -> int:
                     counts["error"] = counts.get("error", 0) + 1
                     if args.commit:
                         upsert_correction_row(
-                            conn, raw_id=raw_id, corrected_id=None,
-                            status="error", reason=ins.error,
-                            raw_size=None, corrected_size=None,
+                            conn,
+                            raw_id=raw_id,
+                            corrected_id=None,
+                            status="error",
+                            reason=ins.error,
+                            raw_size=None,
+                            corrected_size=None,
                             is_corrected=False,
                         )
                         conn.commit()
@@ -331,9 +373,13 @@ def main(argv: list[str] | None = None) -> int:
                         if not r2_object_exists(s3, bucket, target_key):
                             r2_put(s3, bucket, target_key, ins.candidate)
                     upsert_correction_row(
-                        conn, raw_id=raw_id, corrected_id=corrected_id,
-                        status=db_status, reason=reason,
-                        raw_size=ins.raw_size, corrected_size=corrected_size,
+                        conn,
+                        raw_id=raw_id,
+                        corrected_id=corrected_id,
+                        status=db_status,
+                        reason=reason,
+                        raw_size=ins.raw_size,
+                        corrected_size=corrected_size,
                         is_corrected=(db_status == "corrected"),
                     )
                     conn.commit()
@@ -351,10 +397,15 @@ def main(argv: list[str] | None = None) -> int:
         # is already in document_corrections for offline analysis)
         dups = {cid: n for cid, n in corrected_id_seen.items() if n > 1}
         if dups:
-            print(f"\n{len(dups)} corrected_ids reached by multiple raw_ids "
-                  f"(largest cluster: {max(dups.values())} raw_ids).", file=sys.stderr)
-            print("This is expected when raw objects differed only in their WARC tail.",
-                  file=sys.stderr)
+            print(
+                f"\n{len(dups)} corrected_ids reached by multiple raw_ids "
+                f"(largest cluster: {max(dups.values())} raw_ids).",
+                file=sys.stderr,
+            )
+            print(
+                "This is expected when raw objects differed only in their WARC tail.",
+                file=sys.stderr,
+            )
 
         if not args.commit:
             print("\n(dry-run; pass --commit to write R2 objects and DB rows)", file=sys.stderr)

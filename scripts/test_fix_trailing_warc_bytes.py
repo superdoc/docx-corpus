@@ -4,6 +4,7 @@ stdlib unittest tests for fix_trailing_warc_bytes.
 Run with:
   python3 -m unittest scripts/test_fix_trailing_warc_bytes.py
 """
+
 import io
 import os
 import struct
@@ -21,8 +22,8 @@ def make_minimal_docx() -> bytes:
     """Construct a tiny in-memory .docx (ZIP) for tests."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", b"<?xml version=\"1.0\"?><Types/>")
-        z.writestr("word/document.xml", b"<?xml version=\"1.0\"?><document/>")
+        z.writestr("[Content_Types].xml", b'<?xml version="1.0"?><Types/>')
+        z.writestr("word/document.xml", b'<?xml version="1.0"?><document/>')
     return buf.getvalue()
 
 
@@ -36,7 +37,7 @@ class CandidateTrimmedTests(unittest.TestCase):
     def test_with_crlfcrlf_tail_returns_trimmed(self):
         data = make_minimal_docx() + b"\r\n\r\n"
         candidate, status = fixer.candidate_trimmed(data)
-        self.assertIsNotNone(candidate)
+        assert candidate is not None
         self.assertEqual(status, "trimmed")
         self.assertEqual(len(candidate), len(data) - 4)
         # The trimmed candidate must still be a valid ZIP

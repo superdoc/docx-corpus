@@ -40,12 +40,10 @@ DEFAULT_DELAY = 1.5
 def build_classification_prompt(taxonomy: dict, text: str, filename: str | None) -> str:
     """Build the prompt for Claude to classify a single document."""
     doc_types = "\n".join(
-        f"  - **{t['id']}**: {t['label']} — {t['description']}"
-        for t in taxonomy["document_types"]
+        f"  - **{t['id']}**: {t['label']} — {t['description']}" for t in taxonomy["document_types"]
     )
     topics = "\n".join(
-        f"  - **{t['id']}**: {t['label']} — {t['description']}"
-        for t in taxonomy["topics"]
+        f"  - **{t['id']}**: {t['label']} — {t['description']}" for t in taxonomy["topics"]
     )
 
     filename_line = f"\n- Filename: {filename}" if filename else ""
@@ -71,7 +69,7 @@ def build_classification_prompt(taxonomy: dict, text: str, filename: str | None)
 5. Provide confidence scores (0.0-1.0) for each choice
 
 Respond with ONLY this JSON:
-{{"document_type": {{"id": "<type_id>", "confidence": <0.0-1.0>}}, "topic": {{"id": "<topic_id>", "confidence": <0.0-1.0>}}, "reasoning": "<1 sentence>"}}"""
+{{"document_type": {{"id": "<type_id>", "confidence": <0.0-1.0>}}, "topic": {{"id": "<topic_id>", "confidence": <0.0-1.0>}}, "reasoning": "<1 sentence>"}}"""  # noqa: E501 -- one-line JSON the model is asked to reproduce
 
 
 def load_existing_results(output_path: str) -> dict[str, dict]:
@@ -181,7 +179,10 @@ async def label_documents(
                         max_tokens=256,
                         messages=[{"role": "user", "content": prompt}],
                     )
-                    result = label_record(doc, response.content[0].text, taxonomy, model)
+                    block = response.content[0]
+                    if not isinstance(block, anthropic.types.TextBlock):
+                        raise TypeError(f"expected a text block, got {block.type}")
+                    result = label_record(doc, block.text, taxonomy, model)
                     pbar.update(1)
                     if is_failure(result):
                         append_result(failures_path, result)
@@ -218,7 +219,9 @@ async def label_documents(
 
     print(f"\n  Labeled: {completed[0]}, Invalid responses: {failed[0]}, Errors: {errors[0]}")
     if failed[0]:
-        print(f"  Invalid responses were written to {failures_path} and are retried on the next run")
+        print(
+            f"  Invalid responses were written to {failures_path} and are retried on the next run"
+        )
     return all_results
 
 
@@ -265,34 +268,24 @@ def print_summary(output_path: str):
     if confidences:
         avg = sum(confidences) / len(confidences)
         low = sum(1 for c in confidences if c < 0.6)
-        print(f"\nConfidence: avg={avg:.2f}, <60%={low} ({100*low/len(confidences):.1f}%)")
+        print(f"\nConfidence: avg={avg:.2f}, <60%={low} ({100 * low / len(confidences):.1f}%)")
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="LLM-label sampled documents using Claude"
-    )
-    parser.add_argument(
-        "--input", type=str, required=True, help="Input JSONL from sample.py"
-    )
-    parser.add_argument(
-        "--output", type=str, default="labeled_docs.jsonl", help="Output JSONL"
-    )
+    parser = argparse.ArgumentParser(description="LLM-label sampled documents using Claude")
+    parser.add_argument("--input", type=str, required=True, help="Input JSONL from sample.py")
+    parser.add_argument("--output", type=str, default="labeled_docs.jsonl", help="Output JSONL")
     parser.add_argument(
         "--failures",
         type=str,
         default=None,
         help="JSONL for invalid responses (default: <output>.failures.jsonl)",
     )
-    parser.add_argument(
-        "--model", type=str, default="claude-haiku-4-5", help="Claude model"
-    )
+    parser.add_argument("--model", type=str, default="claude-haiku-4-5", help="Claude model")
     parser.add_argument(
         "--parallel", type=int, default=DEFAULT_PARALLEL, help="Max parallel requests"
     )
-    parser.add_argument(
-        "--rpm", type=int, default=DEFAULT_RPM, help="Requests per minute limit"
-    )
+    parser.add_argument("--rpm", type=int, default=DEFAULT_RPM, help="Requests per minute limit")
     parser.add_argument(
         "--delay", type=float, default=DEFAULT_DELAY, help="Min delay between requests"
     )

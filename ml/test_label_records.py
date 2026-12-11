@@ -2,7 +2,7 @@
 stdlib unittest tests for label_records (label.py's response handling).
 
 Run with:
-  python3 -I scripts/classification/test_label_records.py
+  python3 -I ml/test_label_records.py
 """
 
 import json
@@ -25,27 +25,37 @@ DOC = {
 MODEL = "claude-haiku-4-5"
 
 
-def response(doc_type="legal", topic="finance", type_conf=0.9, topic_conf=0.7):
-    return json.dumps({
-        "document_type": {"id": doc_type, "confidence": type_conf},
-        "topic": {"id": topic, "confidence": topic_conf},
-        "reasoning": "A lease agreement.",
-    })
+def response(
+    doc_type: object = "legal",
+    topic: object = "finance",
+    type_conf: object = 0.9,
+    topic_conf: object = 0.7,
+) -> str:
+    return json.dumps(
+        {
+            "document_type": {"id": doc_type, "confidence": type_conf},
+            "topic": {"id": topic, "confidence": topic_conf},
+            "reasoning": "A lease agreement.",
+        }
+    )
 
 
 class ValidResponseTests(unittest.TestCase):
     def test_valid_response_is_a_label_in_the_existing_format(self):
         record = label_record(DOC, response(), TAXONOMY, MODEL)
-        self.assertEqual(record, {
-            **DOC,
-            "document_type": "legal",
-            "document_topic": "finance",
-            "type_confidence": 0.9,
-            "topic_confidence": 0.7,
-            "confidence": 0.7,
-            "reasoning": "A lease agreement.",
-            "model": MODEL,
-        })
+        self.assertEqual(
+            record,
+            {
+                **DOC,
+                "document_type": "legal",
+                "document_topic": "finance",
+                "type_confidence": 0.9,
+                "topic_confidence": 0.7,
+                "confidence": 0.7,
+                "reasoning": "A lease agreement.",
+                "model": MODEL,
+            },
+        )
         self.assertFalse(is_failure(record))
 
     def test_json_surrounded_by_prose_is_parsed(self):

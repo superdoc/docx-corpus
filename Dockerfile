@@ -29,17 +29,17 @@ RUN cd packages/extractor/python && uv venv && \
     uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --no-cache && \
     uv pip install -e . --no-cache
 
-# Install Python dependencies (classification). `corpus classify` runs
-# classify.py with `uv run` in this project, which reuses this environment.
-COPY scripts/classification/pyproject.toml scripts/classification/uv.lock ./scripts/classification/
-RUN cd scripts/classification && uv sync --frozen --no-cache
-
-# Install Python dependencies (export — uses inline script deps, uv handles it at runtime)
+# Install Python dependencies (classification and export). `corpus classify`
+# and `corpus export` run their scripts with `uv run` in this project, which
+# reuses this environment.
+COPY ml/pyproject.toml ml/uv.lock ml/.python-version ./ml/
+RUN cd ml && uv sync --frozen --no-cache --no-default-groups --group classify
 
 # Copy all source files
 COPY tsconfig.base.json ./
 COPY packages/ ./packages/
 COPY apps/cli/ ./apps/cli/
+COPY ml/ ./ml/
 COPY scripts/ ./scripts/
 
 # Idle so operators can `docker exec` in for long runs (see README).

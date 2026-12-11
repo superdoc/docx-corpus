@@ -50,9 +50,9 @@ import struct
 import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 EXPECTED_TAIL = b"\r\n\r\n"
 EOCD_SIG = b"PK\x05\x06"
@@ -64,8 +64,8 @@ EOCD_FIXED_LEN = 22
 class Outcome:
     path: Path
     status: str  # trimmed | already-clean | skipped-excess-differs |
-                 # skipped-no-eocd | skipped-testzip-failed |
-                 # skipped-non-zip | skipped-symlink | error
+    # skipped-no-eocd | skipped-testzip-failed |
+    # skipped-non-zip | skipped-symlink | error
     detail: str = ""
     new_sha256: str | None = None
 
@@ -157,6 +157,7 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 def _mkstemp_in(dir_: Path, prefix: str, suffix: str) -> tuple[int, str]:
     import tempfile
+
     return tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=str(dir_))
 
 
@@ -215,15 +216,25 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     ap.add_argument(
-        "paths", nargs="+", type=Path,
+        "paths",
+        nargs="+",
+        type=Path,
         help="Files or directories. Directories are traversed recursively. Symlinks are skipped.",
     )
-    ap.add_argument("--in-place", action="store_true",
-                    help="Actually rewrite affected files. Without this flag, runs as dry-run.")
-    ap.add_argument("--sha256", action="store_true",
-                    help="Print the SHA-256 of the trimmed body to stdout for each file that would be (or was) trimmed.")
-    ap.add_argument("--verbose", action="store_true",
-                    help="Print per-file outcome to stderr.")
+    ap.add_argument(
+        "--in-place",
+        action="store_true",
+        help="Actually rewrite affected files. Without this flag, runs as dry-run.",
+    )
+    ap.add_argument(
+        "--sha256",
+        action="store_true",
+        help=(
+            "Print the SHA-256 of the trimmed body to stdout for each file that would be"
+            " (or was) trimmed."
+        ),
+    )
+    ap.add_argument("--verbose", action="store_true", help="Print per-file outcome to stderr.")
     args = ap.parse_args(argv)
 
     # Single explicit file: strict about non-ZIP / missing

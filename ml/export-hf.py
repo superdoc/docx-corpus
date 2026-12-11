@@ -1,20 +1,13 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "psycopg2-binary>=2.9.0",
-#     "pyarrow>=18.0.0",
-#     "huggingface_hub>=0.27.0",
-#     "python-dotenv>=1.0.0",
-#     "tqdm>=4.66.0",
-# ]
-# ///
 """
 Export docx-corpus metadata to HuggingFace as a Parquet dataset.
 
-Usage:
-    uv run scripts/export-hf.py                    # dry-run: export parquet locally
-    uv run scripts/export-hf.py --push             # export and push to HuggingFace
-    uv run scripts/export-hf.py --push --private   # push as private dataset
+Usage, from the repo root (wraps this script):
+    bun run corpus export                    # dry-run: export parquet locally
+    bun run corpus export --push             # export and push to HuggingFace
+    bun run corpus export --push --private   # push as private dataset
+
+Or from ml/:
+    uv run --no-default-groups export-hf.py --push
 """
 
 import argparse
@@ -36,7 +29,7 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 REPO_ID = "superdoc-dev/docx-corpus"
 R2_BASE = "https://docxcorp.us/documents"
 
-TAXONOMY = json.loads((Path(__file__).parent / "classification" / "taxonomy.json").read_text())
+TAXONOMY = json.loads((Path(__file__).parent / "taxonomy.json").read_text())
 DOCUMENT_TYPES = [t["id"] for t in TAXONOMY["document_types"]]
 TOPICS = [t["id"] for t in TAXONOMY["topics"]]
 
@@ -147,7 +140,7 @@ To have a document removed, email [help@docxcorp.us](mailto:help@docxcorp.us) wi
 - **Website**: [docxcorp.us](https://docxcorp.us)
 - **GitHub**: [superdoc/docx-corpus](https://github.com/superdoc/docx-corpus)
 - **Built by**: 🦋 [SuperDoc](https://superdoc.dev)
-""")
+""")  # noqa: E501 -- Markdown paragraphs; wrapping them changes the published card
 DATASET_CARD = DATASET_CARD_TEMPLATE.substitute(
     type_count=len(DOCUMENT_TYPES),
     topic_count=len(TOPICS),
@@ -191,17 +184,19 @@ def export_parquet(output_path: str) -> int:
                 hashes.append(row[7])
                 urls.append(f"{R2_BASE}/{row[0]}.docx")
 
-        table = pa.table({
-            "id": pa.array(ids, type=pa.string()),
-            "sha256": pa.array(hashes, type=pa.string()),
-            "filename": pa.array(filenames, type=pa.string()),
-            "type": pa.array(types, type=pa.string()),
-            "topic": pa.array(topics, type=pa.string()),
-            "language": pa.array(languages, type=pa.string()),
-            "word_count": pa.array(word_counts, type=pa.int32()),
-            "confidence": pa.array(confidences, type=pa.float32()),
-            "url": pa.array(urls, type=pa.string()),
-        })
+        table = pa.table(
+            {
+                "id": pa.array(ids, type=pa.string()),
+                "sha256": pa.array(hashes, type=pa.string()),
+                "filename": pa.array(filenames, type=pa.string()),
+                "type": pa.array(types, type=pa.string()),
+                "topic": pa.array(topics, type=pa.string()),
+                "language": pa.array(languages, type=pa.string()),
+                "word_count": pa.array(word_counts, type=pa.int32()),
+                "confidence": pa.array(confidences, type=pa.float32()),
+                "url": pa.array(urls, type=pa.string()),
+            }
+        )
 
         pq.write_table(table, output_path, compression="zstd")
         return len(ids)
@@ -245,7 +240,9 @@ def push_to_hub(parquet_path: str, private: bool = False):
 
 def main():
     parser = argparse.ArgumentParser(description="Export docx-corpus to HuggingFace")
-    parser.add_argument("--push", action="store_true", help="Push to HuggingFace (default: local export only)")
+    parser.add_argument(
+        "--push", action="store_true", help="Push to HuggingFace (default: local export only)"
+    )
     parser.add_argument("--private", action="store_true", help="Create as private dataset")
     parser.add_argument("--output", default="docx-corpus.parquet", help="Local parquet output path")
     args = parser.parse_args()
@@ -259,7 +256,7 @@ def main():
         push_to_hub(args.output, private=args.private)
     else:
         print("Dry run — use --push to upload to HuggingFace")
-        print(f"  uv run scripts/export-hf.py --push")
+        print("  bun run corpus export --push")
 
 
 if __name__ == "__main__":

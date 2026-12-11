@@ -1,10 +1,14 @@
-# Classification
+# ML
+
+The classification pipeline and the Hugging Face export, in one uv project pinned to Python 3.11.
+
+## Classification
 
 Labels each document with a type (10 classes) and a topic (9 classes). An LLM labels a small sample, a classifier is trained on it, and the classifier labels the whole corpus. See [`taxonomy.json`](taxonomy.json) for the classes.
 
-## Setup
+### Setup
 
-Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from this directory; uv installs the locked dependencies on first run. On Linux, torch comes from the CPU-only index.
+Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from this directory; uv installs the locked dependencies, including every dependency group, on first run. On Linux, torch comes from the CPU-only index.
 
 ```bash
 uv run python sample.py --help
@@ -12,7 +16,14 @@ uv run python sample.py --help
 
 The scripts read `DATABASE_URL` and `ANTHROPIC_API_KEY` from the project root `.env`. `ANTHROPIC_API_KEY` is only needed for `label.py`.
 
-## Steps
+These scripts used to live in `scripts/classification/`. If a checkout still has trained models or JSONL files there, move them here from the repository root, because `corpus classify` now looks for `./models` in `ml/`. The first command only works while `ml/models` doesn't exist; otherwise `mv` nests the old checkpoints in `ml/models/models`. If both exist, keep the old ones where they are and pass their absolute path with `corpus classify --models-dir`. `mv -n` skips any JSONL file that already exists in `ml/`:
+
+```bash
+test ! -e ml/models && mv scripts/classification/models ml/models
+mv -n scripts/classification/*.jsonl ml/
+```
+
+### Steps
 
 ```bash
 # 1. Sample documents, stratified by language, length, and source domain (same --seed, same sample)
@@ -40,13 +51,17 @@ Tests for label response handling: `python3 -I test_label_records.py`.
 
 `bun run corpus classify` from the repo root runs step 4.
 
-## Modal (cloud GPUs)
+### Modal (cloud GPUs)
 
-`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Run them with `uv run --extra modal`. Set up Modal once:
+`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Set up Modal once:
 
 ```bash
-uv run --extra modal modal setup
+uv run modal setup
 modal secret create docx-db DATABASE_URL="postgres://..."
 ```
 
 Models are stored in the Modal volume `classifier-models`.
+
+## Hugging Face export
+
+`export-hf.py` writes the classified documents' metadata to a Parquet file and, with `--push`, uploads it to the Hugging Face dataset. It needs only the project's base dependencies. Run it with `bun run corpus export` from the repo root, or with `uv run --no-default-groups export-hf.py` from this directory.

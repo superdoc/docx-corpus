@@ -9,13 +9,12 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional
 
 import psycopg2
 from dotenv import load_dotenv
 
 # Load .env from project root
-env_path = Path(__file__).parent.parent.parent / ".env"
+env_path = Path(__file__).parent.parent / ".env"
 load_dotenv(env_path)
 
 TEXT_BASE_URL = "https://docxcorp.us/extracted"
@@ -29,7 +28,7 @@ def get_db_connection():
     return psycopg2.connect(database_url)
 
 
-def load_taxonomy(path: Optional[str] = None) -> dict:
+def load_taxonomy(path: str | Path | None = None) -> dict:
     """Load taxonomy from JSON file."""
     if path is None:
         path = Path(__file__).parent / "taxonomy.json"

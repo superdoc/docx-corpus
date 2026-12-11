@@ -1,0 +1,53 @@
+[project]
+name = "docx-corpus-ml"
+version = "0.1.0"
+description = "Classification pipeline and Hugging Face export for docx-corpus"
+requires-python = ">=3.11"
+# What export-hf.py needs. The classifier's heavier dependencies are in the
+# classify group.
+dependencies = [
+    "huggingface_hub>=0.27.0",
+    "psycopg2-binary>=2.9.0",
+    "pyarrow>=18.0.0",
+    "python-dotenv>=1.0.0",
+    "tqdm>=4.66.0",
+]
+
+[dependency-groups]
+classify = [
+    "accelerate>=1.0.0",
+    "anthropic>=0.39.0",
+    "datasets>=3.0.0",
+    "numpy>=1.26.0",
+    "scikit-learn>=1.5.0",
+    "sentencepiece>=0.1.99",
+    "torch>=2.5.0",
+    "transformers>=4.47.0",
+]
+# Lint and type-check tools for all Python in the repo, plus boto3 so pyright
+# can check the scripts in ../scripts that use it. Their settings are in
+# ../pyproject.toml.
+dev = [
+    "boto3>=1.44.20",
+    "pyright[nodejs]>=1.1.414",
+    "ruff>=0.17.6",
+]
+# Only for `--modal` runs of train.py and classify.py.
+modal = ["modal>=1.0.0"]
+
+[tool.uv]
+package = false
+# Everything by default, so a contributor gets a working setup and pyright can
+# resolve every import. `corpus classify`, `corpus export` and the Docker
+# image pick only the groups they need.
+default-groups = "all"
+
+# GPU runs go through Modal, which builds its own image; local Linux runs
+# (including the Docker image) use CPU-only torch instead of the CUDA build.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

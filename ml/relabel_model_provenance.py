@@ -1,10 +1,3 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "psycopg2-binary>=2.9.0",
-#     "python-dotenv>=1.0.0",
-# ]
-# ///
 """
 One-off backfill: rename mislabeled `classification_model` values.
 
@@ -19,8 +12,8 @@ format that `classify.py` now writes for new rows. Rows from other
 labellers (e.g. `claude-sonnet-4-*` LLM training samples) are left alone.
 
 Usage:
-    uv run scripts/classification/relabel_model_provenance.py --dry-run
-    uv run scripts/classification/relabel_model_provenance.py --apply
+    uv run python relabel_model_provenance.py --dry-run
+    uv run python relabel_model_provenance.py --apply
 """
 
 import argparse
@@ -29,7 +22,6 @@ import sys
 
 import psycopg2
 from dotenv import load_dotenv
-
 
 RENAMES = {
     # old value -> new value
@@ -70,11 +62,14 @@ def main():
                         "SELECT COUNT(*) FROM documents WHERE classification_model = %s",
                         (old,),
                     )
-                    (n,) = cur.fetchone()
+                    row = cur.fetchone()
+                    assert row is not None
+                    (n,) = row
                     print(f"[dry-run] would update {n:,} rows: {old!r} -> {new!r}")
                 else:
                     cur.execute(
-                        "UPDATE documents SET classification_model = %s WHERE classification_model = %s",
+                        "UPDATE documents SET classification_model = %s"
+                        " WHERE classification_model = %s",
                         (new, old),
                     )
                     print(f"updated {cur.rowcount:,} rows: {old!r} -> {new!r}")

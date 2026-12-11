@@ -92,7 +92,7 @@ def evaluate_labels(input_path: str, taxonomy: dict):
         low = sum(1 for c in all_confs if c < 0.5)
         med = sum(1 for c in all_confs if 0.5 <= c < 0.8)
         high = sum(1 for c in all_confs if c >= 0.8)
-        print(f"\nConfidence Distribution:")
+        print("\nConfidence Distribution:")
         print(f"  Mean: {avg:.3f}")
         print(f"  High (>=0.8): {high:>5d} ({100 * high / len(all_confs):.1f}%)")
         print(f"  Medium (0.5-0.8): {med:>5d} ({100 * med / len(all_confs):.1f}%)")
@@ -134,18 +134,24 @@ def evaluate_corpus(languages: list[str] | None = None):
                 SELECT
                     COUNT(*)::int as total,
                     COUNT(CASE WHEN classification_model IS NOT NULL THEN 1 END)::int as classified,
-                    COUNT(CASE WHEN extracted_at IS NOT NULL AND extraction_error IS NULL THEN 1 END)::int as extracted
+                    COUNT(
+                        CASE WHEN extracted_at IS NOT NULL AND extraction_error IS NULL THEN 1 END
+                    )::int as extracted
                 FROM documents
             """)
             row = cur.fetchone()
+            assert row is not None
             total, classified, extracted = row
 
             print(f"\n{'=' * 60}")
-            print(f"Corpus Classification Status")
+            print("Corpus Classification Status")
             print(f"{'=' * 60}")
             print(f"  Total documents: {total:,}")
             print(f"  Extracted: {extracted:,}")
-            print(f"  Classified: {classified:,} ({100 * classified / max(extracted, 1):.1f}% of extracted)")
+            print(
+                f"  Classified: {classified:,}"
+                f" ({100 * classified / max(extracted, 1):.1f}% of extracted)"
+            )
 
             if classified == 0:
                 print("\n  No classified documents yet.")
@@ -217,7 +223,7 @@ def evaluate_corpus(languages: list[str] | None = None):
             )
             rows = cur.fetchall()
 
-            print(f"\nBy Language (top 20):")
+            print("\nBy Language (top 20):")
             for lang, count in rows:
                 pct = 100 * count / row_total
                 print(f"  {lang or '?':<5s}: {count:>8,d} ({pct:.1f}%)")
@@ -227,7 +233,10 @@ def evaluate_corpus(languages: list[str] | None = None):
                 f"""
                 SELECT
                     COUNT(CASE WHEN classification_confidence >= 0.8 THEN 1 END)::int as high,
-                    COUNT(CASE WHEN classification_confidence >= 0.5 AND classification_confidence < 0.8 THEN 1 END)::int as med,
+                    COUNT(
+                        CASE WHEN classification_confidence >= 0.5
+                            AND classification_confidence < 0.8 THEN 1 END
+                    )::int as med,
                     COUNT(CASE WHEN classification_confidence < 0.5 THEN 1 END)::int as low,
                     ROUND(AVG(classification_confidence)::numeric, 3) as avg
                 FROM documents
@@ -236,7 +245,8 @@ def evaluate_corpus(languages: list[str] | None = None):
                 params,
             )
             row = cur.fetchone()
-            print(f"\nConfidence Distribution:")
+            assert row is not None
+            print("\nConfidence Distribution:")
             print(f"  Mean: {row[3]}")
             print(f"  High (>=0.8): {row[0]:>8,d} ({100 * row[0] / row_total:.1f}%)")
             print(f"  Medium (0.5-0.8): {row[1]:>8,d} ({100 * row[1] / row_total:.1f}%)")
@@ -253,7 +263,7 @@ def evaluate_corpus(languages: list[str] | None = None):
                 params,
             )
             rows = cur.fetchall()
-            print(f"\nModels Used:")
+            print("\nModels Used:")
             for model, count in rows:
                 print(f"  {model}: {count:,}")
 
@@ -266,17 +276,11 @@ def main():
     subparsers = parser.add_subparsers(dest="command", help="Evaluation mode")
 
     # Labels subcommand
-    labels_parser = subparsers.add_parser(
-        "labels", help="Evaluate LLM-labeled data"
-    )
-    labels_parser.add_argument(
-        "--input", type=str, required=True, help="Labeled JSONL file"
-    )
+    labels_parser = subparsers.add_parser("labels", help="Evaluate LLM-labeled data")
+    labels_parser.add_argument("--input", type=str, required=True, help="Labeled JSONL file")
 
     # Corpus subcommand
-    corpus_parser = subparsers.add_parser(
-        "corpus", help="Evaluate corpus classification from DB"
-    )
+    corpus_parser = subparsers.add_parser("corpus", help="Evaluate corpus classification from DB")
     corpus_parser.add_argument(
         "--languages",
         type=str,
@@ -299,11 +303,7 @@ def main():
         evaluate_labels(args.input, taxonomy)
 
     elif args.command == "corpus":
-        languages = (
-            [l.strip() for l in args.languages.split(",")]
-            if args.languages
-            else None
-        )
+        languages = [code.strip() for code in args.languages.split(",")] if args.languages else None
         evaluate_corpus(languages=languages)
 
 

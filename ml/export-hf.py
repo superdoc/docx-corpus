@@ -60,7 +60,7 @@ language:
   - hu
   - ko
 size_categories:
-  - 100K<n<1M
+  - $size_category
 tags:
   - docx
   - word-documents
@@ -71,7 +71,9 @@ pretty_name: docx-corpus
 
 # docx-corpus
 
-The largest classified corpus of Word documents. 736K+ `.docx` files from the public web, classified into $type_count document types and $topic_count topics across 76 languages.
+docx-corpus by [SuperDoc](https://superdoc.dev), the DOCX Editor and Agent SDK.
+
+The largest classified corpus of Word documents. $document_count `.docx` files from the public web, classified into $type_count document types and $topic_count topics across $language_count languages.
 
 ## Dataset Description
 
@@ -135,22 +137,59 @@ wget -i manifest.txt -P ./corpus/
 
 To have a document removed, email [help@docxcorp.us](mailto:help@docxcorp.us) with its `id` or source URL. We delete the file and its extracted text, stop collecting it, and drop its row from the next version of this dataset. Earlier versions in this repository's history still list it.
 
+## Citation and attribution
+
+The metadata in this dataset is licensed under [ODC-BY 1.0](https://opendatacommons.org/licenses/by/1-0/), which requires attribution. In public uses, such as papers, models, benchmarks, and products, credit it as:
+
+> docx-corpus by SuperDoc (https://docxcorp.us)
+
+```bibtex
+@misc{docx_corpus,
+  title  = {docx-corpus: classified Word documents from the public web},
+  author = {{SuperDoc}},
+  year   = {2026},
+  url    = {https://docxcorp.us}
+}
+```
+
+The pipeline's source code is MIT. Copyright in each `.docx` file stays with its original author.
+
 ## Links
 
 - **Website**: [docxcorp.us](https://docxcorp.us)
 - **GitHub**: [superdoc/docx-corpus](https://github.com/superdoc/docx-corpus)
 - **Built by**: 🦋 [SuperDoc](https://superdoc.dev)
 """)  # noqa: E501 -- Markdown paragraphs; wrapping them changes the published card
-DATASET_CARD = DATASET_CARD_TEMPLATE.substitute(
-    type_count=len(DOCUMENT_TYPES),
-    topic_count=len(TOPICS),
-    types=", ".join(DOCUMENT_TYPES),
-    topics=", ".join(TOPICS),
-)
 
 
-def export_parquet(output_path: str) -> int:
-    """Query Neon and write metadata to a Parquet file. Returns row count."""
+SIZE_CATEGORIES = [
+    (1_000, "n<1K"),
+    (10_000, "1K<n<10K"),
+    (100_000, "10K<n<100K"),
+    (1_000_000, "100K<n<1M"),
+    (10_000_000, "1M<n<10M"),
+    (100_000_000, "10M<n<100M"),
+]
+
+
+def size_category(count: int) -> str:
+    return next((label for limit, label in SIZE_CATEGORIES if count < limit), "100M<n<1B")
+
+
+def dataset_card(document_count: int, language_count: int) -> str:
+    return DATASET_CARD_TEMPLATE.substitute(
+        size_category=size_category(document_count),
+        document_count=f"{document_count:,}",
+        language_count=language_count,
+        type_count=len(DOCUMENT_TYPES),
+        topic_count=len(TOPICS),
+        types=", ".join(DOCUMENT_TYPES),
+        topics=", ".join(TOPICS),
+    )
+
+
+def export_parquet(output_path: str) -> tuple[int, int]:
+    """Query Neon and write metadata to a Parquet file. Returns the row and language counts."""
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         raise ValueError("DATABASE_URL not set — check .env file")
@@ -199,12 +238,12 @@ def export_parquet(output_path: str) -> int:
         )
 
         pq.write_table(table, output_path, compression="zstd")
-        return len(ids)
+        return len(ids), len(set(languages) - {None, "unknown"})
     finally:
         conn.close()
 
 
-def push_to_hub(parquet_path: str, private: bool = False):
+def push_to_hub(parquet_path: str, card: str, private: bool = False):
     """Push the parquet file and dataset card to HuggingFace."""
     from huggingface_hub import HfApi
 
@@ -224,7 +263,7 @@ def push_to_hub(parquet_path: str, private: bool = False):
 
     # Upload dataset card
     with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
-        f.write(DATASET_CARD)
+        f.write(card)
         card_path = f.name
 
     api.upload_file(
@@ -248,12 +287,12 @@ def main():
     args = parser.parse_args()
 
     print(f"Exporting metadata to {args.output}...")
-    count = export_parquet(args.output)
+    count, language_count = export_parquet(args.output)
     size_mb = os.path.getsize(args.output) / (1024 * 1024)
     print(f"Exported {count:,} rows ({size_mb:.1f} MB)")
 
     if args.push:
-        push_to_hub(args.output, private=args.private)
+        push_to_hub(args.output, dataset_card(count, language_count), private=args.private)
     else:
         print("Dry run — use --push to upload to HuggingFace")
         print("  bun run corpus export --push")

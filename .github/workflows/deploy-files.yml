@@ -1,0 +1,35 @@
+name: Deploy Files Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/deploy-files.yml"
+      - "apps/files/**"
+      - "bun.lock"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun install --frozen-lockfile
+
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/files
+          packageManager: bun
+          secrets: |
+            METER_SECRET
+            USAGE_TOKEN
+        env:
+          METER_SECRET: ${{ secrets.METER_SECRET }}
+          USAGE_TOKEN: ${{ secrets.USAGE_TOKEN }}

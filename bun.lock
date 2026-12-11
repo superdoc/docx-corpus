@@ -55,6 +55,7 @@
       },
       "devDependencies": {
         "@astrojs/check": "^0.9.10",
+        "wrangler": "^4.71.0",
       },
     },
     "packages/extractor": {

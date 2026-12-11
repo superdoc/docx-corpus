@@ -32,54 +32,10 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: bun run --cwd apps/site build
 
-      - name: Upload site to R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REGION: auto
-          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          R2_BUCKET: s3://${{ secrets.R2_BUCKET_NAME }}
-        run: |
-          set -euo pipefail
-
-          # HTML pages and the three metadata files share a 5-minute edge TTL
-          # with stale-while-revalidate for 1 hour. A Cloudflare Cache Rule on
-          # the zone enables caching for these paths, since Cloudflare doesn't
-          # cache extensionless HTML by default; add new HTML routes to that rule.
-          # Static assets (favicons, og-image, logo) keep the default behavior.
-          CACHE_HTML="public, max-age=300, stale-while-revalidate=3600"
-
-          # Non-HTML assets: copy the finite Astro output directly. Do not use
-          # `aws s3 sync` at the bucket root because the same bucket also stores
-          # the million-plus scraper-managed /documents/ and /extracted/ objects.
-          find apps/site/dist -type f ! -name "*.html" -print0 | while IFS= read -r -d '' f; do
-            rel="${f#apps/site/dist/}"
-            case "$rel" in
-              sitemap.xml|robots.txt|llms.txt)
-                aws s3 cp "$f" "$R2_BUCKET/$rel" \
-                  --cache-control "$CACHE_HTML" \
-                  --endpoint-url "$R2_ENDPOINT"
-                ;;
-              *)
-                aws s3 cp "$f" "$R2_BUCKET/$rel" \
-                  --endpoint-url "$R2_ENDPOINT"
-                ;;
-            esac
-          done
-
-          # HTML files: upload to extensionless keys to match canonical URLs.
-          # /classification.html -> r2://classification, /types/legal.html -> r2://types/legal.
-          # index.html is the one exception; it stays as a static homepage at /.
-          find apps/site/dist -name "*.html" -print0 | while IFS= read -r -d '' f; do
-            rel="${f#apps/site/dist/}"
-            if [ "$rel" = "index.html" ]; then
-              key="index.html"
-            else
-              key="${rel%.html}"
-            fi
-            aws s3 cp "$f" "$R2_BUCKET/$key" \
-              --content-type "text/html; charset=utf-8" \
-              --cache-control "$CACHE_HTML" \
-              --endpoint-url "$R2_ENDPOINT"
-          done
+      - name: Deploy site to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/site
+          packageManager: bun

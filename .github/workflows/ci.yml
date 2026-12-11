@@ -63,6 +63,10 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: bun run --cwd apps/site build
 
+      - name: Check site Worker config
+        working-directory: apps/site
+        run: bunx wrangler deploy --dry-run
+
   python:
     runs-on: ubuntu-latest
 

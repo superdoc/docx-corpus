@@ -107,7 +107,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 | `apps/cli` | The `corpus` command |
 | `apps/cdx-filter` | Lambda that filters Common Crawl indexes ([deploy](apps/cdx-filter/README.md)) |
 | `apps/api` | Cloudflare Worker for api.docxcorp.us |
-| `apps/site` | Static Astro site for docxcorp.us |
+| `apps/site` | Static Astro site for docxcorp.us, served by a Cloudflare Worker with static assets |
 | `packages/*` | Scraper, extractor, and shared database and storage code |
 | `ml` | Classifier training and inference, and the Hugging Face export ([details](ml/README.md)) |
 | `scripts` | The WARC trailing-bytes fixer and the one-off scripts that repaired the stored files |

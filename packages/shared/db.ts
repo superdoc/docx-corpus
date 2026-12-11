@@ -299,11 +299,11 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     async getTakedownPlan({ ids, urls }) {
       const idList = sql.array(ids, "TEXT");
       const urlList = sql.array(urls, "TEXT");
-      // A row stores a file when it is a published, unreadable (migration 014) or removed
-      // document under its content hash; dup-, failed- and removed- rows store nothing. A row
-      // whose content duplicates a document names it in error_message. Raw documents whose served
-      // corrections have the same bytes serve the same file; until served_at is set, a raw
-      // document still serves its own bytes.
+      // A published, failed or removed row under its content hash may store a file: an unreadable
+      // one (migration 014) does, a legacy failure may not, and its keys are deleted if present.
+      // dup-, failed- and removed- rows store nothing. A row whose content duplicates a document
+      // names it in error_message. Raw documents whose served corrections have the same bytes
+      // serve the same file; until served_at is set, a raw document still serves its own bytes.
       const files = await sql<{ id: string; corrected_id: string | null }[]>`
         WITH named AS (
           SELECT id, status, error_message FROM documents

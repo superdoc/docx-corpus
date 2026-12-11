@@ -1,6 +1,7 @@
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import pLimit from "p-limit";
+import { backoffDelay, sleep } from "../retry";
 
 export interface R2Object {
   key: string;
@@ -10,6 +11,7 @@ export interface R2Object {
 export interface CrawlDeps {
   listObjects: (prefix: string) => Promise<R2Object[]>;
   fetch: (url: string) => Promise<Response>;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export function r2CrawlDeps(r2: R2Config): CrawlDeps {
@@ -46,13 +48,30 @@ const cdxPathsUrl = (crawlId: string) =>
 const CDX_SHARD_PATH = /(?:^|\/)(cdx-\d+)\.gz$/;
 const FILTERED_SHARD_KEY = /^cdx-filtered\/[^/]+\/(cdx-\d+)\.jsonl$/;
 
+const PATHS_MAX_RETRIES = 5;
+const PATHS_MAX_BACKOFF_MS = 30_000;
+
+/** Fetches a URL, retrying network errors, 429 and 5xx; returns the final response once retries run out. */
+async function fetchWithRetry(url: string, deps: Pick<CrawlDeps, "fetch" | "sleep">) {
+  for (let attempt = 0; ; attempt++) {
+    const final = attempt === PATHS_MAX_RETRIES;
+    try {
+      const res = await deps.fetch(url);
+      if (final || (res.status !== 429 && res.status < 500)) return res;
+    } catch (err) {
+      if (final) throw err;
+    }
+    await (deps.sleep ?? sleep)(backoffDelay(attempt, PATHS_MAX_BACKOFF_MS));
+  }
+}
+
 /** The S3 keys of a crawl's CDX shards, e.g. "cc-index/collections/<id>/indexes/cdx-00000.gz". */
 export async function fetchCdxShardPaths(
   crawlId: string,
-  fetchFn: CrawlDeps["fetch"],
+  deps: Pick<CrawlDeps, "fetch" | "sleep">,
 ): Promise<string[]> {
   const url = cdxPathsUrl(crawlId);
-  const res = await fetchFn(url);
+  const res = await fetchWithRetry(url, deps);
   if (!res.ok) throw new Error(`Failed to fetch CDX paths for ${crawlId}: ${res.status}`);
 
   const text = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await res.arrayBuffer())));
@@ -101,7 +120,7 @@ export interface CdxFilterPlan {
 
 export async function planCdxFilter(crawlId: string, deps: CrawlDeps): Promise<CdxFilterPlan> {
   const [shardPaths, objects] = await Promise.all([
-    fetchCdxShardPaths(crawlId, deps.fetch),
+    fetchCdxShardPaths(crawlId, deps),
     deps.listObjects(`${FILTERED_PREFIX}${crawlId}/`),
   ]);
   const completeness = computeCompleteness(
@@ -151,7 +170,7 @@ export async function listFilteredCrawls(deps: CrawlDeps): Promise<FilteredCrawl
         totalSize: objects.reduce((sum, o) => sum + o.size, 0),
         completeness: computeCompleteness(
           id,
-          await fetchCdxShardPaths(id, deps.fetch),
+          await fetchCdxShardPaths(id, deps),
           objects.map((o) => o.key),
         ),
       })),

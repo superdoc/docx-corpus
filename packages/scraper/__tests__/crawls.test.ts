@@ -70,6 +70,44 @@ describe("crawl completeness", () => {
     );
   });
 
+  test("retries Common Crawl's paths file through 503s and network errors", async () => {
+    const delays: number[] = [];
+    const responses = [
+      async () => new Response(null, { status: 503 }),
+      async (): Promise<Response> => {
+        throw new TypeError("fetch failed");
+      },
+      async () => new Response(pathsFile("C", 1)),
+    ];
+    const deps: CrawlDeps = {
+      ...fakeDeps({}, ["cdx-filtered/C/cdx-00000.jsonl"]),
+      fetch: () => (responses.shift() as () => Promise<Response>)(),
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    };
+    expect((await getCrawlCompleteness("C", deps)).status).toBe("complete");
+    expect(delays).toHaveLength(2);
+    expect(delays[0]).toBeGreaterThanOrEqual(1000);
+    expect(delays[1]).toBeGreaterThanOrEqual(2000);
+  });
+
+  test("gives up on a paths file that stays unavailable", async () => {
+    let calls = 0;
+    const deps: CrawlDeps = {
+      ...fakeDeps({}, []),
+      fetch: async () => {
+        calls++;
+        return new Response(null, { status: 503 });
+      },
+      sleep: async () => {},
+    };
+    await expect(getCrawlCompleteness("C", deps)).rejects.toThrow(
+      "Failed to fetch CDX paths for C: 503",
+    );
+    expect(calls).toBe(6);
+  });
+
   test("listFilteredCrawls reports each crawl in R2 with its completeness, newest first", async () => {
     const deps = fakeDeps({ A: 1, B: 2 }, [
       "cdx-filtered/A/cdx-00000.jsonl",

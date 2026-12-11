@@ -255,6 +255,9 @@ describe("attribution", () => {
     ["/documents", "GET"],
     ["/manifest", "GET"],
     ["/manifest", "HEAD"],
+    ["/stats", "HEAD"],
+    ["/documents", "OPTIONS"],
+    ["/documents", "POST"],
     ["/documents?page=x", "GET"],
     ["/nowhere", "GET"],
   ]) {
@@ -264,6 +267,20 @@ describe("attribution", () => {
       expect(res.headers.get("Access-Control-Expose-Headers")).toBe("Link");
     });
   }
+
+  test("a cached /stats response keeps its source and Link", async () => {
+    const { cache, settle } = fakeCache();
+    await handleRequest(request("/stats"), deps({ cache }));
+    await settle();
+
+    const unreachable = async () => {
+      throw new Error("a cache hit must not query");
+    };
+    const hit = await handleRequest(request("/stats"), deps({ query: unreachable, cache }));
+    expect(hit.status).toBe(200);
+    expect(hit.headers.get("Link")).toBe(LINK);
+    expect(((await hit.json()) as { source: unknown }).source).toEqual(SOURCE);
+  });
 
   test("the manifest body stays one URL per line", async () => {
     const { query } = fakeQuery((_, params) =>

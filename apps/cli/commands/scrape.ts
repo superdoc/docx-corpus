@@ -1,5 +1,6 @@
 import { getCrawlIds, loadConfig, scrape } from "@docx-corpus/scraper";
-import { parseFlags } from "../flags";
+import { ConfigError } from "@docx-corpus/shared";
+import { parseFlags, positiveInt } from "../flags";
 import { version } from "../package.json";
 
 export type CrawlSpec = { count: number } | { ids: string[] };
@@ -29,6 +30,13 @@ Options
   --force, -f       Re-process all URLs from scratch
   --retry-failed    Re-download only previously failed URLs
   --allow-partial   Scrape crawls that are missing filtered CDX shards
+  --fetch <how>     Where WARC records come from (default: https)
+                      https    data.commoncrawl.org, rate limited
+                      lambda   Common Crawl's S3 bucket, through the cc-fetch
+                               Lambda, which also stores documents in R2
+  --region <r>      AWS region of the cc-fetch Lambda (default: us-east-1)
+  --lambda-concurrency <n>
+                    Parallel cc-fetch invocations, 50 records each (default: 10)
   --verbose, -v     Show detailed logs for debugging
   --help, -h        Show this help
 
@@ -39,13 +47,35 @@ filtered CDX records from R2 fails partway.
 
 Environment Variables
   CRAWL_ID             Common Crawl index ID (e.g., CC-MAIN-2025-51)
-  CONCURRENCY          Parallel WARC file downloads (default: 1)
-  RATE_LIMIT_RPS       WARC requests per second (default: 2)
+  CONCURRENCY          Parallel WARC file downloads over HTTPS (default: 1)
+  RATE_LIMIT_RPS       WARC requests per second over HTTPS (default: 2)
+  AWS_PROFILE          AWS credentials allowed to invoke cc-fetch (--fetch lambda)
 
 Examples
   corpus scrape --crawl CC-MAIN-2025-51
   corpus scrape --crawl CC-MAIN-2025-51,CC-MAIN-2025-48
+  corpus scrape --crawl CC-MAIN-2026-12 --fetch lambda --retry-failed
 `;
+
+/** The cc-fetch settings for --fetch lambda, or undefined to fetch over HTTPS. */
+export function parseFetchFlags(flags: {
+  fetch?: string;
+  region?: string;
+  "lambda-concurrency"?: string;
+}): { region: string; invocations: number } | undefined {
+  const fetch = flags.fetch ?? "https";
+  if (fetch !== "https" && fetch !== "lambda") {
+    throw new ConfigError(`--fetch must be https or lambda, got "${fetch}"`);
+  }
+  const invocations = positiveInt(flags["lambda-concurrency"], "--lambda-concurrency");
+  if (fetch === "https") {
+    if (flags.region !== undefined || invocations !== undefined) {
+      throw new ConfigError("--region and --lambda-concurrency need --fetch lambda");
+    }
+    return undefined;
+  }
+  return { region: flags.region ?? "us-east-1", invocations: invocations ?? 10 };
+}
 
 export async function runScrape(args: string[]) {
   const flags = parseFlags(args, HELP, {
@@ -54,7 +84,11 @@ export async function runScrape(args: string[]) {
     force: { type: "boolean", short: "f" },
     "retry-failed": { type: "boolean" },
     "allow-partial": { type: "boolean" },
+    fetch: { type: "string" },
+    region: { type: "string" },
+    "lambda-concurrency": { type: "string" },
   });
+  const lambda = parseFetchFlags(flags);
   const config = loadConfig();
   const spec = flags.crawl === undefined ? undefined : parseCrawlSpec(flags.crawl);
 
@@ -89,6 +123,7 @@ export async function runScrape(args: string[]) {
     allowPartial: flags["allow-partial"],
     crawlIds,
     version,
+    lambda,
   });
 
   process.exit(0);

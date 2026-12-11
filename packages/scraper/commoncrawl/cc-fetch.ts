@@ -1,0 +1,204 @@
+import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import { CopyObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { createR2Client, type R2Config } from "@docx-corpus/shared";
+import pLimit from "p-limit";
+import { documentKey, isStagingKeyFor } from "../core";
+import type { FetchedRecord, WarcSource } from "../source";
+import {
+  CC_FETCH_FUNCTION,
+  CC_FETCH_MAX_RECORDS,
+  type CcFetchRequest,
+  type CcFetchResponse,
+  type CcFetchResult,
+} from "./cc-fetch-protocol";
+import type { CdxRecord } from "./cdx-r2";
+
+export type InvokeCcFetch = (request: CcFetchRequest) => Promise<CcFetchResponse>;
+
+function lambdaErrorMessage(payload: string): string {
+  try {
+    const { errorMessage } = JSON.parse(payload) as { errorMessage?: string };
+    if (errorMessage) return errorMessage;
+  } catch {}
+  return payload || "no error message";
+}
+
+export type SendInvoke = (
+  command: InvokeCommand,
+) => Promise<{ StatusCode?: number; FunctionError?: string; Payload?: Uint8Array }>;
+
+export function lambdaSender(region: string): SendInvoke {
+  const lambda = new LambdaClient({ region, maxAttempts: 5 });
+  return (command) => lambda.send(command);
+}
+
+/** Invokes the cc-fetch Lambda synchronously; throws when the invocation or the function fails. */
+export function ccFetchInvoker(send: SendInvoke, functionName = CC_FETCH_FUNCTION): InvokeCcFetch {
+  return async (request) => {
+    const { StatusCode, FunctionError, Payload } = await send(
+      new InvokeCommand({
+        FunctionName: functionName,
+        InvocationType: InvocationType.RequestResponse,
+        Payload: JSON.stringify(request),
+      }),
+    );
+    const payload = Payload ? new TextDecoder().decode(Payload) : "";
+    if (FunctionError) {
+      throw new Error(`${functionName} Lambda failed: ${lambdaErrorMessage(payload)}`);
+    }
+    if (StatusCode !== 200) throw new Error(`${functionName} Lambda returned status ${StatusCode}`);
+    return JSON.parse(payload) as CcFetchResponse;
+  };
+}
+
+/** Moves documents the Lambda staged under incoming/. Nothing here deletes from documents/. */
+export interface Staging {
+  /** Copies a staged object to its final key, then deletes the staged object. */
+  promote(stagingKey: string, key: string): Promise<void>;
+  drop(stagingKey: string): Promise<void>;
+}
+
+export type SendR2 = (command: CopyObjectCommand | DeleteObjectCommand) => Promise<unknown>;
+
+export function r2Staging(send: SendR2, bucket: string): Staging {
+  const drop = async (stagingKey: string) => {
+    await send(new DeleteObjectCommand({ Bucket: bucket, Key: stagingKey }));
+  };
+  return {
+    async promote(stagingKey, key) {
+      await send(
+        new CopyObjectCommand({ Bucket: bucket, Key: key, CopySource: `${bucket}/${stagingKey}` }),
+      );
+      await drop(stagingKey);
+    },
+    drop,
+  };
+}
+
+export function r2StagingFor(r2: R2Config): Staging {
+  const client = createR2Client(r2);
+  return r2Staging(
+    (command) =>
+      command instanceof CopyObjectCommand ? client.send(command) : client.send(command),
+    r2.bucket,
+  );
+}
+
+/** Maps one Lambda result to what processRecord expects; throws for a record that was not fetched. */
+export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
+  const { status, sha256, sizeBytes, stagingKey, contentDisposition, error } = result;
+  if (status === "fetch_failed") throw new Error(`WARC fetch via Lambda failed: ${error}`);
+  if (status === "invalid") {
+    return {
+      kind: "invalid",
+      sizeBytes: sizeBytes ?? 0,
+      error: error ?? "Not a docx",
+      contentDisposition,
+    };
+  }
+  const valid =
+    sha256 !== undefined &&
+    /^[0-9a-f]{64}$/.test(sha256) &&
+    (status === "exists" ||
+      (status === "staged" && stagingKey !== undefined && isStagingKeyFor(stagingKey, sha256)));
+  if (!valid) throw new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+  const docx = { kind: "docx" as const, sha256, sizeBytes: sizeBytes ?? 0, contentDisposition };
+  if (status === "exists" || stagingKey === undefined) {
+    return { ...docx, save: async () => false, discard: async () => {} };
+  }
+  return {
+    ...docx,
+    save: async () => {
+      await staging.promote(stagingKey, documentKey(sha256));
+      return true;
+    },
+    discard: () => staging.drop(stagingKey),
+  };
+}
+
+interface Pending {
+  record: CdxRecord;
+  resolve: (fetched: FetchedRecord) => void;
+  reject: (err: unknown) => void;
+}
+
+export interface LambdaSourceOptions {
+  invoke: InvokeCcFetch;
+  staging: Staging;
+  /** Lambda invocations in flight at once. */
+  invocations: number;
+  batchSize?: number;
+  /** How long a partial batch waits for more records before it is sent. */
+  lingerMs?: number;
+}
+
+/**
+ * Fetches records through the cc-fetch Lambda, which reads them from Common Crawl's S3 bucket and
+ * stages new documents under incoming/ in R2: `save` promotes the staged copy to documents/, and
+ * `discard` deletes only the staged copy.
+ */
+export function lambdaSource({
+  invoke,
+  staging,
+  invocations,
+  batchSize = CC_FETCH_MAX_RECORDS,
+  lingerMs = 200,
+}: LambdaSourceOptions): WarcSource {
+  const limit = pLimit(invocations);
+  let batch: Pending[] = [];
+  let batchCrawlId = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function run(crawlId: string, items: Pending[]) {
+    try {
+      const { results } = await invoke({
+        crawlId,
+        records: items.map(({ record }) => ({
+          url: record.url,
+          warcFilename: record.filename,
+          offset: Number(record.offset),
+          length: Number(record.length),
+        })),
+      });
+      if (results?.length !== items.length) {
+        throw new Error(`cc-fetch returned ${results?.length} results for ${items.length} records`);
+      }
+      items.forEach((item, i) => {
+        try {
+          if (results[i].url !== item.record.url) {
+            throw new Error(
+              `cc-fetch result ${i} is for ${results[i].url}, not ${item.record.url}`,
+            );
+          }
+          item.resolve(toFetchedRecord(results[i], staging));
+        } catch (err) {
+          item.reject(err);
+        }
+      });
+    } catch (err) {
+      for (const item of items) item.reject(err);
+    }
+  }
+
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    const items = batch;
+    const crawlId = batchCrawlId;
+    batch = [];
+    if (items.length > 0) void limit(() => run(crawlId, items));
+  }
+
+  return {
+    concurrency: invocations * batchSize,
+    fetch(record, { crawlId }) {
+      return new Promise((resolve, reject) => {
+        if (batch.length > 0 && crawlId !== batchCrawlId) flush();
+        batchCrawlId = crawlId;
+        batch.push({ record, resolve, reject });
+        if (batch.length >= batchSize) flush();
+        else timer ??= setTimeout(flush, lingerMs);
+      });
+    },
+  };
+}

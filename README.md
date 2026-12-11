@@ -63,6 +63,7 @@ bun run corpus cdx-filter --latest 1      # Filter the newest crawl not yet filt
 bun run corpus crawls                     # List filtered crawls in R2
 bun run corpus scrape --crawl 3           # Scrape the latest 3 crawls
 bun run corpus scrape --retry-failed      # Retry failed URLs in the latest crawl
+bun run corpus scrape --fetch lambda      # Download through the cc-fetch Lambda
 bun run corpus extract                    # Extract text from pending documents
 bun run corpus classify                   # Classify pending documents
 bun run corpus classify --modal           # Classify on Modal GPUs
@@ -73,6 +74,19 @@ bun run corpus db migrate                 # List pending migrations; --apply run
 ```
 
 Run `bun run corpus <command> --help` for every option.
+
+### Scrape through the Lambda
+
+`data.commoncrawl.org` throttles scrapes with 503s and 403 blocks. With `--fetch lambda`, the CLI sends records in batches of 50 to the [cc-fetch Lambda](apps/cc-fetch/README.md), which reads them from Common Crawl's S3 bucket in `us-east-1`, validates them, and stages new documents in R2 under `incoming/`. The CLI still picks the URLs, deduplicates, and writes every row, then moves each accepted document into `documents/`. A scrape that stops midway can leave files in `incoming/`; they are never served, and the [cc-fetch README](apps/cc-fetch/README.md) says how to clean them up. `--retry-failed` works the same way:
+
+```bash
+secretspec run --profile production -- bun run corpus scrape --crawl CC-MAIN-2026-12 --fetch lambda
+secretspec run --profile production -- bun run corpus scrape --crawl CC-MAIN-2026-12 --fetch lambda --retry-failed
+```
+
+Your AWS credentials need `lambda:InvokeFunction` on `arn:aws:lambda:us-east-1:<account>:function:cc-fetch`. `--lambda-concurrency` (default 10) sets how many batches run at once.
+
+Reading from S3 inside `us-east-1` is free, but each document uploaded to R2 leaves AWS at about $0.09/GB. At about 0.5 MB per docx, 100,000 new documents are about 50 GB, or $4.50, plus a little Lambda time. Documents already in R2 are not uploaded again.
 
 ## Configuration
 
@@ -88,7 +102,7 @@ bun run corpus status                                          # Local, with .en
 secretspec run --profile production -- bun run corpus status   # Production
 ```
 
-`scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` also needs AWS credentials (`AWS_PROFILE`) with `lambda:InvokeFunction` on the `cdx-filter` function, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
+`scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` also needs AWS credentials (`AWS_PROFILE`) with `lambda:InvokeFunction` on the `cdx-filter` function, `scrape --fetch lambda` needs the same on `cc-fetch`, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
 
 [keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the API Worker, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
 
@@ -99,7 +113,7 @@ keypin publish --all --profile deploy              # After saving a key with sec
 keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
 ```
 
-The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, [give the pair to the cdx-filter Lambda](apps/cdx-filter/README.md#rotate-the-r2-keys), and revoke the old pair 15 minutes after its update reports `Successful`.
+The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, give the pair to the [cdx-filter](apps/cdx-filter/README.md#rotate-the-r2-keys) and [cc-fetch](apps/cc-fetch/README.md#rotate-the-r2-keys) Lambdas, and revoke the old pair 15 minutes after both updates report `Successful`.
 
 ## Development
 
@@ -125,6 +139,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 |---|---|
 | `apps/cli` | The `corpus` command |
 | `apps/cdx-filter` | Lambda that filters Common Crawl indexes ([deploy](apps/cdx-filter/README.md)) |
+| `apps/cc-fetch` | Lambda that downloads documents from Common Crawl's S3 bucket into R2 ([deploy](apps/cc-fetch/README.md)) |
 | `apps/api` | Cloudflare Worker for api.docxcorp.us |
 | `apps/site` | Static Astro site for docxcorp.us, served by a Cloudflare Worker with static assets |
 | `packages/*` | Scraper, extractor, and shared database and storage code |

@@ -1,0 +1,463 @@
+import { describe, expect, test } from "bun:test";
+import type { InvokeCommand } from "@aws-sdk/client-lambda";
+import type { DbClient } from "@docx-corpus/shared";
+import {
+  ccFetchInvoker,
+  type InvokeCcFetch,
+  lambdaSource,
+  r2Staging,
+  type SendInvoke,
+  type Staging,
+} from "../commoncrawl/cc-fetch";
+import type { CcFetchRequest, CcFetchResult } from "../commoncrawl/cc-fetch-protocol";
+import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import type { Config } from "../config";
+import { createRateLimiter } from "../rate-limiter";
+import { processRecord, type ScrapeDeps, scrape } from "../scraper";
+
+const SHA = "a".repeat(64);
+const config = {
+  crawl: { id: "", concurrency: 1, rateLimitRps: 1, maxRps: 1, minRps: 1, timeoutMs: 1000 },
+  storage: { localPath: "/nonexistent" },
+  database: { url: "postgres://unused" },
+  r2: { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" },
+} satisfies Config;
+
+const record = (url: string, offset = "100", length = "50"): CdxRecord => ({
+  url,
+  mime: "",
+  status: "200",
+  digest: "",
+  length,
+  offset,
+  filename: "crawl-data/C/segments/1/warc/f.warc.gz",
+});
+
+const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+
+describe("ccFetchInvoker", () => {
+  test("invokes cc-fetch synchronously with the batch and returns its results", async () => {
+    const sent: InvokeCommand[] = [];
+    const send: SendInvoke = async (command) => {
+      sent.push(command);
+      return { StatusCode: 200, Payload: encode({ results: [] }) };
+    };
+    const request: CcFetchRequest = { crawlId: "C", records: [] };
+    expect(await ccFetchInvoker(send)(request)).toEqual({ results: [] });
+    expect(sent[0].input).toMatchObject({
+      FunctionName: "cc-fetch",
+      InvocationType: "RequestResponse",
+      Payload: JSON.stringify(request),
+    });
+  });
+
+  test("throws the function's error message when the function fails", async () => {
+    const send: SendInvoke = async () => ({
+      StatusCode: 200,
+      FunctionError: "Unhandled",
+      Payload: encode({ errorType: "Error", errorMessage: "Task timed out after 300.00 seconds" }),
+    });
+    await expect(ccFetchInvoker(send)({ crawlId: "C", records: [] })).rejects.toThrow(
+      "cc-fetch Lambda failed: Task timed out after 300.00 seconds",
+    );
+  });
+});
+
+const STAGED = `incoming/${SHA}/00000000-0000-0000-0000-000000000001.docx`;
+const STAGED_2 = `incoming/${SHA}/00000000-0000-0000-0000-000000000002.docx`;
+
+/** An in-memory bucket behind a Staging, logging every copy and delete. */
+function fakeBucket(keys: string[] = []) {
+  const objects = new Set(keys);
+  const log: string[] = [];
+  const staging: Staging = {
+    async promote(stagingKey, key) {
+      await Bun.sleep(1);
+      if (!objects.has(stagingKey)) throw new Error(`NoSuchKey: ${stagingKey}`);
+      objects.add(key);
+      log.push(`copy ${stagingKey} ${key}`);
+      objects.delete(stagingKey);
+      log.push(`delete ${stagingKey}`);
+    },
+    async drop(stagingKey) {
+      objects.delete(stagingKey);
+      log.push(`delete ${stagingKey}`);
+    },
+  };
+  return { objects, log, staging };
+}
+
+describe("r2Staging", () => {
+  test("promotes with a server-side copy and then deletes only the staged object", async () => {
+    const sent: unknown[] = [];
+    const staging = r2Staging(async (command) => {
+      sent.push([command.constructor.name, command.input]);
+    }, "bucket");
+    await staging.promote(STAGED, `documents/${SHA}.docx`);
+    await staging.drop(STAGED_2);
+    expect(sent).toEqual([
+      [
+        "CopyObjectCommand",
+        { Bucket: "bucket", Key: `documents/${SHA}.docx`, CopySource: `bucket/${STAGED}` },
+      ],
+      ["DeleteObjectCommand", { Bucket: "bucket", Key: STAGED }],
+      ["DeleteObjectCommand", { Bucket: "bucket", Key: STAGED_2 }],
+    ]);
+  });
+});
+
+describe("lambdaSource", () => {
+  function recordingInvoke(respond: (request: CcFetchRequest) => CcFetchResult[]) {
+    const requests: CcFetchRequest[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const invoke: InvokeCcFetch = async (request) => {
+      requests.push(request);
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      await Bun.sleep(5);
+      inFlight--;
+      return { results: respond(request) };
+    };
+    return { invoke, requests, maxInFlight: () => maxInFlight };
+  }
+
+  const existsAll = (request: CcFetchRequest): CcFetchResult[] =>
+    request.records.map(({ url }) => ({ url, status: "exists", sha256: SHA, sizeBytes: 10 }));
+
+  const fetchOptions = { crawlId: "C" };
+  const { staging } = fakeBucket();
+
+  test("sends records in batches of batchSize with numeric offsets, a few invocations at a time", async () => {
+    const { invoke, requests, maxInFlight } = recordingInvoke(existsAll);
+    const source = lambdaSource({ invoke, staging, invocations: 2, batchSize: 2, lingerMs: 1 });
+    expect(source.concurrency).toBe(4);
+    const urls = ["a", "b", "c", "d", "e", "f", "g"].map((x) => `https://${x}.example/x.docx`);
+    await Promise.all(urls.map((url) => source.fetch(record(url), fetchOptions)));
+    expect(requests.map((r) => r.records.length)).toEqual([2, 2, 2, 1]);
+    expect(requests[0]).toEqual({
+      crawlId: "C",
+      records: [
+        { url: urls[0], warcFilename: record("").filename, offset: 100, length: 50 },
+        { url: urls[1], warcFilename: record("").filename, offset: 100, length: 50 },
+      ],
+    });
+    expect(maxInFlight()).toBe(2);
+  });
+
+  test("never mixes crawls in one batch", async () => {
+    const { invoke, requests } = recordingInvoke(existsAll);
+    const source = lambdaSource({ invoke, staging, invocations: 1, lingerMs: 1 });
+    await Promise.all([
+      source.fetch(record("https://a.example/x.docx"), { crawlId: "C1" }),
+      source.fetch(record("https://b.example/x.docx"), { crawlId: "C2" }),
+    ]);
+    expect(requests.map((r) => [r.crawlId, r.records.length])).toEqual([
+      ["C1", 1],
+      ["C2", 1],
+    ]);
+  });
+
+  test("rejects every record of a batch whose invocation fails", async () => {
+    const source = lambdaSource({
+      invoke: async () => {
+        throw new Error("Rate exceeded");
+      },
+      staging,
+      invocations: 1,
+      lingerMs: 1,
+    });
+    const settled = await Promise.allSettled([
+      source.fetch(record("https://a.example/x.docx"), fetchOptions),
+      source.fetch(record("https://b.example/x.docx"), fetchOptions),
+    ]);
+    expect(settled.map((s) => s.status)).toEqual(["rejected", "rejected"]);
+  });
+
+  test("rejects results that do not line up with the records sent", async () => {
+    const source = lambdaSource({
+      invoke: async () => ({
+        results: [{ url: "https://other.example/", status: "exists", sha256: SHA }],
+      }),
+      staging,
+      invocations: 1,
+      lingerMs: 1,
+    });
+    await expect(source.fetch(record("https://a.example/x.docx"), fetchOptions)).rejects.toThrow(
+      "is for https://other.example/",
+    );
+  });
+
+  test("rejects a staging key outside incoming/{sha256}/", async () => {
+    const source = lambdaSource({
+      invoke: async ({ records }) => ({
+        results: records.map(({ url }) => ({
+          url,
+          status: "staged",
+          sha256: SHA,
+          stagingKey: `documents/${SHA}.docx`,
+        })),
+      }),
+      staging,
+      invocations: 1,
+      lingerMs: 1,
+    });
+    await expect(source.fetch(record("https://a.example/x.docx"), fetchOptions)).rejects.toThrow(
+      "Unexpected cc-fetch result",
+    );
+  });
+});
+
+describe("processRecord with cc-fetch results", () => {
+  type Outcome = Parameters<DbClient["recordOutcome"]>[0];
+  const WORD = "https://www.legislation.gov.au/F2020L01234/latest/word";
+
+  function run(
+    url: string,
+    result: Omit<CcFetchResult, "url">,
+    staging: Staging,
+    db: Partial<Pick<DbClient, "getDocument" | "findRemoved">> = {},
+  ) {
+    const outcomes: Outcome[] = [];
+    const stats = { saved: 0, skipped: 0, failed: 0 };
+    const source = lambdaSource({
+      invoke: async ({ records }) => ({ results: records.map(() => ({ url, ...result })) }),
+      staging,
+      invocations: 1,
+      lingerMs: 1,
+    });
+    const done = processRecord(record(url), {
+      db: {
+        recordOutcome: async (doc) => {
+          outcomes.push(doc);
+        },
+        getDocument: db.getDocument ?? (async () => null),
+        findRemoved: db.findRemoved ?? (async () => null),
+      },
+      source,
+      config,
+      crawlId: "C",
+      stats,
+      rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
+      processedHashes: new Set(),
+    });
+    return done.then(() => ({ outcomes, stats }));
+  }
+
+  const staged = (stagingKey = STAGED) => ({
+    status: "staged" as const,
+    sha256: SHA,
+    sizeBytes: 1234,
+    stagingKey,
+  });
+
+  test("an accepted document is copied to documents/ and its staged copy deleted", async () => {
+    const bucket = fakeBucket([STAGED]);
+    const { outcomes, stats } = await run(
+      WORD,
+      { ...staged(), contentDisposition: 'attachment; filename="F2020L01234.docx"' },
+      bucket.staging,
+    );
+    expect(outcomes).toMatchObject([
+      {
+        id: SHA,
+        status: "uploaded",
+        file_size_bytes: 1234,
+        is_valid_docx: true,
+        original_filename: "F2020L01234.docx",
+      },
+    ]);
+    expect(stats).toEqual({ saved: 1, skipped: 0, failed: 0 });
+    expect(bucket.log).toEqual([`copy ${STAGED} documents/${SHA}.docx`, `delete ${STAGED}`]);
+    expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
+  });
+
+  test("a document already in documents/ is recorded as uploaded, skipped, and not copied", async () => {
+    const bucket = fakeBucket();
+    const { outcomes, stats } = await run(
+      WORD,
+      { status: "exists", sha256: SHA, sizeBytes: 1234 },
+      bucket.staging,
+    );
+    expect(outcomes).toMatchObject([
+      { id: SHA, status: "uploaded", original_filename: "unknown.docx" },
+    ]);
+    expect(stats).toEqual({ saved: 0, skipped: 1, failed: 0 });
+    expect(bucket.log).toEqual([]);
+  });
+
+  test("an invalid body is a failed row with the validation error", async () => {
+    const bucket = fakeBucket();
+    const { outcomes, stats } = await run(
+      WORD,
+      { status: "invalid", sizeBytes: 50, error: "File too small to be valid docx" },
+      bucket.staging,
+    );
+    expect(outcomes).toMatchObject([
+      {
+        status: "failed",
+        is_valid_docx: false,
+        file_size_bytes: 50,
+        error_message: "File too small to be valid docx",
+      },
+    ]);
+    expect(outcomes[0].id).toStartWith("failed-");
+    expect(stats.failed).toBe(1);
+    expect(bucket.log).toEqual([]);
+  });
+
+  test("a record the Lambda could not fetch is a failed row that names the cause", async () => {
+    const { outcomes } = await run(
+      WORD,
+      {
+        status: "fetch_failed",
+        error: "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
+      },
+      fakeBucket().staging,
+    );
+    expect(outcomes).toMatchObject([
+      {
+        status: "failed",
+        error_message:
+          "WARC fetch via Lambda failed: S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
+      },
+    ]);
+  });
+
+  describe("a rejected document deletes only its staged copy", () => {
+    const other = "https://other.example/x.docx";
+
+    test("as a duplicate of another URL's document", async () => {
+      const bucket = fakeBucket([STAGED, `documents/${SHA}.docx`]);
+      const { outcomes } = await run(WORD, staged(), bucket.staging, {
+        getDocument: async () => ({ id: SHA, source_url: other }),
+      });
+      expect(outcomes).toMatchObject([
+        { status: "duplicate", error_message: `duplicate content of ${SHA}` },
+      ]);
+      expect(bucket.log).toEqual([`delete ${STAGED}`]);
+      expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
+    });
+
+    test("as the served correction of an earlier document", async () => {
+      const bucket = fakeBucket([STAGED]);
+      const { outcomes } = await run(WORD, staged(), bucket.staging, {
+        getDocument: async () => ({ id: "raw-id", source_url: other }),
+      });
+      expect(outcomes).toMatchObject([{ status: "duplicate" }]);
+      expect(bucket.log).toEqual([`delete ${STAGED}`]);
+    });
+
+    test("as a removed document", async () => {
+      const bucket = fakeBucket([STAGED]);
+      const { outcomes } = await run(WORD, staged(), bucket.staging, {
+        findRemoved: async () => ({
+          id: SHA,
+          removal_reason: "Owner request",
+          match: "content" as const,
+        }),
+      });
+      expect(outcomes).toMatchObject([{ status: "removed", removal_reason: "Owner request" }]);
+      expect(bucket.log).toEqual([`delete ${STAGED}`]);
+      expect([...bucket.objects]).toEqual([]);
+    });
+  });
+
+  describe("two URLs with the same bytes at once", () => {
+    const urlA = "https://a.example/x.docx";
+    const urlB = "https://b.example/x.docx";
+
+    test("both accepted: documents/ gets the bytes and both staged copies are gone", async () => {
+      const bucket = fakeBucket([STAGED, STAGED_2]);
+      const [a, b] = await Promise.all([
+        run(urlA, staged(STAGED), bucket.staging),
+        run(urlB, staged(STAGED_2), bucket.staging),
+      ]);
+      expect([...a.outcomes, ...b.outcomes].map((o) => o.status)).toEqual(["uploaded", "uploaded"]);
+      expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
+      expect(bucket.log.filter((l) => l.includes(" documents/") && l.startsWith("delete"))).toEqual(
+        [],
+      );
+    });
+
+    test("one accepted, one a duplicate: the accepted copy still lands in documents/", async () => {
+      const bucket = fakeBucket([STAGED, STAGED_2]);
+      const [a, b] = await Promise.all([
+        run(urlA, staged(STAGED), bucket.staging),
+        run(urlB, staged(STAGED_2), bucket.staging, {
+          getDocument: async () => ({ id: SHA, source_url: urlA }),
+        }),
+      ]);
+      expect(a.outcomes.map((o) => o.status)).toEqual(["uploaded"]);
+      expect(b.outcomes.map((o) => o.status)).toEqual(["duplicate"]);
+      expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
+      expect(bucket.log.some((l) => l === `delete documents/${SHA}.docx`)).toBe(false);
+    });
+  });
+});
+
+describe("scrape --fetch lambda --retry-failed", () => {
+  test("fetches previously failed URLs again through the Lambda", async () => {
+    const failedUrl = "https://failed.example/x.docx";
+    const md5 = (u: string) => new Bun.CryptoHasher("md5").update(u).digest("hex");
+    const invoked: string[] = [];
+    const statuses: string[] = [];
+    const deps: ScrapeDeps = {
+      createDb: async () => ({
+        recordOutcome: async (doc) => {
+          statuses.push(`${doc.status} ${doc.source_url}`);
+        },
+        getDocument: async () => null,
+        findRemoved: async () => null,
+        getProcessedUrlHashes: async (opts) => new Set(opts?.excludeFailed ? [] : [md5(failedUrl)]),
+        getUrlsForCrawl: async () => new Set([failedUrl]),
+        upsertDuplicateBatch: async () => {},
+      }),
+      createStorage: () => ({
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      }),
+      createSource: () =>
+        lambdaSource({
+          invoke: async ({ records }) => {
+            invoked.push(...records.map((r) => r.url));
+            return { results: records.map(({ url }) => ({ url, ...stagedResult })) };
+          },
+          staging: fakeBucket([STAGED]).staging,
+          invocations: 1,
+          lingerMs: 1,
+        }),
+      streamCdx: async function* () {
+        yield record(failedUrl);
+      },
+      crawlCompleteness: async () => ({
+        crawlId: "C",
+        status: "complete",
+        expected: [],
+        present: [],
+        missing: [],
+      }),
+      generateManifest: async () => null,
+    };
+    const stagedResult = {
+      status: "staged" as const,
+      sha256: SHA,
+      sizeBytes: 10,
+      stagingKey: STAGED,
+    };
+    const options = {
+      config,
+      crawlIds: ["C"],
+      version: "test",
+      lambda: { region: "r", invocations: 1 },
+    };
+
+    await scrape(options, deps);
+    expect(invoked).toEqual([]);
+
+    await scrape({ ...options, retryFailed: true }, deps);
+    expect(invoked).toEqual([failedUrl]);
+    expect(statuses).toEqual([`uploaded ${failedUrl}`]);
+  });
+});

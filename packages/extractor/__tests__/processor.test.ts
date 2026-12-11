@@ -77,10 +77,7 @@ function run(
   { db, storage }: ReturnType<typeof corpus>,
   options: Partial<ExtractConfig> & { startWorker: WorkerFactory },
 ) {
-  return processDirectory(
-    { db, storage, inputPrefix: "documents", outputPrefix: "extracted", workers: 1, ...options },
-    true,
-  );
+  return processDirectory({ db, storage, workers: 1, ...options }, true);
 }
 
 const ok: ExtractionResponse = {

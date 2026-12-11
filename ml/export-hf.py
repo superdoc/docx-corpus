@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import tempfile
+from datetime import date
 from pathlib import Path
 from string import Template
 
@@ -71,7 +72,7 @@ pretty_name: docx-corpus
 
 # docx-corpus
 
-docx-corpus by [SuperDoc](https://superdoc.dev), the DOCX Editor and Agent SDK.
+Built by [SuperDoc](https://superdoc.dev) — DOCX Editor and Agent SDK.
 
 The largest classified corpus of Word documents. $document_count `.docx` files from the public web, classified into $type_count document types and $topic_count topics across $language_count languages.
 
@@ -147,7 +148,7 @@ The metadata in this dataset is licensed under [ODC-BY 1.0](https://opendatacomm
 @misc{docx_corpus,
   title  = {docx-corpus: classified Word documents from the public web},
   author = {{SuperDoc}},
-  year   = {2026},
+  year   = {$year},
   url    = {https://docxcorp.us}
 }
 ```
@@ -176,8 +177,9 @@ def size_category(count: int) -> str:
     return next((label for limit, label in SIZE_CATEGORIES if count < limit), "100M<n<1B")
 
 
-def dataset_card(document_count: int, language_count: int) -> str:
+def dataset_card(document_count: int, language_count: int, year: int) -> str:
     return DATASET_CARD_TEMPLATE.substitute(
+        year=year,
         size_category=size_category(document_count),
         document_count=f"{document_count:,}",
         language_count=language_count,
@@ -292,7 +294,11 @@ def main():
     print(f"Exported {count:,} rows ({size_mb:.1f} MB)")
 
     if args.push:
-        push_to_hub(args.output, dataset_card(count, language_count), private=args.private)
+        push_to_hub(
+            args.output,
+            dataset_card(count, language_count, date.today().year),
+            private=args.private,
+        )
     else:
         print("Dry run — use --push to upload to HuggingFace")
         print("  bun run corpus export --push")

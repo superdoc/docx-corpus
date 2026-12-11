@@ -16,7 +16,10 @@
 -- extraction rejected them too, like the others.
 --
 -- The API, manifest, site and Hugging Face export list only status 'uploaded',
--- so these documents leave the counts, listings and exports. No file is
+-- so these documents leave the counts, listings and exports once each is
+-- rebuilt: the API within its one-hour cache, manifest.txt at the next
+-- `corpus scrape` or `corpus takedown --delete`, the site at its next deploy,
+-- and the dataset at the next ml/export-hf.py run. No file is
 -- deleted: documents/<id>.docx stays in R2 and its URL keeps working.
 -- `corpus takedown` still finds and deletes these files.
 --

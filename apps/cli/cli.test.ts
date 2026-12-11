@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { retryKind } from "./commands/extract";
 import { parseCrawlSpec } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
 
@@ -54,6 +55,20 @@ describe("positiveInt", () => {
   test("rejects empty, zero, negatives, and non-numbers", () => {
     for (const value of ["", "0", "-1", "abc", "1.5"]) {
       expect(() => positiveInt(value, "--batch")).toThrow("--batch must be a positive integer");
+    }
+  });
+});
+
+describe("retryKind", () => {
+  test("accepts the retryable error kinds and passes through an absent value", () => {
+    expect(retryKind("worker")).toBe("worker");
+    expect(retryKind("timeout")).toBe("timeout");
+    expect(retryKind(undefined)).toBeUndefined();
+  });
+
+  test("rejects other kinds", () => {
+    for (const value of ["", "docling", "all", "toString"]) {
+      expect(() => retryKind(value)).toThrow("--retry-errors must be one of worker, timeout");
     }
   });
 });

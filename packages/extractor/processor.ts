@@ -1,137 +1,88 @@
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   type DbClient,
   formatProgress,
   type Storage,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
+import {
+  type ExtractionWorker,
+  MALFORMED_RESPONSE,
+  pythonWorkerFactory,
+  WORKER_CRASHED,
+  WORKER_NOT_INITIALIZED,
+  WorkerError,
+  type WorkerFactory,
+} from "./worker";
+
+export type ExtractDb = Pick<
+  DbClient,
+  | "getExtractionStats"
+  | "getUnextractedDocuments"
+  | "getDocumentsWithExtractionErrors"
+  | "updateExtraction"
+  | "updateExtractionError"
+>;
+
+export interface Timeouts {
+  /** Budget for one document: download, extraction, and writes. */
+  documentMs: number;
+  /** How long a timed-out attempt may take to stop before its document is left untouched. */
+  settleMs: number;
+  /** Budget for starting a worker. */
+  startMs: number;
+  /** Budget for recording a document's error. */
+  errorWriteMs: number;
+}
+
+const DEFAULT_TIMEOUTS: Timeouts = {
+  documentMs: 30_000,
+  settleMs: 10_000,
+  startMs: 300_000,
+  errorWriteMs: 5_000,
+};
+
+const timeoutMessage = (ms: number) => `Document processing timed out after ${ms / 1000}s`;
+
+/**
+ * Recorded extraction errors that say nothing about the document, by the `--retry-errors` kind
+ * that re-runs them. "worker" errors come from a crashed or desynced worker. Timeouts are their
+ * own kind: some came from overloaded or stalled runs, but most are documents that take too long,
+ * so re-running them is a deliberate choice rather than part of routine recovery.
+ */
+export const RETRYABLE_ERRORS = {
+  worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE],
+  timeout: [timeoutMessage(DEFAULT_TIMEOUTS.documentMs)],
+} as const satisfies Record<string, readonly string[]>;
+
+export type RetryKind = keyof typeof RETRYABLE_ERRORS;
 
 export interface ExtractConfig {
-  db: DbClient;
+  db: ExtractDb;
   storage: Storage;
   inputPrefix: string;
   outputPrefix: string;
   /** Documents to process; all pending when unset. */
   limit?: number;
   workers: number;
+  /** Re-run documents whose recorded error is of this kind instead of pending documents. */
+  retryErrors?: RetryKind;
+  startWorker?: WorkerFactory;
+  timeouts?: Partial<Timeouts>;
 }
 
-const PYTHON_DIR = join(dirname(import.meta.path), "python");
-const PYTHON_PATH = join(PYTHON_DIR, ".venv", "bin", "python");
-const SCRIPT_PATH = join(PYTHON_DIR, "extract_server.py");
+/** The run ended with documents neither extracted nor marked failed. */
+export class IncompleteExtractionError extends Error {
+  override name = "IncompleteExtractionError";
 
-/**
- * Persistent Python extraction worker.
- * Spawns one Python process and communicates via stdin/stdout JSON lines.
- */
-class PersistentExtractor {
-  private proc: ReturnType<typeof Bun.spawn> | null = null;
-  private stdin: ReturnType<typeof Bun.spawn>["stdin"] | null = null;
-  private initialized = false;
-  private readBuffer = "";
-  private stdoutReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  private decoder = new TextDecoder();
-
-  async start(): Promise<void> {
-    this.proc = Bun.spawn([PYTHON_PATH, SCRIPT_PATH], {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "inherit",
-    });
-
-    const stdout = this.proc.stdout;
-    this.stdin = this.proc.stdin;
-
-    if (!stdout || typeof stdout === "number") {
-      throw new Error("Failed to get stdout pipe from Python process");
-    }
-    if (!this.stdin || typeof this.stdin === "number") {
-      throw new Error("Failed to get stdin pipe from Python process");
-    }
-
-    // Get reader for stdout
-    this.stdoutReader = (stdout as ReadableStream<Uint8Array>).getReader();
-
-    // Wait for "ready" signal (imports complete)
-    const readyLine = await this.readLine();
-    const ready = JSON.parse(readyLine);
-    if (!ready.ready) {
-      throw new Error("Python extractor failed to signal ready");
-    }
-
-    // Wait for "initialized" signal (converter created)
-    const initLine = await this.readLine();
-    const init = JSON.parse(initLine);
-    if (!init.initialized) {
-      throw new Error("Python extractor failed to initialize converter");
-    }
-
-    this.initialized = true;
-  }
-
-  private async readLine(): Promise<string> {
-    if (!this.stdoutReader) throw new Error("Reader not initialized");
-
-    while (true) {
-      // Check if we already have a complete line in the buffer
-      const newlineIndex = this.readBuffer.indexOf("\n");
-      if (newlineIndex !== -1) {
-        const line = this.readBuffer.slice(0, newlineIndex);
-        this.readBuffer = this.readBuffer.slice(newlineIndex + 1);
-        return line;
-      }
-
-      // Read more data
-      const { value, done } = await this.stdoutReader.read();
-      if (done) throw new Error("Python process closed unexpectedly");
-
-      this.readBuffer += this.decoder.decode(value, { stream: true });
-    }
-  }
-
-  async extract(filePath: string): Promise<{
-    success: boolean;
-    text?: string;
-    wordCount?: number;
-    charCount?: number;
-    tableCount?: number;
-    imageCount?: number;
-    language?: string;
-    languageConfidence?: number;
-    extraction?: any;
-    error?: string;
-  }> {
-    if (!this.initialized || !this.stdin || typeof this.stdin === "number") {
-      throw new Error("Extractor not initialized");
-    }
-
-    // Send file path to Python using Bun's FileSink
-    (this.stdin as { write: (data: string) => number }).write(filePath + "\n");
-
-    // Read JSON response
-    const responseLine = await this.readLine();
-    return JSON.parse(responseLine);
-  }
-
-  async stop(): Promise<void> {
-    if (this.stdin && typeof this.stdin !== "number") {
-      (this.stdin as { end: () => void }).end();
-      this.stdin = null;
-    }
-    if (this.proc) {
-      this.proc.kill();
-      this.proc = null;
-    }
-    this.initialized = false;
-    this.readBuffer = "";
-    this.stdoutReader = null;
-  }
-
-  async restart(): Promise<void> {
-    await this.stop();
-    await this.start();
+  constructor(
+    readonly unprocessed: number,
+    readonly total: number,
+    readonly reason?: string,
+  ) {
+    super(`${unprocessed} of ${total} documents were not processed${reason ? `: ${reason}` : ""}`);
   }
 }
 
@@ -139,9 +90,8 @@ export async function processDirectory(
   config: ExtractConfig,
   verbose: boolean = false,
 ): Promise<void> {
-  const { db, outputPrefix, limit } = config;
+  const { db, outputPrefix, limit, retryErrors } = config;
 
-  // Get extraction stats from database
   const stats = await db.getExtractionStats();
   if (stats.extracted > 0) {
     console.log(`Already extracted: ${stats.extracted} documents`);
@@ -150,248 +100,294 @@ export async function processDirectory(
     console.log(`Previous errors: ${stats.errors} documents`);
   }
 
-  // Get unextracted documents from database
-  console.log(`Querying database for unextracted documents...`);
-  const documents = await db.getUnextractedDocuments(limit);
+  let documents: { id: string }[];
+  if (retryErrors) {
+    console.log(`Querying database for documents with ${retryErrors} errors...`);
+    documents = await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS[retryErrors], limit);
+  } else {
+    console.log(`Querying database for unextracted documents...`);
+    documents = await db.getUnextractedDocuments(limit);
+  }
 
   if (documents.length === 0) {
-    console.log(`No unextracted documents found`);
+    console.log(`No documents to extract`);
     return;
   }
 
   console.log(`Found ${documents.length} documents to extract`);
 
-  // Create temp directory for processing
   const tempDir = join(tmpdir(), `docx-extract-${Date.now()}`);
   await mkdir(tempDir, { recursive: true });
 
+  let result: BatchResult;
   try {
-    const { successCount, errorCount } = await processBatch(documents, config, tempDir, verbose);
-
-    console.log(`Processed: ${successCount} success, ${errorCount} errors`);
+    result = await processBatch(documents, config, tempDir, verbose);
   } finally {
-    // Cleanup temp directory
     await rm(tempDir, { recursive: true, force: true });
+  }
+
+  const { extracted, failed, fatal } = result;
+  console.log(`Processed: ${extracted} success, ${failed} errors`);
+
+  const unprocessed = documents.length - extracted - failed;
+  if (unprocessed > 0) {
+    throw new IncompleteExtractionError(unprocessed, documents.length, fatal);
   }
 
   console.log("\nExtraction complete!");
   console.log(`  Output: ${outputPrefix}/{hash}.txt, ${outputPrefix}/{hash}.json`);
 }
 
-const EXTRACTION_TIMEOUT_MS = 30_000; // 30 seconds per document
-const STALL_TIMEOUT_MS = 60_000; // 1 minute without progress
+interface BatchResult {
+  extracted: number;
+  failed: number;
+  /** Why the run stopped early, when it did. */
+  fatal?: string;
+}
+
+type Attempt =
+  | { kind: "extracted"; wordCount: number; workerStopped?: true }
+  | { kind: "failed"; error: string }
+  | { kind: "worker-failed"; error: string }
+  | { kind: "timed-out"; error: string }
+  | { kind: "abandoned" };
+
+class AttemptAbandoned extends Error {}
+
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Resolves to the promise's value, or undefined when it has not settled within ms. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function processBatch(
   documents: { id: string }[],
   config: ExtractConfig,
   tempDir: string,
   verbose: boolean,
-): Promise<{ successCount: number; errorCount: number }> {
+): Promise<BatchResult> {
   const { db, storage, inputPrefix, outputPrefix, workers } = config;
-  let successCount = 0;
-  let errorCount = 0;
+  const startWorker = config.startWorker ?? pythonWorkerFactory();
+  const timeouts = { ...DEFAULT_TIMEOUTS, ...config.timeouts };
+  let extracted = 0;
+  let failed = 0;
+  let fatal: string | undefined;
   const queue = [...documents];
 
-  // Atomic queue retrieval to avoid race conditions
-  const getNextDocument = () => queue.shift();
-
-  // Progress tracking (only used when not verbose)
   const startTime = Date.now();
   let lastThroughputUpdate = startTime;
   let docsAtLastUpdate = 0;
   let currentDocsPerSec = 0;
   let prevLineCount = 0;
 
-  // Stall detection - track when last progress was made
-  let lastProgressTime = Date.now();
-  let stalled = false;
-
   const updateProgress = () => {
     const now = Date.now();
     const elapsed = (now - lastThroughputUpdate) / 1000;
     if (elapsed >= 1) {
-      currentDocsPerSec = (successCount + errorCount - docsAtLastUpdate) / elapsed;
+      currentDocsPerSec = (extracted + failed - docsAtLastUpdate) / elapsed;
       lastThroughputUpdate = now;
-      docsAtLastUpdate = successCount + errorCount;
+      docsAtLastUpdate = extracted + failed;
     }
 
     const lines = formatProgress({
-      saved: successCount + errorCount,
+      saved: extracted + failed,
       total: documents.length,
       docsPerSec: currentDocsPerSec,
-      failed: errorCount > 0 ? errorCount : undefined,
+      failed: failed > 0 ? failed : undefined,
       elapsedMs: now - startTime,
     });
 
     prevLineCount = writeMultiLineProgress(lines, prevLineCount);
   };
 
-  const progressInterval = !verbose ? setInterval(updateProgress, 100) : null;
+  /** Starts a worker within the start budget; past it, startup is cancelled and a late worker stopped. */
+  const start = async (): Promise<ExtractionWorker> => {
+    const cancel = new AbortController();
+    const starting = startWorker(cancel.signal);
+    const worker = await within(starting, timeouts.startMs);
+    if (worker) return worker;
+    cancel.abort();
+    starting.then((late) => late.stop()).catch(() => {});
+    throw new WorkerError(`Worker did not start within ${timeouts.startMs / 1000}s`);
+  };
 
-  // Start pool of persistent Python extractors (one per worker)
-  const numWorkers = Math.min(workers, documents.length);
-  const extractors: PersistentExtractor[] = [];
+  const replace = async (worker: ExtractionWorker): Promise<ExtractionWorker | undefined> => {
+    await worker.stop().catch(() => {});
+    try {
+      return await start();
+    } catch (err) {
+      fatal ??= `Could not restart the Python extractor: ${errorMessage(err)}`;
+      return undefined;
+    }
+  };
 
-  console.log(`Starting ${numWorkers} persistent Python extractor(s)...`);
-  for (let i = 0; i < numWorkers; i++) {
-    const extractor = new PersistentExtractor();
-    await extractor.start();
-    extractors.push(extractor);
-  }
-  console.log(`${numWorkers} extractor(s) ready, processing documents...`);
-
-  // Process a single document with timeout covering all operations
   const processDocument = async (
     doc: { id: string },
-    extractor: PersistentExtractor,
-  ): Promise<void> => {
+    worker: ExtractionWorker,
+    signal: AbortSignal,
+  ): Promise<number> => {
+    const guard = () => {
+      if (signal.aborted) throw new AttemptAbandoned();
+    };
     const sourceKey = `${inputPrefix}/${doc.id}.docx`;
 
-    // Download file from storage to temp
     const content = await storage.read(sourceKey);
     if (!content) {
       throw new Error(`File not found: ${sourceKey}`);
     }
 
     const tempFile = join(tempDir, `${doc.id}.docx`);
-    await Bun.write(tempFile, content);
-
-    // Extract using persistent Python worker
-    const result = await extractor.extract(tempFile);
-
-    if (!result.success) {
-      throw new Error(result.error || "Extraction failed");
-    }
-
-    // Write text file to storage
-    await storage.write(`${outputPrefix}/${doc.id}.txt`, result.text!);
-
-    // Write extraction JSON to storage
-    await storage.write(`${outputPrefix}/${doc.id}.json`, JSON.stringify(result.extraction));
-
-    // Update database with extraction metadata
-    await db.updateExtraction({
-      id: doc.id,
-      word_count: result.wordCount!,
-      char_count: result.charCount!,
-      table_count: result.tableCount!,
-      image_count: result.imageCount!,
-      language: result.language || "unknown",
-      language_confidence: result.languageConfidence || 0,
-      extracted_at: new Date().toISOString(),
-    });
-
-    // Cleanup temp file
-    await rm(tempFile, { force: true });
-
-    if (verbose) {
-      console.log(`  Extracted: ${doc.id} (${result.wordCount} words)`);
-    }
-  };
-
-  // Worker function - each worker uses its own extractor
-  const processWorker = async (extractor: PersistentExtractor): Promise<void> => {
-    while (!stalled) {
-      const currentDoc = getNextDocument();
-      if (!currentDoc) break;
-      let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-      try {
-        // Wrap entire document processing with timeout
-        const processPromise = processDocument(currentDoc, extractor);
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(() => {
-            reject(
-              new Error(`Document processing timed out after ${EXTRACTION_TIMEOUT_MS / 1000}s`),
-            );
-          }, EXTRACTION_TIMEOUT_MS);
-        });
-
-        await Promise.race([processPromise, timeoutPromise]);
-
-        // Clear timeout on success
-        if (timeoutId) clearTimeout(timeoutId);
-
-        successCount++;
-        lastProgressTime = Date.now();
-      } catch (err) {
-        // Clear timeout on error
-        if (timeoutId) clearTimeout(timeoutId);
-
-        const error = err instanceof Error ? err.message : String(err);
-
-        // Restart Python process after timeout to restore clean state
-        if (error.includes("timed out")) {
-          try {
-            await extractor.restart();
-          } catch {
-            // If restart fails, continue with potentially broken extractor
-          }
-        }
-
-        // Update database with error (with its own timeout)
-        try {
-          const dbPromise = db.updateExtractionError(currentDoc.id, error);
-          const dbTimeout = new Promise<void>((resolve) => {
-            setTimeout(resolve, 5000); // 5s timeout for DB update
-          });
-          await Promise.race([dbPromise, dbTimeout]);
-        } catch {
-          // Ignore DB errors during error handling
-        }
-
-        errorCount++;
-        lastProgressTime = Date.now();
-
-        if (verbose) {
-          console.error(`  Failed: ${currentDoc.id}: ${error}`);
-        }
+    try {
+      await Bun.write(tempFile, content);
+      guard();
+      const result = await worker.extract(tempFile);
+      if (!result.success) {
+        throw new Error(result.error || "Extraction failed");
       }
+
+      guard();
+      await storage.write(`${outputPrefix}/${doc.id}.txt`, result.text);
+      guard();
+      await storage.write(`${outputPrefix}/${doc.id}.json`, JSON.stringify(result.extraction));
+      guard();
+      await db.updateExtraction({
+        id: doc.id,
+        word_count: result.wordCount,
+        char_count: result.charCount,
+        table_count: result.tableCount,
+        image_count: result.imageCount,
+        language: result.language || "unknown",
+        language_confidence: result.languageConfidence || 0,
+        extracted_at: new Date().toISOString(),
+      });
+      return result.wordCount;
+    } finally {
+      await rm(tempFile, { force: true });
     }
   };
 
-  // Stall detection interval - check if no progress for too long
-  const stallCheckInterval = setInterval(async () => {
-    const timeSinceProgress = Date.now() - lastProgressTime;
-    const totalProcessed = successCount + errorCount;
-    // Check if stalled: no progress for too long AND we haven't finished all documents
-    if (timeSinceProgress > STALL_TIMEOUT_MS && totalProcessed < documents.length) {
-      console.error(
-        `\nStall detected: no progress for ${STALL_TIMEOUT_MS / 1000}s, restarting extractors...`,
-      );
-      stalled = true;
+  /**
+   * Runs one attempt within the document budget. A timed-out attempt is cancelled and its worker
+   * stopped; it is reported only after it settles, so it cannot write after its error is recorded.
+   */
+  const attempt = async (doc: { id: string }, worker: ExtractionWorker): Promise<Attempt> => {
+    const controller = new AbortController();
+    const work: Promise<Attempt> = processDocument(doc, worker, controller.signal).then(
+      (wordCount) => ({ kind: "extracted", wordCount }),
+      (err) =>
+        err instanceof WorkerError
+          ? { kind: "worker-failed", error: err.message }
+          : { kind: "failed", error: errorMessage(err) },
+    );
 
-      // Force restart all extractors
-      await Promise.all(
-        extractors.map(async (e) => {
-          try {
-            await e.restart();
-          } catch {
-            // Ignore restart errors
-          }
-        }),
-      );
+    const onTime = await within(work, timeouts.documentMs);
+    if (onTime) return onTime;
 
-      stalled = false;
-      lastProgressTime = Date.now();
+    controller.abort();
+    await worker.stop().catch(() => {});
+    const late = await within(work, timeouts.settleMs);
+    if (!late) return { kind: "abandoned" };
+    if (late.kind === "extracted") return { ...late, workerStopped: true };
+    return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs) };
+  };
+
+  const record = async (doc: { id: string }, outcome: Attempt) => {
+    if (outcome.kind === "abandoned") {
+      if (verbose) console.error(`  Abandoned: ${doc.id}: attempt did not stop after timing out`);
+      return;
     }
-  }, 10_000); // Check every 10 seconds
+    if (outcome.kind === "extracted") {
+      extracted++;
+      if (verbose) console.log(`  Extracted: ${doc.id} (${outcome.wordCount} words)`);
+      return;
+    }
+    const saved = await within(
+      db.updateExtractionError(doc.id, outcome.error).then(
+        () => true,
+        (err) => {
+          if (verbose)
+            console.error(`  Could not record error for ${doc.id}: ${errorMessage(err)}`);
+          return false;
+        },
+      ),
+      timeouts.errorWriteMs,
+    );
+    if (!saved) {
+      if (verbose) console.error(`  Unrecorded: ${doc.id}: ${outcome.error}`);
+      return;
+    }
+    failed++;
+    if (verbose) console.error(`  Failed: ${doc.id}: ${outcome.error}`);
+  };
 
+  /**
+   * Takes documents until the queue is empty or the run is stopping. A worker failure retries the
+   * document once on a fresh worker; a document that also fails its fresh worker is recorded as
+   * the cause. When no fresh worker can start, the run stops and the document is left untouched.
+   */
+  const runSlot = async (initial: ExtractionWorker): Promise<void> => {
+    let worker: ExtractionWorker | undefined = initial;
+    try {
+      while (worker && !fatal) {
+        const doc = queue.shift();
+        if (!doc) break;
+
+        let outcome = await attempt(doc, worker);
+        if (outcome.kind === "worker-failed") {
+          if (verbose) console.error(`  Worker failed on ${doc.id}: ${outcome.error}, retrying`);
+          worker = await replace(worker);
+          if (!worker) break;
+          outcome = await attempt(doc, worker);
+        }
+        const workerUsable =
+          outcome.kind === "failed" || (outcome.kind === "extracted" && !outcome.workerStopped);
+        if (!workerUsable) {
+          worker = await replace(worker);
+        }
+        await record(doc, outcome);
+      }
+    } finally {
+      await worker?.stop().catch(() => {});
+    }
+  };
+
+  const numWorkers = Math.min(workers, documents.length);
+  const initial: ExtractionWorker[] = [];
+
+  console.log(`Starting ${numWorkers} persistent Python extractor(s)...`);
   try {
-    // Run all workers in parallel, each with its own extractor
-    await Promise.all(extractors.map((extractor) => processWorker(extractor)));
+    for (let i = 0; i < numWorkers; i++) {
+      initial.push(await start());
+    }
+  } catch (err) {
+    await Promise.all(initial.map((w) => w.stop().catch(() => {})));
+    return {
+      extracted,
+      failed,
+      fatal: `Could not start the Python extractor: ${errorMessage(err)}`,
+    };
+  }
+  console.log(`${numWorkers} extractor(s) ready, processing documents...`);
+
+  const progressInterval = !verbose ? setInterval(updateProgress, 100) : null;
+  try {
+    await Promise.all(initial.map(runSlot));
   } finally {
-    // Always stop all extractors and clear intervals
-    clearInterval(stallCheckInterval);
-    await Promise.all(extractors.map((e) => e.stop()));
+    if (progressInterval) {
+      clearInterval(progressInterval);
+      updateProgress();
+      console.log();
+    }
   }
 
-  // Clean up progress display
-  if (progressInterval) {
-    clearInterval(progressInterval);
-    updateProgress(); // Final update
-    console.log(); // Move to next line
-  }
-
-  return { successCount, errorCount };
+  return { extracted, failed, fatal };
 }

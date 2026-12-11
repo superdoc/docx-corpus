@@ -1,0 +1,171 @@
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import {
+  backoffDelay,
+  CC_FETCH_MAX_RECORDS,
+  type CcFetchRecord,
+  type CcFetchRequest,
+  type CcFetchResponse,
+  type CcFetchResult,
+  decodeWarcBytes,
+  documentKey,
+  inspectDocx,
+  parseWarcRecord,
+  sleep,
+  stagingKey,
+  warcRange,
+} from "@docx-corpus/scraper/core";
+import pLimit from "p-limit";
+
+const COMMONCRAWL_BUCKET = "commoncrawl";
+const MAX_RETRIES = 5;
+const MAX_BACKOFF_MS = 16_000;
+const PARALLEL_RECORDS = 8;
+
+export interface Deps {
+  /** Reads a byte range of an object in the commoncrawl bucket. */
+  getRange: (key: string, range: string) => Promise<Uint8Array>;
+  /** Whether R2 already has the key. */
+  exists: (key: string) => Promise<boolean>;
+  put: (key: string, body: Uint8Array) => Promise<void>;
+  sleep: (ms: number) => Promise<void>;
+}
+
+type AwsError = { name?: string; message?: string; $metadata?: { httpStatusCode?: number } };
+
+function errorText(err: unknown): string {
+  const { name, message } = (err ?? {}) as AwsError;
+  return name && name !== "Error" ? `${name}: ${message}` : String(message ?? err);
+}
+
+/** SlowDown, 429, 5xx, and errors without an HTTP response (network failures) are worth retrying. */
+function isRetryable(err: unknown): boolean {
+  const { name, $metadata } = (err ?? {}) as AwsError;
+  const status = $metadata?.httpStatusCode;
+  return name === "SlowDown" || status === undefined || status === 429 || status >= 500;
+}
+
+async function getWithRetry(key: string, range: string, deps: Deps): Promise<Uint8Array> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await deps.getRange(key, range);
+    } catch (err) {
+      if (attempt === MAX_RETRIES || !isRetryable(err)) {
+        throw new Error(`S3 GetObject failed after ${attempt + 1} attempts: ${errorText(err)}`);
+      }
+      await deps.sleep(backoffDelay(attempt, MAX_BACKOFF_MS));
+    }
+  }
+}
+
+async function fetchRecord(record: CcFetchRecord, deps: Deps): Promise<CcFetchResult> {
+  const { url } = record;
+  let content: Uint8Array;
+  let contentDisposition: string | undefined;
+  try {
+    if (typeof record.warcFilename !== "string" || !record.warcFilename) {
+      throw new Error("Record has no warcFilename");
+    }
+    const range = warcRange(record.offset, record.length);
+    const body = await getWithRetry(record.warcFilename, range, deps);
+    ({ content, contentDisposition } = parseWarcRecord(decodeWarcBytes(body)));
+  } catch (err) {
+    return { url, status: "fetch_failed", error: errorText(err) };
+  }
+
+  const check = await inspectDocx(content);
+  if (!check.valid) {
+    return {
+      url,
+      status: "invalid",
+      sizeBytes: check.sizeBytes,
+      error: check.error,
+      contentDisposition,
+    };
+  }
+  const { sha256, sizeBytes } = check;
+  const staged = stagingKey(sha256, crypto.randomUUID());
+  try {
+    if (await deps.exists(documentKey(sha256))) {
+      return { url, status: "exists", sha256, sizeBytes, contentDisposition };
+    }
+    await deps.put(staged, content);
+  } catch (err) {
+    return { url, status: "fetch_failed", error: `R2 upload failed: ${errorText(err)}` };
+  }
+  return { url, status: "staged", sha256, sizeBytes, stagingKey: staged, contentDisposition };
+}
+
+export function createHandler(deps: Deps) {
+  return async (event: CcFetchRequest): Promise<CcFetchResponse> => {
+    const records = event?.records;
+    if (!Array.isArray(records) || records.length > CC_FETCH_MAX_RECORDS) {
+      throw new Error(`records must be an array of at most ${CC_FETCH_MAX_RECORDS} records`);
+    }
+    const limit = pLimit(PARALLEL_RECORDS);
+    const results = await Promise.all(records.map((r) => limit(() => fetchRecord(r, deps))));
+
+    const counts: Record<string, number> = {};
+    for (const { status } of results) counts[status] = (counts[status] ?? 0) + 1;
+    console.log(JSON.stringify({ crawlId: event.crawlId, records: records.length, ...counts }));
+    return { results };
+  };
+}
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+}
+
+export function awsDeps(commoncrawl: S3Client, r2: S3Client, bucket: string): Deps {
+  return {
+    async getRange(key, range) {
+      const { Body } = await commoncrawl.send(
+        new GetObjectCommand({ Bucket: COMMONCRAWL_BUCKET, Key: key, Range: range }),
+      );
+      if (!Body) throw new Error("S3 returned no body");
+      return Body.transformToByteArray();
+    },
+    async exists(key) {
+      try {
+        await r2.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+        return true;
+      } catch (err) {
+        const { name, $metadata } = err as AwsError;
+        if (name === "NotFound" || $metadata?.httpStatusCode === 404) return false;
+        throw err;
+      }
+    },
+    async put(key, body) {
+      await r2.send(
+        new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentLength: body.length }),
+      );
+    },
+    sleep,
+  };
+}
+
+let handle: ReturnType<typeof createHandler> | undefined;
+
+export async function handler(event: CcFetchRequest): Promise<CcFetchResponse> {
+  handle ??= createHandler(
+    awsDeps(
+      new S3Client({ region: "us-east-1" }),
+      new S3Client({
+        region: "auto",
+        endpoint: `https://${requiredEnv("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: requiredEnv("R2_ACCESS_KEY_ID"),
+          secretAccessKey: requiredEnv("R2_SECRET_ACCESS_KEY"),
+        },
+      }),
+      requiredEnv("R2_BUCKET_NAME"),
+    ),
+  );
+  return handle(event);
+}

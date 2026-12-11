@@ -1,7 +1,13 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.4.6/schema.json",
   "files": {
-    "includes": ["apps/api/src/**", "apps/cdx-filter/*.ts", "apps/cli/**/*.ts", "packages/**/*.ts"]
+    "includes": [
+      "apps/api/src/**",
+      "apps/cc-fetch/*.ts",
+      "apps/cdx-filter/*.ts",
+      "apps/cli/**/*.ts",
+      "packages/**/*.ts"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

@@ -4,6 +4,22 @@ import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from ".
 
 const SITE = "https://docxcorp.us";
 
+const SOURCE = {
+  name: "docx-corpus",
+  url: "https://docxcorp.us",
+  publisher: "SuperDoc",
+  publisher_url: "https://superdoc.dev",
+  license: "ODC-By-1.0",
+  license_url: "https://opendatacommons.org/licenses/by/1-0/",
+  attribution: "docx-corpus by SuperDoc (https://docxcorp.us)",
+};
+
+const LINK =
+  '<https://docxcorp.us/dataset>; rel="describedby", ' +
+  '<https://docxcorp.us>; rel="cite-as", ' +
+  '<https://superdoc.dev>; rel="author"; title="SuperDoc", ' +
+  '<https://opendatacommons.org/licenses/by/1-0/>; rel="license"';
+
 interface Call {
   text: string;
   params: unknown[];
@@ -198,6 +214,7 @@ describe("/stats", () => {
     const res = await handleRequest(request("/stats"), deps());
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
+      source: SOURCE,
       hero: { total_documents: 0, languages: 0, types: 0, topics: 0, avg_confidence: null },
       types: [],
       topics: [],
@@ -221,6 +238,41 @@ describe("/stats", () => {
     const res = await handleRequest(request("/stats"), deps({ query }));
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Internal server error" });
+  });
+});
+
+describe("attribution", () => {
+  for (const path of ["/stats", "/documents"]) {
+    test(`${path} names its source, publisher, and license`, async () => {
+      const res = await handleRequest(request(path), deps());
+      const body = (await res.json()) as { source: unknown };
+      expect(body.source).toEqual(SOURCE);
+    });
+  }
+
+  for (const [path, method] of [
+    ["/stats", "GET"],
+    ["/documents", "GET"],
+    ["/manifest", "GET"],
+    ["/manifest", "HEAD"],
+    ["/documents?page=x", "GET"],
+    ["/nowhere", "GET"],
+  ]) {
+    test(`${method} ${path} links the dataset, publisher, and license`, async () => {
+      const res = await handleRequest(request(path, { method }), deps());
+      expect(res.headers.get("Link")).toBe(LINK);
+      expect(res.headers.get("Access-Control-Expose-Headers")).toBe("Link");
+    });
+  }
+
+  test("the manifest body stays one URL per line", async () => {
+    const { query } = fakeQuery((_, params) =>
+      params.at(-2) === "" ? [{ id: "a" }, { id: "b" }] : [],
+    );
+    const res = await handleRequest(request("/manifest"), deps({ query }));
+    expect(await res.text()).toBe(
+      "https://docxcorp.us/documents/a.docx\nhttps://docxcorp.us/documents/b.docx\n",
+    );
   });
 });
 

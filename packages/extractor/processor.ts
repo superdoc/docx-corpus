@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type DbClient,
+  DOCUMENTS_PREFIX,
+  EXTRACTED_PREFIX,
   formatProgress,
   type Storage,
   writeMultiLineProgress,
@@ -62,8 +64,6 @@ export type RetryKind = keyof typeof RETRYABLE_ERRORS;
 export interface ExtractConfig {
   db: ExtractDb;
   storage: Storage;
-  inputPrefix: string;
-  outputPrefix: string;
   /** Documents to process; all pending when unset. */
   limit?: number;
   workers: number;
@@ -90,7 +90,7 @@ export async function processDirectory(
   config: ExtractConfig,
   verbose: boolean = false,
 ): Promise<void> {
-  const { db, outputPrefix, limit, retryErrors } = config;
+  const { db, limit, retryErrors } = config;
 
   const stats = await db.getExtractionStats();
   if (stats.extracted > 0) {
@@ -135,7 +135,7 @@ export async function processDirectory(
   }
 
   console.log("\nExtraction complete!");
-  console.log(`  Output: ${outputPrefix}/{hash}.txt, ${outputPrefix}/{hash}.json`);
+  console.log(`  Output: ${EXTRACTED_PREFIX}/{hash}.txt, ${EXTRACTED_PREFIX}/{hash}.json`);
 }
 
 interface BatchResult {
@@ -175,7 +175,7 @@ async function processBatch(
   tempDir: string,
   verbose: boolean,
 ): Promise<BatchResult> {
-  const { db, storage, inputPrefix, outputPrefix, workers } = config;
+  const { db, storage, workers } = config;
   const startWorker = config.startWorker ?? pythonWorkerFactory();
   const timeouts = { ...DEFAULT_TIMEOUTS, ...config.timeouts };
   let extracted = 0;
@@ -238,7 +238,7 @@ async function processBatch(
     const guard = () => {
       if (signal.aborted) throw new AttemptAbandoned();
     };
-    const sourceKey = `${inputPrefix}/${doc.id}.docx`;
+    const sourceKey = `${DOCUMENTS_PREFIX}/${doc.id}.docx`;
 
     const content = await storage.read(sourceKey);
     if (!content) {
@@ -255,9 +255,9 @@ async function processBatch(
       }
 
       guard();
-      await storage.write(`${outputPrefix}/${doc.id}.txt`, result.text);
+      await storage.write(`${EXTRACTED_PREFIX}/${doc.id}.txt`, result.text);
       guard();
-      await storage.write(`${outputPrefix}/${doc.id}.json`, JSON.stringify(result.extraction));
+      await storage.write(`${EXTRACTED_PREFIX}/${doc.id}.json`, JSON.stringify(result.extraction));
       guard();
       await db.updateExtraction({
         id: doc.id,

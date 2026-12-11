@@ -42,8 +42,6 @@ Environment Variables
   R2_ACCESS_KEY_ID        R2 access key
   R2_SECRET_ACCESS_KEY    R2 secret key
   R2_BUCKET_NAME          R2 bucket (default: docx-corpus)
-  EXTRACT_INPUT_PREFIX    Input prefix (default: documents)
-  EXTRACT_OUTPUT_PREFIX   Output prefix (default: extracted)
   EXTRACT_WORKERS         Worker count (default: 4)
 
 Examples
@@ -68,8 +66,6 @@ export async function runExtract(args: string[]) {
   const config: ExtractConfig = {
     db,
     storage,
-    inputPrefix: process.env.EXTRACT_INPUT_PREFIX || "documents",
-    outputPrefix: process.env.EXTRACT_OUTPUT_PREFIX || "extracted",
     limit: positiveInt(flags.batch, "--batch"),
     workers:
       positiveInt(flags.workers, "--workers") ??
@@ -81,8 +77,6 @@ export async function runExtract(args: string[]) {
   console.log("Text Extractor");
   console.log("==============");
   console.log(`Storage: ${location}`);
-  console.log(`Input:   ${config.inputPrefix}/`);
-  console.log(`Output:  ${config.outputPrefix}/`);
   console.log(`Workers: ${config.workers}`);
   console.log(`Batch:   ${config.limit ?? "all"}`);
   if (retryErrors) console.log(`Retry:   ${retryErrors} errors`);

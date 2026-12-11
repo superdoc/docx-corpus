@@ -5,7 +5,14 @@ export {
   type DbClient,
   type TakedownPlan,
 } from "./db";
-export { createR2Client, createR2Storage, type R2Config, type Storage } from "./storage";
+export {
+  createR2Client,
+  createR2Storage,
+  DOCUMENTS_PREFIX,
+  EXTRACTED_PREFIX,
+  type R2Config,
+  type Storage,
+} from "./storage";
 export {
   blank,
   clearLines,

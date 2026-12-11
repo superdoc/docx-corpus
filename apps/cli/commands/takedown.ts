@@ -3,6 +3,8 @@ import {
   createDb,
   createR2Storage,
   type DbClient,
+  DOCUMENTS_PREFIX,
+  EXTRACTED_PREFIX,
   loadDatabaseUrl,
   loadR2Config,
   type Storage,
@@ -70,7 +72,11 @@ const defaultDeps: TakedownDeps = {
 
 /** The published objects that hold a stored file's bytes and extracted text. */
 export function publishedKeys(fileId: string): string[] {
-  return [`documents/${fileId}.docx`, `extracted/${fileId}.txt`, `extracted/${fileId}.json`];
+  return [
+    `${DOCUMENTS_PREFIX}/${fileId}.docx`,
+    `${EXTRACTED_PREFIX}/${fileId}.txt`,
+    `${EXTRACTED_PREFIX}/${fileId}.json`,
+  ];
 }
 
 function unmatched(plan: TakedownPlan, ids: string[], urls: string[]): string[] {

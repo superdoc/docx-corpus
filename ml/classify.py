@@ -28,7 +28,7 @@ from tqdm import tqdm
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from common import (
-    fetch_documents_text_parallel,
+    fetch_texts,
     get_db_connection,
     save_labels_to_db,
 )
@@ -36,15 +36,19 @@ from common import (
 DEFAULT_BATCH_SIZE = 128
 DEFAULT_MAX_LENGTH = 512
 DEFAULT_MAX_CHARS = 2000
+# Shorter documents, such as image-only files, stay unclassified.
+DEFAULT_MIN_WORDS = 10
+ERROR_EXAMPLES = 5
 
-# Documents still waiting for a classifier label. `corpus status` and
-# `corpus classify` count pending documents with CLASSIFICATION_PENDING_WHERE
-# in packages/shared/db.ts; apps/cli/classification.test.ts keeps them equal.
+# Documents still waiting for a classifier label, with {min_words} filled in
+# by pending_where. `corpus status` and `corpus classify` count pending
+# documents with classificationPendingWhere in packages/shared/db.ts;
+# apps/cli/classification.test.ts keeps them and DEFAULT_MIN_WORDS equal.
 PENDING_WHERE = """
     status = 'uploaded'
     AND extracted_at IS NOT NULL
     AND extraction_error IS NULL
-    AND word_count > 0
+    AND word_count >= {min_words}
     AND classification_model IS NULL
 """
 
@@ -76,13 +80,35 @@ def load_classifier(model_dir: str, device: torch.device):
     return tokenizer, model
 
 
+def positive_int(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {value}")
+    return n
+
+
+def pending_where(min_words: int) -> str:
+    """PENDING_WHERE for documents with at least `min_words` words."""
+    if not isinstance(min_words, int) or min_words < 1:
+        raise ValueError(f"min_words must be a positive integer, got {min_words!r}")
+    return PENDING_WHERE.format(min_words=min_words)
+
+
+def too_short_where(min_words: int) -> str:
+    """Documents PENDING_WHERE leaves out only for having 1 to `min_words` - 1 words."""
+    return pending_where(min_words).replace(
+        f"word_count >= {min_words}", f"word_count BETWEEN 1 AND {min_words - 1}"
+    )
+
+
 def unclassified_query(
     columns: str,
     languages: list[str] | None,
     limit: int | None,
+    min_words: int = DEFAULT_MIN_WORDS,
 ) -> tuple[str, list]:
     """Build the query selecting pending documents."""
-    query = f"SELECT {columns} FROM documents WHERE {PENDING_WHERE}"
+    query = f"SELECT {columns} FROM documents WHERE {pending_where(min_words)}"
     params: list = []
     if languages:
         placeholders = ",".join(["%s"] * len(languages))
@@ -98,6 +124,7 @@ def unclassified_query(
 def get_unclassified_documents(
     languages: list[str] | None = None,
     limit: int | None = None,
+    min_words: int = DEFAULT_MIN_WORDS,
 ) -> list[dict]:
     """Fetch documents that haven't been classified yet."""
     conn = get_db_connection()
@@ -108,6 +135,7 @@ def get_unclassified_documents(
                     "id, source_url, original_filename, word_count, language",
                     languages,
                     limit,
+                    min_words,
                 )
             )
             return [
@@ -124,7 +152,7 @@ def get_unclassified_documents(
         conn.close()
 
 
-def get_classification_stats() -> dict:
+def get_classification_stats(min_words: int = DEFAULT_MIN_WORDS) -> dict:
     """Get current classification progress."""
     conn = get_db_connection()
     try:
@@ -135,14 +163,30 @@ def get_classification_stats() -> dict:
                     COUNT(*) FILTER (
                         WHERE status = 'uploaded' AND classification_model IS NOT NULL
                     )::int as classified,
-                    COUNT(*) FILTER (WHERE {PENDING_WHERE})::int as remaining
+                    COUNT(*) FILTER (WHERE {pending_where(min_words)})::int as remaining,
+                    COUNT(*) FILTER (WHERE {too_short_where(min_words)})::int as too_short
                 FROM documents
             """)
             row = cur.fetchone()
             assert row is not None
-            return {"total": row[0], "classified": row[1], "remaining": row[2]}
+            return {
+                "total": row[0],
+                "classified": row[1],
+                "remaining": row[2],
+                "too_short": row[3],
+            }
     finally:
         conn.close()
+
+
+def exit_on_errors(total_errors: int, examples: list[str]) -> None:
+    """Print how many documents failed, with a few examples, and exit 1 if any did."""
+    if not total_errors:
+        return
+    print(f"\nERROR: {total_errors:,} documents could not be classified. Examples:")
+    for example in examples[:ERROR_EXAMPLES]:
+        print(f"  {example}")
+    sys.exit(1)
 
 
 @torch.no_grad()
@@ -180,22 +224,23 @@ def process_batch(
     max_chars,
     device,
     model_name,
-) -> list[dict]:
-    """Process a batch: fetch texts, classify, return label dicts."""
-    doc_ids = [d["id"] for d in docs]
-    texts = fetch_documents_text_parallel(doc_ids, max_chars=max_chars)
+) -> tuple[list[dict], dict[str, str]]:
+    """Process a batch: fetch texts and classify; returns labels and errors by document id."""
+    texts, errors = fetch_texts([d["id"] for d in docs], max_chars=max_chars)
     valid_docs = []
     valid_texts = []
     for doc in docs:
-        text = texts.get(doc["id"], "")
+        text = texts.get(doc["id"])
         if text:
             valid_docs.append(doc)
             valid_texts.append(text)
+        elif text is not None:
+            errors[doc["id"]] = "extracted text is empty"
     if not valid_texts:
-        return []
+        return [], errors
     type_results = classify_batch(valid_texts, type_tokenizer, type_model, max_length, device)
     topic_results = classify_batch(valid_texts, topic_tokenizer, topic_model, max_length, device)
-    return [
+    labels = [
         {
             "id": doc["id"],
             "document_type": dt,
@@ -205,6 +250,7 @@ def process_batch(
         }
         for doc, (dt, tc), (tp, tpc) in zip(valid_docs, type_results, topic_results, strict=True)
     ]
+    return labels, errors
 
 
 # ---------------------------------------------------------------------------
@@ -244,14 +290,17 @@ def run_local(args):
     print(f"Loading topic model from {topic_model_dir}...")
     topic_tokenizer, topic_model = load_classifier(topic_model_dir, device)
 
-    stats = get_classification_stats()
+    stats = get_classification_stats(args.min_words)
     print(
         f"\nCorpus: {stats['total']:,} total, "
-        f"{stats['classified']:,} classified, {stats['remaining']:,} remaining"
+        f"{stats['classified']:,} classified, {stats['remaining']:,} remaining, "
+        f"{stats['too_short']:,} skipped with under {args.min_words} words"
     )
 
     languages = [code.strip() for code in args.languages.split(",")] if args.languages else None
-    docs = get_unclassified_documents(languages=languages, limit=args.limit)
+    docs = get_unclassified_documents(
+        languages=languages, limit=args.limit, min_words=args.min_words
+    )
     print(f"Found {len(docs):,} documents to classify")
     if not docs:
         print("Nothing to classify!")
@@ -261,13 +310,14 @@ def run_local(args):
 
     total_classified = 0
     total_errors = 0
+    error_examples: list[str] = []
     start_time = time.time()
     fetch_batch_size = min(args.batch_size, 100)
     pbar = tqdm(total=len(docs), desc="Classifying", unit="doc")
 
     for i in range(0, len(docs), fetch_batch_size):
         batch_docs = docs[i : i + fetch_batch_size]
-        labels = process_batch(
+        labels, errors = process_batch(
             batch_docs,
             type_tokenizer,
             type_model,
@@ -281,7 +331,9 @@ def run_local(args):
         if labels and not args.dry_run:
             save_labels_to_db(labels, batch_size=args.db_batch_size)
         total_classified += len(labels)
-        total_errors += len(batch_docs) - len(labels)
+        total_errors += len(errors)
+        error_examples.extend(f"{doc_id}: {error}" for doc_id, error in errors.items())
+        del error_examples[ERROR_EXAMPLES:]
         pbar.update(len(batch_docs))
         elapsed = time.time() - start_time
         rate = total_classified / elapsed if elapsed > 0 else 0
@@ -296,10 +348,11 @@ def run_local(args):
     print(f"  Classified: {total_classified:,}, Errors: {total_errors:,}")
     print(f"  Time: {elapsed:.1f}s ({rate:.0f} docs/s)")
     if not args.dry_run:
-        final = get_classification_stats()
+        final = get_classification_stats(args.min_words)
         print(f"  DB classified: {final['classified']:,}, remaining: {final['remaining']:,}")
     if args.dry_run:
         print("  (DRY RUN — no changes written)")
+    exit_on_errors(total_errors, error_examples)
 
 
 # ---------------------------------------------------------------------------
@@ -362,21 +415,24 @@ def run_modal(args):
         TEXT_BASE_URL = "https://docxcorp.us/extracted"
 
         def fetch_text(did, mc=2000):
+            url = f"{TEXT_BASE_URL}/{did}.txt"
             try:
-                req = urllib.request.Request(
-                    f"{TEXT_BASE_URL}/{did}.txt", headers={"User-Agent": "docx-classifier/2.0"}
-                )
+                req = urllib.request.Request(url, headers={"User-Agent": "docx-classifier/2.0"})
                 with urllib.request.urlopen(req, timeout=15) as r:
-                    return r.read().decode("utf-8")[:mc]
-            except Exception:
-                return ""
+                    text = r.read().decode("utf-8")[:mc]
+                return text, None if text else "extracted text is empty"
+            except Exception as e:
+                return "", f"{url}: {type(e).__name__}: {e}"
 
         def fetch_parallel(ids, mc):
-            res = {}
+            res, errs = {}, {}
             with ThreadPoolExecutor(max_workers=50) as ex:
-                for did, txt in ex.map(lambda d: (d, fetch_text(d, mc)), ids):
-                    res[did] = txt
-            return res
+                for did, (txt, err) in ex.map(lambda d: (d, fetch_text(d, mc)), ids):
+                    if err:
+                        errs[did] = err
+                    else:
+                        res[did] = txt
+            return res, errs
 
         def save_batch(labels):
             conn = psycopg2.connect(os.environ["DATABASE_URL"])
@@ -442,14 +498,17 @@ def run_modal(args):
 
         total_classified = 0
         total_errors = 0
+        error_examples: list[str] = []
         start = time.time()
 
         for i in range(0, len(doc_ids), 100):
             batch = doc_ids[i : i + 100]
-            texts = fetch_parallel(batch, max_chars)
-            valid = [(did, texts[did]) for did in batch if texts.get(did)]
+            texts, errs = fetch_parallel(batch, max_chars)
+            total_errors += len(errs)
+            error_examples.extend(f"{did}: {err}" for did, err in errs.items())
+            del error_examples[ERROR_EXAMPLES:]
+            valid = [(did, texts[did]) for did in batch if did in texts]
             if not valid:
-                total_errors += len(batch)
                 continue
             vids, vtxts = zip(*valid, strict=True)
             vtxts = list(vtxts)
@@ -468,7 +527,6 @@ def run_modal(args):
             if labels and not dry_run:
                 save_batch(labels)
             total_classified += len(labels)
-            total_errors += len(batch) - len(labels)
             if (i // 100) % 10 == 0:
                 elapsed = time.time() - start
                 rate = total_classified / elapsed if elapsed > 0 else 0
@@ -488,6 +546,7 @@ def run_modal(args):
             "worker_id": worker_id,
             "classified": total_classified,
             "errors": total_errors,
+            "error_examples": error_examples,
             "elapsed_seconds": round(elapsed, 1),
             "docs_per_second": round(rate, 1),
         }
@@ -502,7 +561,7 @@ def run_modal(args):
 
     with app.run():
         print("Fetching unclassified document IDs...")
-        query, params = unclassified_query("id", languages, args.limit)
+        query, params = unclassified_query("id", languages, args.limit, args.min_words)
         all_ids = fetch_unclassified_ids.remote(query=query, params=params)
         print(f"  Found {len(all_ids):,} documents to classify")
         if not all_ids:
@@ -540,6 +599,7 @@ def run_modal(args):
         print(f"  Aggregate: {agg_rate:.0f} docs/s")
         if args.dry_run:
             print("  (DRY RUN — no changes written)")
+        exit_on_errors(total_errors, [e for r in results for e in r["error_examples"]])
 
 
 # ---------------------------------------------------------------------------
@@ -554,7 +614,13 @@ def main():
     parser.add_argument("--max-length", type=int, default=DEFAULT_MAX_LENGTH)
     parser.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS)
     parser.add_argument("--languages", type=str, default=None)
-    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--limit", type=positive_int, default=None)
+    parser.add_argument(
+        "--min-words",
+        type=positive_int,
+        default=DEFAULT_MIN_WORDS,
+        help=f"Leave documents with fewer words unclassified (default: {DEFAULT_MIN_WORDS})",
+    )
     parser.add_argument("--db-batch-size", type=int, default=500)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--modal", action="store_true", help="Run on Modal cloud GPUs")

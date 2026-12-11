@@ -1,4 +1,12 @@
-import { blank, createDb, header, keyValue, loadDatabaseUrl, section } from "@docx-corpus/shared";
+import {
+  blank,
+  createDb,
+  DEFAULT_MIN_WORDS,
+  header,
+  keyValue,
+  loadDatabaseUrl,
+  section,
+} from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
 import { version } from "../package.json";
 
@@ -7,6 +15,9 @@ corpus status - Show pipeline stats
 
 Usage
   corpus status
+
+Classification counts unclassified documents with no words as "no text" and
+those with fewer than ${DEFAULT_MIN_WORDS} words as "too short"; corpus classify skips both.
 
 Environment Variables
   DATABASE_URL   PostgreSQL connection string (required)
@@ -43,6 +54,7 @@ export async function runStatus(args: string[]) {
     keyValue("classified", classificationStats.classified);
     keyValue("pending", classificationStats.pending);
     keyValue("no text", classificationStats.noText);
+    keyValue("too short", classificationStats.tooShort);
     if (Object.keys(classificationStats.byType).length > 0) {
       blank();
       section("By type");

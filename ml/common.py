@@ -5,7 +5,6 @@ DB connection, text fetching, and common helpers.
 
 import json
 import os
-import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,35 +36,41 @@ def load_taxonomy(path: str | Path | None = None) -> dict:
 
 
 def fetch_document_text(doc_id: str, max_chars: int = 2000) -> str:
-    """Fetch extracted text for a document from public URL."""
+    """Fetch extracted text for a document; raises when the request fails."""
     url = f"{TEXT_BASE_URL}/{doc_id}.txt"
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "docx-classifier/2.0"})
-        with urllib.request.urlopen(req, timeout=15) as response:
-            text = response.read().decode("utf-8")
-            return text[:max_chars]
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return ""
-        return ""
-    except Exception:
-        return ""
+    req = urllib.request.Request(url, headers={"User-Agent": "docx-classifier/2.0"})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        return response.read().decode("utf-8")[:max_chars]
+
+
+def fetch_texts(
+    doc_ids: list[str], max_chars: int = 2000, max_workers: int = 20
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Fetch text for documents in parallel: texts by id, and why each other id failed."""
+    texts: dict[str, str] = {}
+    errors: dict[str, str] = {}
+
+    def fetch_one(doc_id: str) -> tuple[str, str | None, str | None]:
+        try:
+            return doc_id, fetch_document_text(doc_id, max_chars), None
+        except Exception as e:
+            return doc_id, None, f"{TEXT_BASE_URL}/{doc_id}.txt: {type(e).__name__}: {e}"
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        for doc_id, text, error in executor.map(fetch_one, doc_ids):
+            if error is None and text is not None:
+                texts[doc_id] = text
+            else:
+                errors[doc_id] = error or "no text"
+    return texts, errors
 
 
 def fetch_documents_text_parallel(
     doc_ids: list[str], max_chars: int = 2000, max_workers: int = 20
 ) -> dict[str, str]:
-    """Fetch text for multiple documents in parallel."""
-    results = {}
-
-    def fetch_one(doc_id: str) -> tuple[str, str]:
-        return doc_id, fetch_document_text(doc_id, max_chars)
-
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        for doc_id, text in executor.map(fetch_one, doc_ids):
-            results[doc_id] = text
-
-    return results
+    """Fetch text for multiple documents in parallel; a failed fetch gives an empty string."""
+    texts, _ = fetch_texts(doc_ids, max_chars, max_workers)
+    return {doc_id: texts.get(doc_id, "") for doc_id in doc_ids}
 
 
 def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:

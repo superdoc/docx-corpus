@@ -98,6 +98,9 @@ jobs:
       - name: Test (Hugging Face card)
         run: uv run --locked python -I ml/test_export_hf.py
 
+      - name: Test (classify)
+        run: uv run --locked python -I ml/test_classify.py
+
       # The fixer is stdlib-only, so run it on the runner's Python, outside the ml environment.
       - name: Test (WARC fixer)
         run: python3 -I scripts/test_fix_trailing_warc_bytes.py

@@ -61,13 +61,29 @@ interface OutcomeKey {
   status: DocumentStatus;
 }
 
+/** Documents with fewer words stay unclassified; DEFAULT_MIN_WORDS in ml/classify.py. */
+export const DEFAULT_MIN_WORDS = 10;
+
+const UNCLASSIFIED_TEXT_WHERE =
+  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
+
+function minWordsSql(minWords: number): number {
+  if (!Number.isInteger(minWords) || minWords < 1) {
+    throw new RangeError(`minWords must be a positive integer, got ${minWords}`);
+  }
+  return minWords;
+}
+
 // Must select exactly the documents PENDING_WHERE in ml/classify.py
 // selects; apps/cli/classification.test.ts checks that the two match.
-export const CLASSIFICATION_PENDING_WHERE =
-  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 AND classification_model IS NULL";
+export function classificationPendingWhere(minWords: number): string {
+  return `${UNCLASSIFIED_TEXT_WHERE} AND word_count >= ${minWordsSql(minWords)}`;
+}
 
-const CLASSIFICATION_NO_TEXT_WHERE =
-  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND COALESCE(word_count, 0) = 0 AND classification_model IS NULL";
+const classificationTooShortWhere = (minWords: number) =>
+  `${UNCLASSIFIED_TEXT_WHERE} AND word_count BETWEEN 1 AND ${minWordsSql(minWords) - 1}`;
+
+const CLASSIFICATION_NO_TEXT_WHERE = `${UNCLASSIFIED_TEXT_WHERE} AND COALESCE(word_count, 0) = 0`;
 
 export interface DbClient {
   // Scraping
@@ -104,12 +120,14 @@ export interface DbClient {
   ): Promise<{ id: string }[]>;
 
   // Stats
-  // pending: what ml/classify.py will classify.
+  // pending: what ml/classify.py will classify with --min-words minWords (default DEFAULT_MIN_WORDS).
   // noText: extracted without error but with no words, so never classified.
-  getClassificationStats(): Promise<{
+  // tooShort: extracted with 1 to minWords - 1 words, so left unclassified.
+  getClassificationStats(minWords?: number): Promise<{
     classified: number;
     pending: number;
     noText: number;
+    tooShort: number;
     byType: Record<string, number>;
   }>;
   getExtractionStats(): Promise<{ extracted: number; pending: number; errors: number }>;
@@ -370,12 +388,14 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
 
     // ==================== Stats ====================
 
-    async getClassificationStats() {
-      const result: { classified: number; pending: number; no_text: number }[] = await sql.unsafe(`
+    async getClassificationStats(minWords = DEFAULT_MIN_WORDS) {
+      const result: { classified: number; pending: number; no_text: number; too_short: number }[] =
+        await sql.unsafe(`
         SELECT
           COUNT(*) FILTER (WHERE status = 'uploaded' AND classification_model IS NOT NULL)::int as classified,
-          COUNT(*) FILTER (WHERE ${CLASSIFICATION_PENDING_WHERE})::int as pending,
-          COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text
+          COUNT(*) FILTER (WHERE ${classificationPendingWhere(minWords)})::int as pending,
+          COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text,
+          COUNT(*) FILTER (WHERE ${classificationTooShortWhere(minWords)})::int as too_short
         FROM documents
       `);
 
@@ -395,6 +415,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         classified: result[0].classified,
         pending: result[0].pending,
         noText: result[0].no_text,
+        tooShort: result[0].too_short,
         byType,
       };
     },

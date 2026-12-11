@@ -1,5 +1,14 @@
 import { resolve } from "node:path";
-import { blank, createDb, header, keyValue, loadDatabaseUrl, section } from "@docx-corpus/shared";
+import {
+  blank,
+  createDb,
+  type DbClient,
+  DEFAULT_MIN_WORDS,
+  header,
+  keyValue,
+  loadDatabaseUrl,
+  section,
+} from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 
 const HELP = `
@@ -11,12 +20,16 @@ Usage
 Runs the trained XLM-RoBERTa classifiers on all unclassified documents.
 Wraps ml/classify.py, run with uv in the ml project. uv installs its
 dependencies on first run.
-Documents extracted with no words are reported as "no text" and skipped.
+Documents extracted with no words are reported as "no text", and those with
+fewer than --min-words words as "too short"; both are skipped. The command
+exits non-zero if the text of any document could not be fetched or classified.
 
 Options
   --models-dir, -m <dir>   Path to trained models (default: ./models)
   --batch-size, -b <n>     Inference batch size (default: 128)
   --languages, -l <codes>  Comma-separated language filter (e.g. en,ru)
+  --limit <n>              Classify at most n pending documents (default: all)
+  --min-words <n>          Skip documents with fewer words (default: ${DEFAULT_MIN_WORDS})
   --modal                  Run on Modal cloud GPUs
   --workers, -w <n>        Modal parallel workers (default: 20)
   --gpu <type>             Modal GPU type (default: a10g)
@@ -30,29 +43,60 @@ Examples
   corpus classify                              # Classify all pending
   corpus classify -m ~/data/models -b 256      # Custom models dir + batch
   corpus classify -l en,ru                     # Only English and Russian
+  corpus classify --limit 2000                 # A sample of 2,000 pending
   corpus classify --modal --workers 20         # Cloud GPU classification
 `;
 
-export async function runClassify(args: string[]) {
+export function parseClassifyFlags(args: string[]) {
   const flags = parseFlags(args, HELP, {
     "models-dir": { type: "string", short: "m", default: "./models" },
     "batch-size": { type: "string", short: "b", default: "128" },
     languages: { type: "string", short: "l" },
+    limit: { type: "string" },
+    "min-words": { type: "string", default: String(DEFAULT_MIN_WORDS) },
     modal: { type: "boolean", default: false },
     workers: { type: "string", short: "w", default: "20" },
     gpu: { type: "string", default: "a10g" },
   });
-  const batchSize = positiveInt(flags["batch-size"], "--batch-size");
-  const workers = positiveInt(flags.workers, "--workers");
+  return {
+    modelsDir: flags["models-dir"],
+    batchSize: positiveInt(flags["batch-size"], "--batch-size") ?? 128,
+    languages: flags.languages,
+    limit: positiveInt(flags.limit, "--limit"),
+    minWords: positiveInt(flags["min-words"], "--min-words") ?? DEFAULT_MIN_WORDS,
+    modal: flags.modal,
+    workers: positiveInt(flags.workers, "--workers") ?? 20,
+    gpu: flags.gpu,
+  };
+}
+
+type ClassifyOptions = ReturnType<typeof parseClassifyFlags>;
+
+/** The arguments ml/classify.py gets for these options. */
+export function classifyScriptArgs(o: ClassifyOptions): string[] {
+  return [
+    "--models-dir",
+    o.modelsDir,
+    "--batch-size",
+    String(o.batchSize),
+    "--min-words",
+    String(o.minWords),
+    ...(o.limit ? ["--limit", String(o.limit)] : []),
+    ...(o.languages ? ["--languages", o.languages] : []),
+    ...(o.modal ? ["--modal", "--workers", String(o.workers), "--gpu", o.gpu] : []),
+  ];
+}
+
+export async function runClassify(args: string[]) {
+  const options = parseClassifyFlags(args);
+  const { modelsDir, batchSize, languages, limit, minWords, modal, workers, gpu } = options;
   const db = await createDb(loadDatabaseUrl());
 
   try {
-    const stats = await db.getClassificationStats();
+    const stats = await db.getClassificationStats(minWords);
     header("docx-corpus", "classify");
     section("Current state");
-    keyValue("classified", stats.classified);
-    keyValue("pending", stats.pending);
-    keyValue("no text", stats.noText);
+    printStats(stats);
     blank();
 
     if (stats.pending === 0) {
@@ -71,33 +115,20 @@ export async function runClassify(args: string[]) {
       "--no-default-groups",
       "--group",
       "classify",
-      ...(flags.modal ? ["--group", "modal"] : []),
+      ...(modal ? ["--group", "modal"] : []),
       "python",
       scriptPath,
-      "--models-dir",
-      flags["models-dir"],
-      "--batch-size",
-      String(batchSize),
+      ...classifyScriptArgs(options),
     ];
-
-    if (flags.languages) {
-      pythonArgs.push("--languages", flags.languages);
-    }
-
-    if (flags.modal) {
-      pythonArgs.push("--modal");
-      pythonArgs.push("--workers", String(workers));
-      pythonArgs.push("--gpu", flags.gpu);
-    }
 
     section("Running classifier");
     console.log(`Script:    ${scriptPath}`);
-    console.log(`Models:    ${flags["models-dir"]}`);
+    console.log(`Models:    ${modelsDir}`);
     console.log(`Batch:     ${batchSize}`);
-    console.log(
-      `Modal:     ${flags.modal ? `yes (${workers} workers, ${flags.gpu})` : "no (local)"}`,
-    );
-    if (flags.languages) console.log(`Languages: ${flags.languages}`);
+    console.log(`Limit:     ${limit ?? "all pending"}`);
+    console.log(`Min words: ${minWords}`);
+    console.log(`Modal:     ${modal ? `yes (${workers} workers, ${gpu})` : "no (local)"}`);
+    if (languages) console.log(`Languages: ${languages}`);
     blank();
 
     const proc = Bun.spawn(pythonArgs, {
@@ -113,12 +144,17 @@ export async function runClassify(args: string[]) {
     }
 
     blank();
-    const updated = await db.getClassificationStats();
+    const updated = await db.getClassificationStats(minWords);
     section("Updated state");
-    keyValue("classified", updated.classified);
-    keyValue("pending", updated.pending);
-    keyValue("no text", updated.noText);
+    printStats(updated);
   } finally {
     await db.close();
   }
+}
+
+function printStats(stats: Awaited<ReturnType<DbClient["getClassificationStats"]>>) {
+  keyValue("classified", stats.classified);
+  keyValue("pending", stats.pending);
+  keyValue("no text", stats.noText);
+  keyValue("too short", stats.tooShort);
 }

@@ -1,4 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  EXPIRED_LINK_MESSAGE,
+  generateKey,
+  hashKey,
+  INVALID_KEY_MESSAGE,
+  importSigningKey,
+  SIGNED_URL_TTL_SECONDS,
+  verifyDocumentQuery,
+} from "@docx-corpus/shared/download-keys";
 import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
 
@@ -206,6 +215,111 @@ describe("/manifest", () => {
     const res = await handleRequest(request("/manifest"), deps({ query }));
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Internal server error" });
+  });
+});
+
+describe("/manifest with a key", () => {
+  const KEY = generateKey();
+  const NOW = new Date("2026-12-11T12:00:00Z");
+  const NOW_SECONDS = NOW.getTime() / 1000;
+  const SIGNING = importSigningKey("signing-secret");
+  const IDS = ["a".repeat(64), "b".repeat(64)];
+
+  async function keyedDeps(active = true) {
+    const hash = await hashKey(KEY.key);
+    const { query, calls } = fakeQuery((text, params) => {
+      if (text.includes("download_keys")) {
+        return active && params[0] === hash ? [{ prefix: KEY.prefix }] : [];
+      }
+      return params.at(-2) === "" ? IDS.map((id) => ({ id })) : [];
+    });
+    return { deps: deps({ query, signingKey: SIGNING, now: () => NOW }), calls };
+  }
+
+  const withKey = (key: string, method = "GET") =>
+    request("/manifest?type=legal", { method, headers: { Authorization: `Bearer ${key}` } });
+
+  test("signs every URL for 7 days and names the key", async () => {
+    const { deps: keyed } = await keyedDeps();
+    const res = await handleRequest(withKey(KEY.key), keyed);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(res.headers.get("Vary")).toBe("Origin, Authorization");
+    expect(res.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="docx-corpus-legal-manifest.txt"',
+    );
+    const lines = (await res.text()).trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    for (const [i, line] of lines.entries()) {
+      const url = new URL(line);
+      expect(`${url.origin}${url.pathname}`).toBe(`https://docxcorp.us/documents/${IDS[i]}.docx`);
+      expect(url.searchParams.get("exp")).toBe(String(NOW_SECONDS + SIGNED_URL_TTL_SECONDS));
+      expect(url.searchParams.get("kid")).toBe(KEY.prefix);
+      expect(
+        await verifyDocumentQuery(await SIGNING, IDS[i] ?? "", url.searchParams, NOW_SECONDS),
+      ).toEqual({ ok: true, kid: KEY.prefix });
+    }
+  });
+
+  test("signed URLs stop working after 7 days", async () => {
+    const { deps: keyed } = await keyedDeps();
+    const [line] = (await (await handleRequest(withKey(KEY.key), keyed)).text()).split("\n");
+    const url = new URL(line ?? "");
+    const later = NOW_SECONDS + SIGNED_URL_TTL_SECONDS;
+    expect(await verifyDocumentQuery(await SIGNING, IDS[0] ?? "", url.searchParams, later)).toEqual(
+      { ok: false, reason: "expired" },
+    );
+    expect(EXPIRED_LINK_MESSAGE).toContain("7 days");
+  });
+
+  test("looks the key up by its hash only", async () => {
+    const { deps: keyed, calls } = await keyedDeps();
+    await (await handleRequest(withKey(KEY.key), keyed)).text();
+    expect(calls[0]?.params).toEqual([await hashKey(KEY.key)]);
+    expect(JSON.stringify(calls)).not.toContain(KEY.key);
+  });
+
+  test("a revoked or unknown key is 401 with how to get a new one", async () => {
+    const { deps: keyed } = await keyedDeps(false);
+    const res = await handleRequest(withKey(KEY.key), keyed);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+    expect(res.headers.get("WWW-Authenticate")).toBe('Bearer realm="docxcorp.us"');
+    expect(await res.text()).toBe(INVALID_KEY_MESSAGE);
+  });
+
+  test("a malformed key is 401 without a database query", async () => {
+    const { deps: keyed, calls } = await keyedDeps();
+    const res = await handleRequest(withKey("not-a-key"), keyed);
+    expect(res.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  test("HEAD with a key checks the key and sends no body", async () => {
+    const good = await keyedDeps();
+    const ok = await handleRequest(withKey(KEY.key, "HEAD"), good.deps);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await ok.text()).toBe("");
+    const revoked = await keyedDeps(false);
+    expect((await handleRequest(withKey(KEY.key, "HEAD"), revoked.deps)).status).toBe(401);
+  });
+
+  test("without a signing secret, a keyed manifest is 503", async () => {
+    const { deps: keyed } = await keyedDeps();
+    const res = await handleRequest(withKey(KEY.key), { ...keyed, signingKey: undefined });
+    expect(res.status).toBe(503);
+  });
+
+  test("without a key, the manifest is unchanged and unsigned", async () => {
+    const { deps: keyed, calls } = await keyedDeps();
+    const res = await handleRequest(request("/manifest?type=legal"), keyed);
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    expect(res.headers.get("Vary")).toBe("Origin, Authorization");
+    expect(await res.text()).toBe(
+      IDS.map((id) => `https://docxcorp.us/documents/${id}.docx\n`).join(""),
+    );
+    expect(calls.some((call) => call.text.includes("download_keys"))).toBe(false);
   });
 });
 
@@ -477,5 +591,36 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
     expect(await (await get("/manifest")).text()).toBe(
       "https://docxcorp.us/documents/other.docx\nhttps://docxcorp.us/documents/raw.docx\n",
     );
+  });
+
+  test("/manifest signs URLs for an active key and refuses a revoked one", async () => {
+    const { key, prefix } = generateKey();
+    await sql`DELETE FROM download_key_usage`;
+    await sql`DELETE FROM download_keys`;
+    await sql`DELETE FROM download_accounts`;
+    await sql`
+      INSERT INTO download_accounts (clerk_user_id, email, building)
+      VALUES ('user_1', 'a@example.com', 'other')
+    `;
+    await sql`
+      INSERT INTO download_keys (prefix, key_hash, clerk_user_id)
+      VALUES (${prefix}, ${await hashKey(key)}, 'user_1')
+    `;
+    try {
+      const keyed = deps({ query, signingKey: importSigningKey("secret") });
+      const manifest = () =>
+        handleRequest(request("/manifest", { headers: { Authorization: `Bearer ${key}` } }), keyed);
+      const lines = (await (await manifest()).text()).trimEnd().split("\n");
+      expect(lines.map((line) => new URL(line).pathname)).toEqual([
+        "/documents/other.docx",
+        "/documents/raw.docx",
+      ]);
+      expect(lines.every((line) => new URL(line).searchParams.get("kid") === prefix)).toBe(true);
+      await sql`UPDATE download_keys SET revoked_at = NOW()`;
+      expect((await manifest()).status).toBe(401);
+    } finally {
+      await sql`DELETE FROM download_keys`;
+      await sql`DELETE FROM download_accounts`;
+    }
   });
 });

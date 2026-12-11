@@ -1,5 +1,5 @@
 import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { CopyObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { documentKey, isStagingKeyFor } from "../core";
@@ -53,23 +53,46 @@ export function ccFetchInvoker(send: SendInvoke, functionName = CC_FETCH_FUNCTIO
 
 /** Moves documents the Lambda staged under incoming/. Nothing here deletes from documents/. */
 export interface Staging {
-  /** Copies a staged object to its final key, then deletes the staged object. */
-  promote(stagingKey: string, key: string): Promise<void>;
+  /**
+   * Copies a staged object to its final key unless the key already exists, then deletes the staged
+   * object. Resolves true if this call copied it.
+   */
+  promote(stagingKey: string, key: string): Promise<boolean>;
   drop(stagingKey: string): Promise<void>;
 }
 
-export type SendR2 = (command: CopyObjectCommand | DeleteObjectCommand) => Promise<unknown>;
+export type SendR2 = (
+  command: CopyObjectCommand | DeleteObjectCommand | HeadObjectCommand,
+) => Promise<unknown>;
 
 export function r2Staging(send: SendR2, bucket: string): Staging {
+  const exists = async (key: string) => {
+    try {
+      await send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      return true;
+    } catch (err) {
+      const { name, $metadata } = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (name === "NotFound" || $metadata?.httpStatusCode === 404) return false;
+      throw err;
+    }
+  };
   const drop = async (stagingKey: string) => {
     await send(new DeleteObjectCommand({ Bucket: bucket, Key: stagingKey }));
   };
   return {
     async promote(stagingKey, key) {
-      await send(
-        new CopyObjectCommand({ Bucket: bucket, Key: key, CopySource: `${bucket}/${stagingKey}` }),
-      );
+      const copied = !(await exists(key));
+      if (copied) {
+        await send(
+          new CopyObjectCommand({
+            Bucket: bucket,
+            Key: key,
+            CopySource: `${bucket}/${stagingKey}`,
+          }),
+        );
+      }
       await drop(stagingKey);
+      return copied;
     },
     drop,
   };
@@ -79,7 +102,11 @@ export function r2StagingFor(r2: R2Config): Staging {
   const client = createR2Client(r2);
   return r2Staging(
     (command) =>
-      command instanceof CopyObjectCommand ? client.send(command) : client.send(command),
+      command instanceof CopyObjectCommand
+        ? client.send(command)
+        : command instanceof HeadObjectCommand
+          ? client.send(command)
+          : client.send(command),
     r2.bucket,
   );
 }
@@ -108,10 +135,7 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
   }
   return {
     ...docx,
-    save: async () => {
-      await staging.promote(stagingKey, documentKey(sha256));
-      return true;
-    },
+    save: () => staging.promote(stagingKey, documentKey(sha256)),
     discard: () => staging.drop(stagingKey),
   };
 }

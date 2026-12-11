@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { InvokeCommand } from "@aws-sdk/client-lambda";
+import { HeadObjectCommand } from "@aws-sdk/client-s3";
 import type { DbClient } from "@docx-corpus/shared";
 import {
   ccFetchInvoker,
@@ -7,6 +8,7 @@ import {
   lambdaSource,
   r2Staging,
   type SendInvoke,
+  type SendR2,
   type Staging,
 } from "../commoncrawl/cc-fetch";
 import type { CcFetchRequest, CcFetchResult } from "../commoncrawl/cc-fetch-protocol";
@@ -74,10 +76,14 @@ function fakeBucket(keys: string[] = []) {
     async promote(stagingKey, key) {
       await Bun.sleep(1);
       if (!objects.has(stagingKey)) throw new Error(`NoSuchKey: ${stagingKey}`);
-      objects.add(key);
-      log.push(`copy ${stagingKey} ${key}`);
+      const copied = !objects.has(key);
+      if (copied) {
+        objects.add(key);
+        log.push(`copy ${stagingKey} ${key}`);
+      }
       objects.delete(stagingKey);
       log.push(`delete ${stagingKey}`);
+      return copied;
     },
     async drop(stagingKey) {
       objects.delete(stagingKey);
@@ -88,20 +94,43 @@ function fakeBucket(keys: string[] = []) {
 }
 
 describe("r2Staging", () => {
-  test("promotes with a server-side copy and then deletes only the staged object", async () => {
+  function recordingSend(existing: string[] = []) {
     const sent: unknown[] = [];
-    const staging = r2Staging(async (command) => {
+    const send: SendR2 = async (command) => {
       sent.push([command.constructor.name, command.input]);
-    }, "bucket");
-    await staging.promote(STAGED, `documents/${SHA}.docx`);
+      if (command instanceof HeadObjectCommand && !existing.includes(command.input.Key ?? "")) {
+        throw Object.assign(new Error("NotFound"), {
+          name: "NotFound",
+          $metadata: { httpStatusCode: 404 },
+        });
+      }
+    };
+    return { sent, send };
+  }
+
+  test("promotes with a server-side copy and then deletes only the staged object", async () => {
+    const { sent, send } = recordingSend();
+    const staging = r2Staging(send, "bucket");
+    expect(await staging.promote(STAGED, `documents/${SHA}.docx`)).toBe(true);
     await staging.drop(STAGED_2);
     expect(sent).toEqual([
+      ["HeadObjectCommand", { Bucket: "bucket", Key: `documents/${SHA}.docx` }],
       [
         "CopyObjectCommand",
         { Bucket: "bucket", Key: `documents/${SHA}.docx`, CopySource: `bucket/${STAGED}` },
       ],
       ["DeleteObjectCommand", { Bucket: "bucket", Key: STAGED }],
       ["DeleteObjectCommand", { Bucket: "bucket", Key: STAGED_2 }],
+    ]);
+  });
+
+  test("does not copy over a document that is already there and reports it as not stored", async () => {
+    const { sent, send } = recordingSend([`documents/${SHA}.docx`]);
+    const staging = r2Staging(send, "bucket");
+    expect(await staging.promote(STAGED, `documents/${SHA}.docx`)).toBe(false);
+    expect(sent).toEqual([
+      ["HeadObjectCommand", { Bucket: "bucket", Key: `documents/${SHA}.docx` }],
+      ["DeleteObjectCommand", { Bucket: "bucket", Key: STAGED }],
     ]);
   });
 });
@@ -373,6 +402,7 @@ describe("processRecord with cc-fetch results", () => {
         run(urlB, staged(STAGED_2), bucket.staging),
       ]);
       expect([...a.outcomes, ...b.outcomes].map((o) => o.status)).toEqual(["uploaded", "uploaded"]);
+      expect([a.stats, b.stats].map((s) => s.saved).sort()).toEqual([0, 1]);
       expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
       expect(bucket.log.filter((l) => l.includes(" documents/") && l.startsWith("delete"))).toEqual(
         [],

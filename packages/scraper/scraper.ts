@@ -5,7 +5,6 @@ import {
   createDb,
   createR2Storage,
   type DbClient,
-  DOCUMENTS_PREFIX,
   describeR2,
   formatDuration,
   formatProgress,
@@ -22,11 +21,10 @@ import pLimit from "p-limit";
 import { type CdxRecord, streamCdxFromR2 } from "./commoncrawl/cdx-r2";
 import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./commoncrawl/crawls";
 import { getLatestCrawlId } from "./commoncrawl/index";
-import { fetchWarcRecord, type WarcResult } from "./commoncrawl/warc";
 import type { Config } from "./config";
 import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
-import { computeHash, validateDocx } from "./validation";
+import { type FetchedRecord, httpsSource, type WarcSource } from "./source";
 
 function md5Url(url: string): string {
   return new Bun.CryptoHasher("md5").update(url).digest("hex");
@@ -39,25 +37,23 @@ function urlCrawlHash(url: string, crawlId: string): string {
 
 export interface ProcessContext {
   db: Pick<DbClient, "recordOutcome" | "getDocument" | "findRemoved">;
-  storage: Storage;
+  source: WarcSource;
   config: Config;
   crawlId: string;
   stats: { saved: number; skipped: number; failed: number };
   rateLimiter: RateLimiter;
   processedHashes: Set<string>;
   onError?: (status: number, url: string, message: string) => void;
-  fetch?: typeof fetchWarcRecord;
 }
 
 export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
-  const { db, storage, config, crawlId, stats, rateLimiter, processedHashes, onError } = ctx;
-  const fetch = ctx.fetch ?? fetchWarcRecord;
+  const { db, source, config, crawlId, stats, rateLimiter, processedHashes, onError } = ctx;
   const scopedId = urlCrawlHash(record.url, crawlId);
 
-  // Download from WARC
-  let result: WarcResult;
+  let fetched: FetchedRecord;
   try {
-    result = await fetch(record, {
+    fetched = await source.fetch(record, {
+      crawlId,
       timeoutMs: config.crawl.timeoutMs,
       rateLimiter,
       onError,
@@ -77,32 +73,30 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
 
   // Mark URL as processed so duplicate CDX entries are skipped
   processedHashes.add(md5Url(record.url));
-  const filename = originalFilename(record.url, result.contentDisposition);
+  const filename = originalFilename(record.url, fetched.contentDisposition);
 
-  // Validate
-  const validation = validateDocx(result.content);
-  if (!validation.isValid) {
+  if (fetched.kind === "invalid") {
     stats.failed++;
     await db.recordOutcome({
       id: `failed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
       original_filename: filename,
-      file_size_bytes: result.contentLength,
+      file_size_bytes: fetched.sizeBytes,
       status: "failed",
-      error_message: validation.error,
+      error_message: fetched.error,
       is_valid_docx: false,
     });
     return;
   }
 
-  // Compute hash and save
-  const hash = await computeHash(result.content);
+  const hash = fetched.sha256;
 
   // A document taken down stays down, whichever URL serves its bytes and whatever its URL serves now
   const removed = await db.findRemoved(hash, record.url);
   if (removed) {
     stats.skipped++;
+    await fetched.discard();
     await db.recordOutcome({
       id: `removed-${scopedId}`,
       source_url: record.url,
@@ -123,6 +117,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   const existing = await db.getDocument(hash);
   if (existing && (existing.id !== hash || existing.source_url !== record.url)) {
     stats.skipped++;
+    await fetched.discard();
     await db.recordOutcome({
       id: `dup-${scopedId}`,
       source_url: record.url,
@@ -134,8 +129,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     return;
   }
 
-  // Save to storage (key includes path and extension)
-  const isNew = await storage.writeIfNotExists(`${DOCUMENTS_PREFIX}/${hash}.docx`, result.content);
+  const isNew = await fetched.save();
 
   if (isNew) {
     stats.saved++;
@@ -149,7 +143,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     source_url: record.url,
     crawl_id: crawlId,
     original_filename: filename,
-    file_size_bytes: result.contentLength,
+    file_size_bytes: fetched.sizeBytes,
     status: "uploaded",
     is_valid_docx: true,
     downloaded_at: new Date().toISOString(),
@@ -182,6 +176,7 @@ export interface ScrapeDeps {
     >
   >;
   createStorage: (r2: R2Config) => Storage;
+  createSource: (storage: Storage, options: ScrapeOptions) => WarcSource;
   streamCdx: (r2: R2Config, crawlId: string) => AsyncIterable<CdxRecord>;
   crawlCompleteness: (r2: R2Config, crawlId: string) => Promise<CrawlCompleteness>;
   generateManifest: typeof generateManifest;
@@ -190,6 +185,7 @@ export interface ScrapeDeps {
 const defaultDeps: ScrapeDeps = {
   createDb,
   createStorage: createR2Storage,
+  createSource: (storage, { config }) => httpsSource(storage, config.crawl.concurrency),
   streamCdx: streamCdxFromR2,
   crawlCompleteness: (r2, crawlId) => getCrawlCompleteness(crawlId, r2CrawlDeps(r2)),
   generateManifest,
@@ -242,10 +238,13 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       resolvedCrawlIds = [await getLatestCrawlId()];
     }
 
+    const storage = deps.createStorage(r2);
+    const source = deps.createSource(storage, options);
+
     section("Configuration");
     keyValue("Storage", describeR2(r2));
     keyValue("Crawl(s)", resolvedCrawlIds.join(", "));
-    keyValue("Workers", config.crawl.concurrency);
+    keyValue("Workers", source.concurrency);
     if (force) keyValue("Force", "re-process all URLs");
     if (retryFailed) keyValue("Retry", "re-download failed URLs");
     if (verbose) keyValue("Verbose", "enabled");
@@ -264,8 +263,6 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       }
       throw new ConfigError(incompleteCrawlMessage(completeness));
     }
-
-    const storage = deps.createStorage(r2);
 
     const db = await deps.createDb(config.database.url);
 
@@ -299,7 +296,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       };
 
       // Parallel download setup
-      const downloadLimit = pLimit(config.crawl.concurrency);
+      const downloadLimit = pLimit(source.concurrency);
       const rateLimiter = createRateLimiter({
         initialRps: config.crawl.rateLimitRps,
         minRps: config.crawl.minRps,
@@ -395,10 +392,9 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
 
           const task = downloadLimit(async () => {
             try {
-              await rateLimiter.acquire();
               await processRecord(record, {
                 db,
-                storage,
+                source,
                 config,
                 crawlId,
                 stats,
@@ -420,7 +416,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
 
           tasks.add(task);
 
-          if (tasks.size >= config.crawl.concurrency * 2) {
+          if (tasks.size >= source.concurrency * 2) {
             await Promise.race(tasks);
           }
         }

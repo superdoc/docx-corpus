@@ -66,6 +66,19 @@ function hasZipMagic(data: Uint8Array): boolean {
   return true;
 }
 
+export type DocxCheck =
+  | { valid: true; sha256: string; sizeBytes: number }
+  | { valid: false; sizeBytes: number; error: string };
+
+/** Validates a downloaded body as a docx and, when it is one, hashes it. */
+export async function inspectDocx(content: Uint8Array): Promise<DocxCheck> {
+  const validation = validateDocx(content);
+  if (!validation.isValid) {
+    return { valid: false, sizeBytes: content.length, error: validation.error ?? "Not a docx" };
+  }
+  return { valid: true, sha256: await computeHash(content), sizeBytes: content.length };
+}
+
 /**
  * Compute SHA-256 hash of data
  */

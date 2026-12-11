@@ -3,7 +3,8 @@ import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
-import { type ProcessContext, processRecord, type ScrapeDeps, scrape } from "../scraper";
+import { processRecord, type ScrapeDeps, scrape } from "../scraper";
+import { type FetchWarcRecord, httpsSource } from "../source";
 
 const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
 const config: Config = {
@@ -58,6 +59,7 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
       writeIfNotExists: async () => true,
       delete: async () => {},
     }),
+    createSource: (storage) => httpsSource(storage, 1),
     streamCdx: async function* () {},
     crawlCompleteness: async () => completeness("complete"),
     generateManifest: async () => {
@@ -118,7 +120,7 @@ describe("processRecord filenames", () => {
   ]);
   const word = "https://www.legislation.gov.au/F2020L01234/latest/word";
 
-  async function filenameFor(url: string, fetch: ProcessContext["fetch"]) {
+  async function filenameFor(url: string, fetch: FetchWarcRecord) {
     const filenames: (string | null | undefined)[] = [];
     await processRecord(record(url), {
       db: {
@@ -128,18 +130,12 @@ describe("processRecord filenames", () => {
         getDocument: async () => null,
         findRemoved: async () => null,
       },
-      storage: {
-        read: async () => null,
-        write: async () => {},
-        writeIfNotExists: async () => true,
-        delete: async () => {},
-      },
+      source: httpsSource({ writeIfNotExists: async () => true }, 1, fetch),
       config,
       crawlId: "C",
       stats: { saved: 0, skipped: 0, failed: 0 },
       rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
       processedHashes: new Set(),
-      fetch,
     });
     return filenames;
   }

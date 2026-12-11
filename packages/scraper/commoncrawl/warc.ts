@@ -1,16 +1,10 @@
-import { gunzipSync } from "bun";
 import type { RateLimiter } from "../rate-limiter";
 import { backoffDelay, sleep } from "../retry";
 import type { CdxRecord } from "./cdx-r2";
+import { decodeWarcBytes, parseWarcRecord, type WarcResult, warcRange } from "./warc-record";
 
 const WARC_BASE_URL = "https://data.commoncrawl.org";
 const USER_AGENT = "docx-corpus (https://github.com/superdoc/docx-corpus)";
-
-export interface WarcResult {
-  content: Uint8Array;
-  contentLength: number;
-  contentDisposition?: string;
-}
 
 export interface FetchOptions {
   timeoutMs?: number;
@@ -45,9 +39,7 @@ export async function fetchWarcRecord(
     onError,
   } = options;
 
-  const offset = parseInt(record.offset, 10);
-  const length = parseInt(record.length, 10);
-  const endOffset = offset + length - 1;
+  const range = warcRange(record.offset, record.length);
 
   const url = `${WARC_BASE_URL}/${record.filename}`;
 
@@ -58,7 +50,7 @@ export async function fetchWarcRecord(
     try {
       const response = await fetch(url, {
         headers: {
-          Range: `bytes=${offset}-${endOffset}`,
+          Range: range,
           "User-Agent": USER_AGENT,
         },
         signal: controller.signal,
@@ -98,17 +90,7 @@ export async function fetchWarcRecord(
         );
       }
 
-      const compressedBuffer = await response.arrayBuffer();
-
-      // WARC files are gzip compressed - decompress first
-      let buffer: Uint8Array;
-      try {
-        buffer = gunzipSync(new Uint8Array(compressedBuffer));
-      } catch {
-        // If decompression fails, try parsing as uncompressed
-        buffer = new Uint8Array(compressedBuffer);
-      }
-
+      const buffer = decodeWarcBytes(new Uint8Array(await response.arrayBuffer()));
       rateLimiter?.reportSuccess();
       return parseWarcRecord(buffer);
     } catch (err) {
@@ -130,119 +112,4 @@ export async function fetchWarcRecord(
   }
 
   throw new Error("Unexpected: exhausted retries without returning or throwing");
-}
-
-/**
- * Parse a WARC record and extract the HTTP response body
- *
- * WARC format:
- * ```
- * WARC/1.0
- * WARC-Type: response
- * WARC-Target-URI: https://...
- * Content-Length: ...
- * <blank line>
- * HTTP/1.1 200 OK
- * Content-Type: application/...
- * <blank line>
- * <body bytes>
- * ```
- */
-export function parseWarcRecord(data: Uint8Array): WarcResult {
-  const decoder = new TextDecoder("utf-8", { fatal: false });
-
-  // Find the double CRLF that separates WARC headers from HTTP response
-  const doubleCrlf = findPattern(data, [13, 10, 13, 10]); // \r\n\r\n
-  if (doubleCrlf === -1) {
-    throw new Error("Invalid WARC record: no WARC header separator found");
-  }
-
-  // Parse the WARC headers we care about. The WARC Content-Length is
-  // mandatory per spec and bounds the WARC content block; the trailing
-  // record separator (\r\n\r\n) sits OUTSIDE this length. Bounding by
-  // WARC Content-Length first means the record terminator can't leak
-  // into the body even when no HTTP Content-Length is present.
-  const warcHeaderText = decoder.decode(data.slice(0, doubleCrlf));
-  let warcContentLength: number | null = null;
-  for (const line of warcHeaderText.split("\r\n")) {
-    const m = line.match(/^Content-Length:\s*(\d+)/i);
-    if (m) {
-      warcContentLength = parseInt(m[1], 10);
-      break;
-    }
-  }
-
-  // Bound the HTTP region by WARC Content-Length when present and sane.
-  // If absent or invalid, fall back to slicing through end of buffer
-  // (legacy behaviour; preserves backwards-compat with malformed inputs).
-  const httpStart = doubleCrlf + 4;
-  const availableFromHttpStart = data.length - httpStart;
-  const warcBlockEnd =
-    warcContentLength !== null &&
-    warcContentLength >= 0 &&
-    warcContentLength <= availableFromHttpStart
-      ? httpStart + warcContentLength
-      : data.length;
-  const httpData = data.slice(httpStart, warcBlockEnd);
-
-  // Find the double CRLF that separates HTTP headers from body
-  const httpHeaderEnd = findPattern(httpData, [13, 10, 13, 10]);
-  if (httpHeaderEnd === -1) {
-    throw new Error("Invalid WARC record: no HTTP header separator found");
-  }
-
-  const httpHeaders = decodeHttpHeaders(httpData.slice(0, httpHeaderEnd));
-  const httpLines = httpHeaders.split("\r\n");
-
-  let httpContentLength: number | null = null;
-  let contentDisposition: string | undefined;
-  for (const line of httpLines) {
-    const clMatch = line.match(/^Content-Length:\s*(\d+)/i);
-    if (clMatch && httpContentLength === null) httpContentLength = parseInt(clMatch[1], 10);
-    const cdMatch = line.match(/^Content-Disposition:\s*(.+)$/i);
-    if (cdMatch && contentDisposition === undefined) contentDisposition = cdMatch[1].trim();
-  }
-
-  // Extract body. Within the WARC-bounded httpData, prefer HTTP
-  // Content-Length when present (exact entity body, matches CC's
-  // payload digest). Otherwise slice to the end of the bounded block
-  // (chunked or no-Content-Length responses still avoid the WARC
-  // record separator because httpData was already bounded above).
-  const bodyStart = httpHeaderEnd + 4;
-  const availableInHttp = httpData.length - bodyStart;
-  const sliceEnd =
-    httpContentLength !== null && httpContentLength >= 0 && httpContentLength <= availableInHttp
-      ? bodyStart + httpContentLength
-      : httpData.length;
-  const content = httpData.slice(bodyStart, sliceEnd);
-
-  return {
-    content,
-    contentLength: content.length,
-    ...(contentDisposition ? { contentDisposition } : {}),
-  };
-}
-
-/** HTTP header bytes as UTF-8, or as ISO-8859-1 when they are not valid UTF-8. */
-function decodeHttpHeaders(data: Uint8Array): string {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(data);
-  } catch {
-    return Array.from(data, (byte) => String.fromCharCode(byte)).join("");
-  }
-}
-
-/**
- * Find a byte pattern in a Uint8Array
- */
-export function findPattern(data: Uint8Array, pattern: number[]): number {
-  outer: for (let i = 0; i <= data.length - pattern.length; i++) {
-    for (let j = 0; j < pattern.length; j++) {
-      if (data[i + j] !== pattern[j]) {
-        continue outer;
-      }
-    }
-    return i;
-  }
-  return -1;
 }

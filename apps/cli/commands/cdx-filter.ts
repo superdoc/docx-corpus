@@ -40,6 +40,8 @@ Environment Variables
   CLOUDFLARE_ACCOUNT_ID       Cloudflare account ID (for R2 lookup)
   R2_ACCESS_KEY_ID            R2 access key
   R2_SECRET_ACCESS_KEY        R2 secret key
+  R2_ENDPOINT                 Shows status from this store; filtering needs it unset,
+                              since the Lambda writes to its own R2 bucket
 
 Examples
   corpus cdx-filter                          # Show crawl status
@@ -92,6 +94,12 @@ export async function runCdxFilter(args: string[]) {
     throw new ConfigError(
       "Cloudflare R2 credentials are required to check filtered shards. " +
         "Set CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY",
+    );
+  }
+  if (r2.endpoint && (crawlId || filterAll || latest)) {
+    throw new ConfigError(
+      `The Lambda writes filtered shards to its own R2 bucket, not ${r2.endpoint}: ` +
+        "unset R2_ENDPOINT to filter crawls",
     );
   }
   const deps = r2CrawlDeps(r2);

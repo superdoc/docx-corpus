@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CrawlDeps } from "@docx-corpus/scraper";
-import { filterMissingShards } from "./commands/cdx-filter";
+import { filterMissingShards, runCdxFilter } from "./commands/cdx-filter";
 import { retryKind } from "./commands/extract";
 import { parseCrawlSpec } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
@@ -26,6 +26,28 @@ describe("filterMissingShards", () => {
     );
     expect(invoked).toEqual([shard(0), shard(2)]);
     expect(failed).toEqual([shard(2)]);
+  });
+});
+
+describe("runCdxFilter", () => {
+  test("refuses to queue the Lambda when R2_ENDPOINT points at another store", async () => {
+    const env = {
+      R2_ACCESS_KEY_ID: "key",
+      R2_SECRET_ACCESS_KEY: "secret",
+      R2_ENDPOINT: "http://localhost:9000",
+    };
+    const saved = Object.entries(env).map(([k]) => [k, process.env[k]] as const);
+    Object.assign(process.env, env);
+    try {
+      for (const flags of [["--crawl", "C"], ["--all"], ["--latest", "1"]]) {
+        await expect(runCdxFilter(flags)).rejects.toThrow("unset R2_ENDPOINT to filter crawls");
+      }
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });
 

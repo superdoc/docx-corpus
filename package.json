@@ -13,7 +13,6 @@
     "typecheck": "bun run --filter '*' typecheck && bun install --cwd apps/api --frozen-lockfile && bun run --cwd apps/api typecheck",
     "test": "bun run --cwd packages/scraper test && bun run --cwd apps/cli test",
     "build": "bun run --cwd apps/cli build",
-    "release:cli": "bun run --cwd apps/cli release",
     "setup:extractor": "bun run --cwd packages/extractor setup",
     "prepare": "lefthook install",
     "test:growth": "node --test tests/growth-attribution.test.mjs"

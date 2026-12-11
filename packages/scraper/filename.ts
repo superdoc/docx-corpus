@@ -7,7 +7,7 @@ function clean(name: string | undefined): string | null {
     .pop()
     ?.replace(/\p{Cc}/gu, "")
     .trim();
-  return base ? base : null;
+  return base && !/^\.+$/.test(base) ? base : null;
 }
 
 function decode(value: string): string | null {
@@ -18,11 +18,19 @@ function decode(value: string): string | null {
   }
 }
 
+function decodeLatin1(value: string): string | null {
+  return /%(?![0-9a-f]{2})/i.test(value)
+    ? null
+    : value.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
 /** The file name a Content-Disposition header gives, preferring the RFC 5987 `filename*` form. */
 export function filenameFromContentDisposition(header: string): string | null {
-  const extended = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header);
+  const extended = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(header);
   if (extended) {
-    const name = clean(decode(extended[1].trim().replace(/^"|"$/g, "")) ?? undefined);
+    const value = extended[2].trim().replace(/^"|"$/g, "");
+    const latin1 = /^iso-8859-1$/i.test(extended[1]);
+    const name = clean((latin1 ? decodeLatin1(value) : decode(value)) ?? undefined);
     if (name) return name;
   }
   const plain = /(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/i.exec(header);

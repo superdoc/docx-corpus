@@ -46,6 +46,12 @@ describe("filenameFromContentDisposition", () => {
     ).toBe("€ rates.docx");
   });
 
+  test("decodes an ISO-8859-1 filename*", () => {
+    expect(filenameFromContentDisposition("attachment; filename*=ISO-8859-1''caf%E9.docx")).toBe(
+      "café.docx",
+    );
+  });
+
   test("drops directories and control characters", () => {
     expect(filenameFromContentDisposition('attachment; filename="C:\\\\temp\\\\a.docx"')).toBe(
       "a.docx",
@@ -56,6 +62,7 @@ describe("filenameFromContentDisposition", () => {
   test("returns null without a filename", () => {
     expect(filenameFromContentDisposition("inline")).toBeNull();
     expect(filenameFromContentDisposition('attachment; filename=""')).toBeNull();
+    expect(filenameFromContentDisposition('attachment; filename=".."')).toBeNull();
   });
 });
 

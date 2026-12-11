@@ -5,9 +5,11 @@ Run with:
   uv run --project ml --locked python -I ml/test_classify.py
 """
 
+import argparse
 import contextlib
 import io
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -115,6 +117,57 @@ class ExitOnErrorsTests(unittest.TestCase):
         self.assertIn("37 documents could not be classified", printed)
         self.assertIn("doc4:", printed)
         self.assertNotIn("doc5:", printed)
+
+
+class RunLocalTests(unittest.TestCase):
+    def run_local(self, texts, errors):
+        docs = [{"id": doc_id} for doc_id in ["a", "b", "c"]]
+        stats = {"total": 3, "classified": 0, "remaining": 3, "too_short": 0}
+        with tempfile.TemporaryDirectory() as models_dir:
+            for task in ["document_type", "topic"]:
+                (Path(models_dir) / task / "best").mkdir(parents=True)
+            args = argparse.Namespace(
+                models_dir=models_dir,
+                min_words=10,
+                languages=None,
+                limit=None,
+                batch_size=128,
+                max_length=512,
+                max_chars=2000,
+                db_batch_size=500,
+                dry_run=False,
+            )
+            with (
+                mock.patch.object(classify, "load_classifier", return_value=(None, "label")),
+                mock.patch.object(classify, "get_classification_stats", return_value=stats),
+                mock.patch.object(classify, "get_unclassified_documents", return_value=docs),
+                mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
+                mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
+                mock.patch.object(classify, "save_labels_to_db") as save,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                try:
+                    classify.run_local(args)
+                    code = 0
+                except SystemExit as e:
+                    code = e.code
+            return (
+                code,
+                [label["id"] for call in save.call_args_list for label in call.args[0]],
+                out.getvalue(),
+            )
+
+    def test_a_failed_fetch_saves_the_other_labels_and_exits_1(self):
+        code, saved, printed = self.run_local({"a": "A lease.", "c": "A memo."}, {"b": "HTTP 503"})
+        self.assertEqual(code, 1)
+        self.assertEqual(saved, ["a", "c"])
+        self.assertIn("b: HTTP 503", printed)
+
+    def test_a_run_without_failures_exits_0(self):
+        code, saved, _ = self.run_local({"a": "A", "b": "B", "c": "C"}, {})
+        self.assertEqual(code, 0)
+        self.assertEqual(saved, ["a", "b", "c"])
 
 
 class TextHandler(BaseHTTPRequestHandler):

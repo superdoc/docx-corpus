@@ -74,17 +74,15 @@ Run `bun run corpus <command> --help` for every option.
 
 ## Configuration
 
-Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. Each profile is a separate set of keys:
+Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. Local development needs no secrets: `.env` points `DATABASE_URL` at the docker compose Postgres. Each profile is a separate set of production keys:
 
 | Profile | Used by | Keys |
 |---|---|---|
-| `default` | Local development | `DATABASE_URL`, which defaults to the docker compose Postgres and needs no vault |
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
 | `deploy` | GitHub Actions and the `docx-corpus-api` Worker | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
 
 ```bash
 bun run corpus status                                          # Local, with .env
-secretspec run -- bun run corpus status                        # Local, through secretspec
 secretspec run --profile production -- bun run corpus status   # Production
 ```
 

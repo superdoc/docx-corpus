@@ -2,6 +2,11 @@
 import WidePageLayout from '../layouts/WidePageLayout.astro';
 import SeeAlso from '../components/SeeAlso.astro';
 import { routes } from '../lib/routes';
+import { getCorpusStats } from '../lib/data';
+
+const { totalClassified } = await getCorpusStats();
+const MANIFEST_LINE_BYTES = 'https://docxcorp.us/documents/'.length + 64 + '.docx\n'.length;
+const manifestMB = Math.round((totalClassified * MANIFEST_LINE_BYTES) / 1_000_000);
 
 const title = 'Download · docx-corpus';
 const description = 'Two ways to access docx-corpus: HuggingFace Parquet for metadata, URL manifests for bulk .docx download from R2.';
@@ -44,7 +49,7 @@ print(ds[0])
 <span class="c">#  'topic': 'government', 'language': 'en',</span>
 <span class="c">#  'word_count': 1234, 'confidence': 0.94,</span>
 <span class="c">#  'url': 'https://docxcorp.us/documents/{id}.docx'}</span></pre>
-    <p>License: <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>. Cite as <code>superdoc-dev/docx-corpus</code>.</p>
+    <p>License: <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>. Credit it as <code>docx-corpus by SuperDoc (https://docxcorp.us)</code>.</p>
   </section>
 
   <section id="manifest" class="prose">
@@ -56,7 +61,7 @@ curl <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en&am
 <span class="c"># Bulk download (parallel 4)</span>
 xargs -n 1 -P 4 -a manifest.txt wget -q -P ./corpus/
 
-<span class="c"># Full classified set (~736K URLs, ~73 MB text file)</span>
+<span class="c"># Full classified set ({totalClassified.toLocaleString()} URLs, ~{manifestMB} MB text file)</span>
 curl <span class="c">"https://api.docxcorp.us/manifest"</span> -o all.txt</pre>
     <p>Manifest filter params: <code>type</code>, <code>topic</code>, <code>lang</code> (ISO 639-1), <code>min_confidence</code> (0.0 to 1.0). Capped at 2M URLs per response.</p>
     <p>If you already have the HuggingFace dataset and just want files for a subset you've filtered in Python, skip the manifest and use the <code>url</code> column directly.</p>

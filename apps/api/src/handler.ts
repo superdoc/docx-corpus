@@ -88,6 +88,23 @@ const R2_BASE = "https://docxcorp.us/documents/";
 const MANIFEST_MAX_URLS = 2_000_000;
 const MANIFEST_PAGE_SIZE = 50_000;
 
+const SOURCE = {
+  name: "docx-corpus",
+  url: "https://docxcorp.us",
+  publisher: "SuperDoc",
+  publisher_url: "https://superdoc.dev",
+  license: "ODC-By-1.0",
+  license_url: "https://opendatacommons.org/licenses/by/1-0/",
+  attribution: "docx-corpus by SuperDoc (https://docxcorp.us)",
+} as const;
+
+const LINK = [
+  `<${SOURCE.url}/dataset>; rel="describedby"`,
+  `<${SOURCE.url}>; rel="cite-as"`,
+  `<${SOURCE.publisher_url}>; rel="author"; title="${SOURCE.publisher}"`,
+  `<${SOURCE.license_url}>; rel="license"`,
+].join(", ");
+
 // ---------- query parameters ----------
 
 class InvalidParameter extends Error {
@@ -185,11 +202,13 @@ function isLocalOrigin(origin: string): boolean {
   }
 }
 
-function withCors(response: Response, origin: string, isHead: boolean): Response {
+function withHeaders(response: Response, origin: string, isHead: boolean): Response {
   const headers = new Headers(response.headers);
+  headers.set("Link", LINK);
   headers.set("Access-Control-Allow-Origin", origin);
   headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Content-Type");
+  headers.set("Access-Control-Expose-Headers", "Link");
   headers.set("Vary", "Origin");
   return new Response(isHead ? null : response.body, { status: response.status, headers });
 }
@@ -226,23 +245,27 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
   const isHead = request.method === "HEAD";
 
   if (request.method === "OPTIONS") {
-    return withCors(new Response(null, { status: 204 }), origin, false);
+    return withHeaders(new Response(null, { status: 204 }), origin, false);
   }
   if (request.method !== "GET" && !isHead) {
-    return withCors(json({ error: "Method not allowed" }, 405), origin, false);
+    return withHeaders(json({ error: "Method not allowed" }, 405), origin, false);
   }
 
   try {
-    return withCors(await route(request, deps, isHead), origin, isHead);
+    return withHeaders(await route(request, deps, isHead), origin, isHead);
   } catch (err) {
     if (err instanceof InvalidParameter) {
-      return withCors(json({ error: err.message, parameter: err.parameter }, 400), origin, isHead);
+      return withHeaders(
+        json({ error: err.message, parameter: err.parameter }, 400),
+        origin,
+        isHead,
+      );
     }
     console.error(
       `${new URL(request.url).pathname} error:`,
       err instanceof Error ? err.message : err,
     );
-    return withCors(json({ error: "Internal server error" }, 500), origin, isHead);
+    return withHeaders(json({ error: "Internal server error" }, 500), origin, isHead);
   }
 }
 
@@ -316,6 +339,7 @@ async function handleStats(query: QueryFn): Promise<Response> {
 
   return json(
     {
+      source: SOURCE,
       hero: {
         total_documents: hero.total,
         languages: hero.languages,
@@ -461,7 +485,10 @@ async function handleDocuments(
     })),
   };
 
-  return json({ documents, total, page, pages: Math.ceil(total / limit), facets }, 200);
+  return json(
+    { source: SOURCE, documents, total, page, pages: Math.ceil(total / limit), facets },
+    200,
+  );
 }
 
 // ---------- /manifest ----------

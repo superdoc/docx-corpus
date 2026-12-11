@@ -65,3 +65,5 @@ Models are stored in the Modal volume `classifier-models`.
 ## Hugging Face export
 
 `export-hf.py` writes the classified documents' metadata to a Parquet file and, with `--push`, uploads it to the Hugging Face dataset. It needs only the project's base dependencies. Run it with `bun run corpus export` from the repo root, or with `uv run --no-default-groups export-hf.py` from this directory.
+
+The dataset card it uploads takes its document and language counts, size category, and citation year from that export. Tests for the card: `uv run python -I test_export_hf.py`.

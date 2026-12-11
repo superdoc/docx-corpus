@@ -30,6 +30,7 @@ jobs:
       - name: Build site
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
         run: bun run --cwd apps/site build
 
       - name: Deploy site to Cloudflare Workers

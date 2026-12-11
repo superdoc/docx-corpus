@@ -7,6 +7,8 @@ on:
     paths:
       - ".github/workflows/deploy-files.yml"
       - "apps/files/**"
+      - "packages/shared/download-keys.ts"
+      - "packages/shared/package.json"
       - "bun.lock"
 
 jobs:
@@ -30,6 +32,14 @@ jobs:
           secrets: |
             METER_SECRET
             USAGE_TOKEN
+            FILES_DATABASE_URL
+            URL_SIGNING_SECRET
+            CLERK_SECRET_KEY
+            CLERK_PUBLISHABLE_KEY
         env:
           METER_SECRET: ${{ secrets.METER_SECRET }}
           USAGE_TOKEN: ${{ secrets.USAGE_TOKEN }}
+          FILES_DATABASE_URL: ${{ secrets.FILES_DATABASE_URL }}
+          URL_SIGNING_SECRET: ${{ secrets.URL_SIGNING_SECRET }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}

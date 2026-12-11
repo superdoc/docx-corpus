@@ -35,7 +35,7 @@ function urlCrawlHash(url: string, crawlId: string): string {
 }
 
 export interface ProcessContext {
-  db: Pick<DbClient, "recordOutcome" | "getDocument">;
+  db: Pick<DbClient, "recordOutcome" | "getDocument" | "findRemoved">;
   storage: Storage;
   config: Config;
   crawlId: string;
@@ -95,6 +95,26 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   // Compute hash and save
   const hash = await computeHash(result.content);
 
+  // A document taken down stays down, whichever URL serves its bytes and whatever its URL serves now
+  const removed = await db.findRemoved(hash, record.url);
+  if (removed) {
+    stats.skipped++;
+    await db.recordOutcome({
+      id: `removed-${scopedId}`,
+      source_url: record.url,
+      crawl_id: crawlId,
+      original_filename: extractFilename(record.url),
+      status: "removed",
+      error_message:
+        removed.match === "content"
+          ? `duplicate content of ${removed.id}`
+          : `same URL as ${removed.id}`,
+      removed_at: new Date().toISOString(),
+      removal_reason: removed.removal_reason,
+    });
+    return;
+  }
+
   // Same content under another URL, or the corrected bytes of an earlier document
   const existing = await db.getDocument(hash);
   if (existing && (existing.id !== hash || existing.source_url !== record.url)) {
@@ -151,6 +171,7 @@ export interface ScrapeDeps {
       DbClient,
       | "recordOutcome"
       | "getDocument"
+      | "findRemoved"
       | "getProcessedUrlHashes"
       | "getUrlsForCrawl"
       | "upsertDuplicateBatch"

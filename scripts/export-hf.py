@@ -138,6 +138,10 @@ curl "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt
 wget -i manifest.txt -P ./corpus/
 ```
 
+## Removal requests
+
+To have a document removed, email [help@docxcorp.us](mailto:help@docxcorp.us) with its `id` or source URL. We delete the file and its extracted text, stop collecting it, and drop its row from the next version of this dataset. Earlier versions in this repository's history still list it.
+
 ## Links
 
 - **Website**: [docxcorp.us](https://docxcorp.us)

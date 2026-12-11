@@ -43,6 +43,7 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
       return {
         recordOutcome: async () => {},
         getDocument: async () => null,
+        findRemoved: async () => null,
         getProcessedUrlHashes: async () => processed,
         getUrlsForCrawl: async () => new Set(),
         upsertDuplicateBatch: async (batch) => {
@@ -54,6 +55,7 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
       read: async () => null,
       write: async () => {},
       writeIfNotExists: async () => true,
+      delete: async () => {},
     }),
     streamCdx: async function* () {},
     crawlCompleteness: async () => completeness("complete"),

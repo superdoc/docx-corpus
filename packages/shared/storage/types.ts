@@ -11,6 +11,9 @@ export interface Storage {
 
   /** Write file only if it doesn't exist, returns true if written */
   writeIfNotExists(key: string, content: Uint8Array): Promise<boolean>;
+
+  /** Delete a file; deleting a missing file succeeds */
+  delete(key: string): Promise<void>;
 }
 
 export interface R2Config {

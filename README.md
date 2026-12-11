@@ -67,6 +67,7 @@ bun run corpus classify                   # Classify pending documents
 bun run corpus classify --modal           # Classify on Modal GPUs
 bun run corpus export --push              # Push to Hugging Face
 bun run corpus status                     # Show pipeline stats
+bun run corpus takedown --url <url> --reason "Owner request"   # Dry run a removal; --delete applies it
 ```
 
 Run `bun run corpus <command> --help` for every option.

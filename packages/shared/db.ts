@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 
-type DocumentStatus = "uploaded" | "failed" | "duplicate";
+type DocumentStatus = "uploaded" | "failed" | "duplicate" | "removed";
 
 interface DocumentRecord {
   id: string; // SHA-256 hash
@@ -30,6 +30,10 @@ interface DocumentRecord {
   document_topic: string | null;
   classification_confidence: number | null;
   classification_model: string | null;
+
+  // Takedown
+  removed_at: string | null;
+  removal_reason: string | null;
 }
 
 interface ExtractionData {
@@ -41,6 +45,13 @@ interface ExtractionData {
   language: string;
   language_confidence: number;
   extracted_at?: string;
+}
+
+/** What `corpus takedown` would mark removed, and the stored files it would delete. */
+export interface TakedownPlan {
+  rows: Pick<DocumentRecord, "id" | "source_url" | "status">[];
+  /** Content hashes stored under documents/ and extracted/. */
+  fileIds: string[];
 }
 
 interface OutcomeKey {
@@ -64,12 +75,23 @@ export interface DbClient {
   recordOutcome(doc: Partial<DocumentRecord> & OutcomeKey): Promise<void>;
   // The document whose URL serves bytes hashing to `sha256`: a raw document already serving its correction before an exact match.
   getDocument(sha256: string): Promise<Pick<DocumentRecord, "id" | "source_url"> | null>;
+  // The removed document a capture would bring back: same bytes (raw or corrected) or same URL.
+  findRemoved(
+    sha256: string,
+    url: string,
+  ): Promise<(Pick<DocumentRecord, "id" | "removal_reason"> & { match: "content" | "url" }) | null>;
   getProcessedUrlHashes(opts?: { excludeFailed?: boolean }): Promise<Set<string>>;
   upsertDuplicateBatch(
     records: { id: string; sourceUrl: string; crawlId: string; filename: string }[],
   ): Promise<void>;
   getUrlsForCrawl(crawlId: string): Promise<Set<string>>;
   getStats(): Promise<{ status: string; count: number }[]>;
+
+  // Takedown
+  // The documents whose file the ids or URLs name, the rows for those URLs, and every copy.
+  getTakedownPlan(target: { ids: string[]; urls: string[] }): Promise<TakedownPlan>;
+  /** Marks rows removed with the reason, leaving rows already removed as they were; returns how many changed. */
+  markRemoved(ids: string[], reason: string): Promise<number>;
 
   // Extraction
   updateExtraction(data: ExtractionData): Promise<void>;
@@ -106,7 +128,8 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
 
   await sql.unsafe(
     `INSERT INTO documents (${columns.join(", ")}) VALUES (${placeholders})
-     ON CONFLICT (id) DO UPDATE SET ${updateClauses}`,
+     ON CONFLICT (id) DO UPDATE SET ${updateClauses}
+     WHERE documents.status IS DISTINCT FROM 'removed'`,
     values as unknown[],
   );
 }
@@ -159,10 +182,30 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       return rows[0] || null;
     },
 
+    async findRemoved(sha256: string, url: string) {
+      const rows = await sql<{ id: string; removal_reason: string; match: "content" | "url" }[]>`
+        SELECT id, removal_reason, match FROM (
+          SELECT d.id, d.removal_reason, 'content' AS match, 0 AS rank
+          FROM document_corrections c JOIN documents d ON d.id = c.raw_id
+          WHERE c.corrected_id = ${sha256} AND c.status = 'corrected' AND d.status = 'removed'
+          UNION ALL
+          SELECT id, removal_reason, 'content', 1 FROM documents
+          WHERE id = ${sha256} AND status = 'removed'
+          UNION ALL
+          SELECT id, removal_reason, 'url', 2 FROM documents
+          WHERE source_url = ${url} AND status = 'removed'
+        ) matches
+        ORDER BY rank, id
+        LIMIT 1
+      `;
+      return rows[0] || null;
+    },
+
     async getProcessedUrlHashes(opts?: { excludeFailed?: boolean }) {
       const rows = opts?.excludeFailed
         ? await sql<{ h: string }[]>`
-            SELECT md5(source_url) as h FROM documents WHERE status IN ('uploaded', 'duplicate')
+            SELECT md5(source_url) as h FROM documents
+            WHERE status IN ('uploaded', 'duplicate', 'removed')
           `
         : await sql<{ h: string }[]>`
             SELECT md5(source_url) as h FROM documents
@@ -205,6 +248,74 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       return sql<{ status: string; count: number }[]>`
         SELECT status, COUNT(*)::int as count FROM documents GROUP BY status
       `;
+    },
+
+    // ==================== Takedown ====================
+
+    async getTakedownPlan({ ids, urls }) {
+      const idList = sql.array(ids, "TEXT");
+      const urlList = sql.array(urls, "TEXT");
+      // A row stores a file when it is a published (or since removed) document under its
+      // content hash; dup-, failed- and removed- rows store nothing. A row whose content
+      // duplicates a document names it in error_message. Raw documents whose served
+      // corrections have the same bytes serve the same file; until served_at is set, a raw
+      // document still serves its own bytes.
+      const files = await sql<{ id: string; corrected_id: string | null }[]>`
+        WITH named AS (
+          SELECT id, status, error_message FROM documents
+          WHERE id = ANY(${idList}) OR source_url = ANY(${urlList})
+          UNION
+          SELECT d.id, d.status, d.error_message
+          FROM document_corrections c JOIN documents d ON d.id = c.raw_id
+          WHERE c.status = 'corrected' AND c.served_at IS NOT NULL
+            AND c.corrected_id = ANY(${idList})
+        ),
+        seeds AS (
+          SELECT CASE
+                   WHEN error_message LIKE 'duplicate content of %' THEN substring(error_message FROM 22)
+                   ELSE id
+                 END AS id
+          FROM named
+          WHERE error_message LIKE 'duplicate content of %'
+             OR (status IN ('uploaded', 'removed') AND id !~ '^(dup|failed|removed)-')
+        ),
+        corrected AS (
+          SELECT corrected_id FROM document_corrections
+          WHERE status = 'corrected' AND raw_id IN (SELECT id FROM seeds)
+        )
+        SELECT d.id, c.corrected_id
+        FROM documents d
+        LEFT JOIN document_corrections c ON c.raw_id = d.id AND c.status = 'corrected'
+        WHERE d.status IN ('uploaded', 'removed')
+          AND (d.id IN (SELECT id FROM seeds)
+               OR (c.served_at IS NOT NULL
+                   AND (c.corrected_id IN (SELECT id FROM seeds)
+                        OR c.corrected_id IN (SELECT corrected_id FROM corrected))))
+      `;
+      const fileIds = [
+        ...new Set(files.flatMap((f) => (f.corrected_id ? [f.id, f.corrected_id] : [f.id]))),
+      ].sort();
+      const rows = await sql<Pick<DocumentRecord, "id" | "source_url" | "status">[]>`
+        SELECT id, source_url, status FROM documents
+        WHERE id = ANY(${idList})
+           OR source_url = ANY(${urlList})
+           OR id = ANY(${sql.array(fileIds, "TEXT")})
+           OR error_message = ANY(${sql.array(
+             fileIds.map((id) => `duplicate content of ${id}`),
+             "TEXT",
+           )})
+        ORDER BY id
+      `;
+      return { rows: [...rows], fileIds };
+    },
+
+    async markRemoved(ids: string[], reason: string) {
+      const changed = await sql`
+        UPDATE documents
+        SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
+        WHERE id = ANY(${sql.array(ids, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+      `;
+      return changed.count;
     },
 
     // ==================== Extraction Methods ====================

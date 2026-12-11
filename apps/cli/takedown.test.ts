@@ -1,0 +1,216 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { ConfigError, createDb, type DbClient, type TakedownPlan } from "@docx-corpus/shared";
+import { SQL } from "bun";
+import { runTakedown, type TakedownDeps } from "./commands/takedown";
+
+const URL_A = "https://a.example/1.docx";
+const URL_B = "https://b.example/1.docx";
+
+function fakeDeps(plan: TakedownPlan, { r2 = true } = {}) {
+  const calls: string[] = [];
+  const output: string[] = [];
+  const deps: TakedownDeps = {
+    openDb: async () => ({
+      getTakedownPlan: async () => plan,
+      markRemoved: async (ids, reason) => {
+        calls.push(`mark ${ids.join(",")} (${reason})`);
+        return ids.length;
+      },
+      close: async () => {
+        calls.push("close");
+      },
+    }),
+    openStorage: () => {
+      if (!r2) throw new ConfigError("no R2");
+      return {
+        delete: async (key) => {
+          calls.push(`delete ${key}`);
+        },
+      };
+    },
+    log: (line) => output.push(line),
+  };
+  return { deps, calls, output };
+}
+
+const plan: TakedownPlan = {
+  rows: [
+    { id: "dup-1", source_url: URL_B, status: "duplicate" },
+    { id: "raw", source_url: URL_A, status: "uploaded" },
+  ],
+  fileIds: ["clean", "raw"],
+};
+const keys = [
+  "documents/clean.docx",
+  "extracted/clean.txt",
+  "extracted/clean.json",
+  "documents/raw.docx",
+  "extracted/raw.txt",
+  "extracted/raw.json",
+];
+
+describe("corpus takedown", () => {
+  test("by default prints the rows and files it would remove and changes nothing", async () => {
+    const { deps, calls, output } = fakeDeps(plan, { r2: false });
+    await runTakedown(["--id", "raw", "--reason", "Owner request"], deps);
+    expect(calls).toEqual(["close"]);
+    for (const line of [
+      `  raw  uploaded  ${URL_A}`,
+      `  dup-1  duplicate  ${URL_B}`,
+      ...keys.map((k) => `  ${k}`),
+    ]) {
+      expect(output).toContain(line);
+    }
+  });
+
+  test("with --delete marks every row removed, then deletes the files", async () => {
+    const { deps, calls, output } = fakeDeps(plan);
+    await runTakedown(["--url", URL_A, "--reason", "Owner request", "--delete"], deps);
+    expect(calls).toEqual([
+      "mark dup-1,raw (Owner request)",
+      ...keys.map((k) => `delete ${k}`),
+      "close",
+    ]);
+    expect(output).toContain("  https://docxcorp.us/documents/raw.docx");
+  });
+
+  test("changes nothing when --delete has no R2 credentials", async () => {
+    const { deps, calls } = fakeDeps(plan, { r2: false });
+    await expect(
+      runTakedown(["--id", "raw", "--reason", "Owner request", "--delete"], deps),
+    ).rejects.toThrow("no R2");
+    expect(calls).toEqual([]);
+  });
+
+  test("an id that names only corrected bytes counts as matched", async () => {
+    const { deps, calls } = fakeDeps(plan);
+    await runTakedown(["--id", "clean", "--reason", "Owner request", "--delete"], deps);
+    expect(calls[0]).toBe("mark dup-1,raw (Owner request)");
+  });
+
+  test("refuses, changing nothing, when an id or URL matches no document", async () => {
+    const { deps, calls } = fakeDeps(plan);
+    await expect(
+      runTakedown(
+        ["--id", "raw", "--url", "https://typo.example/", "--reason", "x", "--delete"],
+        deps,
+      ),
+    ).rejects.toThrow("no document matches https://typo.example/");
+    expect(calls).toEqual(["close"]);
+  });
+
+  test("needs a target and a short reason", async () => {
+    const { deps } = fakeDeps(plan);
+    await expect(runTakedown(["--reason", "x"], deps)).rejects.toThrow("at least one --id");
+    await expect(runTakedown(["--id", "raw"], deps)).rejects.toThrow("needs a --reason");
+    await expect(runTakedown(["--id", "raw", "--reason", "  "], deps)).rejects.toThrow(
+      "needs a --reason",
+    );
+    await expect(runTakedown(["--id", "raw", "--reason", "x".repeat(201)], deps)).rejects.toThrow(
+      "at most 200 characters",
+    );
+  });
+});
+
+// These tests delete every row in `documents` and `document_corrections`, so never point
+// TEST_DATABASE_URL at real data. They skip when it is unset.
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
+  let db: DbClient;
+  let sql: SQL;
+
+  beforeEach(async () => {
+    db ??= await createDb(url as string);
+    sql ??= new SQL({ url: url as string });
+    await sql`DELETE FROM documents`;
+    await sql`DELETE FROM document_corrections`;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message) VALUES
+        ('raw', ${URL_A}, 'C1', 'uploaded', NULL),
+        ('clean', 'https://b.example/clean.docx', 'C2', 'duplicate', 'duplicate content of raw'),
+        ('sibling', 'https://s.example/1.docx', 'C1', 'uploaded', NULL),
+        ('dup-copy', ${URL_B}, 'C2', 'duplicate', 'duplicate content of raw'),
+        ('dup-crawl', ${URL_A}, 'C2', 'duplicate', 'cross-crawl duplicate'),
+        ('failed-a', ${URL_A}, 'C3', 'failed', 'WARC fetch failed: 404'),
+        ('other', 'https://o.example/1.docx', 'C1', 'uploaded', NULL),
+        ('dup-other', 'https://p.example/1.docx', 'C2', 'duplicate', 'duplicate content of other')
+    `;
+    await sql`
+      INSERT INTO document_corrections (raw_id, corrected_id, status, served_at) VALUES
+        ('raw', 'clean', 'corrected', NOW()),
+        ('sibling', 'clean', 'corrected', NOW()),
+        ('other', 'other-clean', 'corrected', NOW())
+    `;
+  });
+
+  afterAll(async () => {
+    await db?.close();
+    await sql?.close();
+  });
+
+  const ids = (p: TakedownPlan) => p.rows.map((r) => r.id);
+  const sameFile = ["clean", "dup-copy", "raw", "sibling"];
+
+  test("an id removes the file's document, its copies, and documents serving the same bytes", async () => {
+    const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
+    expect(ids(p)).toEqual(sameFile);
+    expect(p.fileIds).toEqual(["clean", "raw", "sibling"]);
+  });
+
+  test("the SHA-256 of the served bytes finds the same file", async () => {
+    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(
+      await db.getTakedownPlan({ ids: ["raw"], urls: [] }),
+    );
+  });
+
+  test("a URL whose capture duplicated a document removes that document", async () => {
+    const p = await db.getTakedownPlan({ ids: [], urls: [URL_B] });
+    expect(ids(p)).toEqual(sameFile);
+  });
+
+  test("a URL removes every row scraped from it", async () => {
+    const p = await db.getTakedownPlan({ ids: [], urls: [URL_A] });
+    expect(ids(p)).toEqual(["clean", "dup-copy", "dup-crawl", "failed-a", "raw", "sibling"]);
+  });
+
+  test("marks rows removed once, and a rerun plans the same files", async () => {
+    const before = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
+    expect(await db.markRemoved(ids(before), "Owner request")).toBe(4);
+    expect(await db.markRemoved(ids(before), "Another reason")).toBe(0);
+    expect((await db.getTakedownPlan({ ids: ["raw"], urls: [] })).fileIds).toEqual(before.fileIds);
+
+    const rows = await sql<{ id: string; status: string; reason: string | null }[]>`
+      SELECT id, status, removal_reason AS reason FROM documents
+      WHERE removed_at IS NOT NULL ORDER BY id
+    `;
+    expect(rows.map((r) => `${r.id} ${r.status} ${r.reason}`)).toEqual(
+      sameFile.map((id) => `${id} removed Owner request`),
+    );
+  });
+
+  test("a URL or id of an uploaded clean copy removes the documents serving its bytes", async () => {
+    const cleanUrl = "https://b.example/clean.docx";
+    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = 'clean'`;
+    const byUrl = await db.getTakedownPlan({ ids: [], urls: [cleanUrl] });
+    expect(ids(byUrl)).toEqual(sameFile);
+    expect(byUrl.fileIds).toEqual(["clean", "raw", "sibling"]);
+    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(byUrl);
+  });
+
+  test("a clean copy leaves out documents whose correction is not served yet", async () => {
+    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = 'clean'`;
+    await sql`UPDATE document_corrections SET served_at = NULL WHERE raw_id = 'sibling'`;
+    const byUrl = await db.getTakedownPlan({ ids: [], urls: ["https://b.example/clean.docx"] });
+    expect(ids(byUrl)).toEqual(["clean", "dup-copy", "raw"]);
+    expect(byUrl.fileIds).toEqual(["clean", "raw"]);
+    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(byUrl);
+  });
+
+  test("names nothing for an unknown id or URL", async () => {
+    expect(await db.getTakedownPlan({ ids: ["nope"], urls: ["https://x.example/"] })).toEqual({
+      rows: [],
+      fileIds: [],
+    });
+  });
+});

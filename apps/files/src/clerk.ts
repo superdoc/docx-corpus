@@ -32,8 +32,7 @@ export function createClerkAuth(options: ClerkOptions) {
       const email =
         user.emailAddresses.find((address) => address.id === user.primaryEmailAddressId)
           ?.emailAddress ?? null;
-      const name = [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
-      return { email, name };
+      return { email };
     },
   };
 }

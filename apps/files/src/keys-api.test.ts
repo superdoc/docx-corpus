@@ -45,7 +45,7 @@ function setup(overrides: Partial<KeysApiDeps> = {}) {
   const deps: KeysApiDeps = {
     authenticate: async (request) =>
       request.headers.get("Authorization") === `Bearer ${SESSION}` ? USER : null,
-    lookupUser: async () => ({ email: "person@example.com", name: "Ada Example" }),
+    lookupUser: async () => ({ email: "person@example.com" }),
     accounts: store,
     keyAccess: { forget: (prefix, hash) => forgotten.push([prefix, hash]) },
     ...overrides,
@@ -88,14 +88,14 @@ describe("keys API", () => {
     expect(await response.json()).toEqual({ account: null, keys: [], max_active_keys: 5 });
   });
 
-  test("saving answers takes the email and a missing name from Clerk", async () => {
+  test("saving answers takes the email from Clerk and leaves a blank name blank", async () => {
     const { call } = setup();
     const response = await call("PUT", "/keys/api/account", ANSWERS);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       account: {
         email: "person@example.com",
-        name: "Ada Example",
+        name: null,
         company: "Example Co",
         building: "document_ai_or_agent",
         building_note: "Contract review agent",

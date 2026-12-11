@@ -11,7 +11,6 @@ import type { KeyAccess } from "./key-access";
 
 export interface ClerkUser {
   email: string | null;
-  name: string | null;
 }
 
 export interface KeysApiDeps {
@@ -136,10 +135,7 @@ export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promis
         const answers = await readAnswers(request);
         const user = await deps.lookupUser(userId);
         if (!user.email) return error("Your account has no email address", 400);
-        const account = await accounts.saveAccount(userId, user.email, {
-          ...answers,
-          name: answers.name ?? user.name?.slice(0, LIMITS.name) ?? null,
-        });
+        const account = await accounts.saveAccount(userId, user.email, answers);
         return json({ account: accountJson(account) });
       }
       return error("Method not allowed", 405, { Allow: "GET, PUT" });

@@ -5,6 +5,7 @@ export {
   createDb,
   type DbClient,
   DEFAULT_MIN_WORDS,
+  type DownloadAccount,
   INTERRUPTED_PREFIX,
   type TakedownPlan,
 } from "./db";

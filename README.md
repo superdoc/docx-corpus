@@ -71,6 +71,7 @@ bun run corpus export --push              # Push to Hugging Face
 bun run corpus status                     # Show pipeline stats
 bun run corpus takedown --url <url> --reason "Owner request"   # Dry run a removal; --delete applies it
 bun run corpus db migrate                 # List pending migrations; --apply runs them
+bun run corpus accounts                   # Download key sign-ups, their answers and downloads
 ```
 
 Run `bun run corpus <command> --help` for every option.

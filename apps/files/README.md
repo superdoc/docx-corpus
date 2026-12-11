@@ -1,6 +1,6 @@
 # files
 
-Cloudflare Worker for `docxcorp.us/documents/<id>.docx` and `docxcorp.us/keys/api/*`. It serves each document from the `docx-corpus` R2 bucket through a binding, counts anonymous downloads per client, counts keyed downloads per key, and issues the free download keys that [docxcorp.us/keys](https://docxcorp.us/keys) hands out. It doesn't block anonymous downloads yet.
+Cloudflare Worker for `docxcorp.us/documents/<id>.docx` and `docxcorp.us/keys/api/*`. It serves each document from the `docx-corpus` R2 bucket through a binding, counts anonymous downloads per client, counts keyed downloads per key, and issues the free download keys that [docxcorp.us/keys](https://docxcorp.us/keys) hands out. Anonymous clients get 100 files per UTC day; a key lifts the limit.
 
 ## Serving
 
@@ -15,10 +15,11 @@ Two deliberate differences: a missing object returns a plain-text 404 instead of
 
 ## Metering
 
-A download is a `GET` that returns the file from its first byte: a 200, or a 206 whose range starts at 0. `HEAD`, 304, 412, 416, 404 and resumed ranges aren't counted, so `wget -c` and parallel range downloaders count one file once.
+An anonymous download is counted when the request arrives, before the bucket is read: every `GET` without a key that may return the file from its first byte, meaning no `Range`, a range that starts at 0, or a suffix range. So a request that turns out to be a 304, 412 or 404 counts too. `HEAD` and ranges that start later don't count, so `wget -c` and parallel range downloaders count one file once. A stale `If-Range` that turns a later range into the whole file counts once.
 
+- **Limit.** When the count passes `ANON_DAILY_LIMIT` (a `[vars]` entry in [`wrangler.toml`](wrangler.toml), 100 by default), the request gets a 429 without reading the bucket. Its `Retry-After` is the seconds until 00:00 UTC, and its plain-text body says what happened, that a free key at docxcorp.us/keys lifts the limit, and how to send one. Refused requests keep counting. If the meter fails, the file is served and the error is logged.
 - **Client.** The `CF-Connecting-IP` address, with IPv6 cut to its /64. The Worker hashes it with HMAC-SHA256 under a daily key, `HMAC(METER_SECRET, <UTC date>)`. Raw IPs are never stored or logged, and hashes from different days can't be linked.
-- **Storage.** 16 `UsageCounter` Durable Objects with SQLite storage, each holding the clients whose hash falls in its shard, so each client's daily count is strongly consistent. Recording runs in `ctx.waitUntil` after the response, and a metering error is logged and dropped, so it never delays or fails a download.
+- **Storage.** 16 `UsageCounter` Durable Objects with SQLite storage, each holding the clients whose hash falls in its shard, so each client's daily count is strongly consistent. The download waits for the count, which is one Durable Object call.
 - **Retention.** Each object's alarm runs at 00:05 UTC. It replaces the previous day's per-client rows with that day's aggregates, so hashed client rows last until 00:05 UTC the next day, and deletes aggregates older than 30 days.
 
 ## Download keys
@@ -28,7 +29,7 @@ A key is `dxc_<prefix>_<secret>`: a 12-hex-digit prefix and 48 hex digits of sec
 - **Keyed downloads.** `Authorization: Bearer <key>` on a document request. A malformed, unknown or revoked key is a 401 with a plain-text body that says how to get a new one. Other `Authorization` schemes are ignored.
 - **Signed URLs.** `GET api.docxcorp.us/manifest` with a valid key lists URLs with `?exp=<unix>&kid=<prefix>&sig=<signature>`, valid for 7 days. `sig` is the first 16 bytes of HMAC-SHA256 over the document path, `exp` and `kid` under `URL_SIGNING_SECRET`, base64url-encoded ([`packages/shared/download-keys.ts`](../../packages/shared/download-keys.ts)). A tampered or expired URL is a 401 that says how to get a fresh manifest; a URL whose key is revoked is a 401 like a revoked key.
 - **Validation.** Each isolate caches key lookups (by hash, and by prefix for signed URLs) for 60 seconds, so a download doesn't wait on Postgres and a revoked key stops working within about a minute. When Postgres can't be reached, a cached answer is used for up to an hour; with none, the request is served as an anonymous download and the error is logged.
-- **Counting.** Keyed and signed downloads count against the key and never against the anonymous meter, using the same rule for what counts as a download. Each key has a `KeyCounter` Durable Object that keeps its daily counts in SQLite and writes their running totals to `download_key_usage` at most every 5 minutes, along with `download_keys.last_used_on`. Writing a total is idempotent, and a failed write is retried 5 minutes later.
+- **Counting.** Keyed and signed downloads count against the key and never against the anonymous meter, and only downloads that return the file from its first byte count: a 200, or a 206 whose range starts at 0. A keyed download never waits for its count. Each key has a `KeyCounter` Durable Object that keeps its daily counts in SQLite and writes their running totals to `download_key_usage` at most every 5 minutes, along with `download_keys.last_used_on`. Writing a total is idempotent, and a failed write is retried 5 minutes later.
 - **Keys API.** `docxcorp.us/keys/api/*` serves the keys page. It takes the Clerk session token as a Bearer token and verifies it with `@clerk/backend` for `https://docxcorp.us` and `https://www.docxcorp.us`; cookies are ignored. `GET /keys/api/account` returns the account and its keys (prefix only), `PUT /keys/api/account` saves the answers (the email comes from Clerk), `POST /keys/api/keys` creates a key and returns it once, and `DELETE /keys/api/keys/<prefix>` revokes one. An account has at most 5 active keys.
 
 Keys, signatures, raw IPs and Clerk tokens are never logged. `bun run corpus accounts` lists the accounts, their answers and their downloads.
@@ -39,7 +40,7 @@ Keys, signatures, raw IPs and Clerk tokens are never logged. `bun run corpus acc
 curl -H "Authorization: Bearer $USAGE_TOKEN" https://docxcorp.us/documents/usage
 ```
 
-It returns one entry per UTC day for the last 30 days, newest first: total downloads, distinct clients, and, for each limit of 10, 50, 100, 500, 1000 and 5000, how many clients went over it (`clients_over`) and how many downloads went over it (`downloads_over`, the downloads that limit would have refused). `client_kinds` splits downloads by User-Agent into `browser`, `curl-wget`, `python`, `node` (including Bun and Deno) and `other`, which includes bots. The report has no IPs, hashes or per-client rows. Without the token, the endpoint returns 401.
+It returns one entry per UTC day for the last 30 days, newest first, for anonymous downloads only: total downloads, distinct clients, and, for each limit of 10, 50, 100, 500, 1000 and 5000, how many clients went over it (`clients_over`) and how many downloads went over it (`downloads_over`, the downloads that limit refuses or would refuse). `client_kinds` splits downloads by User-Agent into `browser`, `curl-wget`, `python`, `node` (including Bun and Deno) and `other`, which includes bots. The report has no IPs, hashes or per-client rows. Without the token, the endpoint returns 401.
 
 ## Secrets
 

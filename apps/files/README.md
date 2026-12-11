@@ -1,6 +1,6 @@
 # files
 
-Cloudflare Worker for `docxcorp.us/documents/<id>.docx`. It serves each document from the `docx-corpus` R2 bucket through a binding, and counts anonymous downloads so the daily limit for anonymous clients can be chosen from real data. It doesn't block anything yet.
+Cloudflare Worker for `docxcorp.us/documents/<id>.docx` and `docxcorp.us/keys/api/*`. It serves each document from the `docx-corpus` R2 bucket through a binding, counts anonymous downloads per client, counts keyed downloads per key, and issues the free download keys that [docxcorp.us/keys](https://docxcorp.us/keys) hands out. It doesn't block anonymous downloads yet.
 
 ## Serving
 
@@ -21,6 +21,18 @@ A download is a `GET` that returns the file from its first byte: a 200, or a 206
 - **Storage.** 16 `UsageCounter` Durable Objects with SQLite storage, each holding the clients whose hash falls in its shard, so each client's daily count is strongly consistent. Recording runs in `ctx.waitUntil` after the response, and a metering error is logged and dropped, so it never delays or fails a download.
 - **Retention.** Each object's alarm runs at 00:05 UTC. It replaces the previous day's per-client rows with that day's aggregates, so hashed client rows last until 00:05 UTC the next day, and deletes aggregates older than 30 days.
 
+## Download keys
+
+A key is `dxc_<prefix>_<secret>`: a 12-hex-digit prefix and 48 hex digits of secret. Postgres stores its SHA-256 and prefix, never the key (`download_keys`, migration 016).
+
+- **Keyed downloads.** `Authorization: Bearer <key>` on a document request. A malformed, unknown or revoked key is a 401 with a plain-text body that says how to get a new one. Other `Authorization` schemes are ignored.
+- **Signed URLs.** `GET api.docxcorp.us/manifest` with a valid key lists URLs with `?exp=<unix>&kid=<prefix>&sig=<signature>`, valid for 7 days. `sig` is the first 16 bytes of HMAC-SHA256 over the document path, `exp` and `kid` under `URL_SIGNING_SECRET`, base64url-encoded ([`packages/shared/download-keys.ts`](../../packages/shared/download-keys.ts)). A tampered or expired URL is a 401 that says how to get a fresh manifest; a URL whose key is revoked is a 401 like a revoked key.
+- **Validation.** Each isolate caches key lookups (by hash, and by prefix for signed URLs) for 60 seconds, so a download doesn't wait on Postgres and a revoked key stops working within about a minute. When Postgres can't be reached, a cached answer is used for up to an hour; with none, the request is served as an anonymous download and the error is logged.
+- **Counting.** Keyed and signed downloads count against the key and never against the anonymous meter, using the same rule for what counts as a download. Each key has a `KeyCounter` Durable Object that keeps its daily counts in SQLite and writes their running totals to `download_key_usage` at most every 5 minutes, along with `download_keys.last_used_on`. Writing a total is idempotent, and a failed write is retried 5 minutes later.
+- **Keys API.** `docxcorp.us/keys/api/*` serves the keys page. It takes the Clerk session token as a Bearer token and verifies it with `@clerk/backend` for `https://docxcorp.us` and `https://www.docxcorp.us`; cookies are ignored. `GET /keys/api/account` returns the account and its keys (prefix only), `PUT /keys/api/account` saves the answers (the email comes from Clerk), `POST /keys/api/keys` creates a key and returns it once, and `DELETE /keys/api/keys/<prefix>` revokes one. An account has at most 5 active keys.
+
+Keys, signatures, raw IPs and Clerk tokens are never logged. `bun run corpus accounts` lists the accounts, their answers and their downloads.
+
 ## Usage report
 
 ```bash
@@ -35,15 +47,18 @@ It returns one entry per UTC day for the last 30 days, newest first: total downl
 |---|---|
 | `METER_SECRET` | Key for the daily client hash. Without it nothing is counted, but files are still served. Rotate it just after 00:00 UTC: rows hashed under the old key stay in the day's report, so a client that downloads before and after a mid-day rotation counts as two clients that day. |
 | `USAGE_TOKEN` | Bearer token for the usage report. |
+| `FILES_DATABASE_URL` | Postgres as the role that [`db/download-key-grants.sql`](../../db/download-key-grants.sql) grants `files_role`. Without it, keys can't be issued and keyed downloads are served as anonymous ones. |
+| `URL_SIGNING_SECRET` | HMAC key for signed URLs, shared with the API Worker. Rotating it ends every signed manifest at once. |
+| `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` | The Clerk production instance for docxcorp.us. Without them, the keys API returns 503. |
 
-Both are in the `deploy` profile of [`secretspec.toml`](../../secretspec.toml). keypin publishes them to GitHub Actions and the Worker, and [`deploy-files.yml`](../../.github/workflows/deploy-files.yml) uploads them again on each deploy.
+All are in the `deploy` profile of [`secretspec.toml`](../../secretspec.toml). keypin publishes them to GitHub Actions and the Worker, and [`deploy-files.yml`](../../.github/workflows/deploy-files.yml) uploads them again on each deploy.
 
 ## Development
 
 ```bash
 bun test
 bun run typecheck
-bunx wrangler dev --local --var METER_SECRET:dev --var USAGE_TOKEN:dev
+bunx wrangler dev --local --var METER_SECRET:dev --var USAGE_TOKEN:dev --var URL_SIGNING_SECRET:dev
 ```
 
 Put a file in the local bucket with `bunx wrangler r2 object put docx-corpus/documents/<id>.docx --file <path> --local`.

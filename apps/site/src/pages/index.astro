@@ -756,6 +756,13 @@ const structuredData = {
       font-size: 0.85rem;
     }
 
+    .preview-limit {
+      max-width: 46ch;
+      margin: 0;
+      padding: 0 1rem;
+      text-align: center;
+    }
+
     .preview-badge {
       font-size: 0.68rem;
       color: var(--muted);
@@ -978,7 +985,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         </div>
       </div>
       <div class="preview-body">
-        <div class="preview-loading" id="preview-loading">Loading document…</div>
+        <div class="preview-loading" id="preview-loading" role="status">Loading document…</div>
         <div id="preview-container" style="height:100%"></div>
       </div>
     </div>
@@ -1050,10 +1057,23 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 
       // ---------- preview ----------
       let currentSuperdoc = null;
+      let previewToken = 0;
+
+      function showPreviewLimit() {
+        const message = document.createElement('p');
+        message.className = 'preview-limit';
+        message.textContent = 'Your IP address has reached today\'s limit of 100 downloads without a key. Previews count as downloads, so they work again after 00:00 UTC. To download more files, get a ';
+        const link = document.createElement('a');
+        link.href = '/keys';
+        link.textContent = 'free key';
+        message.append(link, '.');
+        $('preview-loading').replaceChildren(message);
+      }
 
       function openPreview(docId, filename) {
         const url = `https://docxcorp.us/documents/${docId}.docx`;
         const name = filename || 'unknown.docx';
+        const token = ++previewToken;
 
         $('preview-title').textContent = name;
         $('preview-dl').href = url;
@@ -1069,11 +1089,23 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
           currentSuperdoc = null;
         }
 
-        loadSuperdoc().then(function () {
+        const download = fetch(url).then(function (response) {
+          if (response.status === 429) return 'limit';
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          return response.blob();
+        });
+
+        Promise.all([loadSuperdoc(), download]).then(function (results) {
+          if (token !== previewToken) return;
+          const blob = results[1];
+          if (blob === 'limit') {
+            showPreviewLimit();
+            return;
+          }
           try {
             currentSuperdoc = new SuperDocLibrary.SuperDoc({
               selector: '#preview-container',
-              document: url,
+              document: new File([blob], name, { type: blob.type }),
               documentMode: 'viewing',
               role: 'viewer',
               hideToolbar: true,
@@ -1088,11 +1120,13 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
             $('preview-loading').textContent = 'Could not load SuperDoc viewer';
           }
         }).catch(function () {
-          $('preview-loading').textContent = 'Could not load SuperDoc viewer';
+          if (token !== previewToken) return;
+          $('preview-loading').textContent = 'Could not load this document';
         });
       }
 
       function closePreview() {
+        previewToken++;
         $('preview-overlay').classList.remove('open');
         document.body.style.overflow = '';
         if (currentSuperdoc) {

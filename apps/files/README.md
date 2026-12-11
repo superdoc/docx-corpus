@@ -40,7 +40,7 @@ Keys, signatures, raw IPs and Clerk tokens are never logged. `bun run corpus acc
 curl -H "Authorization: Bearer $USAGE_TOKEN" https://docxcorp.us/documents/usage
 ```
 
-It returns one entry per UTC day for the last 30 days, newest first, for anonymous downloads only: total downloads, distinct clients, and, for each limit of 10, 50, 100, 500, 1000 and 5000, how many clients went over it (`clients_over`) and how many downloads went over it (`downloads_over`, the downloads that limit refuses or would refuse). `client_kinds` splits downloads by User-Agent into `browser`, `curl-wget`, `python`, `node` (including Bun and Deno) and `other`, which includes bots. The report has no IPs, hashes or per-client rows. Without the token, the endpoint returns 401.
+It returns one entry per UTC day for the last 30 days, newest first, for anonymous downloads only: total downloads (every counted request, refused ones included), distinct clients, and, for each limit of 10, 50, 100, 500, 1000 and 5000, how many clients went over it (`clients_over`) and how many downloads went over it (`downloads_over`, the downloads that limit refuses or would refuse). `client_kinds` splits downloads by User-Agent into `browser`, `curl-wget`, `python`, `node` (including Bun and Deno) and `other`, which includes bots. The report has no IPs, hashes or per-client rows. Without the token, the endpoint returns 401.
 
 ## Secrets
 

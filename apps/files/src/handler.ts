@@ -222,7 +222,7 @@ async function meterAnonymous(request: Request, deps: HandlerDeps): Promise<Resp
 }
 
 export function limitMessage(limit: number, url: string): string {
-  return `Downloads without a key are limited to ${limit} files per day per IP address, and this address has reached the limit. It resets at 00:00 UTC.
+  return `Downloads without a key are limited to ${limit} a day per IP address, counting every GET request, and this address has reached the limit. It resets at 00:00 UTC.
 
 A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:
   export DOCXCORPUS_KEY=<your key>

@@ -623,7 +623,7 @@ describe("anonymous daily limit", () => {
     const { response } = await attempt(101);
     expect(await response.text()).toBe(
       [
-        "Downloads without a key are limited to 100 files per day per IP address, and this address has reached the limit. It resets at 00:00 UTC.",
+        "Downloads without a key are limited to 100 a day per IP address, counting every GET request, and this address has reached the limit. It resets at 00:00 UTC.",
         "",
         "A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:",
         "  export DOCXCORPUS_KEY=<your key>",

@@ -34,15 +34,31 @@ describe.skipIf(!url)("download key tables", () => {
     return sql;
   }
 
-  beforeAll(async () => {
-    admin = new SQL({ url: url as string, max: 1 });
-    for (const role of [FILES_ROLE, API_ROLE]) await admin.unsafe(`CREATE ROLE ${role}`);
+  async function runGrants(filesRole: string, apiRole: string): Promise<void> {
     const grants = await Bun.file(
       new URL("../../../db/download-key-grants.sql", import.meta.url),
     ).text();
-    await admin.unsafe(
-      grants.replaceAll(':"files_role"', FILES_ROLE).replaceAll(':"api_role"', API_ROLE),
-    );
+    try {
+      await admin.unsafe(
+        grants
+          .replaceAll(':"files_role"', filesRole)
+          .replaceAll(':"api_role"', apiRole)
+          .replaceAll(":'api_role'", `'${apiRole}'`),
+      );
+    } catch (error) {
+      await admin.unsafe("ROLLBACK");
+      throw error;
+    }
+  }
+
+  beforeAll(async () => {
+    admin = new SQL({ url: url as string, max: 1 });
+    for (const role of [FILES_ROLE, API_ROLE]) await admin.unsafe(`CREATE ROLE ${role}`);
+    // As if ALTER DEFAULT PRIVILEGES had given both roles more than they need.
+    const tables = "download_accounts, download_keys, download_key_usage";
+    await admin.unsafe(`GRANT SELECT ON ${tables} TO ${API_ROLE}`);
+    await admin.unsafe(`GRANT ALL ON ${tables} TO ${FILES_ROLE}`);
+    await runGrants(FILES_ROLE, API_ROLE);
     files = await connectAs(FILES_ROLE);
     api = await connectAs(API_ROLE);
     query = (text, params) => files.unsafe(text, params as never[]);
@@ -176,5 +192,16 @@ describe.skipIf(!url)("download key tables", () => {
     await expect(api`SELECT clerk_user_id FROM download_keys`).rejects.toThrow(/permission denied/);
     await expect(api`SELECT email FROM download_accounts`).rejects.toThrow(/permission denied/);
     await expect(api`SELECT 1 FROM download_key_usage`).rejects.toThrow(/permission denied/);
+  });
+
+  test("the grants fail when the API role can read emails through another role", async () => {
+    const reader = `reader_test_${process.pid}`;
+    await admin.unsafe(`CREATE ROLE ${reader} IN ROLE pg_read_all_data`);
+    try {
+      await expect(runGrants(FILES_ROLE, reader)).rejects.toThrow(/can still read/);
+    } finally {
+      await admin.unsafe(`DROP OWNED BY ${reader}`);
+      await admin.unsafe(`DROP ROLE ${reader}`);
+    }
   });
 });

@@ -7,7 +7,7 @@ import SeeAlso from '../../components/SeeAlso.astro';
 import { absoluteUrl, routes } from '../../lib/routes';
 import {
   getTopicFacets, getTypesForTopic, getLanguagesForTopic, getSamplesByTopic,
-  TYPE_LABELS, TOPIC_COPY,
+  isDocumentType, TYPE_LABELS, TOPIC_COPY,
 } from '../../lib/data';
 
 export async function getStaticPaths() {
@@ -134,7 +134,7 @@ const structuredData = {
         rows={samples.map(s => ({
           id: s.id,
           filename: s.filename ?? 'unknown',
-          otherLabel: TYPE_LABELS[s.type],
+          otherLabel: isDocumentType(s.type) ? TYPE_LABELS[s.type] : s.type,
           language: s.language ?? '',
           confidence: s.confidence,
         }))}

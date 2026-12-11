@@ -1,4 +1,4 @@
-import { type DocumentType, TOPIC_LABELS, type Topic, TYPE_LABELS } from '@docx-corpus/shared/taxonomy';
+import { type DocumentType, isDocumentType, isTopic, TOPIC_LABELS, type Topic, TYPE_LABELS } from '@docx-corpus/shared/taxonomy';
 import { neon } from '@neondatabase/serverless';
 
 const DATABASE_URL = import.meta.env.DATABASE_URL;
@@ -8,7 +8,7 @@ if (!DATABASE_URL) {
 
 const sql = neon(DATABASE_URL);
 
-export { TOPIC_LABELS, TYPE_LABELS };
+export { isDocumentType, isTopic, TOPIC_LABELS, TYPE_LABELS };
 
 export interface TypeFacet { id: DocumentType; label: string; count: number; }
 export interface TopicFacet { id: Topic; label: string; count: number; }
@@ -114,6 +114,10 @@ const LABELS: { [C in FacetColumn]: Record<FacetIds[C], string> } = {
   document_type: TYPE_LABELS,
   document_topic: TOPIC_LABELS,
 };
+const IS_ID: { [C in FacetColumn]: (value: unknown) => value is FacetIds[C] } = {
+  document_type: isDocumentType,
+  document_topic: isTopic,
+};
 const other = (column: FacetColumn): FacetColumn =>
   column === 'document_type' ? 'document_topic' : 'document_type';
 // `column` is always one of the two literals above, never user input.
@@ -134,8 +138,9 @@ async function countBy<C extends FacetColumn>(column: C, where?: { column: Facet
         WHERE status = 'uploaded' AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
         ORDER BY count DESC
-      `) as { id: FacetIds[C]; count: number }[];
-  return rows.map(r => ({ id: r.id, label: LABELS[column][r.id], count: r.count }));
+      `) as { id: string; count: number }[];
+  const isId = IS_ID[column];
+  return rows.flatMap(r => (isId(r.id) ? [{ id: r.id, label: LABELS[column][r.id], count: r.count }] : []));
 }
 
 export const getTypeFacets = (): Promise<TypeFacet[]> => countBy('document_type');
@@ -152,8 +157,8 @@ export const getTypesForTopic = (topicId: Topic): Promise<TypeFacet[]> =>
 export interface SampleDocument {
   id: string;
   filename: string | null;
-  type: DocumentType;
-  topic: Topic;
+  type: string;
+  topic: string;
   language: string | null;
   confidence: number;
 }

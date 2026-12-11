@@ -1,4 +1,5 @@
 ---
+import type { InferGetStaticPropsType } from 'astro';
 import WidePageLayout from '../../layouts/WidePageLayout.astro';
 import StatsRow from '../../components/StatsRow.astro';
 import SamplesTable from '../../components/SamplesTable.astro';
@@ -6,7 +7,7 @@ import SeeAlso from '../../components/SeeAlso.astro';
 import { absoluteUrl, routes } from '../../lib/routes';
 import {
   getTopicFacets, getTypesForTopic, getLanguagesForTopic, getSamplesByTopic,
-  TYPE_LABELS, TOPIC_COPY,
+  isDocumentType, TYPE_LABELS, TOPIC_COPY,
 } from '../../lib/data';
 
 export async function getStaticPaths() {
@@ -14,19 +15,20 @@ export async function getStaticPaths() {
   return topics.map(t => ({ params: { topic: t.id }, props: { topicFacet: t } }));
 }
 
-const { topic } = Astro.params;
+type Props = InferGetStaticPropsType<typeof getStaticPaths>;
 const { topicFacet } = Astro.props;
+const topic = topicFacet.id;
 
 const [types, langs, samples] = await Promise.all([
-  getTypesForTopic(topic!),
-  getLanguagesForTopic(topic!),
-  getSamplesByTopic(topic!, 5),
+  getTypesForTopic(topic),
+  getLanguagesForTopic(topic),
+  getSamplesByTopic(topic, 5),
 ]);
 
 const label = topicFacet.label;
 const count = topicFacet.count;
 const topLangCodes = langs.languages.slice(0, 5).map(l => l.code).join(', ');
-const copy = TOPIC_COPY[topic!];
+const copy = TOPIC_COPY[topic];
 
 const title = `${label} Word documents: ${count.toLocaleString()} classified .docx files`;
 const description = `${count.toLocaleString()}+ ${label.toLowerCase()} Word documents from the public web, in ${langs.distinct}+ languages including ${topLangCodes}. Free open dataset from docx-corpus.`;
@@ -42,7 +44,7 @@ const structuredData = {
   '@type': 'Dataset',
   name: `docx-corpus - ${label} Documents`,
   description,
-  url: absoluteUrl(routes.topic(topic!)),
+  url: absoluteUrl(routes.topic(topic)),
   isPartOf: {
     '@type': 'Dataset',
     name: 'docx-corpus',
@@ -58,7 +60,7 @@ const structuredData = {
 <WidePageLayout
   title={title}
   description={description}
-  canonicalPath={routes.topic(topic!)}
+  canonicalPath={routes.topic(topic)}
   structuredData={structuredData}
   crumb={[
     { name: 'Home', path: routes.home() },
@@ -132,7 +134,7 @@ const structuredData = {
         rows={samples.map(s => ({
           id: s.id,
           filename: s.filename ?? 'unknown',
-          otherLabel: TYPE_LABELS[s.type] ?? s.type,
+          otherLabel: isDocumentType(s.type) ? TYPE_LABELS[s.type] : s.type,
           language: s.language ?? '',
           confidence: s.confidence,
         }))}

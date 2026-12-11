@@ -1,59 +1,75 @@
--- Schema for docx-corpus document tracking
+-- Schema for docx-corpus document tracking.
+--
+-- This is the production schema. A new database needs only this file. An
+-- existing one runs the files in db/migrations/ it has not run yet, in order;
+-- db/schema.test.ts checks that this file already contains what each does.
 
 CREATE TABLE IF NOT EXISTS documents (
-    id VARCHAR(255) PRIMARY KEY,
+    id TEXT PRIMARY KEY,                               -- SHA-256 of the file as scraped; dup-/failed- prefixed for rows without stored content
     source_url TEXT NOT NULL,
-    crawl_id VARCHAR(100) NOT NULL,
+    crawl_id TEXT NOT NULL,
     original_filename TEXT,
-    file_size_bytes BIGINT,
-    status VARCHAR(50) NOT NULL DEFAULT 'pending',
+    file_size_bytes INTEGER,
+    status TEXT,
     error_message TEXT,
     is_valid_docx BOOLEAN,
     discovered_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     downloaded_at TIMESTAMP WITH TIME ZONE,
     uploaded_at TIMESTAMP WITH TIME ZONE,
 
-    -- Extraction metadata
+    -- Extraction
     extracted_at TIMESTAMP WITH TIME ZONE,
     word_count INTEGER,
     char_count INTEGER,
     table_count INTEGER,
     image_count INTEGER,
+    extraction_error TEXT,
     language VARCHAR(10),
     language_confidence REAL,
-    extraction_error TEXT,
 
-    -- Classification data (type/topic from LLM pipeline)
+    -- Classification
     document_type VARCHAR(50),
     document_topic VARCHAR(50),
     classification_confidence REAL,
-    classification_model VARCHAR(50),
+    classification_model VARCHAR(100),
 
-    CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate'))
+    CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate')),
+    -- The IDs in scripts/classification/taxonomy.json (see migration 011).
+    CONSTRAINT valid_document_type CHECK (
+      document_type IS NULL OR document_type IN (
+        'legal', 'forms', 'reports', 'policies', 'educational',
+        'correspondence', 'technical', 'administrative', 'creative', 'reference'
+      )
+    ),
+    CONSTRAINT valid_document_topic CHECK (
+      document_topic IS NULL OR document_topic IN (
+        'government', 'education', 'healthcare', 'finance', 'legal_judicial',
+        'technology', 'environment', 'nonprofit', 'general'
+      )
+    )
 );
 
--- Index for common queries
-CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status);
-CREATE INDEX IF NOT EXISTS idx_documents_crawl_id ON documents(crawl_id);
-CREATE INDEX IF NOT EXISTS idx_documents_source_url ON documents(source_url);
+CREATE INDEX IF NOT EXISTS idx_status ON documents(status);
+CREATE INDEX IF NOT EXISTS idx_crawl ON documents(crawl_id);
+CREATE INDEX IF NOT EXISTS idx_url ON documents(source_url);
 
--- Covering indexes for scraper URL loading (index-only scans)
+-- Covering indexes for the scraper's URL loading (index-only scans)
 CREATE INDEX IF NOT EXISTS idx_documents_status_url ON documents(status, source_url);
 CREATE INDEX IF NOT EXISTS idx_documents_crawl_url ON documents(crawl_id, source_url);
 
--- Indexes for extraction/classification queries
 CREATE INDEX IF NOT EXISTS idx_documents_extracted ON documents(extracted_at) WHERE extracted_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_language ON documents(language) WHERE language IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_documents_type ON documents(document_type) WHERE document_type IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_doc_type ON documents(document_type) WHERE document_type IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_topic ON documents(document_topic) WHERE document_topic IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, document_topic) WHERE document_type IS NOT NULL;
 
--- Tracking table for republished/corrected R2 objects (see migration 006).
--- Records the result of inspecting each documents/{raw_id}.docx for the
--- pre-477d1b9 WARC trailing-bytes bug and (when republished) the new
--- documents/{corrected_id}.docx key.
+-- One row per inspected documents/{raw_id}.docx for the pre-477d1b9 WARC
+-- trailing-bytes bug (scripts/republish_corrected_objects.py). Corrected bytes
+-- are stored at documents/{corrected_id}.docx, and scripts/serve_corrected_inplace.py
+-- copied them over documents/{raw_id}.docx, recording served_at.
 CREATE TABLE IF NOT EXISTS document_corrections (
     raw_id TEXT PRIMARY KEY,
-    corrected_id TEXT,
+    corrected_id TEXT,                                 -- SHA-256 of the corrected bytes
     status TEXT NOT NULL,                              -- corrected | already_clean | skipped | error
     reason TEXT,
     raw_file_size_bytes BIGINT,
@@ -61,21 +77,21 @@ CREATE TABLE IF NOT EXISTS document_corrections (
     correction_type TEXT NOT NULL DEFAULT 'warc_trailing_crlf',
     inspected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     corrected_at TIMESTAMPTZ,
-    served_at TIMESTAMPTZ                              -- raw key overwritten in place with corrected bytes (migration 008)
+    served_at TIMESTAMPTZ                              -- when documents/{raw_id}.docx started serving the corrected bytes
 );
 
 CREATE INDEX IF NOT EXISTS idx_document_corrections_status
   ON document_corrections(status);
 CREATE INDEX IF NOT EXISTS idx_document_corrections_corrected_id
   ON document_corrections(corrected_id);
--- Resume checkpoint for the in-place serve sweep (serve_corrected_inplace.py).
+-- Resume checkpoint for serve_corrected_inplace.py
 CREATE INDEX IF NOT EXISTS idx_document_corrections_unserved
   ON document_corrections(raw_id)
   WHERE status = 'corrected' AND served_at IS NULL;
 
--- Font usage scan results (see migration 007). One row per uploaded
--- document: fonts declared in word/fontTable.xml plus the resolved
--- default body font. Doubles as the scanner's resume checkpoint.
+-- Font usage scan results: one row per uploaded document, with the fonts
+-- declared in word/fontTable.xml and the resolved default body font. Doubles
+-- as the scanner's resume checkpoint.
 CREATE TABLE IF NOT EXISTS document_fonts (
     document_id VARCHAR(255) PRIMARY KEY,
     primary_font TEXT,

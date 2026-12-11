@@ -7,6 +7,9 @@ on:
     paths:
       - ".github/workflows/deploy-site.yml"
       - "apps/site/**"
+      - "packages/shared/taxonomy.ts"
+      - "packages/shared/package.json"
+      - "bun.lock"
 
 jobs:
   deploy:

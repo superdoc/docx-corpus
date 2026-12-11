@@ -2,6 +2,7 @@
   "name": "docx-corpus",
   "private": true,
   "workspaces": [
+    "apps/api",
     "apps/cdx-filter",
     "apps/cli",
     "apps/site",
@@ -10,7 +11,7 @@
   "scripts": {
     "corpus": "bun run apps/cli/index.ts",
     "lint": "biome check",
-    "typecheck": "bun run --filter '*' typecheck && bun install --cwd apps/api --frozen-lockfile && bun run --cwd apps/api typecheck",
+    "typecheck": "bun run --filter '*' typecheck",
     "test": "bun run --cwd packages/scraper test && bun run --cwd apps/cli test",
     "build": "bun run --cwd apps/cli build",
     "setup:extractor": "bun run --cwd packages/extractor setup",

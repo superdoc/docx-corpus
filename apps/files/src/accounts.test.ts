@@ -150,7 +150,7 @@ describe.skipIf(!url)("download key tables", () => {
     expect(await directory.isActive("ffffffffffff")).toBe(false);
   });
 
-  test("writes daily totals idempotently and moves last_used_on forward", async () => {
+  test("writes daily totals idempotently, skips unknown keys and moves last_used_on forward", async () => {
     const store = createAccountStore(query);
     await store.saveAccount("user_1", "a@example.com", ANSWERS);
     await store.createKey("user_1", "00000000000a", hash(10));
@@ -165,12 +165,16 @@ describe.skipIf(!url)("download key tables", () => {
       { prefix: "00000000000a", day: "2026-12-10", downloads: 3 },
     ]);
     await writeKeyUsage(query, []);
+    await writeKeyUsage(query, [
+      { prefix: "0000000000ff", day: "2026-12-11", downloads: 1 },
+      { prefix: "00000000000b", day: "2026-12-11", downloads: 8 },
+    ]);
     const rows: unknown[] = await admin`
       SELECT key_prefix, day::text, downloads FROM download_key_usage ORDER BY key_prefix, day`;
     expect(rows).toEqual([
       { key_prefix: "00000000000a", day: "2026-12-10", downloads: 5 },
       { key_prefix: "00000000000a", day: "2026-12-11", downloads: 9 },
-      { key_prefix: "00000000000b", day: "2026-12-11", downloads: 7 },
+      { key_prefix: "00000000000b", day: "2026-12-11", downloads: 8 },
     ]);
     expect((await store.keys("user_1")).map((key) => key.lastUsedOn)).toEqual([
       "2026-12-11",

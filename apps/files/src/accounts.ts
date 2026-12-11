@@ -177,7 +177,10 @@ export function createKeyDirectory(query: QueryFn): KeyDirectory {
   };
 }
 
-/** Writes each key's running total for a day; a total never goes down, so a retry is safe. */
+/**
+ * Writes each key's running total for a day; a total never goes down, so a retry is safe.
+ * Totals for a key that is no longer in download_keys are dropped, so they can't block the rest.
+ */
 export async function writeKeyUsage(query: QueryFn, usage: KeyDayUsage[]): Promise<void> {
   if (usage.length === 0) return;
   const params: unknown[] = [];
@@ -190,7 +193,8 @@ export async function writeKeyUsage(query: QueryFn, usage: KeyDayUsage[]): Promi
     `WITH usage (key_prefix, day, downloads) AS (VALUES ${values.join(", ")}),
      written AS (
        INSERT INTO download_key_usage AS u (key_prefix, day, downloads)
-       SELECT key_prefix, day, downloads FROM usage
+       SELECT usage.key_prefix, usage.day, usage.downloads
+       FROM usage JOIN download_keys k ON k.prefix = usage.key_prefix
        ON CONFLICT (key_prefix, day) DO UPDATE
          SET downloads = GREATEST(u.downloads, EXCLUDED.downloads)
        RETURNING key_prefix

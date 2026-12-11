@@ -10,7 +10,8 @@ import type { R2Config, Storage } from "./types";
 export function createR2Client(config: R2Config): S3Client {
   return new S3Client({
     region: "auto",
-    endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
+    endpoint: config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`,
+    forcePathStyle: config.endpoint !== undefined,
     credentials: {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,

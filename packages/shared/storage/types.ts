@@ -21,4 +21,6 @@ export interface R2Config {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
+  /** Another S3-compatible endpoint, such as a local one, in place of the account's R2 endpoint. */
+  endpoint?: string;
 }

@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -215,6 +216,28 @@ class FetchTextsTests(unittest.TestCase):
         with mock.patch.object(common, "TEXT_BASE_URL", self.base):
             texts = common.fetch_documents_text_parallel(["present", "missing"])
         self.assertEqual(texts, {"present": "Hello world", "missing": ""})
+
+
+class TextBaseUrlTests(unittest.TestCase):
+    def base_url(self, value: str) -> str:
+        code = (
+            f"import sys; sys.path.insert(0, {str(HERE)!r}); "
+            "import common; print(common.TEXT_BASE_URL)"
+        )
+        env = {**os.environ, "EXTRACTED_TEXT_BASE_URL": value}
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, check=True
+        )
+        return result.stdout.strip()
+
+    def test_defaults_to_the_public_site(self):
+        self.assertEqual(self.base_url(""), "https://docxcorp.us/extracted")
+
+    def test_extracted_text_base_url_overrides_it(self):
+        self.assertEqual(
+            self.base_url("http://localhost:9000/docx-corpus/extracted/"),
+            "http://localhost:9000/docx-corpus/extracted",
+        )
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")

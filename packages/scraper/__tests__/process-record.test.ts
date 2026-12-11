@@ -6,7 +6,7 @@ import type { WarcResult } from "../commoncrawl/warc-record";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { type ProcessContext, processRecord } from "../scraper";
-import { type FetchWarcRecord, httpsSource } from "../source";
+import { type FetchWarcRecord, httpsSource, type WarcSource } from "../source";
 import { computeHash } from "../validation";
 
 // The guarantees under test live in Postgres (transactions, advisory locks), so these tests need
@@ -328,5 +328,61 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       const md5 = (u: string) => new Bun.CryptoHasher("md5").update(u).digest("hex");
       expect([URL_A, URL_B].map((u) => skipped.has(md5(u)))).toEqual([true, true]);
     });
+  });
+});
+
+describe("a fetched duplicate", () => {
+  const HASH = "a".repeat(64);
+
+  async function process(existing: { id: string; source_url: string }) {
+    const calls: string[] = [];
+    const source: WarcSource = {
+      concurrency: 1,
+      fetch: async () => ({
+        kind: "docx",
+        sha256: HASH,
+        sizeBytes: 1,
+        save: async () => {
+          calls.push("save");
+          return true;
+        },
+        discard: async () => {
+          calls.push("discard");
+        },
+      }),
+    };
+    const record: CdxRecord = {
+      url: URL_B,
+      mime: "",
+      status: "200",
+      digest: "",
+      length: "1",
+      offset: "0",
+      filename: "f",
+    };
+    await processRecord(record, {
+      db: {
+        findRemoved: async () => null,
+        getDocument: async () => existing,
+        recordOutcome: async (doc) => {
+          calls.push(doc.status ?? "");
+        },
+      },
+      source,
+      config: { crawl: { timeoutMs: 1000 } } as Config,
+      crawlId: "C1",
+      stats: { saved: 0, skipped: 0, failed: 0 },
+      rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
+      processedHashes: new Set(),
+    });
+    return calls;
+  }
+
+  test("is discarded when the same bytes are stored for another URL", async () => {
+    expect(await process({ id: HASH, source_url: URL_A })).toEqual(["discard", "duplicate"]);
+  });
+
+  test("is discarded when it matches the corrected bytes of another document", async () => {
+    expect(await process({ id: "raw-id", source_url: URL_B })).toEqual(["discard", "duplicate"]);
   });
 });

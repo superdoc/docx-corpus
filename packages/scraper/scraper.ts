@@ -117,7 +117,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   const existing = await db.getDocument(hash);
   if (existing && (existing.id !== hash || existing.source_url !== record.url)) {
     stats.skipped++;
-    if (existing.id !== hash) await fetched.discard();
+    await fetched.discard();
     await db.recordOutcome({
       id: `dup-${scopedId}`,
       source_url: record.url,

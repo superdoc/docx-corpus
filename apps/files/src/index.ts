@@ -23,6 +23,7 @@ interface Env {
   KEY_USAGE: DurableObjectNamespace<KeyCounter>;
   METER_SECRET?: string;
   USAGE_TOKEN?: string;
+  ANON_DAILY_LIMIT?: string;
   FILES_DATABASE_URL?: string;
   URL_SIGNING_SECRET?: string;
   CLERK_SECRET_KEY?: string;
@@ -109,6 +110,14 @@ const unavailable: KeyDirectory = {
   isActive: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
 };
 
+const DEFAULT_ANON_DAILY_LIMIT = 100;
+
+function anonymousLimit(value: string | undefined): number {
+  if (!value?.trim()) return DEFAULT_ANON_DAILY_LIMIT;
+  const limit = Number(value);
+  return Number.isInteger(limit) && limit >= 0 ? limit : DEFAULT_ANON_DAILY_LIMIT;
+}
+
 let keyAccess: { url: string | undefined; access: KeyAccess } | undefined;
 let signing: { secret: string; key: Promise<CryptoKey> } | undefined;
 
@@ -170,6 +179,7 @@ export default {
           keyAccess: keys,
         });
       },
+      anonymousLimit: anonymousLimit(env.ANON_DAILY_LIMIT),
       usageToken: env.USAGE_TOKEN,
       now: () => new Date(),
       waitUntil: (promise) => ctx.waitUntil(promise),

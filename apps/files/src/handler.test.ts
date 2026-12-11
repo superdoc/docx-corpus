@@ -117,6 +117,7 @@ function deps(overrides: Partial<HandlerDeps> = {}): HandlerDeps {
     keys: { prefixForKey: async () => null, isActive: async () => false },
     keyUsage: { record: async () => {} },
     keysApi: async () => new Response("keys api", { status: 418 }),
+    anonymousLimit: 100,
     now: () => new Date("2026-12-11T12:00:00Z"),
     waitUntil: () => {},
     ...overrides,
@@ -495,58 +496,65 @@ describe("download metering", () => {
     expect(recorded).toEqual([{ ip: IP, kind: "curl-wget", day: "2026-12-12" }]);
   });
 
-  test("records through waitUntil without holding the response", async () => {
-    const pending: Promise<unknown>[] = [];
+  test("records before reading the bucket", async () => {
+    const order: string[] = [];
+    const { bucket } = fakeBucket();
     const meter: Meter = {
-      record: () => new Promise(() => {}),
+      async record() {
+        order.push("record");
+        return 1;
+      },
       usage: async () => ({ retention_days: 30, days: [] }),
     };
-    const headers = { "CF-Connecting-IP": IP };
-    const response = await handleRequest(
-      request(URL_PATH, { headers }),
-      deps({ meter, waitUntil: (promise) => pending.push(promise) }),
-    );
-    expect(response.status).toBe(200);
-    expect(await bytesOf(response)).toEqual(BYTES);
-    expect(pending).toHaveLength(1);
+    const traced: DocumentBucket = {
+      get: (key, options) => {
+        order.push("get");
+        return bucket.get(key, options);
+      },
+    };
+    await download({}, { meter, bucket: traced });
+    expect(order).toEqual(["record", "get"]);
   });
 
-  test("records a range that starts at byte 0", async () => {
-    const { recorded } = await download({ headers: { Range: "bytes=0-99" } });
-    expect(recorded).toHaveLength(1);
+  test("records a range that starts at byte 0, and a suffix range", async () => {
+    expect((await download({ headers: { Range: "bytes=0-99" } })).recorded).toHaveLength(1);
+    expect((await download({ headers: { Range: "bytes=-10" } })).recorded).toHaveLength(1);
   });
 
   test("records a stale If-Range once", async () => {
-    const { response, recorded } = await download({
-      headers: { Range: "bytes=10-20", "If-Range": '"stale"' },
-    });
-    expect(response.status).toBe(200);
-    expect(recorded).toHaveLength(1);
+    for (const range of ["bytes=0-20", "bytes=10-20"]) {
+      const { response, recorded } = await download({
+        headers: { Range: range, "If-Range": '"stale"' },
+      });
+      expect(response.status).toBe(200);
+      expect(recorded).toHaveLength(1);
+    }
+  });
+
+  test("counts a GET that may return the whole file, whatever the outcome", async () => {
+    const missing = `/documents/${"b".repeat(64)}.docx`;
+    const { meter, recorded } = fakeMeter();
+    const headers = { "CF-Connecting-IP": IP };
+    await handleRequest(request(missing, { headers }), deps({ meter }));
+    await handleRequest(
+      request(URL_PATH, { headers: { ...headers, "If-None-Match": ETAG } }),
+      deps({ meter }),
+    );
+    expect(recorded).toHaveLength(2);
   });
 
   const uncounted: [string, RequestInit][] = [
     ["HEAD", { method: "HEAD" }],
     ["a resumed range", { headers: { Range: "bytes=500-" } }],
-    ["a suffix range", { headers: { Range: "bytes=-10" } }],
-    ["304", { headers: { "If-None-Match": ETAG } }],
-    ["412", { headers: { "If-Match": '"other"' } }],
-    ["416", { headers: { Range: "bytes=5000-" } }],
+    ["a range starting past the end", { headers: { Range: "bytes=5000-" } }],
   ];
 
   for (const [name, init] of uncounted) {
     test(`does not record ${name}`, async () => {
-      const { recorded, pending } = await download(init);
+      const { recorded } = await download(init);
       expect(recorded).toEqual([]);
-      expect(pending).toEqual([]);
     });
   }
-
-  test("does not record a missing document", async () => {
-    const { meter, recorded } = fakeMeter();
-    const headers = { "CF-Connecting-IP": IP };
-    await handleRequest(request(`/documents/${"b".repeat(64)}.docx`, { headers }), deps({ meter }));
-    expect(recorded).toEqual([]);
-  });
 
   test("does not record a request without CF-Connecting-IP", async () => {
     const { meter, recorded } = fakeMeter();
@@ -567,14 +575,120 @@ describe("download metering", () => {
   for (const [name, record] of failures) {
     test(`still serves the file when metering ${name}`, async () => {
       const meter: Meter = { record, usage: async () => ({ retention_days: 30, days: [] }) };
-      const { response, pending } = await download({}, { meter });
+      const { response } = await download({}, { meter });
       expect(response.status).toBe(200);
       expect(await bytesOf(response)).toEqual(BYTES);
-      expect(await Promise.allSettled(pending)).toEqual([
-        { status: "fulfilled", value: undefined },
-      ]);
     });
   }
+});
+
+describe("anonymous daily limit", () => {
+  const IP = "203.0.113.7";
+  const NOW = new Date("2026-12-11T22:00:00.250Z");
+
+  async function attempt(count: number, init: RequestInit = {}, limit = 100) {
+    const { bucket, calls } = fakeBucket();
+    const meter: Meter = {
+      record: async () => count,
+      usage: async () => ({ retention_days: 30, days: [] }),
+    };
+    const headers = new Headers(init.headers);
+    headers.set("CF-Connecting-IP", IP);
+    const response = await handleRequest(
+      request(URL_PATH, { ...init, headers }),
+      deps({ meter, bucket, anonymousLimit: limit, now: () => NOW }),
+    );
+    return { response, calls };
+  }
+
+  test("serves the download that reaches the limit", async () => {
+    const { response } = await attempt(100);
+    expect(response.status).toBe(200);
+  });
+
+  test("refuses the next one with 429 and when to retry, without reading the bucket", async () => {
+    const { response, calls } = await attempt(101, { headers: { Origin: "https://docxcorp.us" } });
+    expect(response.status).toBe(429);
+    expect(calls).toEqual([]);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "access-control-allow-origin": "https://docxcorp.us",
+      "cache-control": "no-store",
+      "content-type": "text/plain; charset=utf-8",
+      "retry-after": "7200",
+      vary: "Origin",
+      "x-robots-tag": "noindex",
+    });
+  });
+
+  test("the 429 body says what happened, how to get a key and how to send it", async () => {
+    const { response } = await attempt(101);
+    expect(await response.text()).toBe(
+      [
+        "Downloads without a key are limited to 100 files per day per IP address, and this address has reached the limit. It resets at 00:00 UTC.",
+        "",
+        "A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:",
+        "  export DOCXCORPUS_KEY=<your key>",
+        `  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -O https://docxcorp.us${URL_PATH}`,
+        "",
+        "For wget -i, download a signed manifest with the key; its URLs work for 7 days without the header:",
+        '  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest" -o manifest.txt',
+        "",
+        "docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdoc.dev",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("Retry-After counts to the next UTC midnight and is never 0", async () => {
+    const meter: Meter = {
+      record: async () => 101,
+      usage: async () => ({ retention_days: 30, days: [] }),
+    };
+    for (const [now, seconds] of [
+      ["2026-12-11T00:00:00.000Z", "86400"],
+      ["2026-12-11T23:59:59.999Z", "1"],
+      ["2026-12-31T23:00:00.000Z", "3600"],
+    ] as const) {
+      const response = await handleRequest(
+        request(URL_PATH, { headers: { "CF-Connecting-IP": IP } }),
+        deps({ meter, now: () => new Date(now) }),
+      );
+      expect(response.headers.get("retry-after")).toBe(seconds);
+    }
+  });
+
+  test("uses the configured limit", async () => {
+    expect((await attempt(11, {}, 10)).response.status).toBe(429);
+    expect((await attempt(10, {}, 10)).response.status).toBe(200);
+  });
+
+  test("a resumed range or HEAD is never refused", async () => {
+    expect((await attempt(500, { headers: { Range: "bytes=500-" } })).response.status).toBe(206);
+    expect((await attempt(500, { method: "HEAD" })).response.status).toBe(200);
+  });
+
+  test("keyed and signed downloads skip the anonymous meter and limit", async () => {
+    const key = generateKey();
+    const signing = importSigningKey("signing-secret");
+    const { meter, recorded } = fakeMeter();
+    const keyed: Partial<HandlerDeps> = {
+      meter,
+      anonymousLimit: 0,
+      keys: { prefixForKey: async () => key.prefix, isActive: async () => true },
+      signingKey: signing,
+    };
+    const headers = { "CF-Connecting-IP": IP, Authorization: `Bearer ${key.key}` };
+    const byKey = await handleRequest(request(URL_PATH, { headers }), deps(keyed));
+    expect(byKey.status).toBe(200);
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const query = await signDocumentQuery(await signing, ID, exp, key.prefix);
+    const signed = await handleRequest(
+      request(`${URL_PATH}?${query}`, { headers: { "CF-Connecting-IP": IP } }),
+      deps({ ...keyed, now: () => new Date() }),
+    );
+    expect(signed.status).toBe(200);
+    expect(recorded).toEqual([]);
+  });
 });
 
 describe("usage report", () => {

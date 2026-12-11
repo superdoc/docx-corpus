@@ -69,6 +69,7 @@ bun run corpus classify --modal           # Classify on Modal GPUs
 bun run corpus export --push              # Push to Hugging Face
 bun run corpus status                     # Show pipeline stats
 bun run corpus takedown --url <url> --reason "Owner request"   # Dry run a removal; --delete applies it
+bun run corpus db migrate                 # List pending migrations; --apply runs them
 ```
 
 Run `bun run corpus <command> --help` for every option.
@@ -117,7 +118,7 @@ docker exec -i docx-corpus-postgres-1 psql -U postgres -d docx_corpus_test < db/
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun test
 ```
 
-`db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. Existing databases run the migrations they haven't run, in order, with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f <file>`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have. The migrations upgrade production only. A local database created from a `schema.sql` written before it matched production has different column types, nullability, index names, and column order that no migration changes, so recreate it from the current `schema.sql`.
+`db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. `bun run corpus db migrate` lists the migrations a database hasn't run, and `--apply` runs them in order with `psql -v ON_ERROR_STOP=1`, stopping at the first failure. It records each one in `schema_migrations` with its SHA-256 and refuses to run if a recorded file has changed. A database created from `schema.sql` runs `--apply` once to record every migration, which changes nothing there; one migrated by hand records them without running them with `--baseline <last file it ran>`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have. The migrations upgrade production only. A local database created from a `schema.sql` written before it matched production has different column types, nullability, index names, and column order that no migration changes, so recreate it from the current `schema.sql`.
 
 | Path | What |
 |---|---|

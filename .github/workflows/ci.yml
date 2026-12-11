@@ -73,6 +73,20 @@ jobs:
     env:
       UV_PROJECT: ml
 
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: docx_corpus
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -98,7 +112,12 @@ jobs:
       - name: Test (Hugging Face card)
         run: uv run --locked python -I ml/test_export_hf.py
 
+      - name: Load schema
+        run: psql -v ON_ERROR_STOP=1 postgres://postgres:postgres@localhost:5432/docx_corpus -f db/schema.sql
+
       - name: Test (classify)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
         run: uv run --locked python -I ml/test_classify.py
 
       # The fixer is stdlib-only, so run it on the runner's Python, outside the ml environment.

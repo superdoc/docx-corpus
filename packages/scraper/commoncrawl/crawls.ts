@@ -58,6 +58,7 @@ async function fetchWithRetry(url: string, deps: Pick<CrawlDeps, "fetch" | "slee
     try {
       const res = await deps.fetch(url);
       if (final || (res.status !== 429 && res.status < 500)) return res;
+      await res.body?.cancel();
     } catch (err) {
       if (final) throw err;
     }

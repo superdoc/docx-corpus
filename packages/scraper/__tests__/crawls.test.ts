@@ -72,8 +72,9 @@ describe("crawl completeness", () => {
 
   test("retries Common Crawl's paths file through 503s and network errors", async () => {
     const delays: number[] = [];
+    const unavailable = new Response("Service Unavailable", { status: 503 });
     const responses = [
-      async () => new Response(null, { status: 503 }),
+      async () => unavailable,
       async (): Promise<Response> => {
         throw new TypeError("fetch failed");
       },
@@ -90,6 +91,7 @@ describe("crawl completeness", () => {
     expect(delays).toHaveLength(2);
     expect(delays[0]).toBeGreaterThanOrEqual(1000);
     expect(delays[1]).toBeGreaterThanOrEqual(2000);
+    expect(unavailable.bodyUsed).toBe(true);
   });
 
   test("gives up on a paths file that stays unavailable", async () => {

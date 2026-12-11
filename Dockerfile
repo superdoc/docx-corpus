@@ -28,11 +28,10 @@ RUN cd packages/extractor/python && uv venv && \
     uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --no-cache && \
     uv pip install -e . --no-cache
 
-# Install Python dependencies (classification)
-COPY scripts/classification/pyproject.toml ./scripts/classification/
-RUN cd scripts/classification && uv venv && \
-    uv pip install torch --index-url https://download.pytorch.org/whl/cpu --no-cache && \
-    uv pip install -e . --no-cache
+# Install Python dependencies (classification). `corpus classify` runs
+# classify.py with `uv run` in this project, which reuses this environment.
+COPY scripts/classification/pyproject.toml scripts/classification/uv.lock ./scripts/classification/
+RUN cd scripts/classification && uv sync --frozen --no-cache
 
 # Install Python dependencies (export — uses inline script deps, uv handles it at runtime)
 

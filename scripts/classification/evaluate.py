@@ -19,19 +19,27 @@ import os
 import sys
 
 from common import get_db_connection, load_taxonomy
+from label_records import is_failure
 
 
 def evaluate_labels(input_path: str, taxonomy: dict):
     """Evaluate LLM-labeled data: distribution, confidence, quality signals."""
     docs = []
+    failures = 0
     with open(input_path) as f:
         for line in f:
             if line.strip():
-                docs.append(json.loads(line))
+                entry = json.loads(line)
+                if is_failure(entry):
+                    failures += 1
+                else:
+                    docs.append(entry)
 
     print(f"\n{'=' * 60}")
     print(f"LLM Label Evaluation ({len(docs)} documents)")
     print(f"{'=' * 60}")
+    if failures:
+        print(f"  Excluded {failures} failure records (labeling responses that were not labels)")
 
     # Class distribution - document types
     type_counts: dict[str, int] = {}

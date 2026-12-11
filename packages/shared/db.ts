@@ -50,6 +50,14 @@ interface OutcomeKey {
   status: DocumentStatus;
 }
 
+// Must select exactly the documents PENDING_WHERE in scripts/classification/classify.py
+// selects; apps/cli/classification.test.ts checks that the two match.
+export const CLASSIFICATION_PENDING_WHERE =
+  "extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 AND classification_model IS NULL";
+
+const CLASSIFICATION_NO_TEXT_WHERE =
+  "extracted_at IS NOT NULL AND extraction_error IS NULL AND COALESCE(word_count, 0) = 0 AND classification_model IS NULL";
+
 export interface DbClient {
   // Scraping
   // Writes one CDX URL's outcome in its crawl, replacing that URL's earlier failed rows.
@@ -73,9 +81,12 @@ export interface DbClient {
   ): Promise<{ id: string }[]>;
 
   // Stats
-  getLLMClassificationStats(): Promise<{
+  // pending: what scripts/classification/classify.py will classify.
+  // noText: extracted without error but with no words, so never classified.
+  getClassificationStats(): Promise<{
     classified: number;
     pending: number;
+    noText: number;
     byType: Record<string, number>;
   }>;
   getExtractionStats(): Promise<{ extracted: number; pending: number; errors: number }>;
@@ -238,13 +249,14 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
 
     // ==================== Stats ====================
 
-    async getLLMClassificationStats() {
-      const result = await sql<{ classified: number; pending: number }[]>`
+    async getClassificationStats() {
+      const result: { classified: number; pending: number; no_text: number }[] = await sql.unsafe(`
         SELECT
-          COUNT(*) FILTER (WHERE document_type IS NOT NULL)::int as classified,
-          COUNT(*) FILTER (WHERE extracted_at IS NOT NULL AND extraction_error IS NULL AND document_type IS NULL)::int as pending
+          COUNT(*) FILTER (WHERE classification_model IS NOT NULL)::int as classified,
+          COUNT(*) FILTER (WHERE ${CLASSIFICATION_PENDING_WHERE})::int as pending,
+          COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text
         FROM documents
-      `;
+      `);
 
       const byTypeRows = await sql<{ type: string; count: number }[]>`
         SELECT document_type as type, COUNT(*)::int as count
@@ -261,6 +273,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       return {
         classified: result[0].classified,
         pending: result[0].pending,
+        noText: result[0].no_text,
         byType,
       };
     },

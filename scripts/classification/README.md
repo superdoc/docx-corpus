@@ -4,10 +4,10 @@ Labels each document with a type (10 classes) and a topic (9 classes). An LLM la
 
 ## Setup
 
-Requires Python 3.11+.
+Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from this directory; uv installs the locked dependencies on first run. On Linux, torch comes from the CPU-only index.
 
 ```bash
-pip install -e .
+uv run python sample.py --help
 ```
 
 The scripts read `DATABASE_URL` and `ANTHROPIC_API_KEY` from the project root `.env`. `ANTHROPIC_API_KEY` is only needed for `label.py`.
@@ -15,32 +15,37 @@ The scripts read `DATABASE_URL` and `ANTHROPIC_API_KEY` from the project root `.
 ## Steps
 
 ```bash
-# 1. Sample documents, stratified by language, length, and source domain
-python sample.py --total 3500 --output sampled_docs.jsonl
+# 1. Sample documents, stratified by language, length, and source domain (same --seed, same sample)
+uv run python sample.py --total 3500 --output sampled_docs.jsonl
 
 # 2. Label the sample with Claude (safe to stop and resume)
-python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl
+uv run python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl
 
 # 3. Train the type and topic classifiers (xlm-roberta-base)
-python train.py --input labeled_docs.jsonl --output-dir ./models
+uv run python train.py --input labeled_docs.jsonl --output-dir ./models
 
 # 4. Classify the corpus and write labels to Postgres
-python classify.py --models-dir ./models
+uv run python classify.py --models-dir ./models
 
 # 5. Check label quality or the corpus distribution
-python evaluate.py labels --input labeled_docs.jsonl
-python evaluate.py corpus
+uv run python evaluate.py labels --input labeled_docs.jsonl
+uv run python evaluate.py corpus
 ```
+
+`label.py` writes responses that are not a valid label (unparsable, or a type or topic outside the taxonomy) to `labeled_docs.failures.jsonl` instead of the output, and labels those documents again on the next run. `train.py` and `evaluate.py` skip failure records, including the `general`/`general` placeholders with confidence 0.0 that older versions wrote to the output.
+
+`classify.py` classifies extracted documents with at least one word. `corpus status` reports extracted documents with no words as "no text".
+
+Tests for label response handling: `python3 -I test_label_records.py`.
 
 `bun run corpus classify` from the repo root runs step 4.
 
 ## Modal (cloud GPUs)
 
-`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Set up Modal once:
+`train.py` and `classify.py` accept `--modal`; `classify.py` also takes `--workers`. Run them with `uv run --extra modal`. Set up Modal once:
 
 ```bash
-pip install modal
-python -m modal setup
+uv run --extra modal modal setup
 modal secret create docx-db DATABASE_URL="postgres://..."
 ```
 

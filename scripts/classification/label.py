@@ -7,6 +7,10 @@ for classification, and saves labeled results.
 
 Supports resume — already-labeled documents are skipped.
 
+Responses that are not a valid label (unparsable, or a type or topic outside
+the taxonomy) go to a separate failures file, never to the output, and are
+retried on the next run.
+
 Usage:
     python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl
     python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl --model claude-haiku-4-5
@@ -19,11 +23,13 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 
 import anthropic
 from tqdm import tqdm
 
 from common import fetch_documents_text_parallel, load_taxonomy
+from label_records import is_failure, label_record
 
 # Rate limiting defaults
 DEFAULT_PARALLEL = 5
@@ -68,60 +74,22 @@ Respond with ONLY this JSON:
 {{"document_type": {{"id": "<type_id>", "confidence": <0.0-1.0>}}, "topic": {{"id": "<topic_id>", "confidence": <0.0-1.0>}}, "reasoning": "<1 sentence>"}}"""
 
 
-def parse_llm_response(text: str, taxonomy: dict) -> dict:
-    """Parse and validate LLM classification response."""
-    import re
-
-    valid_types = {t["id"] for t in taxonomy["document_types"]}
-    valid_topics = {t["id"] for t in taxonomy["topics"]}
-
-    try:
-        json_match = re.search(r"\{[\s\S]*\}", text)
-        if json_match:
-            result = json.loads(json_match.group())
-            doc_type = result["document_type"]["id"]
-            topic = result["topic"]["id"]
-
-            # Validate against taxonomy
-            if doc_type not in valid_types:
-                doc_type = "general" if "general" in valid_types else list(valid_types)[0]
-            if topic not in valid_topics:
-                topic = "general" if "general" in valid_topics else list(valid_topics)[0]
-
-            return {
-                "document_type": doc_type,
-                "document_topic": topic,
-                "type_confidence": float(result["document_type"]["confidence"]),
-                "topic_confidence": float(result["topic"]["confidence"]),
-                "confidence": min(
-                    float(result["document_type"]["confidence"]),
-                    float(result["topic"]["confidence"]),
-                ),
-                "reasoning": result.get("reasoning", ""),
-            }
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-        pass
-
-    return {
-        "document_type": "general",
-        "document_topic": "general",
-        "type_confidence": 0.0,
-        "topic_confidence": 0.0,
-        "confidence": 0.0,
-        "reasoning": "Failed to parse LLM response",
-    }
-
-
 def load_existing_results(output_path: str) -> dict[str, dict]:
-    """Load already-labeled documents for resume support."""
+    """Load already-labeled documents for resume support. Failure records are
+    left out, so those documents are labeled again."""
     results = {}
     if os.path.exists(output_path):
         with open(output_path) as f:
             for line in f:
                 if line.strip():
                     entry = json.loads(line)
-                    results[entry["id"]] = entry
+                    if not is_failure(entry):
+                        results[entry["id"]] = entry
     return results
+
+
+def default_failures_path(output_path: str) -> str:
+    return str(Path(output_path).with_suffix(".failures.jsonl"))
 
 
 def append_result(output_path: str, result: dict):
@@ -134,6 +102,7 @@ async def label_documents(
     docs: list[dict],
     taxonomy: dict,
     output_path: str,
+    failures_path: str,
     model: str,
     max_parallel: int,
     rpm: int,
@@ -189,6 +158,7 @@ async def label_documents(
             last_request[0] = time.time()
 
     completed = [0]
+    failed = [0]
     errors = [0]
     pbar = tqdm(total=len(remaining), desc="Labeling", unit="doc")
 
@@ -211,23 +181,14 @@ async def label_documents(
                         max_tokens=256,
                         messages=[{"role": "user", "content": prompt}],
                     )
-                    classification = parse_llm_response(
-                        response.content[0].text, taxonomy
-                    )
-
-                    result = {
-                        "id": doc["id"],
-                        "language": doc.get("language"),
-                        "word_count": doc.get("word_count"),
-                        "original_filename": doc.get("original_filename"),
-                        "source_url": doc.get("source_url"),
-                        **classification,
-                        "model": model,
-                    }
-
+                    result = label_record(doc, response.content[0].text, taxonomy, model)
+                    pbar.update(1)
+                    if is_failure(result):
+                        append_result(failures_path, result)
+                        failed[0] += 1
+                        return None
                     append_result(output_path, result)
                     completed[0] += 1
-                    pbar.update(1)
                     return result
 
                 except anthropic.RateLimitError:
@@ -255,7 +216,9 @@ async def label_documents(
         if r:
             all_results[r["id"]] = r
 
-    print(f"\n  Completed: {completed[0]}, Errors: {errors[0]}")
+    print(f"\n  Labeled: {completed[0]}, Invalid responses: {failed[0]}, Errors: {errors[0]}")
+    if failed[0]:
+        print(f"  Invalid responses were written to {failures_path} and are retried on the next run")
     return all_results
 
 
@@ -316,6 +279,12 @@ def main():
         "--output", type=str, default="labeled_docs.jsonl", help="Output JSONL"
     )
     parser.add_argument(
+        "--failures",
+        type=str,
+        default=None,
+        help="JSONL for invalid responses (default: <output>.failures.jsonl)",
+    )
+    parser.add_argument(
         "--model", type=str, default="claude-haiku-4-5", help="Claude model"
     )
     parser.add_argument(
@@ -357,6 +326,7 @@ def main():
             docs=docs,
             taxonomy=taxonomy,
             output_path=args.output,
+            failures_path=args.failures or default_failures_path(args.output),
             model=args.model,
             max_parallel=args.parallel,
             rpm=args.rpm,

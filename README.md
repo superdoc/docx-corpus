@@ -74,14 +74,31 @@ Run `bun run corpus <command> --help` for every option.
 
 ## Configuration
 
-Set these in `.env`. See [`.env.example`](.env.example) for the rest.
+Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. Each profile is a separate set of keys:
 
-| Variable | Needed for |
-|---|---|
-| `DATABASE_URL` | Every command |
-| `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | `scrape`, `crawls`, and `cdx-filter`, which checks R2 for filtered shards so it invokes only the missing ones. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). |
-| `AWS_PROFILE` or `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` | `cdx-filter`. Needs `lambda:InvokeFunction` on the `cdx-filter` function. |
-| `ANTHROPIC_API_KEY` | Labeling training data for classification |
+| Profile | Used by | Keys |
+|---|---|---|
+| `default` | Local development | `DATABASE_URL`, which defaults to the docker compose Postgres and needs no vault |
+| `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
+| `deploy` | GitHub Actions and the `docx-corpus-api` and `docx-corpus-site` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+
+```bash
+bun run corpus status                                          # Local, with .env
+secretspec run -- bun run corpus status                        # Local, through secretspec
+secretspec run --profile production -- bun run corpus status   # Production
+```
+
+`scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` also needs AWS credentials (`AWS_PROFILE`) with `lambda:InvokeFunction` on the `cdx-filter` function, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
+
+[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the API Worker, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
+
+```bash
+keypin check                                       # What's missing, and when each key is due
+keypin publish --all --profile deploy              # After saving a key with secretspec set
+keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
+```
+
+The R2 keys have no issuer yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile deploy`, publish them, then revoke the old pair.
 
 ## Development
 

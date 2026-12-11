@@ -149,10 +149,13 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
     .map((key) => `${key} = EXCLUDED.${key}`)
     .join(", ");
 
+  // Removed documents, and stored files found unreadable (migration 014), keep their status
+  // when the same bytes are scraped again.
   await sql.unsafe(
     `INSERT INTO documents (${columns.join(", ")}) VALUES (${placeholders})
      ON CONFLICT (id) DO UPDATE SET ${updateClauses}
-     WHERE documents.status IS DISTINCT FROM 'removed'`,
+     WHERE documents.status IS DISTINCT FROM 'removed'
+       AND (documents.status IS DISTINCT FROM 'failed' OR documents.id LIKE 'failed-%')`,
     values as unknown[],
   );
 }
@@ -278,9 +281,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     async getTakedownPlan({ ids, urls }) {
       const idList = sql.array(ids, "TEXT");
       const urlList = sql.array(urls, "TEXT");
-      // A row stores a file when it is a published (or since removed) document under its
-      // content hash; dup-, failed- and removed- rows store nothing. A row whose content
-      // duplicates a document names it in error_message. Raw documents whose served
+      // A row stores a file when it is a published, unreadable (migration 014) or removed
+      // document under its content hash; dup-, failed- and removed- rows store nothing. A row
+      // whose content duplicates a document names it in error_message. Raw documents whose served
       // corrections have the same bytes serve the same file; until served_at is set, a raw
       // document still serves its own bytes.
       const files = await sql<{ id: string; corrected_id: string | null }[]>`
@@ -300,7 +303,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
                  END AS id
           FROM named
           WHERE error_message LIKE 'duplicate content of %'
-             OR (status IN ('uploaded', 'removed') AND id !~ '^(dup|failed|removed)-')
+             OR (status IN ('uploaded', 'failed', 'removed') AND id !~ '^(dup|failed|removed)-')
         ),
         corrected AS (
           SELECT corrected_id FROM document_corrections
@@ -309,7 +312,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         SELECT d.id, c.corrected_id
         FROM documents d
         LEFT JOIN document_corrections c ON c.raw_id = d.id AND c.status = 'corrected'
-        WHERE d.status IN ('uploaded', 'removed')
+        WHERE d.status IN ('uploaded', 'failed', 'removed')
           AND (d.id IN (SELECT id FROM seeds)
                OR (c.served_at IS NOT NULL
                    AND (c.corrected_id IN (SELECT id FROM seeds)

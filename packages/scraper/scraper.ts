@@ -8,6 +8,7 @@ import {
   DOCUMENTS_PREFIX,
   formatDuration,
   formatProgress,
+  generateManifest,
   header,
   keyValue,
   logError,
@@ -22,7 +23,6 @@ import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./com
 import { getLatestCrawlId } from "./commoncrawl/index";
 import { fetchWarcRecord, type WarcResult } from "./commoncrawl/warc";
 import type { Config } from "./config";
-import { generateManifest } from "./manifest";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
 import { computeHash, extractFilename, validateDocx } from "./validation";
 

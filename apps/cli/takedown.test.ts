@@ -28,6 +28,10 @@ function fakeDeps(plan: TakedownPlan, { r2 = true } = {}) {
         },
       };
     },
+    publishManifest: async () => {
+      calls.push("manifest");
+      return 41;
+    },
     log: (line) => output.push(line),
   };
   return { deps, calls, output };
@@ -63,14 +67,16 @@ describe("corpus takedown", () => {
     }
   });
 
-  test("with --delete marks every row removed, then deletes the files", async () => {
+  test("with --delete marks every row removed, deletes the files, then rewrites the manifest", async () => {
     const { deps, calls, output } = fakeDeps(plan);
     await runTakedown(["--url", URL_A, "--reason", "Owner request", "--delete"], deps);
     expect(calls).toEqual([
       "mark dup-1,raw (Owner request)",
       ...keys.map((k) => `delete ${k}`),
+      "manifest",
       "close",
     ]);
+    expect(output).toContain("Rewrote manifest.txt with 41 documents.");
     expect(output).toContain("  https://docxcorp.us/documents/raw.docx");
   });
 

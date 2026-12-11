@@ -14,7 +14,7 @@ Requires [uv](https://docs.astral.sh/uv/). Run the scripts with `uv run` from th
 uv run python sample.py --help
 ```
 
-The scripts read `DATABASE_URL` from the project root `.env` unless it's already set, so `secretspec run --profile production -- uv run python classify.py` points them at production. `label.py` also needs `ANTHROPIC_API_KEY` in your shell.
+The scripts read `DATABASE_URL` from the project root `.env` unless it's already set, so `secretspec run --profile production -- uv run python classify.py --models-dir ./models --dry-run` reads production without writing to it. `label.py` also needs `ANTHROPIC_API_KEY` in your shell.
 
 These scripts used to live in `scripts/classification/`. If a checkout still has trained models or JSONL files there, move them here from the repository root, because `corpus classify` now looks for `./models` in `ml/`. The first command only works while `ml/models` doesn't exist; otherwise `mv` nests the old checkpoints in `ml/models/models`. If both exist, keep the old ones where they are and pass their absolute path with `corpus classify --models-dir`. `mv -n` skips any JSONL file that already exists in `ml/`:
 

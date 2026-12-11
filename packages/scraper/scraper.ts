@@ -5,6 +5,7 @@ import {
   createDb,
   createR2Storage,
   type DbClient,
+  DOCUMENTS_PREFIX,
   formatDuration,
   formatProgress,
   header,
@@ -131,7 +132,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   }
 
   // Save to storage (key includes path and extension)
-  const isNew = await storage.writeIfNotExists(`documents/${hash}.docx`, result.content);
+  const isNew = await storage.writeIfNotExists(`${DOCUMENTS_PREFIX}/${hash}.docx`, result.content);
 
   if (isNew) {
     stats.saved++;

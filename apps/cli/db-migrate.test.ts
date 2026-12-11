@@ -3,12 +3,25 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SQL } from "bun";
-import { type DbDeps, runDb, runWithPsql } from "./commands/db";
+import { type DbDeps, psqlInvocation, runDb, runWithPsql } from "./commands/db";
 
 // Each test runs against its own scratch database, created next to TEST_DATABASE_URL's and
 // dropped afterwards. Skips when TEST_DATABASE_URL is unset.
 const url = process.env.TEST_DATABASE_URL;
 const repoDb = resolve(import.meta.dir, "../../db");
+
+test("psql gets the password through PGPASSWORD, not its arguments", () => {
+  const fromUserinfo = psqlInvocation(
+    "postgres://u:p%40ss@db.test:5432/corpus?sslmode=require",
+    "f.sql",
+  );
+  expect(fromUserinfo.cmd).toContain("postgres://u@db.test:5432/corpus?sslmode=require");
+  expect(fromUserinfo.env).toEqual({ PGPASSWORD: "p@ss" });
+  const fromQuery = psqlInvocation("postgres://u@db.test/corpus?password=secret", "f.sql");
+  expect(fromQuery.cmd.join(" ")).not.toContain("secret");
+  expect(fromQuery.env).toEqual({ PGPASSWORD: "secret" });
+  expect(psqlInvocation("postgres://u@db.test/corpus", "f.sql").env).toEqual({});
+});
 
 describe.skipIf(!url)("corpus db migrate", () => {
   const scratchName = `corpus_migrate_test_${process.pid}`;
@@ -134,6 +147,18 @@ describe.skipIf(!url)("corpus db migrate", () => {
     await migrate(["--apply"]);
     await write("001_a.sql", "CREATE TABLE a (id int);");
     await expect(migrate(["--apply"])).rejects.toThrow("001_a.sql sorts before 002_b.sql");
+  });
+
+  test("--apply and --baseline refuse to run while another run holds the lock", async () => {
+    await write("001_a.sql", "CREATE TABLE a (id int);");
+    await db`SELECT pg_advisory_lock(hashtext('corpus db migrate'))`;
+    await expect(migrate(["--apply"])).rejects.toThrow("another corpus db migrate is running");
+    await expect(migrate(["--baseline", "001_a.sql"])).rejects.toThrow("another corpus db migrate");
+    await migrate();
+    expect(output.at(-1)).toBe("Dry run; pass --apply to run them.");
+    await db`SELECT pg_advisory_unlock(hashtext('corpus db migrate'))`;
+    await migrate(["--apply"]);
+    expect(ran).toEqual(["001_a.sql"]);
   });
 
   test("--baseline records files up to the named one without running them", async () => {

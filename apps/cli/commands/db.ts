@@ -55,14 +55,53 @@ export interface DbDeps {
   log: (line: string) => void;
 }
 
+/** The psql arguments and environment for a file, with the password moved out of the arguments into PGPASSWORD so it stays out of process listings. */
+export function psqlInvocation(
+  databaseUrl: string,
+  path: string,
+): { cmd: string[]; env: Record<string, string> } {
+  let url: URL;
+  try {
+    url = new URL(databaseUrl);
+  } catch {
+    throw new ConfigError("DATABASE_URL must be a postgres:// URL");
+  }
+  const env: Record<string, string> = {};
+  if (url.password) {
+    env.PGPASSWORD = decodeURIComponent(url.password);
+    url.password = "";
+  }
+  const queryPassword = url.searchParams.get("password");
+  if (queryPassword !== null) {
+    env.PGPASSWORD = queryPassword;
+    url.searchParams.delete("password");
+  }
+  return {
+    cmd: [
+      "psql",
+      "--no-psqlrc",
+      "--quiet",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-d",
+      url.toString(),
+      "-f",
+      path,
+    ],
+    env,
+  };
+}
+
 /** Runs a file the way `psql -v ON_ERROR_STOP=1 -f` does: statement by statement, stopping at the first error. */
 export async function runWithPsql(databaseUrl: string, path: string): Promise<void> {
+  const { cmd, env } = psqlInvocation(databaseUrl, path);
   let proc: Bun.Subprocess;
   try {
-    proc = Bun.spawn(
-      ["psql", "--no-psqlrc", "--quiet", "-v", "ON_ERROR_STOP=1", "-d", databaseUrl, "-f", path],
-      { stdout: "inherit", stderr: "inherit" },
-    );
+    proc = Bun.spawn(cmd, {
+      env: { ...process.env, ...env },
+      stdout: "inherit",
+      stderr: "inherit",
+    });
   } catch {
     throw new ConfigError("corpus db migrate needs psql, the PostgreSQL client, on the PATH");
   }
@@ -110,7 +149,7 @@ async function readApplied(sql: SQL): Promise<Applied[]> {
     SELECT to_regclass('schema_migrations') IS NOT NULL AS exists
   `;
   if (!exists) return [];
-  return sql<Applied[]>`SELECT name, sha256 FROM schema_migrations ORDER BY name`;
+  return sql<Applied[]>`SELECT name, sha256 FROM schema_migrations ORDER BY name COLLATE "C"`;
 }
 
 async function ensureTable(sql: SQL): Promise<void> {
@@ -121,6 +160,14 @@ async function ensureTable(sql: SQL): Promise<void> {
       applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+}
+
+/** Holds a session advisory lock until the connection closes, so two runs cannot apply the same file. */
+async function lock(sql: SQL): Promise<void> {
+  const [{ locked }] = await sql<{ locked: boolean }[]>`
+    SELECT pg_try_advisory_lock(hashtext('corpus db migrate')) AS locked
+  `;
+  if (!locked) throw new ConfigError("another corpus db migrate is running against this database");
 }
 
 async function record(sql: SQL, file: Migration): Promise<void> {
@@ -147,6 +194,7 @@ export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
   const { log } = deps;
   const sql = new SQL({ url: deps.databaseUrl(), max: 1 });
   try {
+    if (flags.apply || flags.baseline !== undefined) await lock(sql);
     const applied = await readApplied(sql);
     const pending = pendingMigrations(files, applied);
 

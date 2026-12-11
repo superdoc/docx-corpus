@@ -1,5 +1,11 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { ConfigError, createDb, type DbClient, type TakedownPlan } from "@docx-corpus/shared";
+import {
+  ConfigError,
+  createDb,
+  type DbClient,
+  manifestIds,
+  type TakedownPlan,
+} from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
 
@@ -193,6 +199,13 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(rows.map((r) => `${r.id} ${r.status} ${r.reason}`)).toEqual(
       sameFile.map((id) => `${id} removed Owner request`),
     );
+  });
+
+  test("the manifest stops listing removed documents", async () => {
+    expect(await manifestIds(url as string)).toEqual(["other", "raw", "sibling"]);
+    const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
+    await db.markRemoved(ids(p), "Owner request");
+    expect(await manifestIds(url as string)).toEqual(["other"]);
   });
 
   test("a URL or id of an uploaded clean copy removes the documents serving its bytes", async () => {

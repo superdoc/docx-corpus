@@ -6,7 +6,8 @@ import { createR2Client, type R2Config } from "./storage";
 /** The bucket-root object listing every uploaded document id; docxcorp.us serves it publicly. */
 export const MANIFEST_KEY = "manifest.txt";
 
-async function uploadedIds(databaseUrl: string): Promise<string[]> {
+/** The ids the manifest lists: every uploaded document, so removed ones drop out. */
+export async function manifestIds(databaseUrl: string): Promise<string[]> {
   const sql = new SQL({ url: databaseUrl });
   try {
     const rows = await sql<{ id: string }[]>`
@@ -35,7 +36,7 @@ async function putManifest(r2: R2Config, content: string): Promise<void> {
 
 /** Rewrites the public manifest from the database, even when no document is left, and returns how many ids it lists. */
 export async function publishManifest(databaseUrl: string, r2: R2Config): Promise<number> {
-  const ids = await uploadedIds(databaseUrl);
+  const ids = await manifestIds(databaseUrl);
   await putManifest(r2, manifestContent(ids));
   return ids.length;
 }
@@ -46,7 +47,7 @@ export async function generateManifest(
   localPath: string,
   r2: R2Config,
 ): Promise<{ count: number; path: string } | null> {
-  const ids = await uploadedIds(databaseUrl);
+  const ids = await manifestIds(databaseUrl);
   if (ids.length === 0) return null;
 
   const path = join(localPath, MANIFEST_KEY);

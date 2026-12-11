@@ -5,7 +5,7 @@ export {
   type DbClient,
   type TakedownPlan,
 } from "./db";
-export { generateManifest, MANIFEST_KEY, publishManifest } from "./manifest";
+export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {
   createR2Client,
   createR2Storage,

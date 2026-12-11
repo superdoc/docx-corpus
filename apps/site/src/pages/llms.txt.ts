@@ -22,6 +22,8 @@ Documents are classified using fine-tuned XLM-RoBERTa text classifiers. See ${ab
 
 Built by [SuperDoc](https://superdoc.dev), the open source DOCX Editor and Agent SDK for reviewing, filling, and editing documents.
 
+License: dataset metadata is ODC-BY 1.0 (https://opendatacommons.org/licenses/by/1-0/); credit it as "docx-corpus by SuperDoc (https://docxcorp.us)". Pipeline source: MIT. Individual document copyright remains with the original author.
+
 ## Reference pages
 
 - [Dataset](${absoluteUrl(routes.dataset())}): schema, coverage, access methods, license

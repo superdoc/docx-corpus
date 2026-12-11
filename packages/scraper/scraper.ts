@@ -24,8 +24,9 @@ import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./com
 import { getLatestCrawlId } from "./commoncrawl/index";
 import { fetchWarcRecord, type WarcResult } from "./commoncrawl/warc";
 import type { Config } from "./config";
+import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
-import { computeHash, extractFilename, validateDocx } from "./validation";
+import { computeHash, validateDocx } from "./validation";
 
 function md5Url(url: string): string {
   return new Bun.CryptoHasher("md5").update(url).digest("hex");
@@ -67,7 +68,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       id: `failed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
-      original_filename: extractFilename(record.url),
+      original_filename: originalFilename(record.url),
       status: "failed",
       error_message: err instanceof Error ? err.message : String(err),
     });
@@ -76,6 +77,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
 
   // Mark URL as processed so duplicate CDX entries are skipped
   processedHashes.add(md5Url(record.url));
+  const filename = originalFilename(record.url, result.contentDisposition);
 
   // Validate
   const validation = validateDocx(result.content);
@@ -85,7 +87,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       id: `failed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
-      original_filename: extractFilename(record.url),
+      original_filename: filename,
       file_size_bytes: result.contentLength,
       status: "failed",
       error_message: validation.error,
@@ -105,7 +107,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       id: `removed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
-      original_filename: extractFilename(record.url),
+      original_filename: filename,
       status: "removed",
       error_message:
         removed.match === "content"
@@ -125,7 +127,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       id: `dup-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
-      original_filename: extractFilename(record.url),
+      original_filename: filename,
       status: "duplicate",
       error_message: `duplicate content of ${existing.id}`,
     });
@@ -146,7 +148,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     id: hash,
     source_url: record.url,
     crawl_id: crawlId,
-    original_filename: extractFilename(record.url),
+    original_filename: filename,
     file_size_bytes: result.contentLength,
     status: "uploaded",
     is_valid_docx: true,
@@ -378,7 +380,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
                 id: `dup-${urlCrawlHash(record.url, crawlId)}`,
                 sourceUrl: record.url,
                 crawlId,
-                filename: extractFilename(record.url),
+                filename: originalFilename(record.url),
               });
               crawlUrls.add(record.url);
               if (pendingDups.length >= DUP_BATCH_SIZE) {

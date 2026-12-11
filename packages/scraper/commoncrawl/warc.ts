@@ -1,5 +1,6 @@
 import { gunzipSync } from "bun";
 import type { RateLimiter } from "../rate-limiter";
+import { backoffDelay, sleep } from "../retry";
 import type { CdxRecord } from "./cdx-r2";
 
 const WARC_BASE_URL = "https://data.commoncrawl.org";
@@ -8,6 +9,7 @@ const USER_AGENT = "docx-corpus (https://github.com/superdoc/docx-corpus)";
 export interface WarcResult {
   content: Uint8Array;
   contentLength: number;
+  contentDisposition?: string;
 }
 
 export interface FetchOptions {
@@ -77,11 +79,9 @@ export async function fetchWarcRecord(
         rateLimiter?.reportError(response.status);
         const statusText = response.status === 429 ? "Too Many Requests" : "Service Unavailable";
         onError?.(response.status, record.url, `${response.status} ${statusText} - backing off`);
+        await response.body?.cancel();
         if (attempt < maxRetries) {
-          const baseDelay = Math.min(2 ** attempt * 1000, maxBackoffMs);
-          const jitter = Math.random() * 0.3 * baseDelay; // 0-30% jitter
-          const delay = baseDelay + jitter;
-          await new Promise((r) => setTimeout(r, delay));
+          await sleep(backoffDelay(attempt, maxBackoffMs));
           continue;
         }
         throw new HttpError(
@@ -121,10 +121,7 @@ export async function fetchWarcRecord(
 
       // Retry on network errors or timeout
       if (attempt < maxRetries) {
-        const baseDelay = Math.min(2 ** attempt * 1000, maxBackoffMs);
-        const jitter = Math.random() * 0.3 * baseDelay;
-        const delay = baseDelay + jitter;
-        await new Promise((r) => setTimeout(r, delay));
+        await sleep(backoffDelay(attempt, maxBackoffMs));
         continue;
       }
 
@@ -194,15 +191,16 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
     throw new Error("Invalid WARC record: no HTTP header separator found");
   }
 
-  // Parse HTTP headers
-  const httpHeaders = decoder.decode(httpData.slice(0, httpHeaderEnd));
+  const httpHeaders = decodeHttpHeaders(httpData.slice(0, httpHeaderEnd));
   const httpLines = httpHeaders.split("\r\n");
 
-  // Find the Content-Length header
   let httpContentLength: number | null = null;
+  let contentDisposition: string | undefined;
   for (const line of httpLines) {
     const clMatch = line.match(/^Content-Length:\s*(\d+)/i);
     if (clMatch && httpContentLength === null) httpContentLength = parseInt(clMatch[1], 10);
+    const cdMatch = line.match(/^Content-Disposition:\s*(.+)$/i);
+    if (cdMatch && contentDisposition === undefined) contentDisposition = cdMatch[1].trim();
   }
 
   // Extract body. Within the WARC-bounded httpData, prefer HTTP
@@ -221,7 +219,17 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
   return {
     content,
     contentLength: content.length,
+    ...(contentDisposition ? { contentDisposition } : {}),
   };
+}
+
+/** HTTP header bytes as UTF-8, or as ISO-8859-1 when they are not valid UTF-8. */
+function decodeHttpHeaders(data: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return Array.from(data, (byte) => String.fromCharCode(byte)).join("");
+  }
 }
 
 /**

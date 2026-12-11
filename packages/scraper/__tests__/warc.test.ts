@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
-import { findPattern, parseWarcRecord } from "../commoncrawl/warc";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import { fetchWarcRecord, findPattern, parseWarcRecord } from "../commoncrawl/warc";
+import { originalFilename } from "../filename";
 
 describe("findPattern", () => {
   test("finds pattern at start of data", () => {
@@ -57,7 +59,11 @@ function bytes(...parts: (string | Uint8Array)[]): Uint8Array {
 }
 
 // A WARC response record whose WARC Content-Length covers exactly the HTTP headers and body.
-function warcRecord(httpHeader: string, body: string | Uint8Array, terminator = false) {
+function warcRecord(
+  httpHeader: string | Uint8Array,
+  body: string | Uint8Array,
+  terminator = false,
+) {
   const block = bytes(httpHeader, body);
   return bytes(
     `WARC/1.0\r\nWARC-Type: response\r\nContent-Length: ${block.length}\r\n\r\n`,
@@ -73,6 +79,29 @@ describe("parseWarcRecord", () => {
     const result = parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "hello"));
     expect(text(result.content)).toBe("hello");
     expect(result.contentLength).toBe(5);
+  });
+
+  test("returns the HTTP Content-Disposition header", () => {
+    const header = 'HTTP/1.1 200 OK\r\ncontent-disposition: attachment; filename="a.docx"\r\n\r\n';
+    expect(parseWarcRecord(warcRecord(header, "x")).contentDisposition).toBe(
+      'attachment; filename="a.docx"',
+    );
+    expect(
+      parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "x")).contentDisposition,
+    ).toBeUndefined();
+  });
+
+  test("keeps an ISO-8859-1 file name in Content-Disposition", () => {
+    const header = bytes(
+      'HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename="caf',
+      new Uint8Array([0xe9]),
+      '.docx"\r\n\r\n',
+    );
+    const result = parseWarcRecord(warcRecord(header, "x"));
+    expect(result.contentDisposition).toBe('attachment; filename="café.docx"');
+    expect(originalFilename("https://example.com/other.docx", result.contentDisposition)).toBe(
+      "café.docx",
+    );
   });
 
   test("handles binary body content", () => {
@@ -134,5 +163,33 @@ describe("parseWarcRecord", () => {
       "short",
     );
     expect(text(parseWarcRecord(data).content)).toBe("short");
+  });
+});
+
+describe("fetchWarcRecord", () => {
+  const record: CdxRecord = {
+    url: "https://example.com/a.docx",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    status: "200",
+    digest: "sha1:A",
+    length: "100",
+    offset: "0",
+    filename: "crawl-data/CC-MAIN-2025-01/warc/a.warc.gz",
+  };
+
+  afterEach(() => {
+    mock.restore();
+  });
+
+  test("releases the body of each 503 response it retries", async () => {
+    const unavailable = new Response("Service Unavailable", { status: 503 });
+    const archived = Bun.gzipSync(new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "hello")));
+    spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(unavailable)
+      .mockResolvedValueOnce(new Response(archived, { status: 206 }));
+
+    const result = await fetchWarcRecord(record, { maxBackoffMs: 1 });
+    expect(text(result.content)).toBe("hello");
+    expect(unavailable.bodyUsed).toBe(true);
   });
 });

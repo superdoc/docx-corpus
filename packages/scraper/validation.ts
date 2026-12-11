@@ -74,18 +74,3 @@ export async function computeHash(data: Uint8Array): Promise<string> {
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-
-/**
- * Extract original filename from URL
- */
-export function extractFilename(url: string): string {
-  try {
-    const urlObj = new URL(url);
-    const path = urlObj.pathname;
-    const filename = path.split("/").pop() || "unknown.docx";
-    // Decode URL encoding
-    return decodeURIComponent(filename);
-  } catch {
-    return "unknown.docx";
-  }
-}

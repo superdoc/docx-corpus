@@ -6,6 +6,7 @@ import type { WarcResult } from "../commoncrawl/warc";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { type ProcessContext, processRecord } from "../scraper";
+import { computeHash } from "../validation";
 
 // The guarantees under test live in Postgres (transactions, advisory locks), so these tests need
 // a database with db/schema.sql applied. They delete every row in `documents`, so never point
@@ -28,6 +29,7 @@ const DOCX = new Uint8Array([
 ]);
 const URL_A = "https://a.example/x.docx";
 const URL_B = "https://b.example/x.docx";
+const URL_C = "https://c.example/x.docx";
 
 const returns = (content: Uint8Array) => async (): Promise<WarcResult> => ({
   content,
@@ -37,7 +39,7 @@ const fails = async (): Promise<WarcResult> => {
   throw new Error("WARC fetch failed: 404");
 };
 
-describe.skipIf(!url)("processRecord failed records", () => {
+describe.skipIf(!url)("processRecord outcomes", () => {
   let db: DbClient;
   let sql: SQL;
 
@@ -170,5 +172,66 @@ describe.skipIf(!url)("processRecord failed records", () => {
       run(URL_A, "C1", fails),
     ]);
     expect(await rows()).toEqual([`C1 uploaded ${URL_A}`]);
+  });
+
+  describe("bytes that were served as a correction", () => {
+    const RAW_ID = "raw-id-whose-key-now-serves-corrected-bytes";
+    let correctedId: string;
+
+    beforeEach(async () => {
+      correctedId = await computeHash(DOCX);
+      await sql`DELETE FROM document_corrections`;
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status)
+        VALUES (${RAW_ID}, ${URL_A}, 'C0', 'uploaded')
+      `;
+      await sql`
+        INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)
+        VALUES (${RAW_ID}, ${correctedId}, 'corrected', NOW())
+      `;
+    });
+
+    async function outcomes() {
+      const result = await sql<{ id: string; status: string; error_message: string | null }[]>`
+        SELECT id, status, error_message FROM documents WHERE id <> ${RAW_ID}
+      `;
+      return result.map((r) => `${r.status} ${r.error_message ?? ""}`.trim());
+    }
+
+    test("are recorded as a duplicate of the corrected document, not a new document", async () => {
+      await run(URL_B, "C1", returns(DOCX));
+      expect(await outcomes()).toEqual([`duplicate duplicate content of ${RAW_ID}`]);
+    });
+
+    test("from the corrected document's own URL are not a new document either", async () => {
+      await run(URL_A, "C1", returns(DOCX));
+      expect(await outcomes()).toEqual([`duplicate duplicate content of ${RAW_ID}`]);
+    });
+
+    test("do not revive a copy already marked as a duplicate", async () => {
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, error_message)
+        VALUES (${correctedId}, ${URL_B}, 'C0', 'duplicate', ${`duplicate content of ${RAW_ID}`})
+      `;
+      await run(URL_B, "C1", returns(DOCX));
+      await run(URL_C, "C1", returns(DOCX));
+      expect(await outcomes()).toEqual([
+        `duplicate duplicate content of ${RAW_ID}`,
+        `duplicate duplicate content of ${RAW_ID}`,
+        `duplicate duplicate content of ${RAW_ID}`,
+      ]);
+    });
+
+    test("count as new while the original URL still serves the uncorrected bytes", async () => {
+      await sql`UPDATE document_corrections SET served_at = NULL`;
+      await run(URL_B, "C1", returns(DOCX));
+      expect(await outcomes()).toEqual(["uploaded"]);
+    });
+
+    test("count as new when the correction was not made", async () => {
+      await sql`UPDATE document_corrections SET status = 'skipped', corrected_id = NULL`;
+      await run(URL_B, "C1", returns(DOCX));
+      expect(await outcomes()).toEqual(["uploaded"]);
+    });
   });
 });

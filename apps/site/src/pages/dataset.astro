@@ -65,7 +65,8 @@ const structuredData = {
     <table class="schema">
       <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
       <tbody>
-        <tr><td class="mono">id</td><td class="mono">string</td><td>SHA-256 of raw .docx bytes; also the R2 storage key</td></tr>
+        <tr><td class="mono">id</td><td class="mono">string</td><td>Stable document identifier and R2 storage key: the SHA-256 of the .docx as first scraped</td></tr>
+        <tr><td class="mono">sha256</td><td class="mono">string</td><td>SHA-256 of the file <code>url</code> serves; differs from <code>id</code> for files repaired on 2026-06-12</td></tr>
         <tr><td class="mono">filename</td><td class="mono">string</td><td>Original filename from source URL</td></tr>
         <tr><td class="mono">type</td><td class="mono">enum (10)</td><td>Form/structure label, see <a href={routes.classification()}>classification</a></td></tr>
         <tr><td class="mono">topic</td><td class="mono">enum (9)</td><td>Subject domain label</td></tr>

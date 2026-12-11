@@ -53,16 +53,17 @@ interface OutcomeKey {
 // Must select exactly the documents PENDING_WHERE in scripts/classification/classify.py
 // selects; apps/cli/classification.test.ts checks that the two match.
 export const CLASSIFICATION_PENDING_WHERE =
-  "extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 AND classification_model IS NULL";
+  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND word_count > 0 AND classification_model IS NULL";
 
 const CLASSIFICATION_NO_TEXT_WHERE =
-  "extracted_at IS NOT NULL AND extraction_error IS NULL AND COALESCE(word_count, 0) = 0 AND classification_model IS NULL";
+  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND COALESCE(word_count, 0) = 0 AND classification_model IS NULL";
 
 export interface DbClient {
   // Scraping
   // Writes one CDX URL's outcome in its crawl, replacing that URL's earlier failed rows.
   recordOutcome(doc: Partial<DocumentRecord> & OutcomeKey): Promise<void>;
-  getDocument(id: string): Promise<Pick<DocumentRecord, "source_url"> | null>;
+  // The document whose URL serves bytes hashing to `sha256`: a raw document already serving its correction before an exact match.
+  getDocument(sha256: string): Promise<Pick<DocumentRecord, "id" | "source_url"> | null>;
   getProcessedUrlHashes(opts?: { excludeFailed?: boolean }): Promise<Set<string>>;
   upsertDuplicateBatch(
     records: { id: string; sourceUrl: string; crawlId: string; filename: string }[],
@@ -142,9 +143,18 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       });
     },
 
-    async getDocument(id: string) {
-      const rows = await sql<{ source_url: string }[]>`
-        SELECT source_url FROM documents WHERE id = ${id}
+    async getDocument(sha256: string) {
+      const rows = await sql<{ id: string; source_url: string }[]>`
+        SELECT id, source_url FROM (
+          SELECT d.id, d.source_url, 0 AS rank
+          FROM document_corrections c JOIN documents d ON d.id = c.raw_id
+          WHERE c.corrected_id = ${sha256} AND c.status = 'corrected' AND c.served_at IS NOT NULL
+            AND d.status = 'uploaded'
+          UNION ALL
+          SELECT id, source_url, 1 AS rank FROM documents WHERE id = ${sha256}
+        ) matches
+        ORDER BY rank, id
+        LIMIT 1
       `;
       return rows[0] || null;
     },
@@ -252,7 +262,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     async getClassificationStats() {
       const result: { classified: number; pending: number; no_text: number }[] = await sql.unsafe(`
         SELECT
-          COUNT(*) FILTER (WHERE classification_model IS NOT NULL)::int as classified,
+          COUNT(*) FILTER (WHERE status = 'uploaded' AND classification_model IS NOT NULL)::int as classified,
           COUNT(*) FILTER (WHERE ${CLASSIFICATION_PENDING_WHERE})::int as pending,
           COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text
         FROM documents
@@ -261,7 +271,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       const byTypeRows = await sql<{ type: string; count: number }[]>`
         SELECT document_type as type, COUNT(*)::int as count
         FROM documents
-        WHERE document_type IS NOT NULL
+        WHERE status = 'uploaded' AND document_type IS NOT NULL
         GROUP BY document_type
       `;
 

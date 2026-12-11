@@ -24,6 +24,7 @@ interface LanguageFacet {
 
 interface DocumentRow {
   id: string;
+  sha256: string;
   filename: string | null;
   document_type: string;
   document_topic: string;
@@ -299,12 +300,12 @@ async function handleStats(query: QueryFn): Promise<Response> {
     `),
     query(`
       SELECT document_type AS id, COUNT(*)::int AS count
-      FROM documents WHERE document_type IS NOT NULL
+      FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL
       GROUP BY document_type ORDER BY count DESC
     `),
     query(`
       SELECT document_topic AS id, COUNT(*)::int AS count
-      FROM documents WHERE document_topic IS NOT NULL
+      FROM documents WHERE status = 'uploaded' AND document_topic IS NOT NULL
       GROUP BY document_topic ORDER BY count DESC
     `),
     query(`
@@ -374,7 +375,7 @@ function buildFilters(
   filters: Filters,
   exclude?: keyof typeof FILTER_COLUMNS,
 ): { where: string; params: unknown[]; paramIndex: number } {
-  const conditions: string[] = ["document_type IS NOT NULL"];
+  const conditions: string[] = ["status = 'uploaded'", "document_type IS NOT NULL"];
   const params: unknown[] = [];
 
   for (const [key, column] of Object.entries(FILTER_COLUMNS)) {
@@ -394,6 +395,12 @@ function buildFilters(
 
 // ---------- /documents ----------
 
+// documents/{id}.docx serves the corrected bytes once a correction has been served in place.
+const SERVED_SHA256 = `COALESCE((
+  SELECT c.corrected_id FROM document_corrections c
+  WHERE c.raw_id = documents.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
+), documents.id)`;
+
 async function handleDocuments(
   query: QueryFn,
   filters: Filters,
@@ -408,8 +415,8 @@ async function handleDocuments(
   const [countResult, rows, typeCounts, topicCounts, langCounts] = await Promise.all([
     query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
     query(
-      `SELECT id, original_filename AS filename, document_type, document_topic,
-              language, word_count, classification_confidence
+      `SELECT id, ${SERVED_SHA256} AS sha256, original_filename AS filename, document_type,
+              document_topic, language, word_count, classification_confidence
        FROM documents WHERE ${where}
        ORDER BY classification_confidence DESC NULLS LAST
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
@@ -439,6 +446,7 @@ async function handleDocuments(
   const total = (countResult[0]?.total as number | undefined) ?? 0;
   const documents = (rows as DocumentRow[]).map((r) => ({
     id: r.id,
+    sha256: r.sha256,
     filename: r.filename,
     type: r.document_type,
     topic: r.document_topic,

@@ -41,7 +41,8 @@ DEFAULT_MAX_CHARS = 2000
 # `corpus classify` count pending documents with CLASSIFICATION_PENDING_WHERE
 # in packages/shared/db.ts; apps/cli/classification.test.ts keeps them equal.
 PENDING_WHERE = """
-    extracted_at IS NOT NULL
+    status = 'uploaded'
+    AND extracted_at IS NOT NULL
     AND extraction_error IS NULL
     AND word_count > 0
     AND classification_model IS NULL
@@ -119,8 +120,10 @@ def get_classification_stats() -> dict:
         with conn.cursor() as cur:
             cur.execute(f"""
                 SELECT
-                    COUNT(*)::int as total,
-                    COUNT(*) FILTER (WHERE classification_model IS NOT NULL)::int as classified,
+                    COUNT(*) FILTER (WHERE status = 'uploaded')::int as total,
+                    COUNT(*) FILTER (
+                        WHERE status = 'uploaded' AND classification_model IS NOT NULL
+                    )::int as classified,
                     COUNT(*) FILTER (WHERE {PENDING_WHERE})::int as remaining
                 FROM documents
             """)

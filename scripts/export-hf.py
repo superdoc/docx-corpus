@@ -82,7 +82,8 @@ This dataset contains metadata for publicly available `.docx` files collected fr
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `id` | string | SHA-256 hash of the file (unique identifier) |
+| `id` | string | Stable document identifier, used in `url`. It is the SHA-256 of the file as first scraped, which for some files is no longer the file served (see below) |
+| `sha256` | string | SHA-256 of the file `url` serves today; check downloads against it |
 | `filename` | string | Original filename from the source URL |
 | `type` | string | Document type (10 classes) |
 | `topic` | string | Document topic (9 classes) |
@@ -99,11 +100,17 @@ legal, forms, reports, policies, educational, correspondence, technical, adminis
 
 government, education, healthcare, finance, legal_judicial, technology, environment, nonprofit, general
 
+### Identifiers and hashes
+
+Most files scraped before 2026-05-14 ended with 4 stray bytes after the ZIP data, which made Word for Mac report unreadable content. On 2026-06-12 every one of them that could be trimmed safely was replaced, at the same URL, by the same file without those bytes. Their `id` did not change, so `id` and `sha256` differ for them. For every other file they are equal.
+
 ## Download Files
 
 Each row includes a `url` column pointing to the `.docx` file on our CDN. You can download files directly:
 
 ```python
+import hashlib
+
 from datasets import load_dataset
 import requests
 
@@ -113,6 +120,7 @@ ds = load_dataset("superdoc-dev/docx-corpus", split="train")
 legal_en = ds.filter(lambda x: x["type"] == "legal" and x["language"] == "en")
 for row in legal_en:
     resp = requests.get(row["url"])
+    assert hashlib.sha256(resp.content).hexdigest() == row["sha256"]
     with open(f"corpus/{row['id']}.docx", "wb") as f:
         f.write(resp.content)
 ```
@@ -143,15 +151,18 @@ def export_parquet(output_path: str) -> int:
         with conn.cursor("export_cursor") as cur:
             cur.itersize = 10_000
             cur.execute("""
-                SELECT id, original_filename, document_type, document_topic,
-                       language, word_count, classification_confidence
-                FROM documents
-                WHERE document_type IS NOT NULL
-                ORDER BY id
+                SELECT d.id, d.original_filename, d.document_type, d.document_topic,
+                       d.language, d.word_count, d.classification_confidence,
+                       COALESCE(c.corrected_id, d.id)
+                FROM documents d
+                LEFT JOIN document_corrections c
+                  ON c.raw_id = d.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
+                WHERE d.status = 'uploaded' AND d.document_type IS NOT NULL
+                ORDER BY d.id
             """)
 
             ids, filenames, types, topics = [], [], [], []
-            languages, word_counts, confidences, urls = [], [], [], []
+            languages, word_counts, confidences, urls, hashes = [], [], [], [], []
 
             for row in tqdm(cur, desc="Reading rows", unit="rows"):
                 ids.append(row[0])
@@ -161,10 +172,12 @@ def export_parquet(output_path: str) -> int:
                 languages.append(row[4])
                 word_counts.append(row[5])
                 confidences.append(row[6])
+                hashes.append(row[7])
                 urls.append(f"{R2_BASE}/{row[0]}.docx")
 
         table = pa.table({
             "id": pa.array(ids, type=pa.string()),
+            "sha256": pa.array(hashes, type=pa.string()),
             "filename": pa.array(filenames, type=pa.string()),
             "type": pa.array(types, type=pa.string()),
             "topic": pa.array(topics, type=pa.string()),

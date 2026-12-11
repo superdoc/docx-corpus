@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
 
 const SITE = "https://docxcorp.us";
@@ -285,5 +286,81 @@ describe("caching", () => {
     await handleRequest(request("/stats"), deps({ query, cache }));
     await settle();
     expect(entries.size).toBe(0);
+  });
+});
+
+// Runs the handler's SQL against a database with db/schema.sql applied. Deletes every row in
+// `documents` and `document_corrections`, so never point TEST_DATABASE_URL at real data.
+describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
+  let sql: SQL;
+  let query: HandlerDeps["query"];
+
+  beforeAll(async () => {
+    sql = new SQL({ url: process.env.TEST_DATABASE_URL as string });
+    query = (text, params) => sql.unsafe(text, params);
+    await sql`DELETE FROM documents`;
+    await sql`DELETE FROM document_corrections`;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, document_topic,
+                             language, classification_confidence) VALUES
+        ('raw', 'https://a.example/1.docx', 'C1', 'uploaded', 'legal', 'finance', 'en', 0.9),
+        ('clean', 'https://b.example/1.docx', 'C2', 'duplicate', 'legal', 'finance', 'en', 0.8),
+        ('other', 'https://c.example/2.docx', 'C1', 'uploaded', 'forms', 'finance', 'en', 0.7)
+    `;
+    await sql`
+      INSERT INTO document_corrections (raw_id, corrected_id, status, served_at) VALUES
+        ('raw', 'clean', 'corrected', NOW()),
+        ('other', 'other-corrected', 'corrected', NULL)
+    `;
+  });
+
+  afterAll(async () => {
+    await sql?.close();
+  });
+
+  async function get(path: string) {
+    return handleRequest(request(path), deps({ query }));
+  }
+
+  test("/documents lists only uploaded documents", async () => {
+    const body = (await (await get("/documents")).json()) as {
+      documents: { id: string }[];
+      total: number;
+      facets: { types: { id: string; count: number }[] };
+    };
+    expect(body.documents.map((d) => d.id)).toEqual(["raw", "other"]);
+    expect(body.total).toBe(2);
+    expect(body.facets.types.map((t) => [t.id, t.count]).sort()).toEqual([
+      ["forms", 1],
+      ["legal", 1],
+    ]);
+  });
+
+  test("/documents gives the SHA-256 of the bytes each download serves", async () => {
+    const body = (await (await get("/documents")).json()) as {
+      documents: { id: string; sha256: string }[];
+    };
+    expect(body.documents).toMatchObject([
+      { id: "raw", sha256: "clean" },
+      { id: "other", sha256: "other" },
+    ]);
+  });
+
+  test("/stats counts only uploaded documents", async () => {
+    const body = (await (await get("/stats")).json()) as {
+      types: { id: string; count: number }[];
+      topics: { id: string; count: number }[];
+    };
+    expect(body.types.map((t) => [t.id, t.count]).sort()).toEqual([
+      ["forms", 1],
+      ["legal", 1],
+    ]);
+    expect(body.topics.map((t) => [t.id, t.count])).toEqual([["finance", 2]]);
+  });
+
+  test("/manifest lists only uploaded documents", async () => {
+    expect(await (await get("/manifest")).text()).toBe(
+      "https://docxcorp.us/documents/other.docx\nhttps://docxcorp.us/documents/raw.docx\n",
+    );
   });
 });

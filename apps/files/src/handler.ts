@@ -176,6 +176,8 @@ async function serveDocument(
 
   const headers = objectHeaders(request, object);
   object.writeHttpMetadata(headers);
+  const filename = key.slice(key.lastIndexOf("/") + 1);
+  headers.set("Content-Disposition", `attachment; filename="${filename}"`);
   const span = range ? resolveRange(range, object.size) : null;
   if (downloader && !isHead && (!span || span.start === 0)) meterKey(downloader, deps);
   if (span) {
@@ -228,6 +230,7 @@ A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it wi
 
 For wget -i, download a signed manifest with the key; its URLs work for 7 days without the header:
   curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest" -o manifest.txt
+  wget --content-disposition -i manifest.txt
 
 docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdoc.dev
 `;

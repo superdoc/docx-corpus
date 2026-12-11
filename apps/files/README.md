@@ -11,7 +11,7 @@ Cloudflare Worker for `docxcorp.us/documents/<id>.docx` and `docxcorp.us/keys/ap
 - `If-None-Match` and `If-Modified-Since` return 304; a failed `If-Match` or `If-Unmodified-Since` returns 412.
 - CORS for `https://docxcorp.us`, `https://www.docxcorp.us` and `http://localhost:3000`, for `GET` and `HEAD`, as the bucket's CORS policy allows.
 
-Two deliberate differences: a missing object returns a plain-text 404 instead of R2's HTML page, and methods other than `GET`, `HEAD` and `OPTIONS` return 405 instead of 401.
+Three deliberate differences: a missing object returns a plain-text 404 instead of R2's HTML page, methods other than `GET`, `HEAD` and `OPTIONS` return 405 instead of 401, and the file comes with `Content-Disposition: attachment; filename="<id>.docx"`, so `wget --content-disposition` names a file from a signed URL `<id>.docx` instead of keeping the query string.
 
 ## Metering
 

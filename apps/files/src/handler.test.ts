@@ -136,6 +136,7 @@ describe("GET a document", () => {
     expect(Object.fromEntries(response.headers)).toEqual({
       "accept-ranges": "bytes",
       "cache-control": "max-age=14400",
+      "content-disposition": `attachment; filename="${ID}.docx"`,
       "content-type": DOCX,
       etag: ETAG,
       "last-modified": LAST_MODIFIED,
@@ -630,6 +631,7 @@ describe("anonymous daily limit", () => {
         "",
         "For wget -i, download a signed manifest with the key; its URLs work for 7 days without the header:",
         '  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest" -o manifest.txt',
+        "  wget --content-disposition -i manifest.txt",
         "",
         "docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdoc.dev",
         "",

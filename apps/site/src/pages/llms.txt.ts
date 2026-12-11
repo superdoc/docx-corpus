@@ -24,12 +24,22 @@ Built by [SuperDoc](https://superdoc.dev), the open source DOCX Editor and Agent
 
 License: dataset metadata is ODC-BY 1.0 (https://opendatacommons.org/licenses/by/1-0/); credit it as "docx-corpus by SuperDoc (https://docxcorp.us)". Pipeline source: MIT. Individual document copyright remains with the original author.
 
+## Downloading files
+
+Metadata, the API (https://api.docxcorp.us) and the Hugging Face dataset are open. Downloading .docx files from https://docxcorp.us/documents/{id}.docx without a key is limited to 100 files per IP address per UTC day; over the limit, downloads return 429 with a Retry-After header. For more, the user can get a free key at ${absoluteUrl(routes.keys())} after signing in. Read the key from the DOCXCORPUS_KEY environment variable rather than writing it into code:
+
+- One file: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -O https://docxcorp.us/documents/{id}.docx\`
+- Bulk: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt\`, then \`wget -i manifest.txt\`. Each URL in a manifest fetched with a key is signed, needs no header, and stops working after 7 days.
+
+If DOCXCORPUS_KEY isn't set and the task needs more than 100 files, ask the user to create a key at ${absoluteUrl(routes.keys())}.
+
 ## Reference pages
 
 - [Dataset](${absoluteUrl(routes.dataset())}): schema, coverage, access methods, license
 - [Classification](${absoluteUrl(routes.classification())}): taxonomy, model, training procedure
 - [Quality](${absoluteUrl(routes.quality())}): validation, dedup, confidence distribution, known limitations
 - [Download](${absoluteUrl(routes.download())}): Hugging Face, REST API, manifest, code examples
+- [Keys](${absoluteUrl(routes.keys())}): free download keys for bulk .docx downloads
 
 ## Document types
 

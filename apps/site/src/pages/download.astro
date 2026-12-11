@@ -5,7 +5,8 @@ import { routes } from '../lib/routes';
 import { getCorpusStats } from '../lib/data';
 
 const { totalClassified } = await getCorpusStats();
-const MANIFEST_LINE_BYTES = 'https://docxcorp.us/documents/'.length + 64 + '.docx\n'.length;
+const SIGNED_QUERY_BYTES = '?exp=1800000000&kid=0123456789ab&sig='.length + 22;
+const MANIFEST_LINE_BYTES = 'https://docxcorp.us/documents/'.length + 64 + '.docx\n'.length + SIGNED_QUERY_BYTES;
 const manifestMB = Math.round((totalClassified * MANIFEST_LINE_BYTES) / 1_000_000);
 
 const title = 'Download · docx-corpus';
@@ -22,7 +23,7 @@ const description = 'Two ways to access docx-corpus: HuggingFace Parquet for met
   <div class="hero">
     <div class="kicker">Access</div>
     <h1>Two ways to pull docx-corpus</h1>
-    <p class="sub">HuggingFace for the metadata Parquet. R2 manifest for bulk .docx files. No signup, no API key.</p>
+    <p class="sub">HuggingFace for the metadata Parquet. R2 manifest for bulk .docx files. Without a key you can download 100 files a day; a <a href={routes.keys()}>free key</a> lifts the limit.</p>
   </div>
 
   <section>
@@ -54,15 +55,19 @@ print(ds[0])
 
   <section id="manifest" class="prose">
     <div class="section-label">Manifest + R2</div>
-    <p>Files live on Cloudflare R2 at <code>docxcorp.us/documents/&#123;id&#125;.docx</code>. The <code>id</code> is the document's stable identifier: the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their <code>id</code> and URL but now serve different bytes, so check a download against the <code>sha256</code> field from the API or HuggingFace dataset, not against the <code>id</code>. The manifest endpoint returns a newline-delimited list of those URLs, filtered by type/topic/language/confidence. Pipe it into <code>wget</code> or <code>curl</code> for bulk transfer.</p>
-    <pre><span class="c"># Manifest of English legal documents at 0.8+ confidence</span>
-curl <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en&amp;min_confidence=0.8"</span> -o manifest.txt
+    <p>Files live on Cloudflare R2 at <code>docxcorp.us/documents/&#123;id&#125;.docx</code>. Without a key, each IP address can download 100 files per UTC day; after that, downloads return 429 until 00:00 UTC. For more, <a href={routes.keys()}>sign in for a free key</a>. The <code>id</code> is the document's stable identifier: the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their <code>id</code> and URL but now serve different bytes, so check a download against the <code>sha256</code> field from the API or HuggingFace dataset, not against the <code>id</code>. The manifest endpoint returns a newline-delimited list of those URLs, filtered by type/topic/language/confidence. Pipe it into <code>wget</code> or <code>curl</code> for bulk transfer.</p>
+    <pre><span class="c"># Your free key from docxcorp.us/keys</span>
+export DOCXCORPUS_KEY=dxc_...
+
+<span class="c"># Signed manifest of English legal documents at 0.8+ confidence</span>
+curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en&amp;min_confidence=0.8"</span> -o manifest.txt
 
 <span class="c"># Bulk download (parallel 4)</span>
 xargs -n 1 -P 4 -a manifest.txt wget -q -P ./corpus/
 
 <span class="c"># Full classified set ({totalClassified.toLocaleString()} URLs, ~{manifestMB} MB text file)</span>
-curl <span class="c">"https://api.docxcorp.us/manifest"</span> -o all.txt</pre>
+curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest"</span> -o all.txt</pre>
+    <p>With a key, each manifest URL carries <code>exp</code>, <code>kid</code> and <code>sig</code> parameters: it downloads without the header, counts toward your key, and stops working after 7 days. Without a key, the manifest lists plain URLs, which count toward the anonymous limit. To fetch single files with the key, send it as a header: <code>curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -O &lt;url&gt;</code>.</p>
     <p>Manifest filter params: <code>type</code>, <code>topic</code>, <code>lang</code> (ISO 639-1), <code>min_confidence</code> (0.0 to 1.0). Capped at 2M URLs per response.</p>
     <p>If you already have the HuggingFace dataset and just want files for a subset you've filtered in Python, skip the manifest and use the <code>url</code> column directly.</p>
   </section>
@@ -78,7 +83,7 @@ text = requests.get(f<span class="c">"https://docxcorp.us/extracted/&#123;doc_id
 
   <section class="prose">
     <div class="section-label">Rate limits</div>
-    <p>R2 fronting is unmetered for normal research workloads. For full-corpus pulls, prefer the HuggingFace Parquet (one download) over hitting R2 several hundred thousand times. For scheduled pipelines that fetch heavily, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> first so we can plan capacity.</p>
+    <p>Metadata, the API and the HuggingFace Parquet are open. Downloading .docx files without a key is limited to 100 files per IP address per UTC day; over the limit, a download returns 429 with a <code>Retry-After</code> header. A <a href={routes.keys()}>free key</a> lifts the limit, and tells SuperDoc who uses the corpus. For full-corpus pulls, prefer the HuggingFace Parquet for metadata. For scheduled pipelines that fetch heavily, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> first so we can plan capacity.</p>
     <p>For interactive browsing (clicking through types/topics/filters in your browser), use the <a href={routes.home()}>homepage explorer</a>, which is backed by the same data.</p>
   </section>
 

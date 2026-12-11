@@ -1,8 +1,9 @@
 -- Schema for docx-corpus document tracking.
 --
 -- This is the production schema. A new database needs only this file. An
--- existing one runs the files in db/migrations/ it has not run yet, in order;
--- db/schema.test.ts checks that this file already contains what each does.
+-- existing one runs the files in db/migrations/ it has not run yet, in order,
+-- with `corpus db migrate`; db/schema.test.ts checks that this file already
+-- contains what each does.
 
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,                               -- SHA-256 of the file as scraped; dup-/failed-/removed- prefixed for rows without stored content
@@ -116,3 +117,11 @@ CREATE INDEX IF NOT EXISTS idx_document_fonts_declared
   ON document_fonts USING GIN (declared_fonts);
 CREATE INDEX IF NOT EXISTS idx_document_fonts_status
   ON document_fonts(scan_status);
+
+-- One row per file in db/migrations/ that `corpus db migrate` ran or recorded
+-- with --baseline, with the SHA-256 of the file it ran.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    name TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

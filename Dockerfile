@@ -3,7 +3,7 @@ FROM oven/bun:latest
 WORKDIR /app
 
 # Install Python and uv
-RUN apt-get update && apt-get install -y python3 python3-venv curl --no-install-recommends \
+RUN apt-get update && apt-get install -y python3 python3-venv curl postgresql-client --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:$PATH"
@@ -41,6 +41,7 @@ COPY packages/ ./packages/
 COPY apps/cli/ ./apps/cli/
 COPY ml/ ./ml/
 COPY scripts/ ./scripts/
+COPY db/ ./db/
 
 # Idle so operators can `docker exec` in for long runs (see README).
 ENTRYPOINT ["tail", "-f", "/dev/null"]

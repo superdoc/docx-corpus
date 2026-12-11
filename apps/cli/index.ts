@@ -4,6 +4,7 @@ import { ConfigError } from "@docx-corpus/shared";
 import { runCdxFilter } from "./commands/cdx-filter";
 import { runClassify } from "./commands/classify";
 import { runCrawls } from "./commands/crawls";
+import { runDb } from "./commands/db";
 import { runExport } from "./commands/export";
 import { runExtract } from "./commands/extract";
 import { runScrape } from "./commands/scrape";
@@ -26,6 +27,7 @@ Commands
   export      Export corpus metadata to HuggingFace
   status      Show corpus statistics
   takedown    Remove documents on request
+  db          Run database migrations (corpus db migrate)
 
 Options
   --help, -h       Show help for a command
@@ -81,6 +83,9 @@ async function main() {
       break;
     case "takedown":
       await runTakedown(commandArgs);
+      break;
+    case "db":
+      await runDb(commandArgs);
       break;
     default:
       console.error(`Unknown command: ${command}`);

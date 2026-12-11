@@ -49,6 +49,7 @@ Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)
   CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
                       R2 bucket holding the published files (required with --delete)
+  R2_ENDPOINT         Must be unset with --delete: a takedown removes the public files
 
 Examples
   corpus takedown --id 3f2a... --reason "Site owner request"
@@ -68,6 +69,11 @@ export interface TakedownDeps {
 function requireR2(): R2Config {
   const r2 = loadR2Config();
   if (!r2) throw new ConfigError("takedown --delete needs R2 credentials: the files are in R2");
+  if (r2.endpoint) {
+    throw new ConfigError(
+      `takedown --delete removes the public files from R2, not ${r2.endpoint}: unset R2_ENDPOINT`,
+    );
+  }
   return r2;
 }
 

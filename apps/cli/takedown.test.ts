@@ -108,6 +108,26 @@ describe("corpus takedown", () => {
     expect(calls).toEqual([]);
   });
 
+  test("refuses --delete before touching the database when R2_ENDPOINT points elsewhere", async () => {
+    const env = {
+      R2_ACCESS_KEY_ID: "key",
+      R2_SECRET_ACCESS_KEY: "secret",
+      R2_ENDPOINT: "http://localhost:9000",
+    };
+    const saved = Object.entries(env).map(([k]) => [k, process.env[k]] as const);
+    Object.assign(process.env, env);
+    try {
+      await expect(
+        runTakedown(["--id", "raw", "--reason", "Owner request", "--delete"]),
+      ).rejects.toThrow("unset R2_ENDPOINT");
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
   test("an id that names only corrected bytes counts as matched", async () => {
     const { deps, calls } = fakeDeps(plan);
     await runTakedown(["--id", "clean", "--reason", "Owner request", "--delete"], deps);

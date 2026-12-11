@@ -79,6 +79,7 @@ export async function fetchWarcRecord(
         rateLimiter?.reportError(response.status);
         const statusText = response.status === 429 ? "Too Many Requests" : "Service Unavailable";
         onError?.(response.status, record.url, `${response.status} ${statusText} - backing off`);
+        await response.body?.cancel();
         if (attempt < maxRetries) {
           await sleep(backoffDelay(attempt, maxBackoffMs));
           continue;

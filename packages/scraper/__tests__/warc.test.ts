@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { findPattern, parseWarcRecord } from "../commoncrawl/warc";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import { fetchWarcRecord, findPattern, parseWarcRecord } from "../commoncrawl/warc";
 import { originalFilename } from "../filename";
 
 describe("findPattern", () => {
@@ -162,5 +163,33 @@ describe("parseWarcRecord", () => {
       "short",
     );
     expect(text(parseWarcRecord(data).content)).toBe("short");
+  });
+});
+
+describe("fetchWarcRecord", () => {
+  const record: CdxRecord = {
+    url: "https://example.com/a.docx",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    status: "200",
+    digest: "sha1:A",
+    length: "100",
+    offset: "0",
+    filename: "crawl-data/CC-MAIN-2025-01/warc/a.warc.gz",
+  };
+
+  afterEach(() => {
+    mock.restore();
+  });
+
+  test("releases the body of each 503 response it retries", async () => {
+    const unavailable = new Response("Service Unavailable", { status: 503 });
+    const archived = Bun.gzipSync(new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "hello")));
+    spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(unavailable)
+      .mockResolvedValueOnce(new Response(archived, { status: 206 }));
+
+    const result = await fetchWarcRecord(record, { maxBackoffMs: 1 });
+    expect(text(result.content)).toBe("hello");
+    expect(unavailable.bodyUsed).toBe(true);
   });
 });

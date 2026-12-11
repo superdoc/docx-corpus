@@ -66,6 +66,12 @@ describe("warcRange", () => {
     expect(() => warcRange("10", "0")).toThrow("Invalid WARC byte range");
     expect(() => warcRange("1.5", "10")).toThrow("Invalid WARC byte range");
     expect(() => warcRange("abc", "10")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange("", "10")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange(" ", "10")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange("1e3", "10")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange("0x10", "10")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange("10", "")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange(-1, 10)).toThrow("Invalid WARC byte range");
   });
 });
 

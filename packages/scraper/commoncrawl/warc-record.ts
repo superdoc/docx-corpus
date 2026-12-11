@@ -8,12 +8,17 @@ export interface WarcResult {
 
 /** The HTTP Range header for a CDX record's `offset` and `length` within its WARC file. */
 export function warcRange(offset: number | string, length: number | string): string {
-  const start = Number(offset);
-  const size = Number(length);
-  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(size) || size < 1) {
+  const start = byteCount(offset);
+  const size = byteCount(length);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(size) || size < 1) {
     throw new Error(`Invalid WARC byte range: offset ${offset}, length ${length}`);
   }
   return `bytes=${start}-${start + size - 1}`;
+}
+
+/** Decimal digits only, so blank, signed, fractional, hex, and exponent forms are rejected. */
+function byteCount(value: number | string): number {
+  return /^\d+$/.test(String(value)) ? Number(value) : Number.NaN;
 }
 
 /** A WARC record is one gzip member; bytes that do not gunzip are parsed as they are. */

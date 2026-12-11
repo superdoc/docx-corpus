@@ -34,13 +34,15 @@ export function loadR2Config(): R2Config | null {
   };
 }
 
+/** The bucket, and the endpoint when R2_ENDPOINT replaces R2, for the command's Storage line. */
+export function describeR2(r2: R2Config): string {
+  return `R2 (${r2.endpoint ? `${r2.bucket} at ${r2.endpoint}` : r2.bucket})`;
+}
+
 /** R2 when its credentials are set, otherwise files under STORAGE_PATH. */
 export function loadStorage(): { storage: Storage; location: string } {
   const r2 = loadR2Config();
-  if (r2) {
-    const where = r2.endpoint ? `${r2.bucket} at ${r2.endpoint}` : r2.bucket;
-    return { storage: createR2Storage(r2), location: `R2 (${where})` };
-  }
+  if (r2) return { storage: createR2Storage(r2), location: describeR2(r2) };
   const localPath = process.env.STORAGE_PATH || "./corpus";
   return { storage: createLocalStorage(localPath), location: `local (${localPath})` };
 }

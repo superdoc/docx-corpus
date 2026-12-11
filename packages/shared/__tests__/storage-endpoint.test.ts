@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { loadR2Config, loadStorage } from "../config";
+import { describeR2, loadR2Config, loadStorage } from "../config";
 import { createR2Storage } from "../storage/r2";
 
 const KEYS = [
@@ -41,12 +41,21 @@ describe("loadR2Config", () => {
       secretAccessKey: "secret",
       bucket: "docx-corpus",
     });
+    expect(loadStorage().location).toBe("R2 (docx-corpus)");
   });
 
   test("R2_ENDPOINT alone is enough for a local store", () => {
     setEnv({ ...keys, R2_ENDPOINT: "http://localhost:9000", R2_BUCKET_NAME: "local" });
     expect(loadR2Config()).toMatchObject({ endpoint: "http://localhost:9000", bucket: "local" });
     expect(loadStorage().location).toBe("R2 (local at http://localhost:9000)");
+  });
+
+  test("describeR2 names the endpoint only when it replaces R2", () => {
+    const base = { accountId: "acct", accessKeyId: "key", secretAccessKey: "secret", bucket: "b" };
+    expect(describeR2(base)).toBe("R2 (b)");
+    expect(describeR2({ ...base, endpoint: "http://localhost:8333" })).toBe(
+      "R2 (b at http://localhost:8333)",
+    );
   });
 });
 

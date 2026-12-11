@@ -34,7 +34,12 @@ export class UsageCounter extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    this.store.close(new Date());
+    try {
+      this.store.close(new Date());
+    } catch (error) {
+      this.alarmChecked = false;
+      throw error;
+    }
     await this.ctx.storage.setAlarm(nextClose(new Date()));
   }
 }

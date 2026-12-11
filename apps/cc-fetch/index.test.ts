@@ -42,6 +42,7 @@ function fakeDeps(overrides: Partial<Deps> = {}) {
     gets: [] as string[],
     puts: [] as { key: string; body: Uint8Array }[],
     sleeps: 0,
+    clock: 0,
   };
   const deps: Deps = {
     getRange: async (key, range) => {
@@ -52,9 +53,11 @@ function fakeDeps(overrides: Partial<Deps> = {}) {
     put: async (key, body) => {
       calls.puts.push({ key, body });
     },
-    sleep: async () => {
+    sleep: async (ms) => {
       calls.sleeps++;
+      calls.clock += ms;
     },
+    now: () => calls.clock,
     ...overrides,
   };
   return { deps, calls };
@@ -68,8 +71,11 @@ const record = (overrides: Partial<CcFetchRecord> = {}): CcFetchRecord => ({
   ...overrides,
 });
 
-const run = (deps: Deps, records: CcFetchRecord[] = [record()]) =>
-  createHandler(deps)({ crawlId: "CC-MAIN-2026-12", records });
+const run = (deps: Deps, records: CcFetchRecord[] = [record()], remainingMs?: number) =>
+  createHandler(deps)(
+    { crawlId: "CC-MAIN-2026-12", records },
+    remainingMs === undefined ? undefined : { getRemainingTimeInMillis: () => remainingMs },
+  );
 
 describe("cc-fetch", () => {
   test("reads each record's byte range from its WARC file and stages a new docx under incoming/", async () => {
@@ -152,6 +158,44 @@ describe("cc-fetch", () => {
       error: "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
     });
     expect(attempts).toBe(6);
+  });
+
+  describe("with the invocation's remaining time", () => {
+    const alwaysSlowDown = async () => {
+      throw slowDown();
+    };
+
+    test("stops retrying when the next backoff would leave under 30 seconds", async () => {
+      const { deps, calls } = fakeDeps({ getRange: alwaysSlowDown });
+      expect((await run(deps, [record()], 35_000)).results[0]).toEqual({
+        url: record().url,
+        status: "fetch_failed",
+        error:
+          "S3 GetObject failed after 3 attempts, with no time left to retry: SlowDown: Please reduce your request rate.",
+      });
+      expect(calls.clock).toBeLessThan(5_000);
+    });
+
+    test("fails records it has not started once that time is used up", async () => {
+      const { deps, calls } = fakeDeps();
+      expect((await run(deps, [record()], 30_000)).results[0]).toEqual({
+        url: record().url,
+        status: "fetch_failed",
+        error: "The invocation ran out of time before this record",
+      });
+      expect(calls.gets).toEqual([]);
+    });
+
+    test("returns a result for every record of a fully throttled batch inside a 300-second timeout", async () => {
+      const { deps, calls } = fakeDeps({ getRange: alwaysSlowDown });
+      const records = Array.from({ length: 50 }, (_, i) =>
+        record({ url: `https://a.example/${i}` }),
+      );
+      const { results } = await run(deps, records, 300_000);
+      expect(results.map((r) => r.status)).toEqual(records.map(() => "fetch_failed"));
+      // The fake clock adds up every record's backoff as if none ran in parallel.
+      expect(calls.clock).toBeLessThan(270_000);
+    });
   });
 
   test("does not retry a missing WARC file", async () => {

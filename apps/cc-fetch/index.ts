@@ -25,6 +25,8 @@ const COMMONCRAWL_BUCKET = "commoncrawl";
 const MAX_RETRIES = 5;
 const MAX_BACKOFF_MS = 16_000;
 const PARALLEL_RECORDS = 8;
+/** Time kept back from the Lambda timeout to finish reads in flight, upload, and return results. */
+const RESERVE_MS = 30_000;
 
 export interface Deps {
   /** Reads a byte range of an object in the commoncrawl bucket. */
@@ -33,6 +35,12 @@ export interface Deps {
   exists: (key: string) => Promise<boolean>;
   put: (key: string, body: Uint8Array) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
+  now: () => number;
+}
+
+/** The part of the Lambda context the handler uses. */
+export interface LambdaContext {
+  getRemainingTimeInMillis(): number;
 }
 
 type AwsError = { name?: string; message?: string; $metadata?: { httpStatusCode?: number } };
@@ -49,29 +57,46 @@ function isRetryable(err: unknown): boolean {
   return name === "SlowDown" || status === undefined || status === 429 || status >= 500;
 }
 
-async function getWithRetry(key: string, range: string, deps: Deps): Promise<Uint8Array> {
+/** Gives up early rather than back off past `deadline`, so the invocation still returns its results. */
+async function getWithRetry(
+  key: string,
+  range: string,
+  deps: Deps,
+  deadline: number,
+): Promise<Uint8Array> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await deps.getRange(key, range);
     } catch (err) {
+      const failed = `S3 GetObject failed after ${attempt + 1} attempts`;
       if (attempt === MAX_RETRIES || !isRetryable(err)) {
-        throw new Error(`S3 GetObject failed after ${attempt + 1} attempts: ${errorText(err)}`);
+        throw new Error(`${failed}: ${errorText(err)}`);
       }
-      await deps.sleep(backoffDelay(attempt, MAX_BACKOFF_MS));
+      const delay = backoffDelay(attempt, MAX_BACKOFF_MS);
+      if (deps.now() + delay >= deadline) {
+        throw new Error(`${failed}, with no time left to retry: ${errorText(err)}`);
+      }
+      await deps.sleep(delay);
     }
   }
 }
 
-async function fetchRecord(record: CcFetchRecord, deps: Deps): Promise<CcFetchResult> {
+async function fetchRecord(
+  record: CcFetchRecord,
+  deps: Deps,
+  deadline: number,
+): Promise<CcFetchResult> {
   const { url } = record;
   let content: Uint8Array;
   let contentDisposition: string | undefined;
   try {
+    if (deps.now() >= deadline)
+      throw new Error("The invocation ran out of time before this record");
     if (typeof record.warcFilename !== "string" || !record.warcFilename) {
       throw new Error("Record has no warcFilename");
     }
     const range = warcRange(record.offset, record.length);
-    const body = await getWithRetry(record.warcFilename, range, deps);
+    const body = await getWithRetry(record.warcFilename, range, deps, deadline);
     ({ content, contentDisposition } = parseWarcRecord(decodeWarcBytes(body)));
   } catch (err) {
     return { url, status: "fetch_failed", error: errorText(err) };
@@ -101,13 +126,18 @@ async function fetchRecord(record: CcFetchRecord, deps: Deps): Promise<CcFetchRe
 }
 
 export function createHandler(deps: Deps) {
-  return async (event: CcFetchRequest): Promise<CcFetchResponse> => {
+  return async (event: CcFetchRequest, context?: LambdaContext): Promise<CcFetchResponse> => {
     const records = event?.records;
     if (!Array.isArray(records) || records.length > CC_FETCH_MAX_RECORDS) {
       throw new Error(`records must be an array of at most ${CC_FETCH_MAX_RECORDS} records`);
     }
+    const deadline = context
+      ? deps.now() + context.getRemainingTimeInMillis() - RESERVE_MS
+      : Number.POSITIVE_INFINITY;
     const limit = pLimit(PARALLEL_RECORDS);
-    const results = await Promise.all(records.map((r) => limit(() => fetchRecord(r, deps))));
+    const results = await Promise.all(
+      records.map((r) => limit(() => fetchRecord(r, deps, deadline))),
+    );
 
     const counts: Record<string, number> = {};
     for (const { status } of results) counts[status] = (counts[status] ?? 0) + 1;
@@ -147,12 +177,16 @@ export function awsDeps(commoncrawl: S3Client, r2: S3Client, bucket: string): De
       );
     },
     sleep,
+    now: Date.now,
   };
 }
 
 let handle: ReturnType<typeof createHandler> | undefined;
 
-export async function handler(event: CcFetchRequest): Promise<CcFetchResponse> {
+export async function handler(
+  event: CcFetchRequest,
+  context: LambdaContext,
+): Promise<CcFetchResponse> {
   handle ??= createHandler(
     awsDeps(
       // getWithRetry is the only retry policy, so SlowDown is not retried twice over.
@@ -168,5 +202,5 @@ export async function handler(event: CcFetchRequest): Promise<CcFetchResponse> {
       requiredEnv("R2_BUCKET_NAME"),
     ),
   );
-  return handle(event);
+  return handle(event, context);
 }

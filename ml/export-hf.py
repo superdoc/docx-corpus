@@ -110,6 +110,8 @@ Most files scraped before 2026-05-14 ended with 4 stray bytes after the ZIP data
 
 Each row includes a `url` column pointing to the `.docx` file on our CDN. You can download files directly:
 
+Without a key, file downloads are limited to 100 per IP address per day; for bulk downloads, get a free key at https://docxcorp.us/keys and send it as `Authorization: Bearer $$DOCXCORPUS_KEY`.
+
 ```python
 import hashlib
 

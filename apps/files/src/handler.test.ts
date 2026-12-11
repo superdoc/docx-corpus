@@ -1,0 +1,384 @@
+import { describe, expect, test } from "bun:test";
+import {
+  type ByteRange,
+  type DocumentBucket,
+  type HandlerDeps,
+  handleRequest,
+  type StoredObject,
+  type StoredObjectBody,
+} from "./handler";
+
+const ID = "5078747afec134839ca5009f296730a89e0c877e9d00085186a7c6c307ce784c";
+const URL_PATH = `/documents/${ID}.docx`;
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const ETAG = '"7fd8c7cd419ffdf57b6703bf4e542f72"';
+const UPLOADED = new Date("2026-06-12T20:01:45.123Z");
+const LAST_MODIFIED = "Fri, 12 Jun 2026 20:01:45 GMT";
+const BYTES = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
+
+function matchesAny(header: string, etag: string, weak: boolean): boolean {
+  return header.split(",").some((raw) => {
+    const tag = raw.trim();
+    if (tag === "*") return true;
+    return (weak ? tag.replace(/^W\//, "") : tag) === etag;
+  });
+}
+
+function preconditionsPass(headers: Headers, uploaded: Date): boolean {
+  const seconds = Math.floor(uploaded.getTime() / 1000) * 1000;
+  const ifMatch = headers.get("If-Match");
+  if (ifMatch !== null && !matchesAny(ifMatch, ETAG, false)) return false;
+  const ifUnmodified = Date.parse(headers.get("If-Unmodified-Since") ?? "");
+  if (ifMatch === null && !Number.isNaN(ifUnmodified) && seconds > ifUnmodified) return false;
+  const ifNoneMatch = headers.get("If-None-Match");
+  if (ifNoneMatch !== null) return !matchesAny(ifNoneMatch, ETAG, true);
+  const ifModified = Date.parse(headers.get("If-Modified-Since") ?? "");
+  return Number.isNaN(ifModified) || seconds > ifModified;
+}
+
+function fakeBucket(objects: Record<string, Uint8Array> = { [`documents/${ID}.docx`]: BYTES }) {
+  const calls: { method: string; key: string; range?: ByteRange }[] = [];
+  const cancelled: string[] = [];
+
+  function metadata(size: number): StoredObject {
+    return {
+      size,
+      httpEtag: ETAG,
+      uploaded: UPLOADED,
+      writeHttpMetadata(headers) {
+        headers.set("Content-Type", DOCX);
+      },
+    };
+  }
+
+  const bucket: DocumentBucket = {
+    async get(key, { onlyIf, range }) {
+      calls.push({ method: "get", key, range });
+      const bytes = objects[key];
+      if (!bytes) return null;
+      const object = metadata(bytes.length);
+      if (!preconditionsPass(onlyIf, object.uploaded)) return object;
+      let slice = bytes;
+      if (range && "suffix" in range) slice = bytes.slice(Math.max(bytes.length - range.suffix, 0));
+      else if (range) {
+        if (range.offset >= bytes.length) {
+          throw new Error("get: The requested range is not satisfiable (10039)");
+        }
+        const end = range.length === undefined ? bytes.length : range.offset + range.length;
+        slice = bytes.slice(range.offset, end);
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(slice);
+          controller.close();
+        },
+        cancel() {
+          cancelled.push(key);
+        },
+      });
+      const withBody: StoredObjectBody = { ...object, body };
+      return withBody;
+    },
+    async head(key) {
+      calls.push({ method: "head", key });
+      const bytes = objects[key];
+      return bytes ? metadata(bytes.length) : null;
+    },
+  };
+  return { bucket, calls, cancelled };
+}
+
+function request(path: string, init: RequestInit = {}): Request {
+  return new Request(`https://docxcorp.us${path}`, init);
+}
+
+function deps(overrides: Partial<HandlerDeps> = {}): HandlerDeps {
+  return { bucket: fakeBucket().bucket, ...overrides };
+}
+
+async function bytesOf(response: Response): Promise<Uint8Array> {
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+describe("GET a document", () => {
+  test("returns the stored bytes with the bucket's headers", async () => {
+    const response = await handleRequest(request(URL_PATH), deps());
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "accept-ranges": "bytes",
+      "cache-control": "max-age=14400",
+      "content-type": DOCX,
+      etag: ETAG,
+      "last-modified": LAST_MODIFIED,
+      vary: "Origin",
+      "x-robots-tag": "noindex",
+    });
+  });
+
+  test("reads the object at documents/<id>.docx", async () => {
+    const { bucket, calls } = fakeBucket();
+    await handleRequest(request(URL_PATH), deps({ bucket }));
+    expect(calls).toEqual([{ method: "get", key: `documents/${ID}.docx`, range: undefined }]);
+  });
+
+  test("ignores the query string", async () => {
+    const response = await handleRequest(request(`${URL_PATH}?download=1`), deps());
+    expect(response.status).toBe(200);
+  });
+
+  test("returns 404 for a well-formed id that isn't stored", async () => {
+    const missing = "0".repeat(64);
+    const response = await handleRequest(request(`/documents/${missing}.docx`), deps());
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("max-age=14400");
+    expect(response.headers.get("vary")).toBe("Origin");
+    expect(response.headers.get("x-robots-tag")).toBe("noindex");
+  });
+});
+
+describe("id validation", () => {
+  const invalid = [
+    `/documents/${ID.toUpperCase()}.docx`,
+    `/documents/${ID.slice(1)}.docx`,
+    `/documents/${ID}0.docx`,
+    `/documents/${ID}`,
+    `/documents/${ID}.txt`,
+    `/documents/${ID}.docx/extra`,
+    `/documents/${"g".repeat(64)}.docx`,
+    `/documents/..%2F${ID}.docx`,
+    `/documents/sub/${ID}.docx`,
+    `/extracted/${ID}.docx`,
+    "/documents/",
+  ];
+
+  for (const path of invalid) {
+    test(`404 without touching the bucket: ${path}`, async () => {
+      const { bucket, calls } = fakeBucket();
+      const response = await handleRequest(request(path), deps({ bucket }));
+      expect(response.status).toBe(404);
+      expect(calls).toEqual([]);
+    });
+  }
+});
+
+describe("HEAD a document", () => {
+  test("returns the GET headers and the length without a body", async () => {
+    const { bucket, cancelled } = fakeBucket();
+    const response = await handleRequest(request(URL_PATH, { method: "HEAD" }), deps({ bucket }));
+    expect(response.status).toBe(200);
+    expect(response.body).toBeNull();
+    expect(response.headers.get("content-length")).toBe(String(BYTES.length));
+    expect(response.headers.get("content-type")).toBe(DOCX);
+    expect(response.headers.get("etag")).toBe(ETAG);
+    expect(response.headers.get("last-modified")).toBe(LAST_MODIFIED);
+    expect(response.headers.get("accept-ranges")).toBe("bytes");
+    expect(cancelled).toEqual([`documents/${ID}.docx`]);
+  });
+
+  test("answers 304 to a matching If-None-Match", async () => {
+    const init = { method: "HEAD", headers: { "If-None-Match": ETAG } };
+    const response = await handleRequest(request(URL_PATH, init), deps());
+    expect(response.status).toBe(304);
+  });
+
+  test("returns 404 for a missing document", async () => {
+    const path = `/documents/${"a".repeat(64)}.docx`;
+    const response = await handleRequest(request(path, { method: "HEAD" }), deps());
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("range requests", () => {
+  async function ranged(range: string, extra: Record<string, string> = {}) {
+    return handleRequest(request(URL_PATH, { headers: { Range: range, ...extra } }), deps());
+  }
+
+  test("bytes=0-99 returns the first 100 bytes", async () => {
+    const response = await ranged("bytes=0-99");
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-range")).toBe(`bytes 0-99/${BYTES.length}`);
+    expect(response.headers.get("content-type")).toBe(DOCX);
+    expect(response.headers.get("etag")).toBe(ETAG);
+    expect(response.headers.get("accept-ranges")).toBeNull();
+    expect(await bytesOf(response)).toEqual(BYTES.slice(0, 100));
+  });
+
+  test("an open range runs to the end", async () => {
+    const response = await ranged("bytes=990-");
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-range")).toBe(`bytes 990-999/${BYTES.length}`);
+    expect(await bytesOf(response)).toEqual(BYTES.slice(990));
+  });
+
+  test("a suffix range returns the last bytes", async () => {
+    const response = await ranged("bytes=-10");
+    expect(response.headers.get("content-range")).toBe(`bytes 990-999/${BYTES.length}`);
+    expect(await bytesOf(response)).toEqual(BYTES.slice(990));
+  });
+
+  test("a range past the end is cut at the last byte", async () => {
+    const response = await ranged("bytes=900-99999");
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-range")).toBe(`bytes 900-999/${BYTES.length}`);
+    expect(await bytesOf(response)).toEqual(BYTES.slice(900));
+  });
+
+  test("a range starting past the end is 416", async () => {
+    const response = await ranged("bytes=5000-");
+    expect(response.status).toBe(416);
+    expect(response.headers.get("content-range")).toBe(`bytes */${BYTES.length}`);
+    expect(response.headers.get("etag")).toBe(ETAG);
+    expect(response.body).toBeNull();
+  });
+
+  for (const header of ["bytes=abc", "bytes=10-5", "bytes=0-1,5-6", "items=0-1", "bytes=-0"]) {
+    test(`ignores ${header} and returns the whole file`, async () => {
+      const response = await ranged(header);
+      expect(response.status).toBe(200);
+      expect(await bytesOf(response)).toEqual(BYTES);
+    });
+  }
+
+  test("If-Range with the current ETag keeps the range", async () => {
+    const response = await ranged("bytes=0-9", { "If-Range": ETAG });
+    expect(response.status).toBe(206);
+  });
+
+  test("If-Range with the Last-Modified date keeps the range", async () => {
+    const response = await ranged("bytes=0-9", { "If-Range": LAST_MODIFIED });
+    expect(response.status).toBe(206);
+  });
+
+  test("If-Range with another ETag returns the whole file", async () => {
+    const response = await ranged("bytes=0-9", { "If-Range": '"stale"' });
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+  });
+
+  test("If-Range with another ETag ignores an unsatisfiable range", async () => {
+    const response = await ranged("bytes=5000-", { "If-Range": '"stale"' });
+    expect(response.status).toBe(200);
+  });
+});
+
+describe("conditional requests", () => {
+  async function conditional(headers: Record<string, string>) {
+    return handleRequest(request(URL_PATH, { headers }), deps());
+  }
+
+  for (const value of [ETAG, `W/${ETAG}`, "*", `"other", ${ETAG}`]) {
+    test(`If-None-Match: ${value} is 304`, async () => {
+      const response = await conditional({ "If-None-Match": value });
+      expect(response.status).toBe(304);
+      expect(response.body).toBeNull();
+      expect(Object.fromEntries(response.headers)).toEqual({
+        "cache-control": "max-age=14400",
+        etag: ETAG,
+        "last-modified": LAST_MODIFIED,
+        vary: "Origin",
+        "x-robots-tag": "noindex",
+      });
+    });
+  }
+
+  test("If-None-Match with another ETag returns the file", async () => {
+    const response = await conditional({ "If-None-Match": '"other"' });
+    expect(response.status).toBe(200);
+  });
+
+  test("If-Modified-Since at Last-Modified is 304", async () => {
+    const response = await conditional({ "If-Modified-Since": LAST_MODIFIED });
+    expect(response.status).toBe(304);
+  });
+
+  test("If-Modified-Since before Last-Modified returns the file", async () => {
+    const response = await conditional({ "If-Modified-Since": "Thu, 01 Jan 2026 00:00:00 GMT" });
+    expect(response.status).toBe(200);
+  });
+
+  test("a matching If-None-Match wins over a range", async () => {
+    const response = await conditional({ "If-None-Match": ETAG, Range: "bytes=0-9" });
+    expect(response.status).toBe(304);
+  });
+
+  test("If-Match with another ETag is 412", async () => {
+    const response = await conditional({ "If-Match": '"other"' });
+    expect(response.status).toBe(412);
+  });
+
+  test("If-Match with the current ETag returns the file", async () => {
+    const response = await conditional({ "If-Match": ETAG });
+    expect(response.status).toBe(200);
+  });
+
+  test("If-Unmodified-Since before Last-Modified is 412", async () => {
+    const response = await conditional({ "If-Unmodified-Since": "Thu, 01 Jan 2026 00:00:00 GMT" });
+    expect(response.status).toBe(412);
+  });
+});
+
+describe("CORS", () => {
+  for (const origin of [
+    "https://docxcorp.us",
+    "https://www.docxcorp.us",
+    "http://localhost:3000",
+  ]) {
+    test(`allows ${origin}`, async () => {
+      const response = await handleRequest(
+        request(URL_PATH, { headers: { Origin: origin } }),
+        deps(),
+      );
+      expect(response.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(response.headers.get("vary")).toBe("Origin");
+    });
+  }
+
+  test("leaves other origins without CORS headers", async () => {
+    const headers = { Origin: "https://example.com" };
+    const response = await handleRequest(request(URL_PATH, { headers }), deps());
+    expect(response.status).toBe(200);
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  test("answers a preflight from an allowed origin", async () => {
+    const headers = {
+      Origin: "https://docxcorp.us",
+      "Access-Control-Request-Method": "GET",
+      "Access-Control-Request-Headers": "range",
+    };
+    const response = await handleRequest(request(URL_PATH, { method: "OPTIONS", headers }), deps());
+    expect(response.status).toBe(204);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "access-control-allow-headers": "range",
+      "access-control-allow-methods": "GET, HEAD",
+      "access-control-allow-origin": "https://docxcorp.us",
+      "access-control-max-age": "86400",
+      vary: "Origin",
+      "x-robots-tag": "noindex",
+    });
+  });
+
+  test("rejects a preflight from another origin", async () => {
+    const headers = { Origin: "https://example.com", "Access-Control-Request-Method": "GET" };
+    const response = await handleRequest(request(URL_PATH, { method: "OPTIONS", headers }), deps());
+    expect(response.status).toBe(403);
+  });
+
+  test("rejects a preflight for another method", async () => {
+    const headers = { Origin: "https://docxcorp.us", "Access-Control-Request-Method": "POST" };
+    const response = await handleRequest(request(URL_PATH, { method: "OPTIONS", headers }), deps());
+    expect(response.status).toBe(403);
+  });
+
+  test("rejects OPTIONS without an origin", async () => {
+    const response = await handleRequest(request(URL_PATH, { method: "OPTIONS" }), deps());
+    expect(response.status).toBe(400);
+  });
+});
+
+test("other methods are 405", async () => {
+  const response = await handleRequest(request(URL_PATH, { method: "POST" }), deps());
+  expect(response.status).toBe(405);
+  expect(response.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
+});

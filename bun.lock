@@ -54,6 +54,14 @@
         "@docx-corpus/shared": "workspace:*",
       },
     },
+    "apps/files": {
+      "name": "docx-corpus-files",
+      "devDependencies": {
+        "@cloudflare/workers-types": "^4.20260307.1",
+        "typescript": "^6.0.3",
+        "wrangler": "^4.71.0",
+      },
+    },
     "apps/site": {
       "name": "@docx-corpus/site",
       "version": "0.0.0",
@@ -736,6 +744,8 @@
     "diff": ["diff@9.0.0", "", {}, "sha512-svtcdpS8CgJyqAjEQIXdb3OjhFVVYjzGAPO8WGCmRbrml64SPw/jJD4GoE98aR7r25A0XcgrK3F02yw9R/vhQw=="],
 
     "docx-corpus-api": ["docx-corpus-api@workspace:apps/api"],
+
+    "docx-corpus-files": ["docx-corpus-files@workspace:apps/files"],
 
     "dom-serializer": ["dom-serializer@2.0.0", "", { "dependencies": { "domelementtype": "^2.3.0", "domhandler": "^5.0.2", "entities": "^4.2.0" } }, "sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg=="],
 

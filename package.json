@@ -6,6 +6,7 @@
     "apps/cc-fetch",
     "apps/cdx-filter",
     "apps/cli",
+    "apps/files",
     "apps/site",
     "packages/*"
   ],

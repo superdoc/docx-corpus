@@ -39,7 +39,7 @@ aws iam attach-role-policy --role-name lambda-cdx-filter \
 
 ### 2. Deploy
 
-Run from `apps/cdx-filter`. The Lambda gets the R2 keys from the `production` profile in [`secretspec.toml`](../../secretspec.toml). The subshell exports `AWS_PROFILE` and `R2_BUCKET_NAME` from the root `.env` without leaving them in your shell, and the AWS CLI prints only the function's state, not its environment:
+Run from `apps/cdx-filter`. The Lambda gets the R2 keys from the `production` profile in [`secretspec.toml`](../../secretspec.toml). The subshell exports the root `.env` (including `R2_BUCKET_NAME`, and `AWS_PROFILE` if you set it there) without leaving it in your shell, and the AWS CLI prints only the function's state, not its environment:
 
 ```bash
 bun install
@@ -72,7 +72,7 @@ bun run deploy
 
 ### Rotate the R2 keys
 
-The Lambda keeps its own copy of the R2 key pair. After saving a new pair with `secretspec set`, give it to the Lambda and wait for the update to finish. Lambda keeps the old pair until then, so revoke it only after this prints `Successful`. If the update or the wait fails, keep the old pair active:
+The Lambda keeps its own copy of the R2 key pair. After saving a new pair with `secretspec set`, give it to the Lambda and wait for the update to finish. Lambda keeps the old pair until then. After this prints `Successful`, wait 15 minutes (the function's timeout) so invocations that started with the old pair can finish, then revoke it. If the update or the wait fails, keep the old pair active:
 
 ```bash
 (set -a && . ../../.env && set +a && secretspec run --profile production -- sh -c '

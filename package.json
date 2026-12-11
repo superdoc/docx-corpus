@@ -12,7 +12,7 @@
     "corpus": "bun run apps/cli/index.ts",
     "lint": "biome check",
     "typecheck": "bun run --filter '*' typecheck",
-    "test": "bun run --cwd packages/scraper test && bun run --cwd apps/cli test",
+    "test": "bun test",
     "build": "bun run --cwd apps/cli build",
     "setup:extractor": "bun run --cwd packages/extractor setup",
     "prepare": "lefthook install",

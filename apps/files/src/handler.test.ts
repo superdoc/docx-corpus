@@ -220,6 +220,12 @@ describe("range requests", () => {
     expect(await bytesOf(response)).toEqual(BYTES.slice(0, 100));
   });
 
+  test("the range unit is case-insensitive", async () => {
+    const response = await ranged("Bytes=0-9");
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-range")).toBe(`bytes 0-9/${BYTES.length}`);
+  });
+
   test("an open range runs to the end", async () => {
     const response = await ranged("bytes=990-");
     expect(response.status).toBe(206);
@@ -541,6 +547,11 @@ describe("usage report", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual(REPORT);
+  });
+
+  test("accepts the auth scheme in any case", async () => {
+    const response = await usageRequest({ headers: { Authorization: `bearer ${TOKEN}` } });
+    expect(response.status).toBe(200);
   });
 
   for (const authorization of [null, "Bearer wrong", `Basic ${TOKEN}`, TOKEN, "Bearer "]) {

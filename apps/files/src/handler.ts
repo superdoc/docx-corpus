@@ -123,11 +123,12 @@ async function usage(request: Request, deps: HandlerDeps): Promise<Response> {
 }
 
 async function bearerMatches(header: string | null, token: string | undefined): Promise<boolean> {
-  if (!token || !header?.startsWith("Bearer ")) return false;
+  const credentials = /^Bearer (.+)$/i.exec(header ?? "")?.[1];
+  if (!token || !credentials) return false;
   const encoder = new TextEncoder();
   const digest = async (value: string) =>
     new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
-  const given = await digest(header.slice("Bearer ".length));
+  const given = await digest(credentials);
   const expected = await digest(token);
   let difference = 0;
   for (let i = 0; i < expected.length; i++) difference |= (given[i] ?? 0) ^ (expected[i] ?? 0);
@@ -135,7 +136,7 @@ async function bearerMatches(header: string | null, token: string | undefined): 
 }
 
 export function parseRange(header: string | null): ByteRange | undefined {
-  const match = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null;
+  const match = header ? /^bytes=(\d*)-(\d*)$/i.exec(header.trim()) : null;
   if (!match) return undefined;
   const [, first, last] = match;
   if (first === "" && last === "") return undefined;

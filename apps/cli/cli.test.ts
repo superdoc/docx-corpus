@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CrawlDeps } from "@docx-corpus/scraper";
 import { filterMissingShards, runCdxFilter } from "./commands/cdx-filter";
 import { retryKind } from "./commands/extract";
-import { parseCrawlSpec } from "./commands/scrape";
+import { parseCrawlSpec, parseFetchFlags } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
 
 describe("filterMissingShards", () => {
@@ -66,6 +66,30 @@ describe("parseCrawlSpec", () => {
 
   test("a list of only commas has no IDs", () => {
     expect(parseCrawlSpec(",,,")).toEqual({ ids: [] });
+  });
+});
+
+describe("parseFetchFlags", () => {
+  test("fetches over HTTPS by default", () => {
+    expect(parseFetchFlags({})).toBeUndefined();
+    expect(parseFetchFlags({ fetch: "https" })).toBeUndefined();
+  });
+
+  test("--fetch lambda defaults to us-east-1 and 10 invocations", () => {
+    expect(parseFetchFlags({ fetch: "lambda" })).toEqual({ region: "us-east-1", invocations: 10 });
+    expect(
+      parseFetchFlags({ fetch: "lambda", region: "us-west-2", "lambda-concurrency": "4" }),
+    ).toEqual({ region: "us-west-2", invocations: 4 });
+  });
+
+  test("rejects other sources and Lambda settings without --fetch lambda", () => {
+    expect(() => parseFetchFlags({ fetch: "s3" })).toThrow(
+      '--fetch must be https or lambda, got "s3"',
+    );
+    expect(() => parseFetchFlags({ "lambda-concurrency": "4" })).toThrow("need --fetch lambda");
+    expect(() => parseFetchFlags({ fetch: "lambda", "lambda-concurrency": "0" })).toThrow(
+      "--lambda-concurrency must be a positive integer",
+    );
   });
 });
 

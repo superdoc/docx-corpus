@@ -18,6 +18,7 @@ import {
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import pLimit from "p-limit";
+import { ccFetchInvoker, lambdaSender, lambdaSource, r2StagingFor } from "./commoncrawl/cc-fetch";
 import { type CdxRecord, streamCdxFromR2 } from "./commoncrawl/cdx-r2";
 import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./commoncrawl/crawls";
 import { getLatestCrawlId } from "./commoncrawl/index";
@@ -90,6 +91,42 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     return;
   }
 
+  try {
+    await oneAtATime(fetched.sha256, () => recordDocx(record, fetched, ctx, scopedId, filename));
+  } catch (err) {
+    await fetched.discard().catch(() => {});
+    throw err;
+  }
+}
+
+/** Runs `fn` once every earlier call with the same key has settled. */
+function keyedQueue() {
+  const tails = new Map<string, Promise<void>>();
+  return <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const result = (tails.get(key) ?? Promise.resolve()).then(fn);
+    const tail = result.then(
+      () => {},
+      () => {},
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    return result;
+  };
+}
+
+// Captures of the same bytes take turns, so the first is recorded under the hash and the others
+// see it and become duplicates instead of replacing its source URL.
+const oneAtATime = keyedQueue();
+
+async function recordDocx(
+  record: CdxRecord,
+  fetched: Extract<FetchedRecord, { kind: "docx" }>,
+  { db, crawlId, stats }: ProcessContext,
+  scopedId: string,
+  filename: string,
+) {
   const hash = fetched.sha256;
 
   // A document taken down stays down, whichever URL serves its bytes and whatever its URL serves now
@@ -159,6 +196,8 @@ export interface ScrapeOptions {
   allowPartial?: boolean;
   crawlIds?: string[];
   version: string;
+  /** Fetch WARC records through the cc-fetch Lambda instead of data.commoncrawl.org. */
+  lambda?: { region: string; invocations: number };
 }
 
 export interface ScrapeDeps {
@@ -176,7 +215,7 @@ export interface ScrapeDeps {
     >
   >;
   createStorage: (r2: R2Config) => Storage;
-  createSource: (storage: Storage, options: ScrapeOptions) => WarcSource;
+  createSource: (storage: Storage, r2: R2Config, options: ScrapeOptions) => WarcSource;
   streamCdx: (r2: R2Config, crawlId: string) => AsyncIterable<CdxRecord>;
   crawlCompleteness: (r2: R2Config, crawlId: string) => Promise<CrawlCompleteness>;
   generateManifest: typeof generateManifest;
@@ -185,7 +224,14 @@ export interface ScrapeDeps {
 const defaultDeps: ScrapeDeps = {
   createDb,
   createStorage: createR2Storage,
-  createSource: (storage, { config }) => httpsSource(storage, config.crawl.concurrency),
+  createSource: (storage, r2, { config, lambda }) => {
+    if (!lambda) return httpsSource(storage, config.crawl.concurrency);
+    return lambdaSource({
+      invoke: ccFetchInvoker(lambdaSender(lambda.region)),
+      staging: r2StagingFor(r2),
+      invocations: lambda.invocations,
+    });
+  },
   streamCdx: streamCdxFromR2,
   crawlCompleteness: (r2, crawlId) => getCrawlCompleteness(crawlId, r2CrawlDeps(r2)),
   generateManifest,
@@ -239,11 +285,12 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     }
 
     const storage = deps.createStorage(r2);
-    const source = deps.createSource(storage, options);
+    const source = deps.createSource(storage, r2, options);
 
     section("Configuration");
     keyValue("Storage", describeR2(r2));
     keyValue("Crawl(s)", resolvedCrawlIds.join(", "));
+    keyValue("Fetch", options.lambda ? `cc-fetch Lambda (${options.lambda.region})` : "HTTPS");
     keyValue("Workers", source.concurrency);
     if (force) keyValue("Force", "re-process all URLs");
     if (retryFailed) keyValue("Retry", "re-download failed URLs");

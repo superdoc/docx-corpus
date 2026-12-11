@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "apps/api",
+    "apps/cc-fetch",
     "apps/cdx-filter",
     "apps/cli",
     "apps/site",

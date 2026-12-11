@@ -3,6 +3,7 @@
   "release-type": "node",
   "include-component-in-tag": true,
   "packages": {
+    "apps/cc-fetch": { "component": "cc-fetch" },
     "apps/cdx-filter": { "component": "cdx-filter" }
   }
 }

@@ -155,7 +155,8 @@ let handle: ReturnType<typeof createHandler> | undefined;
 export async function handler(event: CcFetchRequest): Promise<CcFetchResponse> {
   handle ??= createHandler(
     awsDeps(
-      new S3Client({ region: "us-east-1" }),
+      // getWithRetry is the only retry policy, so SlowDown is not retried twice over.
+      new S3Client({ region: "us-east-1", maxAttempts: 1 }),
       new S3Client({
         region: "auto",
         endpoint: `https://${requiredEnv("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,

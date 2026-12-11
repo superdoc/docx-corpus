@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS documents (
     removed_at TIMESTAMP WITH TIME ZONE,
     removal_reason TEXT,
 
+    classified_at TIMESTAMP WITH TIME ZONE,            -- set by ml/classify.py; NULL for rows labeled before migration 013
+
     CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate', 'removed')),
     CONSTRAINT removal_recorded CHECK (
       status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)

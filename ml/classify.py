@@ -448,7 +448,8 @@ def run_modal(args):
                         cur.execute(
                             """
                             UPDATE documents SET document_type=%s, document_topic=%s,
-                                classification_confidence=%s, classification_model=%s
+                                classification_confidence=%s, classification_model=%s,
+                                classified_at=NOW()
                             WHERE id=%s
                         """,
                             (

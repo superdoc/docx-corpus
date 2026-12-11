@@ -1,5 +1,7 @@
 """
-stdlib unittest tests for classify.py's pending query, error handling, and text fetching.
+stdlib unittest tests for classify.py's pending query, error handling, text
+fetching, and label writes. The label write tests run only when
+TEST_DATABASE_URL is set; they insert and delete their own rows.
 
 Run with:
   uv run --project ml --locked python -I ml/test_classify.py
@@ -8,6 +10,7 @@ Run with:
 import argparse
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import threading
@@ -16,10 +19,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import psycopg2
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import classify  # noqa: E402
 import common  # noqa: E402
+
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 
 class PendingQueryTests(unittest.TestCase):
@@ -208,6 +215,49 @@ class FetchTextsTests(unittest.TestCase):
         with mock.patch.object(common, "TEXT_BASE_URL", self.base):
             texts = common.fetch_documents_text_parallel(["present", "missing"])
         self.assertEqual(texts, {"present": "Hello world", "missing": ""})
+
+
+@unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
+class SaveLabelsTests(unittest.TestCase):
+    IDS = ("test-classify-labeled", "test-classify-untouched")
+
+    def setUp(self):
+        self.conn = psycopg2.connect(TEST_DATABASE_URL)
+        self.conn.autocommit = True
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
+            for doc_id in self.IDS:
+                cur.execute(
+                    "INSERT INTO documents (id, source_url, crawl_id, status, word_count)"
+                    " VALUES (%s, %s, 'CC-MAIN-TEST', 'uploaded', 50)",
+                    (doc_id, f"https://example.com/{doc_id}.docx"),
+                )
+
+    def tearDown(self):
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
+        self.conn.close()
+
+    def test_labeling_a_document_records_when(self):
+        label = {
+            "id": self.IDS[0],
+            "document_type": "legal",
+            "document_topic": "finance",
+            "confidence": 0.8,
+            "model": "xlm-roberta-base-v2",
+        }
+        with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
+            self.assertEqual(common.save_labels_to_db([label]), 1)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, document_type, classified_at > NOW() - interval '1 minute'"
+                " FROM documents WHERE id IN %s ORDER BY id",
+                (self.IDS,),
+            )
+            self.assertEqual(
+                cur.fetchall(),
+                [(self.IDS[0], "legal", True), (self.IDS[1], None, None)],
+            )
 
 
 if __name__ == "__main__":

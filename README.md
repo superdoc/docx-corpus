@@ -110,12 +110,13 @@ bun test
 bun run check:python   # ruff, pyright and the Python tests; needs uv
 ```
 
-The database tests run only when `TEST_DATABASE_URL` is set. They delete every row in `documents` and `document_corrections`, so point it at a separate database:
+The database tests in `bun test` and `bun run check:python` run only when `TEST_DATABASE_URL` is set. The TypeScript ones delete every row in `documents` and `document_corrections`, so point it at a separate database:
 
 ```bash
 docker exec docx-corpus-postgres-1 createdb -U postgres docx_corpus_test 2>/dev/null || true
 docker exec -i docx-corpus-postgres-1 psql -U postgres -d docx_corpus_test < db/schema.sql
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun test
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun run check:python
 ```
 
 `db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. `bun run corpus db migrate` lists the migrations a database hasn't run, and `--apply` runs them in order with `psql -v ON_ERROR_STOP=1`, stopping at the first failure. It records each one in `schema_migrations` with its SHA-256 and refuses to run if a recorded file has changed. A database created from `schema.sql` runs `--apply` once to record every migration, which changes nothing there; one migrated by hand records them without running them with `--baseline <last file it ran>`. A recorded migration never runs again, so rerun the recurring cleanup in `010_mark_corrected_copies_duplicate.sql` directly with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/010_mark_corrected_copies_duplicate.sql` after every `corpus classify` run and after any later `serve_corrected_inplace.py --commit`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have. The migrations upgrade production only. A local database created from a `schema.sql` written before it matched production has different column types, nullability, index names, and column order that no migration changes, so recreate it from the current `schema.sql`.

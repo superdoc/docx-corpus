@@ -170,16 +170,18 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       await sql.begin(async (tx) => {
         // Serialize captures of the same URL in the same crawl until commit.
         await tx`SELECT pg_advisory_xact_lock(hashtext(${doc.source_url}), hashtext(${doc.crawl_id}))`;
+        // Only failed- rows are failed captures; a failed row under a content hash is a stored
+        // file found unreadable (migration 014) and stays, like a success.
         await tx`
           DELETE FROM documents
           WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-            AND status = 'failed' AND id <> ${doc.id}
+            AND status = 'failed' AND id LIKE 'failed-%' AND id <> ${doc.id}
         `;
         if (doc.status === "failed") {
           const [settled] = await tx`
             SELECT 1 FROM documents
             WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-              AND status <> 'failed'
+              AND (status <> 'failed' OR id NOT LIKE 'failed-%')
             LIMIT 1
           `;
           // A failure never replaces or sits beside a success; drop any row under its own ID too.

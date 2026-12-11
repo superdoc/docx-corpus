@@ -127,6 +127,18 @@ describe.skipIf(!url)("migration 014", () => {
     expect(row).toEqual({ status: "failed", crawl_id: "C1" });
   });
 
+  test("a failed download of the same capture keeps the document and adds no failure", async () => {
+    await sql.unsafe(migration);
+    await db.recordOutcome({
+      id: "failed-truncated-c1",
+      source_url: "https://example.com/truncated.docx",
+      crawl_id: "C1",
+      status: "failed",
+      error_message: "Request timeout",
+    });
+    expect(await outcomes()).toEqual(after);
+  });
+
   test("a takedown still deletes the stored file", async () => {
     await sql.unsafe(migration);
     const plan = await db.getTakedownPlan({ ids: [], urls: ["https://example.com/truncated.docx"] });

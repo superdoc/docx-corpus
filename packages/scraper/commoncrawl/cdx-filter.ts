@@ -1,61 +1,59 @@
 import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 
-const CDX_PATHS_URL = (crawlId: string) =>
-  `https://data.commoncrawl.org/crawl-data/${crawlId}/cc-index.paths.gz`;
+export type InvokeCdxShard = (payload: { cdxPath: string; crawlId: string }) => Promise<void>;
 
-/**
- * Fetch CDX index paths for a given crawl ID.
- * Returns the list of S3 keys (e.g. "crawl-data/CC-MAIN-2026-08/indexes/cdx-00001.gz").
- */
-async function fetchCdxPaths(crawlId: string): Promise<string[]> {
-  const res = await fetch(CDX_PATHS_URL(crawlId));
-  if (!res.ok) throw new Error(`Failed to fetch CDX paths for ${crawlId}: ${res.status}`);
+export function lambdaInvoker(region = "us-east-1"): InvokeCdxShard {
+  const lambda = new LambdaClient({ region });
+  return async (payload) => {
+    const { StatusCode } = await lambda.send(
+      new InvokeCommand({
+        FunctionName: "cdx-filter",
+        InvocationType: InvocationType.Event,
+        Payload: JSON.stringify(payload),
+      }),
+    );
+    if (StatusCode !== 202) throw new Error(`Lambda returned status ${StatusCode}`);
+  };
+}
 
-  const buffer = await res.arrayBuffer();
-  const decompressed = Bun.gunzipSync(new Uint8Array(buffer));
-  const text = new TextDecoder().decode(decompressed);
-
-  return text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+export interface CdxFilterInvocation {
+  queued: string[];
+  failed: { path: string; error: string }[];
 }
 
 /**
- * Invoke the cdx-filter Lambda for a single crawl.
- * Fires async (Event) invocations in parallel batches and returns how many it queued.
+ * Queue one async (Event) cdx-filter Lambda invocation per CDX shard path, in parallel batches.
+ * A failed invocation does not stop the rest; it is reported in `failed`.
  */
 export async function invokeCdxFilter(
   crawlId: string,
-  options: { region?: string; concurrency?: number } = {},
-): Promise<number> {
-  const region = options.region || "us-east-1";
+  shardPaths: string[],
+  options: { invoke: InvokeCdxShard; concurrency?: number },
+): Promise<CdxFilterInvocation> {
   const concurrency = options.concurrency || 10;
+  const result: CdxFilterInvocation = { queued: [], failed: [] };
 
-  const lambda = new LambdaClient({ region });
-  const paths = await fetchCdxPaths(crawlId);
-
-  console.log(`  Found ${paths.length} CDX files for ${crawlId}`);
-
-  // Invoke in batches to avoid overwhelming Lambda
-  let invoked = 0;
-  for (let i = 0; i < paths.length; i += concurrency) {
-    const batch = paths.slice(i, i + concurrency);
-    await Promise.all(
-      batch.map((cdxPath) =>
-        lambda.send(
-          new InvokeCommand({
-            FunctionName: "cdx-filter",
-            InvocationType: InvocationType.Event,
-            Payload: JSON.stringify({ cdxPath, crawlId }),
-          }),
-        ),
-      ),
+  for (let i = 0; i < shardPaths.length; i += concurrency) {
+    const batch = shardPaths.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(
+      batch.map((cdxPath) => options.invoke({ cdxPath, crawlId })),
     );
-    invoked += batch.length;
-    process.stdout.write(`\r  Invoked ${invoked}/${paths.length} lambdas`);
+    settled.forEach((outcome, j) => {
+      if (outcome.status === "fulfilled") {
+        result.queued.push(batch[j]);
+      } else {
+        const { reason } = outcome;
+        result.failed.push({
+          path: batch[j],
+          error: reason instanceof Error ? reason.message : String(reason),
+        });
+      }
+    });
+    process.stdout.write(
+      `\r  Invoked ${result.queued.length + result.failed.length}/${shardPaths.length} lambdas`,
+    );
   }
-  console.log(); // newline after progress
+  if (shardPaths.length > 0) console.log();
 
-  return invoked;
+  return result;
 }

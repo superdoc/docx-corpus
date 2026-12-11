@@ -1,7 +1,33 @@
 import { describe, expect, test } from "bun:test";
+import type { CrawlDeps } from "@docx-corpus/scraper";
+import { filterMissingShards } from "./commands/cdx-filter";
 import { retryKind } from "./commands/extract";
 import { parseCrawlSpec } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
+
+describe("filterMissingShards", () => {
+  const shard = (n: number) => `cc-index/collections/C/indexes/cdx-0000${n}.gz`;
+  const deps: CrawlDeps = {
+    fetch: async () =>
+      new Response(Bun.gzipSync(new TextEncoder().encode([0, 1, 2].map(shard).join("\n")))),
+    listObjects: async () => [{ key: "cdx-filtered/C/cdx-00001.jsonl", size: 1 }],
+  };
+
+  test("invokes the Lambda only for a partial crawl's missing shards and returns those that failed", async () => {
+    const invoked: string[] = [];
+    const failed = await filterMissingShards(
+      "C",
+      deps,
+      async ({ cdxPath }) => {
+        invoked.push(cdxPath);
+        if (cdxPath === shard(2)) throw new Error("throttled");
+      },
+      10,
+    );
+    expect(invoked).toEqual([shard(0), shard(2)]);
+    expect(failed).toEqual([shard(2)]);
+  });
+});
 
 describe("parseCrawlSpec", () => {
   test("a bare number is a count of the latest crawls", () => {

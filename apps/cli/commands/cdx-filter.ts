@@ -1,5 +1,15 @@
-import { getAllCrawlIds, invokeCdxFilter, listFilteredCrawls } from "@docx-corpus/scraper";
-import { blank, header, keyValue, loadR2Config, section } from "@docx-corpus/shared";
+import {
+  type CrawlCompleteness,
+  type CrawlDeps,
+  getAllCrawlIds,
+  type InvokeCdxShard,
+  invokeCdxFilter,
+  lambdaInvoker,
+  listFilteredCrawls,
+  planCdxFilter,
+  r2CrawlDeps,
+} from "@docx-corpus/scraper";
+import { blank, ConfigError, header, keyValue, loadR2Config, section } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 
 const HELP = `
@@ -8,13 +18,19 @@ corpus cdx-filter - Filter Common Crawl indexes for .docx URLs via Lambda
 Usage
   corpus cdx-filter [options]
 
-With no flags, shows available vs already-filtered crawls.
-Pass --crawl or --all to invoke the Lambda and process new crawls.
+With no flags, shows which crawls are complete, partial, or unfiltered.
+A crawl is complete when R2 has a filtered file for every CDX shard
+Common Crawl lists for it.
+
+Filtering a crawl invokes the Lambda only for its missing shards: all of
+them for an unfiltered crawl, the missing ones for a partial crawl, none
+for a complete crawl. Invocations run asynchronously, so wait for them
+to finish before re-running, or in-flight shards are invoked again.
 
 Options
   --crawl <id>      Filter a specific crawl (e.g. CC-MAIN-2026-08)
-  --all             Filter all missing crawls
-  --latest <n>      Filter the latest N missing crawls
+  --all             Filter every crawl that is not complete
+  --latest <n>      Filter the latest N crawls that are not complete
   --region <r>      AWS region for Lambda (default: us-east-1)
   --concurrency <n> Parallel Lambda invocations per crawl (default: 10)
   --help, -h        Show this help
@@ -26,11 +42,38 @@ Environment Variables
   R2_SECRET_ACCESS_KEY        R2 secret key
 
 Examples
-  corpus cdx-filter                          # Show missing crawls
-  corpus cdx-filter --crawl CC-MAIN-2026-08  # Filter one crawl
-  corpus cdx-filter --latest 3               # Filter 3 newest missing
-  corpus cdx-filter --all                    # Filter everything missing
+  corpus cdx-filter                          # Show crawl status
+  corpus cdx-filter --crawl CC-MAIN-2026-08  # Filter one crawl's missing shards
+  corpus cdx-filter --latest 3               # Filter 3 newest incomplete crawls
+  corpus cdx-filter --all                    # Filter everything incomplete
 `;
+
+const MONITOR = "aws logs tail /aws/lambda/cdx-filter --follow --region us-east-1";
+
+export function describeCompleteness({ status, expected, present, missing }: CrawlCompleteness) {
+  if (status === "complete") return `complete, ${expected.length} shards`;
+  if (status === "unfiltered") return `unfiltered, ${expected.length} shards`;
+  return `partial, ${present.length}/${expected.length} shards (${missing.length} missing)`;
+}
+
+/** Invokes the Lambda for each shard a crawl is missing. Returns the shard paths that failed to queue. */
+export async function filterMissingShards(
+  crawlId: string,
+  deps: CrawlDeps,
+  invoke: InvokeCdxShard,
+  concurrency: number,
+): Promise<string[]> {
+  const { completeness, shardPaths } = await planCdxFilter(crawlId, deps);
+  console.log(`  ${crawlId}: ${describeCompleteness(completeness)}`);
+  if (shardPaths.length === 0) return [];
+
+  const { queued, failed } = await invokeCdxFilter(crawlId, shardPaths, { invoke, concurrency });
+  console.log(`  Queued ${queued.length} Lambda invocations`);
+  for (const { path, error } of failed) {
+    console.error(`  Failed to queue ${path}: ${error}`);
+  }
+  return failed.map((f) => f.path);
+}
 
 export async function runCdxFilter(args: string[]) {
   const flags = parseFlags(args, HELP, {
@@ -42,82 +85,84 @@ export async function runCdxFilter(args: string[]) {
   });
   const { crawl: crawlId, all: filterAll, region } = flags;
   const latest = positiveInt(flags.latest, "--latest");
-  const concurrency = positiveInt(flags.concurrency, "--concurrency");
+  const concurrency = positiveInt(flags.concurrency, "--concurrency") ?? 10;
+
+  const r2 = loadR2Config();
+  if (!r2) {
+    throw new ConfigError(
+      "Cloudflare R2 credentials are required to check filtered shards. " +
+        "Set CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY",
+    );
+  }
+  const deps = r2CrawlDeps(r2);
 
   header("docx-corpus", "cdx-filter");
 
-  // Fetch available crawls from Common Crawl API
   console.log("Fetching crawl index from Common Crawl...");
   const allCrawlIds = await getAllCrawlIds();
   console.log(`Found ${allCrawlIds.length} crawls available\n`);
 
-  // If filtering a specific crawl, just do it
+  let toProcess: string[];
   if (crawlId) {
     if (!allCrawlIds.includes(crawlId)) {
-      console.error(`Unknown crawl ID: ${crawlId}`);
-      console.error("Use 'corpus cdx-filter' to see available crawls");
-      process.exit(1);
+      throw new ConfigError(
+        `Unknown crawl ID: ${crawlId}. Use 'corpus cdx-filter' to see available crawls`,
+      );
+    }
+    toProcess = [crawlId];
+  } else {
+    const filtered = await listFilteredCrawls(deps);
+    const statusById = new Map(filtered.map((c) => [c.id, c.completeness]));
+    const complete = filtered.filter((c) => c.completeness.status === "complete");
+    const partial = filtered.filter((c) => c.completeness.status === "partial");
+    const unfiltered = allCrawlIds.filter((id) => !statusById.has(id));
+    const incomplete = allCrawlIds.filter((id) => statusById.get(id)?.status !== "complete");
+
+    section(`Crawl status (${allCrawlIds.length} total)`);
+    keyValue("Complete", `${complete.length} crawls`);
+    keyValue("Partial", `${partial.length} crawls`);
+    keyValue("Unfiltered", `${unfiltered.length} crawls`);
+    blank();
+
+    if (partial.length > 0) {
+      section("Partial crawls (newest first)");
+      for (const crawl of partial) keyValue(crawl.id, describeCompleteness(crawl.completeness));
+      blank();
     }
 
-    section(`Filtering ${crawlId}`);
-    const invoked = await invokeCdxFilter(crawlId, { region, concurrency });
-    console.log(`Queued ${invoked} Lambda invocations for ${crawlId}`);
-    blank();
-    console.log(
-      "Monitor progress: aws logs tail /aws/lambda/cdx-filter --follow --region us-east-1",
-    );
-    return;
+    if (unfiltered.length > 0) {
+      section("Unfiltered crawls (newest first)");
+      for (const id of unfiltered.slice(0, 20)) console.log(`  ${id}`);
+      if (unfiltered.length > 20) console.log(`  ... and ${unfiltered.length - 20} more`);
+      blank();
+    }
+
+    if (!filterAll && !latest) {
+      if (incomplete.length > 0) {
+        console.log("To filter incomplete crawls (only missing shards are invoked):");
+        console.log("  corpus cdx-filter --latest 1       # newest incomplete");
+        console.log(`  corpus cdx-filter --all            # all ${incomplete.length} incomplete`);
+        console.log(`  corpus cdx-filter --crawl ${incomplete[0]}  # specific crawl`);
+      }
+      return;
+    }
+
+    toProcess = filterAll ? incomplete : incomplete.slice(0, latest);
   }
 
-  // Compare against what's already filtered in R2
-  const r2 = loadR2Config();
-  if (!r2) {
-    console.error("Cloudflare R2 credentials required to check filtered crawls");
-    console.error("Set CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY");
+  const invoke = lambdaInvoker(region);
+  const failed: string[] = [];
+  section(`Filtering ${toProcess.length} crawl${toProcess.length === 1 ? "" : "s"}`);
+  for (const id of toProcess) {
+    failed.push(...(await filterMissingShards(id, deps, invoke, concurrency)));
+  }
+
+  blank();
+  console.log(`Monitor: ${MONITOR}`);
+  if (failed.length > 0) {
+    console.error(
+      `${failed.length} Lambda invocation(s) failed to queue. Re-run the same command to retry the missing shards.`,
+    );
     process.exit(1);
   }
-
-  const filtered = await listFilteredCrawls(r2);
-  const filteredIds = new Set(filtered.map((c) => c.id));
-  const missing = allCrawlIds.filter((id) => !filteredIds.has(id));
-
-  section(`Crawl status (${allCrawlIds.length} total)`);
-  keyValue("Filtered", `${filtered.length} crawls`);
-  keyValue("Missing", `${missing.length} crawls`);
-  blank();
-
-  if (missing.length > 0) {
-    section("Missing crawls (newest first)");
-    for (const id of missing.slice(0, 20)) {
-      console.log(`  ${id}`);
-    }
-    if (missing.length > 20) {
-      console.log(`  ... and ${missing.length - 20} more`);
-    }
-    blank();
-  }
-
-  // If --all or --latest, process missing crawls
-  if (!filterAll && !latest) {
-    if (missing.length > 0) {
-      console.log("To filter missing crawls:");
-      console.log(`  corpus cdx-filter --latest 1       # newest missing`);
-      console.log(`  corpus cdx-filter --all            # all ${missing.length} missing`);
-      console.log(`  corpus cdx-filter --crawl ${missing[0]}  # specific crawl`);
-    }
-    return;
-  }
-
-  const toProcess = filterAll ? missing : missing.slice(0, latest);
-
-  section(`Filtering ${toProcess.length} crawl${toProcess.length > 1 ? "s" : ""}`);
-  for (const id of toProcess) {
-    console.log(`\nProcessing ${id}...`);
-    const invoked = await invokeCdxFilter(id, { region, concurrency });
-    console.log(`  Queued ${invoked} Lambda invocations`);
-  }
-
-  blank();
-  console.log(`Done! ${toProcess.length} crawl(s) queued for filtering.`);
-  console.log("Monitor: aws logs tail /aws/lambda/cdx-filter --follow --region us-east-1");
 }

@@ -28,8 +28,14 @@ Options
                     <id>,<id>   Comma-separated list
   --force, -f       Re-process all URLs from scratch
   --retry-failed    Re-download only previously failed URLs
+  --allow-partial   Scrape crawls that are missing filtered CDX shards
   --verbose, -v     Show detailed logs for debugging
   --help, -h        Show this help
+
+Each crawl must be completely filtered (see 'corpus crawls'). A crawl
+missing CDX shards is refused unless --allow-partial is passed. The run
+exits non-zero, without regenerating the manifest, if reading a crawl's
+filtered CDX records from R2 fails partway.
 
 Environment Variables
   CRAWL_ID             Common Crawl index ID (e.g., CC-MAIN-2025-51)
@@ -47,6 +53,7 @@ export async function runScrape(args: string[]) {
     verbose: { type: "boolean", short: "v" },
     force: { type: "boolean", short: "f" },
     "retry-failed": { type: "boolean" },
+    "allow-partial": { type: "boolean" },
   });
   const config = loadConfig();
   const spec = flags.crawl === undefined ? undefined : parseCrawlSpec(flags.crawl);
@@ -79,6 +86,7 @@ export async function runScrape(args: string[]) {
     verbose: flags.verbose,
     force: flags.force,
     retryFailed: flags["retry-failed"],
+    allowPartial: flags["allow-partial"],
     crawlIds,
     version,
   });

@@ -1,15 +1,18 @@
-import { listFilteredCrawls } from "@docx-corpus/scraper";
+import { listFilteredCrawls, r2CrawlDeps } from "@docx-corpus/scraper";
 import { blank, header, keyValue, loadR2Config, section } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
+import { describeCompleteness } from "./cdx-filter";
 
 const HELP = `
-corpus crawls - List available CDX-filtered crawls from R2
+corpus crawls - List CDX-filtered crawls in R2 and whether they are complete
 
 Usage
   corpus crawls [options]
 
-Lists all Common Crawl indexes that have been pre-filtered by the
-cdx-filter Lambda. These are ready to scrape.
+Lists every Common Crawl index the cdx-filter Lambda has written to R2.
+A crawl is complete when every CDX shard Common Crawl lists for it has
+been filtered; complete crawls are ready to scrape. A partial crawl is
+missing shards: run 'corpus cdx-filter --crawl <id>' to filter them.
 
 Options
   --help, -h    Show this help
@@ -35,7 +38,7 @@ export async function runCrawls(args: string[]) {
 
   header("docx-corpus", "crawls");
 
-  const crawls = await listFilteredCrawls(r2);
+  const crawls = await listFilteredCrawls(r2CrawlDeps(r2));
 
   if (crawls.length === 0) {
     console.log("No filtered crawls found in R2.");
@@ -43,12 +46,15 @@ export async function runCrawls(args: string[]) {
     process.exit(0);
   }
 
-  section(`Available crawls (${crawls.length})`);
+  section(`Filtered crawls (${crawls.length})`);
   for (const crawl of crawls) {
     const sizeMb = (crawl.totalSize / (1024 * 1024)).toFixed(1);
-    keyValue(crawl.id, `${crawl.files} files, ${sizeMb} MB`);
+    keyValue(crawl.id, `${describeCompleteness(crawl.completeness)}, ${sizeMb} MB`);
   }
 
   blank();
-  console.log(`Scrape the latest: corpus scrape --crawl ${crawls[0].id}`);
+  const partial = crawls.find((c) => c.completeness.status === "partial");
+  if (partial) console.log(`Filter missing shards: corpus cdx-filter --crawl ${partial.id}`);
+  const complete = crawls.find((c) => c.completeness.status === "complete");
+  if (complete) console.log(`Scrape the latest complete: corpus scrape --crawl ${complete.id}`);
 }

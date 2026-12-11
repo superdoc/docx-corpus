@@ -57,14 +57,14 @@ function fakeBucket(objects: Record<string, Uint8Array> = { [`documents/${ID}.do
       calls.push({ method: "get", key, range });
       const bytes = objects[key];
       if (!bytes) return null;
+      if (range && "offset" in range && range.offset >= bytes.length) {
+        throw new Error("get: The requested range is not satisfiable (10039)");
+      }
       const object = metadata(bytes.length);
       if (!preconditionsPass(onlyIf, object.uploaded)) return object;
       let slice = bytes;
       if (range && "suffix" in range) slice = bytes.slice(Math.max(bytes.length - range.suffix, 0));
       else if (range) {
-        if (range.offset >= bytes.length) {
-          throw new Error("get: The requested range is not satisfiable (10039)");
-        }
         const end = range.length === undefined ? bytes.length : range.offset + range.length;
         slice = bytes.slice(range.offset, end);
       }
@@ -79,11 +79,6 @@ function fakeBucket(objects: Record<string, Uint8Array> = { [`documents/${ID}.do
       });
       const withBody: StoredObjectBody = { ...object, body };
       return withBody;
-    },
-    async head(key) {
-      calls.push({ method: "head", key });
-      const bytes = objects[key];
-      return bytes ? metadata(bytes.length) : null;
     },
   };
   return { bucket, calls, cancelled };
@@ -321,6 +316,17 @@ describe("conditional requests", () => {
   test("a matching If-None-Match wins over a range", async () => {
     const response = await conditional({ "If-None-Match": ETAG, Range: "bytes=0-9" });
     expect(response.status).toBe(304);
+  });
+
+  test("a matching If-None-Match wins over an unsatisfiable range", async () => {
+    const response = await conditional({ "If-None-Match": ETAG, Range: "bytes=5000-" });
+    expect(response.status).toBe(304);
+    expect(response.headers.get("etag")).toBe(ETAG);
+  });
+
+  test("a failed If-Match wins over an unsatisfiable range", async () => {
+    const response = await conditional({ "If-Match": '"other"', Range: "bytes=5000-" });
+    expect(response.status).toBe(412);
   });
 
   test("If-Match with another ETag is 412", async () => {

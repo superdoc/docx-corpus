@@ -18,7 +18,6 @@ export interface DocumentBucket {
     key: string,
     options: { onlyIf: Headers; range?: ByteRange },
   ): Promise<StoredObject | StoredObjectBody | null>;
-  head(key: string): Promise<StoredObject | null>;
 }
 
 export interface HandlerDeps {
@@ -57,12 +56,15 @@ async function serveDocument(request: Request, key: string, deps: HandlerDeps): 
     object = await deps.bucket.get(key, { onlyIf: request.headers, range });
   } catch (error) {
     if (!range) throw error;
-    const head = await deps.bucket.head(key);
-    if (!head || resolveRange(range, head.size)) throw error;
-    if (!ifRangeMatches(request.headers.get("If-Range"), head)) {
+    const whole = await deps.bucket.get(key, { onlyIf: request.headers });
+    if (!whole) return notFound(request);
+    if (!("body" in whole)) return notModified(request, whole);
+    await whole.body.cancel();
+    if (resolveRange(range, whole.size)) throw error;
+    if (!ifRangeMatches(request.headers.get("If-Range"), whole)) {
       return serveDocument(withoutRange(request), key, deps);
     }
-    return rangeNotSatisfiable(request, head);
+    return rangeNotSatisfiable(request, whole);
   }
   if (!object) return notFound(request);
   if (!("body" in object)) return notModified(request, object);

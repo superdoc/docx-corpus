@@ -72,9 +72,9 @@ CREATE INDEX IF NOT EXISTS idx_documents_topic ON documents(document_topic) WHER
 CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, document_topic) WHERE document_type IS NOT NULL;
 
 -- One row per inspected documents/{raw_id}.docx for the pre-477d1b9 WARC
--- trailing-bytes bug (scripts/republish_corrected_objects.py). Corrected bytes
--- are stored at documents/{corrected_id}.docx, and scripts/serve_corrected_inplace.py
--- copied them over documents/{raw_id}.docx, recording served_at.
+-- trailing-bytes bug. The corrected bytes were stored at
+-- documents/{corrected_id}.docx and then copied over documents/{raw_id}.docx,
+-- recording served_at.
 CREATE TABLE IF NOT EXISTS document_corrections (
     raw_id TEXT PRIMARY KEY,
     corrected_id TEXT,                                 -- SHA-256 of the corrected bytes
@@ -92,7 +92,6 @@ CREATE INDEX IF NOT EXISTS idx_document_corrections_status
   ON document_corrections(status);
 CREATE INDEX IF NOT EXISTS idx_document_corrections_corrected_id
   ON document_corrections(corrected_id);
--- Resume checkpoint for serve_corrected_inplace.py
 CREATE INDEX IF NOT EXISTS idx_document_corrections_unserved
   ON document_corrections(raw_id)
   WHERE status = 'corrected' AND served_at IS NULL;

@@ -127,7 +127,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 | `apps/site` | Static Astro site for docxcorp.us, served by a Cloudflare Worker with static assets |
 | `packages/*` | Scraper, extractor, and shared database and storage code |
 | `ml` | Classifier training and inference, and the Hugging Face export ([details](ml/README.md)) |
-| `scripts` | The WARC trailing-bytes fixer and the one-off scripts that repaired the stored files |
+| `scripts` | The WARC trailing-bytes fixer for copies downloaded before 2026-06-12 |
 | `db/schema.sql` | Postgres schema; `db/migrations/` brings existing databases up to it |
 
 ## Docker

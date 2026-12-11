@@ -51,14 +51,23 @@ const FILTERED_SHARD_KEY = /^cdx-filtered\/[^/]+\/(cdx-\d+)\.jsonl$/;
 const PATHS_MAX_RETRIES = 5;
 const PATHS_MAX_BACKOFF_MS = 30_000;
 
-/** Fetches a URL, retrying network errors, 429 and 5xx; returns the final response once retries run out. */
-async function fetchWithRetry(url: string, deps: Pick<CrawlDeps, "fetch" | "sleep">) {
+/**
+ * Fetches a URL's body, retrying network errors, failed body reads, 429 and 5xx; returns the
+ * final status, with no body, once retries run out or on any other error status.
+ */
+async function fetchBodyWithRetry(
+  url: string,
+  deps: Pick<CrawlDeps, "fetch" | "sleep">,
+): Promise<{ status: number; body: ArrayBuffer | null }> {
   for (let attempt = 0; ; attempt++) {
     const final = attempt === PATHS_MAX_RETRIES;
     try {
       const res = await deps.fetch(url);
-      if (final || (res.status !== 429 && res.status < 500)) return res;
+      if (res.ok) return { status: res.status, body: await res.arrayBuffer() };
       await res.body?.cancel();
+      if (final || (res.status !== 429 && res.status < 500)) {
+        return { status: res.status, body: null };
+      }
     } catch (err) {
       if (final) throw err;
     }
@@ -72,10 +81,10 @@ export async function fetchCdxShardPaths(
   deps: Pick<CrawlDeps, "fetch" | "sleep">,
 ): Promise<string[]> {
   const url = cdxPathsUrl(crawlId);
-  const res = await fetchWithRetry(url, deps);
-  if (!res.ok) throw new Error(`Failed to fetch CDX paths for ${crawlId}: ${res.status}`);
+  const { status, body } = await fetchBodyWithRetry(url, deps);
+  if (!body) throw new Error(`Failed to fetch CDX paths for ${crawlId}: ${status}`);
 
-  const text = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await res.arrayBuffer())));
+  const text = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(body)));
   const paths = text
     .split("\n")
     .map((l) => l.trim())

@@ -94,6 +94,25 @@ describe("crawl completeness", () => {
     expect(unavailable.bodyUsed).toBe(true);
   });
 
+  test("retries Common Crawl's paths file when reading its body fails", async () => {
+    const delays: number[] = [];
+    const reset = new ReadableStream({
+      start(controller) {
+        controller.error(new TypeError("connection reset"));
+      },
+    });
+    const responses = [new Response(reset), new Response(pathsFile("C", 1))];
+    const deps: CrawlDeps = {
+      ...fakeDeps({}, ["cdx-filtered/C/cdx-00000.jsonl"]),
+      fetch: async () => responses.shift() ?? Response.error(),
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    };
+    expect((await getCrawlCompleteness("C", deps)).status).toBe("complete");
+    expect(delays).toHaveLength(1);
+  });
+
   test("gives up on a paths file that stays unavailable", async () => {
     let calls = 0;
     const deps: CrawlDeps = {

@@ -17,7 +17,8 @@ sorts before one already run.
 
 Each file runs with psql -v ON_ERROR_STOP=1, as one psql session, so a file's
 statements run outside a transaction unless it opens one. The run stops at the
-first file that fails, leaving that file and the rest pending.
+first file that fails, leaving that file and the rest pending. A file that fails
+may be partly applied, so check the database before running it again.
 
 Options
   --apply             Run the pending files and record each one
@@ -237,7 +238,9 @@ export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
         await deps.runFile(deps.databaseUrl(), file.path);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        throw new ConfigError(`${file.name} failed (${reason}); it and later files stay pending`);
+        throw new ConfigError(
+          `${file.name} failed (${reason}); it may be partly applied, so check the database before rerunning. It and later files stay pending`,
+        );
       }
       await record(sql, file);
     }

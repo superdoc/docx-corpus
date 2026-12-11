@@ -21,6 +21,9 @@ test("psql gets the password through PGPASSWORD, not its arguments", () => {
   expect(fromQuery.cmd.join(" ")).not.toContain("secret");
   expect(fromQuery.env).toEqual({ PGPASSWORD: "secret" });
   expect(psqlInvocation("postgres://u@db.test/corpus", "f.sql").env).toEqual({});
+  expect(() => psqlInvocation("postgres://u:50%off@db.test/corpus", "f.sql")).toThrow(
+    "DATABASE_URL password is not valid percent-encoding",
+  );
 });
 
 describe.skipIf(!url)("corpus db migrate", () => {

@@ -69,7 +69,11 @@ export function psqlInvocation(
   }
   const env: Record<string, string> = {};
   if (url.password) {
-    env.PGPASSWORD = decodeURIComponent(url.password);
+    try {
+      env.PGPASSWORD = decodeURIComponent(url.password);
+    } catch {
+      throw new ConfigError("DATABASE_URL password is not valid percent-encoding");
+    }
     url.password = "";
   }
   const queryPassword = url.searchParams.get("password");

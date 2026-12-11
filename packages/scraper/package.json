@@ -3,7 +3,8 @@
   "version": "0.22.0",
   "type": "module",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./core": "./core.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

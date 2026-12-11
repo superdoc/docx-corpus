@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
-import { fetchWarcRecord, findPattern, parseWarcRecord } from "../commoncrawl/warc";
+import { fetchWarcRecord } from "../commoncrawl/warc";
+import {
+  decodeWarcBytes,
+  findPattern,
+  parseWarcRecord,
+  warcRange,
+} from "../commoncrawl/warc-record";
 import { originalFilename } from "../filename";
 
 describe("findPattern", () => {
@@ -42,6 +48,32 @@ describe("findPattern", () => {
   test("handles pattern longer than data", () => {
     const data = new Uint8Array([1, 2]);
     expect(findPattern(data, [1, 2, 3, 4])).toBe(-1);
+  });
+});
+
+describe("warcRange", () => {
+  test("covers length bytes starting at offset, inclusive of the last byte", () => {
+    expect(warcRange("1000", "500")).toBe("bytes=1000-1499");
+    expect(warcRange(0, 1)).toBe("bytes=0-0");
+  });
+
+  test("handles offsets beyond 32 bits", () => {
+    expect(warcRange("5368709120", "2048")).toBe("bytes=5368709120-5368711167");
+  });
+
+  test("rejects offsets and lengths that are not byte counts", () => {
+    expect(() => warcRange("-1", "10")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange("10", "0")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange("1.5", "10")).toThrow("Invalid WARC byte range");
+    expect(() => warcRange("abc", "10")).toThrow("Invalid WARC byte range");
+  });
+});
+
+describe("decodeWarcBytes", () => {
+  test("gunzips a gzip member and passes other bytes through", () => {
+    const raw = new TextEncoder().encode("WARC/1.0\r\n");
+    expect(decodeWarcBytes(Bun.gzipSync(raw))).toEqual(raw);
+    expect(decodeWarcBytes(raw)).toEqual(raw);
   });
 });
 

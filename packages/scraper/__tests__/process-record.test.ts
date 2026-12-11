@@ -2,10 +2,11 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient, type Storage } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
-import type { WarcResult } from "../commoncrawl/warc";
+import type { WarcResult } from "../commoncrawl/warc-record";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { type ProcessContext, processRecord } from "../scraper";
+import { type FetchWarcRecord, httpsSource } from "../source";
 import { computeHash } from "../validation";
 
 // The guarantees under test live in Postgres (transactions, advisory locks), so these tests need
@@ -63,7 +64,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
   function run(
     source: string,
     crawlId: string,
-    fetch: ProcessContext["fetch"],
+    fetch: FetchWarcRecord,
     ctxDb: ProcessContext["db"] = db,
   ) {
     const record: CdxRecord = {
@@ -77,13 +78,12 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     };
     return processRecord(record, {
       db: ctxDb,
-      storage,
+      source: httpsSource(storage, 1, fetch),
       config: { crawl: { timeoutMs: 1000 } } as Config,
       crawlId,
       stats: { saved: 0, skipped: 0, failed: 0 },
       rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
       processedHashes: new Set(),
-      fetch,
     });
   }
 

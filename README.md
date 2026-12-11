@@ -102,7 +102,7 @@ bun run corpus status                                          # Local, with .en
 secretspec run --profile production -- bun run corpus status   # Production
 ```
 
-`scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` and `scrape --fetch lambda` invoke their Lambdas with the `docx-corpus-operator` access key in the `production` profile, which may invoke, deploy and update only `cdx-filter` and `cc-fetch`; outside `secretspec run`, `AWS_PROFILE` works instead, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
+`scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` and `scrape --fetch lambda` invoke their Lambdas with the `docx-corpus-operator` access key in the `production` profile, which may invoke, deploy and update only `cdx-filter` and `cc-fetch`. The AWS SDK prefers `AWS_PROFILE` over that key, so leave it unset in your shell and `.env` to use the key, or set it to use a profile of your own instead, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
 
 [keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the API Worker, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
 

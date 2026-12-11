@@ -2,7 +2,10 @@ name = "docx-corpus-files"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
-routes = [{ pattern = "docxcorp.us/documents/*", zone_name = "docxcorp.us" }]
+routes = [
+  { pattern = "docxcorp.us/documents/*", zone_name = "docxcorp.us" },
+  { pattern = "docxcorp.us/keys/api/*", zone_name = "docxcorp.us" },
+]
 
 [[r2_buckets]]
 binding = "DOCUMENTS"
@@ -12,6 +15,14 @@ bucket_name = "docx-corpus"
 name = "USAGE"
 class_name = "UsageCounter"
 
+[[durable_objects.bindings]]
+name = "KEY_USAGE"
+class_name = "KeyCounter"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UsageCounter"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["KeyCounter"]

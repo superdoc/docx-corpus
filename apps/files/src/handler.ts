@@ -1,3 +1,13 @@
+import {
+  bearerToken,
+  EXPIRED_LINK_MESSAGE,
+  hasSignedParams,
+  INVALID_KEY_MESSAGE,
+  keyPrefix,
+  verifyDocumentQuery,
+} from "@docx-corpus/shared/download-keys";
+import { DOCUMENTS_PREFIX } from "@docx-corpus/shared/storage/keys";
+import type { KeyAccess } from "./key-access";
 import { clientKind, type Meter, utcDay } from "./metering";
 
 export type ByteRange = { offset: number; length?: number } | { suffix: number };
@@ -20,13 +30,24 @@ export interface DocumentBucket {
   ): Promise<StoredObject | StoredObjectBody | null>;
 }
 
+export interface KeyUsage {
+  record(prefix: string, day: string): Promise<void>;
+}
+
 export interface HandlerDeps {
   bucket: DocumentBucket;
   meter: Meter;
+  keys: Pick<KeyAccess, "prefixForKey" | "isActive">;
+  keyUsage: KeyUsage;
+  signingKey?: Promise<CryptoKey>;
+  keysApi: (request: Request) => Promise<Response>;
   usageToken?: string;
   now: () => Date;
   waitUntil: (promise: Promise<unknown>) => void;
 }
+
+/** Who a download counts against: a key's prefix, or null for the anonymous meter. */
+type Downloader = { prefix: string } | null;
 
 const DOCUMENT_PATH = /^\/documents\/([0-9a-f]{64})\.docx$/;
 const ALLOWED_ORIGINS = new Set([
@@ -37,7 +58,9 @@ const ALLOWED_ORIGINS = new Set([
 const CACHE_CONTROL = "max-age=14400";
 
 export async function handleRequest(request: Request, deps: HandlerDeps): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const url = new URL(request.url);
+  const { pathname } = url;
+  if (pathname.startsWith("/keys/api/")) return keysApi(request, deps);
   if (pathname === "/documents/usage") return usage(request, deps);
   if (request.method === "OPTIONS") return preflight(request);
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -45,10 +68,73 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
   }
   const id = DOCUMENT_PATH.exec(pathname)?.[1];
   if (!id) return notFound(request);
-  return serveDocument(request, `documents/${id}.docx`, deps);
+  const downloader = await identify(request, url, id, deps);
+  if (downloader instanceof Response) return downloader;
+  return serveDocument(request, `${DOCUMENTS_PREFIX}/${id}.docx`, deps, downloader);
 }
 
-async function serveDocument(request: Request, key: string, deps: HandlerDeps): Promise<Response> {
+async function keysApi(request: Request, deps: HandlerDeps): Promise<Response> {
+  try {
+    return await deps.keysApi(request);
+  } catch (error) {
+    console.error("Keys API failed:", error instanceof Error ? error.message : error);
+    return Response.json(
+      { error: "Something went wrong. Try again." },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+}
+
+async function identify(
+  request: Request,
+  url: URL,
+  id: string,
+  deps: HandlerDeps,
+): Promise<Downloader | Response> {
+  const authorization = request.headers.get("Authorization");
+  if (authorization !== null && /^bearer\b/i.test(authorization)) {
+    const key = bearerToken(authorization);
+    if (!key || !keyPrefix(key)) return unauthorized(request, INVALID_KEY_MESSAGE);
+    return lookup(request, () => deps.keys.prefixForKey(key));
+  }
+  if (!hasSignedParams(url.searchParams)) return null;
+  if (!deps.signingKey) {
+    console.error("Signed URL ignored: URL_SIGNING_SECRET is not set");
+    return null;
+  }
+  const nowSeconds = Math.floor(deps.now().getTime() / 1000);
+  const check = await verifyDocumentQuery(await deps.signingKey, id, url.searchParams, nowSeconds);
+  if (!check.ok) return unauthorized(request, EXPIRED_LINK_MESSAGE);
+  return lookup(request, async () => ((await deps.keys.isActive(check.kid)) ? check.kid : null));
+}
+
+async function lookup(
+  request: Request,
+  find: () => Promise<string | null>,
+): Promise<Downloader | Response> {
+  try {
+    const prefix = await find();
+    return prefix ? { prefix } : unauthorized(request, INVALID_KEY_MESSAGE);
+  } catch (error) {
+    console.error("Key lookup failed:", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+function unauthorized(request: Request, message: string): Response {
+  const headers = responseHeaders(request);
+  headers.set("Cache-Control", "no-store");
+  headers.set("Content-Type", "text/plain; charset=utf-8");
+  headers.set("WWW-Authenticate", 'Bearer realm="docxcorp.us"');
+  return new Response(request.method === "HEAD" ? null : message, { status: 401, headers });
+}
+
+async function serveDocument(
+  request: Request,
+  key: string,
+  deps: HandlerDeps,
+  downloader: Downloader,
+): Promise<Response> {
   const isHead = request.method === "HEAD";
   const range = isHead ? undefined : parseRange(request.headers.get("Range"));
   const onlyIf = new Headers(request.headers);
@@ -65,7 +151,7 @@ async function serveDocument(request: Request, key: string, deps: HandlerDeps): 
     if (preconditionFailed(request.headers, whole)) return notModified(request, whole);
     if (resolveRange(range, whole.size)) throw error;
     if (!ifRangeMatches(request.headers.get("If-Range"), whole)) {
-      return serveDocument(withoutRange(request), key, deps);
+      return serveDocument(withoutRange(request), key, deps, downloader);
     }
     return rangeNotSatisfiable(request, whole);
   }
@@ -78,13 +164,13 @@ async function serveDocument(request: Request, key: string, deps: HandlerDeps): 
 
   if (range && !ifRangeMatches(request.headers.get("If-Range"), object)) {
     await object.body.cancel();
-    return serveDocument(withoutRange(request), key, deps);
+    return serveDocument(withoutRange(request), key, deps, downloader);
   }
 
   const headers = objectHeaders(request, object);
   object.writeHttpMetadata(headers);
   const span = range ? resolveRange(range, object.size) : null;
-  if (!isHead && (!span || span.start === 0)) meterDownload(request, deps);
+  if (!isHead && (!span || span.start === 0)) meterDownload(request, deps, downloader);
   if (span) {
     headers.set("Content-Range", `bytes ${span.start}-${span.end}/${object.size}`);
     return new Response(object.body, { status: 206, headers });
@@ -98,7 +184,17 @@ async function serveDocument(request: Request, key: string, deps: HandlerDeps): 
   return new Response(object.body, { status: 200, headers });
 }
 
-function meterDownload(request: Request, deps: HandlerDeps): void {
+function meterDownload(request: Request, deps: HandlerDeps, downloader: Downloader): void {
+  if (downloader) {
+    deps.waitUntil(
+      Promise.resolve()
+        .then(() => deps.keyUsage.record(downloader.prefix, utcDay(deps.now())))
+        .catch((error: unknown) => {
+          console.error("Key metering failed:", error instanceof Error ? error.message : error);
+        }),
+    );
+    return;
+  }
   const ip = request.headers.get("CF-Connecting-IP");
   if (!ip) return;
   const download = {

@@ -1,13 +1,31 @@
 import { DurableObject } from "cloudflare:workers";
+import { importSigningKey } from "@docx-corpus/shared/download-keys";
+import { neon } from "@neondatabase/serverless";
+import {
+  createAccountStore,
+  createKeyDirectory,
+  type KeyDirectory,
+  type QueryFn,
+  writeKeyUsage,
+} from "./accounts";
+import { createClerkAuth } from "./clerk";
 import { handleRequest } from "./handler";
+import { createKeyAccess, type KeyAccess } from "./key-access";
+import { FLUSH_INTERVAL_MS, KeyUsageStore } from "./key-usage-store";
+import { handleKeysApi } from "./keys-api";
 import { type ClientKind, createMeter, type DayUsage } from "./metering";
 import { nextClose, UsageStore } from "./usage-store";
 
 interface Env {
   DOCUMENTS: R2Bucket;
   USAGE: DurableObjectNamespace<UsageCounter>;
+  KEY_USAGE: DurableObjectNamespace<KeyCounter>;
   METER_SECRET?: string;
   USAGE_TOKEN?: string;
+  FILES_DATABASE_URL?: string;
+  URL_SIGNING_SECRET?: string;
+  CLERK_SECRET_KEY?: string;
+  CLERK_PUBLISHABLE_KEY?: string;
 }
 
 export class UsageCounter extends DurableObject<Env> {
@@ -44,6 +62,65 @@ export class UsageCounter extends DurableObject<Env> {
   }
 }
 
+/** Counts one key's downloads and writes them to Postgres at most every FLUSH_INTERVAL_MS. */
+export class KeyCounter extends DurableObject<Env> {
+  private readonly store: KeyUsageStore;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.store = new KeyUsageStore(ctx.storage.sql);
+  }
+
+  async record(prefix: string, day: string): Promise<void> {
+    this.store.record(prefix, day);
+    if ((await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(Date.now() + FLUSH_INTERVAL_MS);
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const usage = this.store.unflushed();
+    if (usage.length === 0) return;
+    try {
+      if (!this.env.FILES_DATABASE_URL) throw new Error("FILES_DATABASE_URL is not set");
+      await writeKeyUsage(database(this.env.FILES_DATABASE_URL), usage);
+      this.store.markFlushed(usage, new Date());
+    } catch (error) {
+      console.error("Writing key usage failed:", error instanceof Error ? error.message : error);
+      await this.ctx.storage.setAlarm(Date.now() + FLUSH_INTERVAL_MS);
+    }
+  }
+}
+
+function database(url: string): QueryFn {
+  const sql = neon(url);
+  return (text, params) => sql.query(text, params);
+}
+
+const unavailable: KeyDirectory = {
+  prefixForHash: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
+  isActive: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
+};
+
+let keyAccess: { url: string | undefined; access: KeyAccess } | undefined;
+let signing: { secret: string; key: Promise<CryptoKey> } | undefined;
+
+function keyAccessFor(env: Env): KeyAccess {
+  const url = env.FILES_DATABASE_URL;
+  if (keyAccess && keyAccess.url === url) return keyAccess.access;
+  const directory = url ? createKeyDirectory(database(url)) : unavailable;
+  const access = createKeyAccess(directory, Date.now);
+  keyAccess = { url, access };
+  return access;
+}
+
+function signingKeyFor(env: Env): Promise<CryptoKey> | undefined {
+  const secret = env.URL_SIGNING_SECRET;
+  if (!secret) return undefined;
+  if (signing?.secret !== secret) signing = { secret, key: importSigningKey(secret) };
+  return signing.key;
+}
+
 export default {
   fetch(request, env, ctx) {
     const meter = createMeter(env.METER_SECRET, (index) => {
@@ -53,9 +130,36 @@ export default {
         usage: () => stub.usage(),
       };
     });
+    const keys = keyAccessFor(env);
     return handleRequest(request, {
       bucket: env.DOCUMENTS,
       meter,
+      keys,
+      keyUsage: {
+        record: (prefix, day) =>
+          env.KEY_USAGE.get(env.KEY_USAGE.idFromName(prefix)).record(prefix, day),
+      },
+      signingKey: signingKeyFor(env),
+      keysApi: (apiRequest) => {
+        const clerk =
+          env.CLERK_SECRET_KEY && env.CLERK_PUBLISHABLE_KEY
+            ? createClerkAuth({
+                secretKey: env.CLERK_SECRET_KEY,
+                publishableKey: env.CLERK_PUBLISHABLE_KEY,
+              })
+            : undefined;
+        return handleKeysApi(apiRequest, {
+          authenticate: clerk?.authenticate,
+          lookupUser: (userId) => {
+            if (!clerk) throw new Error("Clerk is not configured");
+            return clerk.lookupUser(userId);
+          },
+          accounts: env.FILES_DATABASE_URL
+            ? createAccountStore(database(env.FILES_DATABASE_URL))
+            : undefined,
+          keyAccess: keys,
+        });
+      },
       usageToken: env.USAGE_TOKEN,
       now: () => new Date(),
       waitUntil: (promise) => ctx.waitUntil(promise),

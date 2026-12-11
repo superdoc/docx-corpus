@@ -1,12 +1,18 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { ConfigError, createDb, type DbClient, type TakedownPlan } from "@docx-corpus/shared";
+import {
+  ConfigError,
+  createDb,
+  type DbClient,
+  manifestIds,
+  type TakedownPlan,
+} from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
 
 const URL_A = "https://a.example/1.docx";
 const URL_B = "https://b.example/1.docx";
 
-function fakeDeps(plan: TakedownPlan, { r2 = true } = {}) {
+function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
   const calls: string[] = [];
   const output: string[] = [];
   const deps: TakedownDeps = {
@@ -24,9 +30,14 @@ function fakeDeps(plan: TakedownPlan, { r2 = true } = {}) {
       if (!r2) throw new ConfigError("no R2");
       return {
         delete: async (key) => {
+          if (key === failDelete) throw new Error(`could not delete ${key}`);
           calls.push(`delete ${key}`);
         },
       };
+    },
+    publishManifest: async () => {
+      calls.push("manifest");
+      return 41;
     },
     log: (line) => output.push(line),
   };
@@ -63,15 +74,30 @@ describe("corpus takedown", () => {
     }
   });
 
-  test("with --delete marks every row removed, then deletes the files", async () => {
+  test("with --delete marks every row removed, deletes the files, then rewrites the manifest", async () => {
     const { deps, calls, output } = fakeDeps(plan);
     await runTakedown(["--url", URL_A, "--reason", "Owner request", "--delete"], deps);
     expect(calls).toEqual([
       "mark dup-1,raw (Owner request)",
       ...keys.map((k) => `delete ${k}`),
+      "manifest",
       "close",
     ]);
+    expect(output).toContain("Rewrote manifest.txt with 41 documents.");
     expect(output).toContain("  https://docxcorp.us/documents/raw.docx");
+  });
+
+  test("still rewrites the manifest when a file fails to delete, then reports the failure", async () => {
+    const { deps, calls } = fakeDeps(plan, { failDelete: "extracted/clean.txt" });
+    await expect(
+      runTakedown(["--id", "raw", "--reason", "Owner request", "--delete"], deps),
+    ).rejects.toThrow("could not delete extracted/clean.txt");
+    expect(calls).toEqual([
+      "mark dup-1,raw (Owner request)",
+      "delete documents/clean.docx",
+      "manifest",
+      "close",
+    ]);
   });
 
   test("changes nothing when --delete has no R2 credentials", async () => {
@@ -187,6 +213,13 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(rows.map((r) => `${r.id} ${r.status} ${r.reason}`)).toEqual(
       sameFile.map((id) => `${id} removed Owner request`),
     );
+  });
+
+  test("the manifest stops listing removed documents", async () => {
+    expect(await manifestIds(url as string)).toEqual(["other", "raw", "sibling"]);
+    const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
+    await db.markRemoved(ids(p), "Owner request");
+    expect(await manifestIds(url as string)).toEqual(["other"]);
   });
 
   test("a URL or id of an uploaded clean copy removes the documents serving its bytes", async () => {

@@ -7,6 +7,9 @@ import {
   EXTRACTED_PREFIX,
   loadDatabaseUrl,
   loadR2Config,
+  MANIFEST_KEY,
+  publishManifest,
+  type R2Config,
   type Storage,
   type TakedownPlan,
 } from "@docx-corpus/shared";
@@ -21,8 +24,9 @@ Usage
 
 Marks the named documents removed and deletes their published files from R2:
 documents/{id}.docx, extracted/{id}.txt, and extracted/{id}.json, for the
-document's id and for the corrected bytes served in its place. Without --delete
-it only prints what it would change.
+document's id and for the corrected bytes served in its place, then rewrites
+manifest.txt so it no longer lists them. Without --delete it only prints what
+it would change.
 
 An --id is the document's id (or the SHA-256 the API lists for it). A --url
 removes every row scraped from that URL. Either way, every row for the same
@@ -38,7 +42,7 @@ Options
   --id <id>           Document to remove (repeatable)
   --url <url>         Source URL to remove (repeatable)
   --reason <text>     Why, in at most 200 characters. Never name who asked.
-  --delete            Mark the rows removed and delete the files
+  --delete            Mark the rows removed, delete the files and rewrite the manifest
   --help, -h          Show this help
 
 Environment Variables
@@ -57,16 +61,20 @@ const MAX_REASON_LENGTH = 200;
 export interface TakedownDeps {
   openDb: () => Promise<Pick<DbClient, "getTakedownPlan" | "markRemoved" | "close">>;
   openStorage: () => Pick<Storage, "delete">;
+  publishManifest: () => Promise<number>;
   log: (line: string) => void;
+}
+
+function requireR2(): R2Config {
+  const r2 = loadR2Config();
+  if (!r2) throw new ConfigError("takedown --delete needs R2 credentials: the files are in R2");
+  return r2;
 }
 
 const defaultDeps: TakedownDeps = {
   openDb: () => createDb(loadDatabaseUrl()),
-  openStorage: () => {
-    const r2 = loadR2Config();
-    if (!r2) throw new ConfigError("takedown --delete needs R2 credentials: the files are in R2");
-    return createR2Storage(r2);
-  },
+  openStorage: () => createR2Storage(requireR2()),
+  publishManifest: () => publishManifest(loadDatabaseUrl(), requireR2()),
   log: (line) => console.log(line),
 };
 
@@ -128,12 +136,18 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
       plan.rows.map((r) => r.id),
       reason,
     );
-    for (const key of keys) await storage.delete(key);
+    let listed: number;
+    try {
+      for (const key of keys) await storage.delete(key);
+    } finally {
+      listed = await deps.publishManifest();
+    }
 
     log("");
     log(`Marked ${marked} rows removed and deleted ${keys.length} files.`);
+    log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
-    for (const key of keys) log(`  ${PUBLIC_BASE}${key}`);
+    for (const key of [...keys, MANIFEST_KEY]) log(`  ${PUBLIC_BASE}${key}`);
     log("The next `corpus export --push` drops them from Hugging Face.");
   } finally {
     await db.close();

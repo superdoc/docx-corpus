@@ -391,6 +391,30 @@ describe("processRecord with cc-fetch results", () => {
     });
   });
 
+  describe("a database error before the document is kept or rejected deletes its staged copy", () => {
+    const down = async () => {
+      throw new Error("connection refused");
+    };
+
+    test("in the takedown lookup", async () => {
+      const bucket = fakeBucket([STAGED]);
+      await expect(run(WORD, staged(), bucket.staging, { findRemoved: down })).rejects.toThrow(
+        "connection refused",
+      );
+      expect(bucket.log).toEqual([`delete ${STAGED}`]);
+      expect([...bucket.objects]).toEqual([]);
+    });
+
+    test("in the duplicate lookup", async () => {
+      const bucket = fakeBucket([STAGED]);
+      await expect(run(WORD, staged(), bucket.staging, { getDocument: down })).rejects.toThrow(
+        "connection refused",
+      );
+      expect(bucket.log).toEqual([`delete ${STAGED}`]);
+      expect([...bucket.objects]).toEqual([]);
+    });
+  });
+
   describe("two URLs with the same bytes at once", () => {
     const urlA = "https://a.example/x.docx";
     const urlB = "https://b.example/x.docx";

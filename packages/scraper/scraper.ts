@@ -91,6 +91,21 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     return;
   }
 
+  try {
+    await recordDocx(record, fetched, ctx, scopedId, filename);
+  } catch (err) {
+    await fetched.discard().catch(() => {});
+    throw err;
+  }
+}
+
+async function recordDocx(
+  record: CdxRecord,
+  fetched: Extract<FetchedRecord, { kind: "docx" }>,
+  { db, crawlId, stats }: ProcessContext,
+  scopedId: string,
+  filename: string,
+) {
   const hash = fetched.sha256;
 
   // A document taken down stays down, whichever URL serves its bytes and whatever its URL serves now

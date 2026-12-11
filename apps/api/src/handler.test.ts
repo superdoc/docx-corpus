@@ -1,0 +1,289 @@
+import { describe, expect, test } from "bun:test";
+import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
+
+const SITE = "https://docxcorp.us";
+
+interface Call {
+  text: string;
+  params: unknown[];
+}
+
+function fakeQuery(respond: (text: string, params: unknown[]) => Row[] = () => []) {
+  const calls: Call[] = [];
+  const query = async (text: string, params: unknown[] = []) => {
+    calls.push({ text, params });
+    return respond(text, params);
+  };
+  return { query, calls };
+}
+
+function fakeCache() {
+  const entries = new Map<string, Response>();
+  const pending: Promise<unknown>[] = [];
+  const store: ResponseCache = {
+    async match(request) {
+      return entries.get(request.url)?.clone();
+    },
+    async put(request, response) {
+      entries.set(request.url, new Response(await response.arrayBuffer(), response));
+    },
+  };
+  return {
+    entries,
+    settle: () => Promise.all(pending),
+    cache: { store, waitUntil: (promise: Promise<unknown>) => pending.push(promise) },
+  };
+}
+
+function request(path: string, init: RequestInit & { origin?: string } = {}): Request {
+  const headers = new Headers(init.headers);
+  if (init.origin) headers.set("Origin", init.origin);
+  return new Request(`https://api.docxcorp.us${path}`, { ...init, headers });
+}
+
+function deps(overrides: Partial<HandlerDeps> = {}): HandlerDeps {
+  return { query: fakeQuery().query, corsOrigin: SITE, ...overrides };
+}
+
+describe("query parameter validation", () => {
+  const invalid: [string, string][] = [
+    ["/documents?page=abc", "page"],
+    ["/documents?page=0", "page"],
+    ["/documents?page=1.5", "page"],
+    ["/documents?limit=abc", "limit"],
+    ["/documents?limit=101", "limit"],
+    ["/documents?limit=-1", "limit"],
+    ["/documents?type=general", "type"],
+    ["/documents?type=Legal", "type"],
+    ["/documents?topic=sports", "topic"],
+    ["/documents?lang=english", "lang"],
+    ["/documents?lang=en%22", "lang"],
+    ["/documents?min_confidence=abc", "min_confidence"],
+    ["/documents?min_confidence=1.5", "min_confidence"],
+    ["/manifest?type=legal%22%3B%20x%3D", "type"],
+    ["/manifest?topic=__proto__", "topic"],
+    ["/manifest?lang=EN", "lang"],
+  ];
+
+  for (const [path, parameter] of invalid) {
+    test(`GET ${path} is a 400 naming ${parameter}`, async () => {
+      const { query, calls } = fakeQuery();
+      const res = await handleRequest(request(path), deps({ query }));
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string; parameter: string };
+      expect(body.parameter).toBe(parameter);
+      expect(body.error).toContain(parameter);
+      expect(calls).toHaveLength(0);
+    });
+  }
+
+  test("HEAD /manifest and /documents validate like GET", async () => {
+    const { query, calls } = fakeQuery();
+    for (const path of ["/manifest?lang=xyz1", "/documents?page=abc"]) {
+      const res = await handleRequest(request(path, { method: "HEAD" }), deps({ query }));
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe("");
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  test("HEAD /manifest with valid filters returns headers without querying", async () => {
+    const { query, calls } = fakeQuery();
+    const res = await handleRequest(
+      request("/manifest?type=legal&lang=en", { method: "HEAD" }),
+      deps({ query }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="docx-corpus-legal-en-manifest.txt"',
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  test("valid filters and pagination reach the query as typed parameters", async () => {
+    const { query, calls } = fakeQuery();
+    const res = await handleRequest(
+      request(
+        "/documents?type=legal&topic=general&lang=unknown&min_confidence=0.8&page=3&limit=10",
+      ),
+      deps({ query }),
+    );
+    expect(res.status).toBe(200);
+    const list = calls.find((c) => c.text.includes("OFFSET"));
+    expect(list?.params).toEqual(["legal", "general", "unknown", 0.8, 10, 20]);
+  });
+});
+
+describe("CORS", () => {
+  const cases: [string | undefined, string][] = [
+    ["http://localhost:4321", "http://localhost:4321"],
+    ["http://localhost", "http://localhost"],
+    ["http://127.0.0.1:8787", "http://127.0.0.1:8787"],
+    ["http://localhost.evil.com", SITE],
+    ["http://localhost:4321.evil.com", SITE],
+    ["http://evil.com?localhost", SITE],
+    ["https://evil.com", SITE],
+    ["not a url", SITE],
+    [undefined, SITE],
+  ];
+
+  for (const [origin, allowed] of cases) {
+    test(`Origin ${origin ?? "(none)"} gets ${allowed}`, async () => {
+      const res = await handleRequest(request("/stats", { origin }), deps());
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe(allowed);
+      expect(res.headers.get("Vary")).toBe("Origin");
+    });
+  }
+
+  test("preflight and errors carry CORS headers", async () => {
+    const preflight = await handleRequest(request("/documents", { method: "OPTIONS" }), deps());
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("Access-Control-Allow-Methods")).toBe("GET, HEAD, OPTIONS");
+
+    const bad = await handleRequest(request("/documents?page=x"), deps());
+    expect(bad.headers.get("Access-Control-Allow-Origin")).toBe(SITE);
+  });
+
+  test("falls back to * when no origin is configured", async () => {
+    const res = await handleRequest(request("/stats"), deps({ corsOrigin: "" }));
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  });
+});
+
+describe("/manifest", () => {
+  test("names the file after validated filters", async () => {
+    const res = await handleRequest(
+      request("/manifest?type=legal&topic=general&lang=en&min_confidence=0.8"),
+      deps(),
+    );
+    expect(res.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="docx-corpus-legal-general-en-manifest.txt"',
+    );
+  });
+
+  test("streams every ID as an R2 URL line, paging past the driver's response limit", async () => {
+    const ids = Array.from({ length: 120_001 }, (_, i) => i.toString(16).padStart(64, "0"));
+    const { query, calls } = fakeQuery((_, params) => {
+      const [after, size] = params.slice(-2) as [string, number];
+      return ids
+        .filter((id) => id > after)
+        .slice(0, size)
+        .map((id) => ({ id }));
+    });
+    const res = await handleRequest(request("/manifest?type=legal"), deps({ query }));
+    expect(res.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+
+    const lines = (await res.text()).split("\n");
+    expect(lines.pop()).toBe("");
+    expect(lines).toHaveLength(ids.length);
+    expect(lines[0]).toBe(`https://docxcorp.us/documents/${ids[0]}.docx`);
+    expect(lines.at(-1)).toBe(`https://docxcorp.us/documents/${ids.at(-1)}.docx`);
+    expect(calls).toHaveLength(3);
+    expect(calls.every((c) => c.params[0] === "legal")).toBe(true);
+  });
+
+  test("a database failure before streaming is a 500", async () => {
+    const query = async () => {
+      throw new Error("boom");
+    };
+    const res = await handleRequest(request("/manifest"), deps({ query }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Internal server error" });
+  });
+});
+
+describe("/stats", () => {
+  test("empty tables produce zeros, not an exception", async () => {
+    const res = await handleRequest(request("/stats"), deps());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      hero: { total_documents: 0, languages: 0, types: 0, topics: 0, avg_confidence: null },
+      types: [],
+      topics: [],
+      languages: [],
+    });
+  });
+
+  test("a zero denominator yields a 0 percentage", async () => {
+    const { query } = fakeQuery((text) =>
+      text.includes("document_topic AS id") ? [{ id: "general", count: 3 }] : [],
+    );
+    const res = await handleRequest(request("/stats"), deps({ query }));
+    const body = (await res.json()) as { topics: { percentage: number }[] };
+    expect(body.topics[0].percentage).toBe(0);
+  });
+
+  test("a database failure is a 500 JSON error", async () => {
+    const query = async () => {
+      throw new Error("boom");
+    };
+    const res = await handleRequest(request("/stats"), deps({ query }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Internal server error" });
+  });
+});
+
+describe("caching", () => {
+  for (const path of ["/stats", "/manifest"]) {
+    test(`${path} is publicly cacheable`, async () => {
+      const res = await handleRequest(request(path), deps());
+      expect(res.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    });
+  }
+
+  test("/documents pages are not cacheable", async () => {
+    const res = await handleRequest(request("/documents?page=2"), deps());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBeNull();
+  });
+
+  test("errors are not cacheable", async () => {
+    const res = await handleRequest(request("/documents?limit=x"), deps());
+    expect(res.headers.get("Cache-Control")).toBeNull();
+  });
+
+  test("/stats shares one cache entry across query strings and skips the database", async () => {
+    const { query, calls } = fakeQuery();
+    const { cache, entries, settle } = fakeCache();
+
+    const first = await handleRequest(
+      request("/stats?utm=x", { origin: "http://localhost:4321" }),
+      deps({ query, cache }),
+    );
+    expect(first.status).toBe(200);
+    await settle();
+    const queriesAfterFirst = calls.length;
+    expect([...entries.keys()]).toEqual(["https://api.docxcorp.us/stats"]);
+
+    const second = await handleRequest(request("/stats"), deps({ query, cache }));
+    expect(second.status).toBe(200);
+    expect(calls.length).toBe(queriesAfterFirst);
+    expect(second.headers.get("Access-Control-Allow-Origin")).toBe(SITE);
+    expect(await second.json()).toEqual(await first.json());
+  });
+
+  for (const path of ["/documents?type=legal", "/manifest?type=legal"]) {
+    test(`${path} bypasses the response cache`, async () => {
+      const { query, calls } = fakeQuery();
+      const { cache, entries, settle } = fakeCache();
+
+      await (await handleRequest(request(path), deps({ query, cache }))).text();
+      await settle();
+      const queriesAfterFirst = calls.length;
+      expect(entries.size).toBe(0);
+
+      await (await handleRequest(request(path), deps({ query, cache }))).text();
+      expect(calls.length).toBe(2 * queriesAfterFirst);
+    });
+  }
+
+  test("failed responses are not cached", async () => {
+    const query = async () => {
+      throw new Error("boom");
+    };
+    const { cache, entries, settle } = fakeCache();
+    await handleRequest(request("/stats"), deps({ query, cache }));
+    await settle();
+    expect(entries.size).toBe(0);
+  });
+});

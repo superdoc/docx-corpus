@@ -12,6 +12,8 @@ sign-up date, email, name, company, what they are building and their note,
 the date they agreed to be contacted (empty if they didn't), active keys,
 downloads in the last <n> UTC days, downloads in total, and the last day a
 key was used. Download counts reach the database within about 5 minutes.
+Control characters in answers become spaces, and answers that start with
+=, +, - or @ get a leading ' so spreadsheets read them as text.
 
 Options
   --days <n>          Window for recent downloads, in days (default: 30)
@@ -38,8 +40,15 @@ const defaultDeps: AccountsDeps = {
   log: (line) => console.log(line),
 };
 
+/**
+ * Turns control characters into spaces, so answers can't split rows or send escape
+ * sequences to a terminal, and starts formula-like answers with ' so sheets read text.
+ */
 function cell(value: string | number | null): string {
-  return value === null ? "" : String(value).replace(/[\t\r\n]+/g, " ");
+  if (value === null) return "";
+  if (typeof value === "number") return String(value);
+  const text = value.replace(/\p{Cc}+/gu, " ");
+  return /^[=+\-@]/.test(text) ? `'${text}` : text;
 }
 
 export async function runAccounts(args: string[], deps: AccountsDeps = defaultDeps) {

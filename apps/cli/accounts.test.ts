@@ -47,6 +47,26 @@ describe("corpus accounts", () => {
     ]);
   });
 
+  test("strips terminal escapes and keeps formula-like answers as text", async () => {
+    const { lines } = await run(
+      [],
+      [
+        {
+          ...ACCOUNT,
+          name: '=HYPERLINK("http://x")',
+          company: "\u001b]0;title\u0007Evil\u001b[2J",
+          building_note: "@SUM(A1)\u009b",
+        },
+      ],
+    );
+    expect(lines[1]?.split("\t").slice(2, 6)).toEqual([
+      '\'=HYPERLINK("http://x")',
+      " ]0;title Evil [2J",
+      "research_or_ml",
+      "'@SUM(A1) ",
+    ]);
+  });
+
   test("--days sets the recent window", async () => {
     const { lines, asked } = await run(["--days", "7"], []);
     expect(asked).toEqual([7]);

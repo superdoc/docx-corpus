@@ -120,7 +120,16 @@ keypin rotate METER_SECRET --profile deploy        # Also USAGE_TOKEN and URL_SI
 keypin rotate DATABASE_URL --profile deploy        # Also FILES_DATABASE_URL
 ```
 
-`METER_SECRET`, `USAGE_TOKEN` and `URL_SIGNING_SECRET` have a `random` issuer, so `keypin rotate <KEY> --profile deploy` makes the first value as well as each new one, saves it to the vault and publishes it. Until `docx-corpus-files` exists, its Worker destination fails: once [`deploy-files.yml`](.github/workflows/deploy-files.yml) has deployed it with the GitHub secrets, run the same command again to finish. A new `METER_SECRET` starts the day's download counts over, and a new `URL_SIGNING_SECRET` ends every signed manifest URL.
+`METER_SECRET`, `USAGE_TOKEN` and `URL_SIGNING_SECRET` have a `random` issuer, so `keypin rotate <KEY> --profile deploy` makes each new value, saves it to the vault and publishes it. It doesn't make the first value: it stops with `no such item`. Create the first value with secretspec, then rotate it to record the rotated date and publish:
+
+```bash
+for key in METER_SECRET USAGE_TOKEN URL_SIGNING_SECRET; do
+  openssl rand -base64 32 | tr -d '\n' | secretspec set "$key" --from-file - --profile deploy
+  keypin rotate "$key" --profile deploy
+done
+```
+
+Until `docx-corpus-files` exists, its Worker destination fails: once [`deploy-files.yml`](.github/workflows/deploy-files.yml) has deployed it with the GitHub secrets, run `keypin rotate <KEY> --profile deploy` again to finish. A new `METER_SECRET` starts the day's download counts over, and a new `URL_SIGNING_SECRET` ends every signed manifest URL.
 
 `DATABASE_URL` and `FILES_DATABASE_URL` have a Neon issuer that moves each to the other [login member](#database-roles) of its group and resets that member's password. A reset drops every open connection to the compute, including `corpus` commands running against production.
 
@@ -191,12 +200,13 @@ bun run dev:api        # docx-corpus-api on localhost:8787
 bun run dev:site       # The site on localhost:4321
 ```
 
-Each script runs under `secretspec run --profile development`, which passes the keys from the vault. The first time, make the random keys with keypin and save the Clerk development instance's keys:
+Each script runs under `secretspec run --profile development`, which passes the keys from the vault. The first time, create the random keys with secretspec and rotate each with keypin to record its rotated date, since `keypin rotate` doesn't make a first value, then save the Clerk development instance's keys:
 
 ```bash
-keypin rotate METER_SECRET --profile development
-keypin rotate USAGE_TOKEN --profile development
-keypin rotate URL_SIGNING_SECRET --profile development
+for key in METER_SECRET USAGE_TOKEN URL_SIGNING_SECRET; do
+  openssl rand -base64 32 | tr -d '\n' | secretspec set "$key" --from-file - --profile development
+  keypin rotate "$key" --profile development
+done
 secretspec set CLERK_PUBLISHABLE_KEY --profile development   # pk_test_...
 secretspec set CLERK_SECRET_KEY --profile development        # sk_test_...
 secretspec check --profile development

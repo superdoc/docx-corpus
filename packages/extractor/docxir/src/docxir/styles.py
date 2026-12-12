@@ -212,6 +212,7 @@ CN_DIGITS = "零一二三四五六七八九"
 RU_LOWER = "абвгдежзиклмнопрстуфхцчшщэюя"
 ENCLOSED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 TIANGAN = "甲乙丙丁戊己庚辛壬癸"
+FULL_WIDTH_DIGITS = str.maketrans("0123456789", "０１２３４５６７８９")
 
 
 HEBREW_ALPHA = "אבגדהוזחטיכלמנסעפצקרשת"
@@ -276,10 +277,11 @@ def fmt_number(n, fmt):
         "cardinalText",
         "ordinalText",
         "decimalHalfWidth",
-        "decimalFullWidth",
         "decimalFullWidth2",
     ):
         return str(n)
+    if f == "decimalFullWidth":
+        return str(n).translate(FULL_WIDTH_DIGITS)
     if f == "hebrew1":
         return hebrew_gematria(n)
     if f == "hebrew2":

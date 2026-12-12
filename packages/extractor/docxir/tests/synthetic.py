@@ -687,6 +687,29 @@ def _altchunk_section():
 
 
 @case(
+    "full_width_list",
+    "decimalFullWidth list labels use full-width digits",
+    [{"contains": "１. Fullwidthfirst"}, {"contains": "１２. Fullwidthsecond"}],
+)
+def _full_width_list():
+    numbering = story(
+        "numbering",
+        '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>'
+        '<w:numFmt w:val="decimalFullWidth"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>'
+        '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+        '<w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0">'
+        '<w:startOverride w:val="12"/></w:lvlOverride></w:num>',
+    )
+
+    def item(text, num_id):
+        num_pr = f'<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr>'
+        return p(text, extra_ppr=num_pr)
+
+    body = item("Fullwidthfirst", 1) + item("Fullwidthsecond", 2)
+    return write_docx(doc(body), {"word/numbering.xml": numbering})
+
+
+@case(
     "strict_ooxml",
     "ISO Strict namespaces",
     [{"contains": "Stricttext"}, {"contains": "Strictsecond"}],

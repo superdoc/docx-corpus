@@ -177,8 +177,7 @@ def md_para(b, compact=False):
         return f"**{squash(text)}**"
     if compact:
         return squash(text)
-    text = md_escape_lead(text)
-    return text.replace("\n", "  \n")
+    return "  \n".join(md_escape_lead(line) for line in text.split("\n"))
 
 
 def md_table(b, compact=False):

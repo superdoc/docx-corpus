@@ -5,6 +5,8 @@ plain paragraphs that start like markdown blocks stay paragraphs, without a visi
 1. Manualnum
 2) Parenlead
 # Hashlead
+Breaklead
+# Breakhash
 
 == markdown
 1\. Manualnum
@@ -13,12 +15,15 @@ plain paragraphs that start like markdown blocks stay paragraphs, without a visi
 
 \# Hashlead
 
+Breaklead  
+\# Breakhash
+
 == stats
 {
  "altchunks": {},
  "fields": {},
  "inferred_headings": 0,
- "paragraphs": 3,
+ "paragraphs": 4,
  "sdt_tags": {},
  "sdt_types": {},
  "sections": 1

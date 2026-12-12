@@ -800,12 +800,14 @@ def _math():
         {"contains": "Manualnum"},
         {"contains": "Parenlead"},
         {"contains": "Hashlead"},
+        {"contains": "Breakhash"},
         {"absent": "\\1"},
         {"absent": "\\2"},
     ],
 )
 def _markdown_escapes():
-    return write_docx(doc(p("1. Manualnum") + p("2) Parenlead") + p("# Hashlead")))
+    after_break = p("", runs=r("Breaklead") + "<w:r><w:br/></w:r>" + r("# Breakhash"))
+    return write_docx(doc(p("1. Manualnum") + p("2) Parenlead") + p("# Hashlead") + after_break))
 
 
 UNESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|<>~])")

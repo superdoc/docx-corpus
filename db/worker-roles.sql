@@ -24,7 +24,8 @@
 -- tables. It fails if either role can log in or a login member doesn't inherit
 -- its group's privileges. It also fails if a group or one of its login members
 -- can do more than the group's grants below allow. That covers the roles it
--- inherits and the roles it can only SET ROLE to: pg_read_all_data,
+-- inherits and the roles it can SET ROLE to without inheriting them, but not a
+-- membership granted WITH INHERIT FALSE, SET FALSE: pg_read_all_data,
 -- pg_write_all_data, Neon's neon_superuser (which roles made in the Neon
 -- Console or API join), a superuser, another group, or PUBLIC. Privileges on
 -- tables, columns, sequences and creating tables in schema public are checked.
@@ -68,6 +69,10 @@ DECLARE
   login text;
   via text;
   problem text;
+  usable oid[];
+  -- Before PostgreSQL 16 every member can SET ROLE, and pg_has_role has no SET.
+  set_check text := CASE WHEN current_setting('server_version_num')::int >= 160000
+                         THEN 'SET' ELSE 'MEMBER' END;
 BEGIN
   FOREACH group_role IN ARRAY ARRAY[current_setting('worker_roles.api_role'),
                                     current_setting('worker_roles.files_role')] LOOP
@@ -89,9 +94,14 @@ BEGIN
           login, group_role;
       END IF;
 
-      -- MEMBER counts every role login can SET ROLE to, whether or not it inherits it.
+      -- The roles whose privileges login can use: itself, the roles it inherits and the
+      -- roles it can SET ROLE to. A membership with neither INHERIT nor SET gives nothing.
+      usable := ARRAY(SELECT r.oid FROM pg_roles r
+                      WHERE pg_has_role(login, r.oid, 'USAGE')
+                         OR pg_has_role(login, r.oid, set_check));
+
       SELECT r.rolname INTO via FROM pg_roles r
-      WHERE pg_has_role(login, r.oid, 'MEMBER')
+      WHERE r.oid = ANY (usable)
         AND (r.rolsuper OR r.rolname IN ('pg_read_all_data', 'pg_write_all_data', 'neon_superuser'))
       ORDER BY r.rolname LIMIT 1;
       IF via IS NOT NULL THEN
@@ -100,7 +110,7 @@ BEGIN
       END IF;
 
       SELECT r.rolname INTO via FROM pg_roles r
-      WHERE pg_has_role(login, r.oid, 'MEMBER') AND has_schema_privilege(r.oid, 'public', 'CREATE')
+      WHERE r.oid = ANY (usable) AND has_schema_privilege(r.oid, 'public', 'CREATE')
       ORDER BY r.rolname LIMIT 1;
       IF via IS NOT NULL THEN
         RAISE EXCEPTION 'role % can create tables in schema public through %', login, via;
@@ -115,11 +125,11 @@ BEGIN
         FROM pg_attribute a, aclexplode(a.attacl) e
         WHERE e.grantee = group_oid
       ),
-      -- A role that belongs to fewer roles is nearer to where a privilege comes from.
+      -- A role that inherits fewer roles is nearer to where a privilege comes from.
       roles AS (
         SELECT r.oid, r.rolname,
-               (SELECT count(*) FROM pg_roles o WHERE pg_has_role(r.oid, o.oid, 'MEMBER')) AS depth
-        FROM pg_roles r WHERE pg_has_role(login, r.oid, 'MEMBER')
+               (SELECT count(*) FROM pg_roles o WHERE pg_has_role(r.oid, o.oid, 'USAGE')) AS depth
+        FROM pg_roles r WHERE r.oid = ANY (usable)
       ),
       rels AS (
         SELECT c.oid, c.relname, c.relkind FROM pg_class c

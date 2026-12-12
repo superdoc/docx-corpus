@@ -324,6 +324,51 @@ describe.skipIf(!url)("download key tables", () => {
     }
   });
 
+  test.each([
+    [API_LOGIN, "pg_read_all_data"],
+    [FILES_LOGIN, "pg_write_all_data"],
+  ])("the grants pass when %s belongs to %s with neither INHERIT nor SET", async (login, role) => {
+    await admin.unsafe(`GRANT ${role} TO ${login} WITH INHERIT FALSE, SET FALSE`);
+    try {
+      await runGrants(FILES_ROLE, API_ROLE);
+    } finally {
+      await admin.unsafe(`REVOKE ${role} FROM ${login}`);
+    }
+  });
+
+  test("the grants pass when a files login belongs to a reader with neither INHERIT nor SET", async () => {
+    const extra = `extra_test_${process.pid}`;
+    await admin.unsafe(`CREATE ROLE ${extra}`);
+    await admin.unsafe(`GRANT SELECT ON documents TO ${extra}`);
+    await admin.unsafe(`GRANT ${extra} TO ${FILES_LOGIN} WITH INHERIT FALSE, SET FALSE`);
+    try {
+      await runGrants(FILES_ROLE, API_ROLE);
+      await expect(files`SELECT 1 FROM documents LIMIT 1`).rejects.toThrow(/permission denied/);
+    } finally {
+      await admin.unsafe(`DROP OWNED BY ${extra}`);
+      await admin.unsafe(`DROP ROLE ${extra}`);
+    }
+  });
+
+  test("the grants fail when a login can SET ROLE to a role that inherits a reader", async () => {
+    const extra = `extra_test_${process.pid}`;
+    const reader = `reader_test_${process.pid}`;
+    await admin.unsafe(`CREATE ROLE ${reader}`);
+    await admin.unsafe(`GRANT SELECT ON documents TO ${reader}`);
+    await admin.unsafe(`CREATE ROLE ${extra} IN ROLE ${reader}`);
+    await admin.unsafe(`GRANT ${extra} TO ${FILES_LOGIN} WITH INHERIT FALSE, SET TRUE`);
+    try {
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+        `role ${FILES_LOGIN} can SELECT documents.id through role ${reader}`,
+      );
+    } finally {
+      for (const role of [extra, reader]) {
+        await admin.unsafe(`DROP OWNED BY ${role}`);
+        await admin.unsafe(`DROP ROLE ${role}`);
+      }
+    }
+  });
+
   test("the grants fail when a login member has a grant of its own", async () => {
     await admin.unsafe(`GRANT TRUNCATE ON download_key_usage TO ${FILES_LOGIN}`);
     try {

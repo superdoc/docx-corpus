@@ -202,9 +202,9 @@ describe("scrape", () => {
     },
   );
 
-  test.skipIf(!process.env.TEST_DATABASE_URL)(
-    "queued invalid captures and a broken recovery scan preserve an interrupted upload",
-    async () => {
+  test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "database"])(
+    "queued invalid captures and a broken recovery scan preserve an interrupted %s write",
+    async (failure) => {
       const databaseUrl = process.env.TEST_DATABASE_URL as string;
       const db = await createDb(databaseUrl);
       const sql = new SQL(databaseUrl);
@@ -213,7 +213,15 @@ describe("scrape", () => {
       const events: string[] = [];
       let attempt = 0;
       const { deps, calls } = fakeDeps({
-        createDb: async () => db,
+        createDb: async () => ({
+          ...db,
+          async recordOutcome(doc) {
+            if (failure === "database" && attempt === 1 && doc.status === "uploaded") {
+              throw new Error("write unavailable");
+            }
+            await db.recordOutcome(doc);
+          },
+        }),
         streamCdx: async function* () {
           const invalid = { ...record(url), offset: "1" };
           if (++attempt === 2) {
@@ -241,7 +249,7 @@ describe("scrape", () => {
               sizeBytes: 1024,
               save: async () => {
                 events.push("save");
-                if (attempt === 1) throw new Error("write unavailable");
+                if (failure === "save" && attempt === 1) throw new Error("write unavailable");
                 return true;
               },
               discard: async () => {},
@@ -252,6 +260,13 @@ describe("scrape", () => {
       try {
         await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
         expect(events).toEqual(["save", "invalid"]);
+        const [interruption] =
+          await sql`SELECT error_message FROM documents WHERE source_url = ${url}`;
+        expect(interruption.error_message).toBe(
+          failure === "save"
+            ? "R2 upload failed: write unavailable"
+            : "Recording upload failed: write unavailable",
+        );
         expect(calls.manifest).toBe(0);
         await expect(scrape(options, deps)).rejects.toThrow("CDX unavailable");
         expect(calls.manifest).toBe(0);
@@ -362,6 +377,39 @@ describe("scrape", () => {
       "too small",
     ]);
     expect(calls.manifest).toBe(1);
+  });
+
+  test("a full duplicate batch failure drains queued work and stops before the next crawl", async () => {
+    const crawls: string[] = [];
+    const processedUrls = Array.from({ length: 100 }, (_, i) => `https://example.org/${i}.docx`);
+    const pending = Promise.withResolvers<void>();
+    const { deps, calls } = fakeDeps({
+      processedUrls,
+      streamCdx: async function* (_, crawlId) {
+        crawls.push(crawlId);
+        yield record("https://example.org/pending.docx");
+        for (const url of processedUrls) yield record(url);
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => {
+          await pending.promise;
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    const db = await deps.createDb(config.database.url);
+    db.upsertDuplicateBatch = async () => {
+      pending.resolve();
+      throw new Error("batch unavailable");
+    };
+    deps.createDb = async () => db;
+    await expect(scrape({ ...options, crawlIds: ["C1", "C2"] }, deps)).rejects.toThrow(
+      "Recording duplicates for C1 failed: batch unavailable",
+    );
+    expect(crawls).toEqual(["C1"]);
+    expect(calls.outcomes).toMatchObject([{ crawl_id: "C1", error_message: "too small" }]);
+    expect(calls.manifest).toBe(0);
   });
 
   test("a CDX stream error fails the run, keeps processed results, and skips the manifest", async () => {

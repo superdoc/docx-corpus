@@ -184,8 +184,21 @@ async function recordDocx(
   }
 
   let isNew: boolean;
+  let failure = "R2 upload failed";
   try {
     isNew = await fetched.save();
+    failure = "Recording upload failed";
+    await db.recordOutcome({
+      id: hash,
+      source_url: record.url,
+      crawl_id: crawlId,
+      original_filename: filename,
+      file_size_bytes: fetched.sizeBytes,
+      status: "uploaded",
+      is_valid_docx: true,
+      downloaded_at: new Date().toISOString(),
+      uploaded_at: new Date().toISOString(),
+    });
   } catch (err) {
     await db.recordOutcome({
       id: `${INTERRUPTED_PREFIX}${scopedId}`,
@@ -194,23 +207,11 @@ async function recordDocx(
       original_filename: filename,
       file_size_bytes: fetched.sizeBytes,
       status: "failed",
-      error_message: `R2 upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      error_message: `${failure}: ${err instanceof Error ? err.message : String(err)}`,
       is_valid_docx: true,
     });
     throw err;
   }
-
-  await db.recordOutcome({
-    id: hash,
-    source_url: record.url,
-    crawl_id: crawlId,
-    original_filename: filename,
-    file_size_bytes: fetched.sizeBytes,
-    status: "uploaded",
-    is_valid_docx: true,
-    downloaded_at: new Date().toISOString(),
-    uploaded_at: new Date().toISOString(),
-  });
   if (isNew) stats.saved++;
   else stats.skipped++;
 }
@@ -437,7 +438,15 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       const flushDups = async () => {
         if (pendingDups.length === 0) return;
         const batch = pendingDups.splice(0);
-        await db.upsertDuplicateBatch(batch);
+        try {
+          await db.upsertDuplicateBatch(batch);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          processingFailure ??= new Error(
+            `Recording duplicates for ${crawlId} failed: ${message}. The manifest was not regenerated.`,
+            { cause: err },
+          );
+        }
       };
 
       try {
@@ -459,6 +468,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
               crawlUrls.add(record.url);
               if (pendingDups.length >= DUP_BATCH_SIZE) {
                 await flushDups();
+                if (processingFailure) break;
               }
             }
             updateProgress();

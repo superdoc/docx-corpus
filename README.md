@@ -116,8 +116,11 @@ keypin check                                       # What's missing or unpublish
 keypin status                                      # When each key is due
 keypin publish --all --profile deploy              # After saving a key with secretspec set
 keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
-keypin rotate METER_SECRET --profile deploy        # Also USAGE_TOKEN and URL_SIGNING_SECRET
-keypin rotate DATABASE_URL --profile deploy        # Also FILES_DATABASE_URL
+keypin rotate METER_SECRET --profile deploy
+keypin rotate USAGE_TOKEN --profile deploy
+keypin rotate URL_SIGNING_SECRET --profile deploy
+keypin rotate DATABASE_URL --profile deploy
+keypin rotate FILES_DATABASE_URL --profile deploy
 ```
 
 `METER_SECRET`, `USAGE_TOKEN` and `URL_SIGNING_SECRET` have a `random` issuer, so `keypin rotate <KEY> --profile deploy` makes each new value, saves it to the vault and publishes it. It doesn't make the first value: it stops with `no such item`. Create the first value with secretspec, then rotate it to record the rotated date and publish:

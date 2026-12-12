@@ -251,11 +251,13 @@ describe.skipIf(!url)("download key tables", () => {
     await expect(api`SELECT 1 FROM download_key_usage`).rejects.toThrow(/permission denied/);
   });
 
-  test("the grants fail when the API role can read emails through another role", async () => {
+  test("the grants fail when a group belongs to pg_read_all_data without inheriting it", async () => {
     const reader = `reader_test_${process.pid}`;
-    await admin.unsafe(`CREATE ROLE ${reader} IN ROLE pg_read_all_data`);
+    await admin.unsafe(`CREATE ROLE ${reader} NOINHERIT IN ROLE pg_read_all_data`);
     try {
-      await expect(runGrants(FILES_ROLE, reader)).rejects.toThrow(/can still read/);
+      await expect(runGrants(FILES_ROLE, reader)).rejects.toThrow(
+        /is or belongs to pg_read_all_data/,
+      );
     } finally {
       await admin.unsafe(`DROP OWNED BY ${reader}`);
       await admin.unsafe(`DROP ROLE ${reader}`);
@@ -263,30 +265,101 @@ describe.skipIf(!url)("download key tables", () => {
   });
 
   test.each([
-    ["INSERT ON documents"],
-    ["UPDATE (status) ON documents"],
-  ])("the grants fail when the API role can write through another role (%s)", async (grant) => {
-    const writer = `writer_test_${process.pid}`;
-    await admin.unsafe(`CREATE ROLE ${writer}`);
-    await admin.unsafe(`GRANT ${grant} TO ${writer}`);
-    await admin.unsafe(`GRANT ${writer} TO ${API_ROLE}`);
+    [API_LOGIN, "pg_read_all_data"],
+    [API_LOGIN, "pg_write_all_data"],
+    [FILES_LOGIN, "pg_read_all_data"],
+    [FILES_LOGIN, "pg_write_all_data"],
+  ])("the grants fail when %s is also in %s", async (login, role) => {
+    await admin.unsafe(`GRANT ${role} TO ${login}`);
     try {
-      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(/can still write documents/);
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+        `role ${login} is or belongs to ${role}`,
+      );
     } finally {
-      await admin.unsafe(`DROP OWNED BY ${writer}`);
-      await admin.unsafe(`DROP ROLE ${writer}`);
+      await admin.unsafe(`REVOKE ${role} FROM ${login}`);
     }
   });
 
   test.each([
-    ["pg_read_all_data", /can still read download_accounts\.email/],
-    ["pg_write_all_data", /can still write/],
-  ])("the grants fail when an API login member is also in %s", async (role, error) => {
-    await admin.unsafe(`GRANT ${role} TO ${API_LOGIN}`);
+    [API_ROLE, "INSERT ON documents", "INSERT documents.id"],
+    [API_ROLE, "UPDATE (status) ON documents", "UPDATE documents.status"],
+    [API_ROLE, "SELECT (email) ON download_accounts", "SELECT download_accounts.email"],
+    [API_ROLE, "SELECT (clerk_user_id) ON download_keys", "SELECT download_keys.clerk_user_id"],
+    [API_ROLE, "SELECT ON download_key_usage", "SELECT download_key_usage.key_prefix"],
+    [API_ROLE, "SELECT (reason) ON document_corrections", "SELECT document_corrections.reason"],
+    [FILES_ROLE, "SELECT (id) ON documents", "SELECT documents.id"],
+    [FILES_ROLE, "SELECT (raw_id) ON document_corrections", "SELECT document_corrections.raw_id"],
+    [FILES_ROLE, "DELETE ON download_keys", "DELETE download_keys"],
+    [FILES_ROLE, "UPDATE (key_hash) ON download_keys", "UPDATE download_keys.key_hash"],
+  ])("the grants fail when %s gets another role with %s", async (group, grant, error) => {
+    const extra = `extra_test_${process.pid}`;
+    await admin.unsafe(`CREATE ROLE ${extra}`);
+    await admin.unsafe(`GRANT ${grant} TO ${extra}`);
+    await admin.unsafe(`GRANT ${extra} TO ${group}`);
     try {
-      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(error);
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+        `role ${group} can ${error} through role ${extra}`,
+      );
     } finally {
-      await admin.unsafe(`REVOKE ${role} FROM ${API_LOGIN}`);
+      await admin.unsafe(`DROP OWNED BY ${extra}`);
+      await admin.unsafe(`DROP ROLE ${extra}`);
+    }
+  });
+
+  test.each([
+    [API_LOGIN, "SELECT (email) ON download_accounts", "SELECT download_accounts.email"],
+    [FILES_LOGIN, "SELECT ON documents", "SELECT documents.id"],
+  ])("the grants fail when %s can SET ROLE to, but not inherit, a role with %s", async (login, grant, error) => {
+    const extra = `extra_test_${process.pid}`;
+    await admin.unsafe(`CREATE ROLE ${extra}`);
+    await admin.unsafe(`GRANT ${grant} TO ${extra}`);
+    await admin.unsafe(`GRANT ${extra} TO ${login} WITH INHERIT FALSE`);
+    try {
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+        `role ${login} can ${error} through role ${extra}`,
+      );
+    } finally {
+      await admin.unsafe(`DROP OWNED BY ${extra}`);
+      await admin.unsafe(`DROP ROLE ${extra}`);
+    }
+  });
+
+  test("the grants fail when a login member has a grant of its own", async () => {
+    await admin.unsafe(`GRANT TRUNCATE ON download_key_usage TO ${FILES_LOGIN}`);
+    try {
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+        `role ${FILES_LOGIN} can TRUNCATE download_key_usage through its own grants or PUBLIC`,
+      );
+    } finally {
+      await admin.unsafe(`REVOKE TRUNCATE ON download_key_usage FROM ${FILES_LOGIN}`);
+    }
+  });
+
+  test("the grants fail when PUBLIC can read a table", async () => {
+    await admin.unsafe("GRANT SELECT ON document_fonts TO PUBLIC");
+    try {
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+        new RegExp(
+          `role ${API_ROLE} can SELECT document_fonts\\.\\w+ through its own grants or PUBLIC`,
+        ),
+      );
+    } finally {
+      await admin.unsafe("REVOKE SELECT ON document_fonts FROM PUBLIC");
+    }
+  });
+
+  test("the grants fail when a files login can create tables through another role", async () => {
+    const extra = `extra_test_${process.pid}`;
+    await admin.unsafe(`CREATE ROLE ${extra}`);
+    await admin.unsafe(`GRANT CREATE ON SCHEMA public TO ${extra}`);
+    await admin.unsafe(`GRANT ${extra} TO ${FILES_LOGIN}`);
+    try {
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+        `role ${FILES_LOGIN} can create tables in schema public through ${extra}`,
+      );
+    } finally {
+      await admin.unsafe(`DROP OWNED BY ${extra}`);
+      await admin.unsafe(`DROP ROLE ${extra}`);
     }
   });
 

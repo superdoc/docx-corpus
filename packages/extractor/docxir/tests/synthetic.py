@@ -449,6 +449,27 @@ def textbox_run(text):
 
 
 @case(
+    "image_fallback",
+    "picture with a VML fallback copy counts once",
+    [{"order": ["Beforepicture", "Afterpicture"]}],
+)
+def _image_fallback():
+    choice = (
+        '<mc:Choice Requires="wps"><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/>'
+        '<wp:docPr id="1" name="Picture 1" descr="Pictureofaharbour"/><a:graphic><a:graphicData '
+        'uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><a:blip r:embed="rIdImg"/>'
+        "</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"
+    )
+    fallback = (
+        '<mc:Fallback><w:pict><v:shape id="pic1" style="width:72pt;height:72pt">'
+        '<v:imagedata r:id="rIdImg"/></v:shape></w:pict></mc:Fallback>'
+    )
+    picture = "<w:r><mc:AlternateContent>" + choice + fallback + "</mc:AlternateContent></w:r>"
+    body = p("", runs=r("Beforepicture ") + picture + r(" Afterpicture"))
+    return write_docx(doc(body))
+
+
+@case(
     "textbox",
     "DrawingML text box with VML fallback once, at its anchor; legacy VML box",
     [

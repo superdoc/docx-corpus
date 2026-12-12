@@ -1,0 +1,20 @@
+case: image_fallback
+picture with a VML fallback copy counts once
+
+== faithful
+Beforepicture  Afterpicture
+
+== markdown
+Beforepicture  Afterpicture
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "images": 1,
+ "inferred_headings": 0,
+ "paragraphs": 1,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

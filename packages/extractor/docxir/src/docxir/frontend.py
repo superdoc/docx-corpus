@@ -688,18 +688,21 @@ class Compiler:
             self.stats.c["form_fields"] += 1
 
     def graphic(self, el, story, para, hidden=False):
-        nimg = sum(1 for _ in el.iter(f"{A}blip", f"{V}imagedata"))
-        for d in el.iter(f"{WP}docPr"):
-            alt = (d.get("descr") or d.get("title") or "").strip()
-            if alt and len(self.image_alts) < 50:
-                self.image_alts.append(alt[:200])
+        tags = collections.Counter()
+        for node in self._chosen(el):
+            tags[node.tag] += 1
+            if node.tag == f"{WP}docPr":
+                alt = (node.get("descr") or node.get("title") or "").strip()
+                if alt and len(self.image_alts) < 50:
+                    self.image_alts.append(alt[:200])
+        nimg = tags[f"{A}blip"] + tags[f"{V}imagedata"]
         if nimg:
             self.stats.c["images"] += nimg
             if not hidden:
                 para.images += nimg
-        if any(True for _ in el.iter(C_CHART)):
+        if tags[C_CHART]:
             self.stats.c["charts"] += 1
-        if any(True for _ in el.iter(DGM_REL)):
+        if tags[DGM_REL]:
             self.stats.c["smartart"] += 1
         if el.tag == f"{WN}object":
             self.stats.c["ole_objects"] += 1
@@ -712,6 +715,18 @@ class Compiler:
             blocks = self.blocks(tb, sub)
             if blocks:
                 para.boxes.append(blocks)
+
+    def _chosen(self, el):
+        stack = [el]
+        while stack:
+            node = stack.pop()
+            yield node
+            if node.tag == f"{MC}AlternateContent":
+                c = self.choose(node)
+                if c is not None:
+                    stack.append(c)
+                continue
+            stack.extend(reversed([ch for ch in node if isinstance(ch.tag, str)]))
 
     def _textboxes(self, el):
         out = []

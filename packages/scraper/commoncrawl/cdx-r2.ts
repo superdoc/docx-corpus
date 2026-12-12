@@ -19,7 +19,20 @@ function isCdxRecord(value: unknown): value is CdxRecord {
   return CDX_FIELDS.every((field) => typeof fields.get(field) === "string");
 }
 
-export async function* streamCdxFromR2(r2: R2Config, crawlId: string): AsyncGenerator<CdxRecord> {
+export function parseCdxLine(line: string): CdxRecord | null {
+  try {
+    const record: unknown = JSON.parse(line);
+    return isCdxRecord(record) ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function* streamCdxFromR2(
+  r2: R2Config,
+  crawlId: string,
+  onInvalid: () => void = () => {},
+): AsyncGenerator<CdxRecord> {
   const client = createR2Client(r2);
 
   let continuationToken: string | undefined;
@@ -46,13 +59,10 @@ export async function* streamCdxFromR2(r2: R2Config, crawlId: string): AsyncGene
       if (!text) continue;
 
       for (const line of text.split("\n")) {
-        if (line.trim()) {
-          const record: unknown = JSON.parse(line);
-          if (!isCdxRecord(record)) {
-            throw new Error(`Unexpected CDX record in ${obj.Key}: ${line.slice(0, 200)}`);
-          }
-          yield record;
-        }
+        if (!line.trim()) continue;
+        const record = parseCdxLine(line);
+        if (record) yield record;
+        else onInvalid();
       }
     }
 

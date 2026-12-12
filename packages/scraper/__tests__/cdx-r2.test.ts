@@ -63,4 +63,46 @@ describe("streamCdxFromR2", () => {
       await server.stop(true);
     }
   });
+
+  test("skips and counts lines that are not CDX records", async () => {
+    const body = [
+      cdxLine("https://example.com/good.docx"),
+      "not json",
+      JSON.stringify({ url: "https://example.com/no-filename.docx", status: "200" }),
+      "",
+    ].join("\n");
+    const server = Bun.serve({
+      port: 0,
+      hostname: "localhost",
+      fetch(req) {
+        const { searchParams } = new URL(req.url);
+        if (searchParams.get("list-type") === "2") {
+          return new Response(listing("cdx-filtered/C/a.jsonl"), {
+            headers: { "content-type": "application/xml" },
+          });
+        }
+        return new Response(body);
+      },
+    });
+    const r2 = {
+      accountId: "test",
+      accessKeyId: "test",
+      secretAccessKey: "test",
+      bucket: "bucket",
+      endpoint: `http://localhost:${server.port}`,
+    };
+
+    try {
+      const urls: string[] = [];
+      let invalid = 0;
+      const onInvalid = () => {
+        invalid++;
+      };
+      for await (const record of streamCdxFromR2(r2, "C", onInvalid)) urls.push(record.url);
+      expect(urls).toEqual(["https://example.com/good.docx"]);
+      expect(invalid).toBe(2);
+    } finally {
+      await server.stop(true);
+    }
+  });
 });

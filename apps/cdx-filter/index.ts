@@ -31,48 +31,42 @@ const r2Client = new S3Client({
   },
 });
 
-function isOkRecord(json: string): boolean {
-  const r: unknown = JSON.parse(json);
-  return typeof r === "object" && r !== null && "status" in r && r.status === "200";
+const CDX_FIELDS = ["url", "mime", "status", "digest", "length", "offset", "filename"];
+
+function parseCdxJson(json: string): Map<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(json);
+    if (typeof value !== "object" || value === null) return null;
+    const fields = new Map(Object.entries(value));
+    return CDX_FIELDS.every((field) => typeof fields.get(field) === "string") ? fields : null;
+  } catch {
+    return null;
+  }
 }
 
 class LineSplitter extends Transform {
   private buffer = "";
+  invalid = 0;
+
+  private accept(line: string) {
+    if (!line.includes(DOCX_MIME)) return;
+    const jsonStart = line.indexOf("{");
+    const json = jsonStart === -1 ? "" : line.slice(jsonStart);
+    const fields = parseCdxJson(json);
+    if (!fields) this.invalid++;
+    else if (fields.get("status") === "200") this.push(json + "\n");
+  }
 
   _transform(chunk: Buffer, _: string, cb: () => void) {
     this.buffer += chunk.toString("utf8");
     const lines = this.buffer.split("\n");
     this.buffer = lines.pop() || "";
-
-    for (const line of lines) {
-      if (line.includes(DOCX_MIME)) {
-        const jsonStart = line.indexOf("{");
-        if (jsonStart === -1) continue;
-        try {
-          if (isOkRecord(line.slice(jsonStart))) {
-            this.push(line.slice(jsonStart) + "\n");
-          }
-        } catch {
-          // Skip malformed lines
-        }
-      }
-    }
+    for (const line of lines) this.accept(line);
     cb();
   }
 
   _flush(cb: () => void) {
-    if (this.buffer && this.buffer.includes(DOCX_MIME)) {
-      const jsonStart = this.buffer.indexOf("{");
-      if (jsonStart !== -1) {
-        try {
-          if (isOkRecord(this.buffer.slice(jsonStart))) {
-            this.push(this.buffer.slice(jsonStart) + "\n");
-          }
-        } catch {
-          // Skip malformed lines
-        }
-      }
-    }
+    this.accept(this.buffer);
     cb();
   }
 }
@@ -119,6 +113,8 @@ export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
     .filter((l) => l.trim()).length;
 
   process.stdout.write(`Found ${count} docx records\n`);
+  if (splitter.invalid > 0)
+    process.stdout.write(`Skipped ${splitter.invalid} malformed CDX lines\n`);
 
   await r2Client.send(
     new PutObjectCommand({
@@ -133,6 +129,6 @@ export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
 
   return {
     statusCode: 200,
-    body: JSON.stringify({ cdxPath, outputKey, count }),
+    body: JSON.stringify({ cdxPath, outputKey, count, invalid: splitter.invalid }),
   };
 }

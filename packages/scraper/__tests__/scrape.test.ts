@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createDb, type DbClient } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
@@ -106,6 +106,28 @@ describe("scrape", () => {
     const { deps, calls } = fakeDeps({ crawlCompleteness: async () => completeness("partial") });
     await scrape({ ...options, allowPartial: true }, deps);
     expect(calls.manifest).toBe(1);
+  });
+
+  test("malformed CDX lines are skipped, counted and do not block the manifest", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* (_r2, _crawlId, onInvalid) {
+        onInvalid();
+        onInvalid();
+        yield* [];
+      },
+    });
+    const written: string[] = [];
+    const write = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      await scrape(options, deps);
+    } finally {
+      write.mockRestore();
+    }
+    expect(calls.manifest).toBe(1);
+    expect(written.join("")).toContain("Bad CDX    2 lines skipped");
   });
 
   test("a failed save leaves a retryable outcome and fails the run without publishing", async () => {

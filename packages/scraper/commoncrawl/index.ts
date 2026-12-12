@@ -1,15 +1,10 @@
+import { writeErrorLine } from "@docx-corpus/shared";
+
 const COLLINFO_URL = "https://index.commoncrawl.org/collinfo.json";
 
-function isCrawlList(value: unknown): value is { id: string }[] {
+function isCrawl(value: unknown): value is { id: string } {
   return (
-    Array.isArray(value) &&
-    value.every(
-      (crawl: unknown) =>
-        typeof crawl === "object" &&
-        crawl !== null &&
-        "id" in crawl &&
-        typeof crawl.id === "string",
-    )
+    typeof value === "object" && value !== null && "id" in value && typeof value.id === "string"
   );
 }
 
@@ -22,10 +17,13 @@ export async function getAllCrawlIds(): Promise<string[]> {
     throw new Error(`Failed to fetch crawl list: ${res.status} ${res.statusText}`);
   }
   const data: unknown = await res.json();
-  if (!isCrawlList(data)) {
+  if (!Array.isArray(data)) {
     throw new Error(`Unexpected crawl list from ${COLLINFO_URL}`);
   }
-  return data.map((c) => c.id);
+  const crawls = data.filter(isCrawl);
+  const skipped = data.length - crawls.length;
+  if (skipped > 0) writeErrorLine(`Skipped ${skipped} malformed crawl entries in ${COLLINFO_URL}`);
+  return crawls.map((c) => c.id);
 }
 
 export async function getLatestCrawlId(): Promise<string> {

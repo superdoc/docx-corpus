@@ -270,22 +270,32 @@ function processStopSignals(stop: () => void): () => void {
   };
 }
 
-async function drainWithin(
+async function drainBy(
   tasks: Set<Promise<void>>,
   stopped: Promise<void>,
-  timeoutMs: number,
+  deadline: () => number,
 ): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
   const timedOut = new Promise<boolean>((resolve) => {
     void stopped.then(() => {
-      timer = setTimeout(() => resolve(false), timeoutMs);
+      if (settled) return;
+      timer = setTimeout(() => resolve(false), Math.max(0, deadline() - Date.now()));
     });
   });
   try {
     return await Promise.race([Promise.all(tasks).then(() => true), timedOut]);
   } finally {
+    settled = true;
     clearTimeout(timer);
   }
+}
+
+function stoppedCleanly() {
+  return new ScrapeInterrupted(
+    "Stopped. Records in flight finished and were recorded. The manifest was not " +
+      "regenerated. Rerun the same command to continue.",
+  );
 }
 
 const defaultDeps: ScrapeDeps = {
@@ -333,13 +343,18 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
   const stopTimeoutMs = options.stopTimeoutMs ?? STOP_TIMEOUT_MS;
   const stopped = Promise.withResolvers<void>();
   let stopRequested = false;
+  let stopDeadline = Infinity;
+  let progressLines = 0;
   const stopKeepingAlive = keepBunAliveWhileAsyncGeneratorsRun();
   const unsubscribe = (deps.onStopSignal ?? processStopSignals)(() => {
     if (stopRequested) return;
     stopRequested = true;
+    stopDeadline = Date.now() + stopTimeoutMs;
     stopped.resolve();
+    clearLines(progressLines);
+    progressLines = 0;
     writeErrorLine(
-      `\nStopping: no new records will start. Waiting up to ${Math.round(stopTimeoutMs / 1000)}s ` +
+      `Stopping: no new records will start. Waiting up to ${Math.round(stopTimeoutMs / 1000)}s ` +
         "for records in flight. Press Ctrl-C again to quit now.",
     );
   });
@@ -408,6 +423,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     const streamFailures: string[] = [];
 
     for (const crawlId of resolvedCrawlIds) {
+      if (stopRequested) throw stoppedCleanly();
       const crawlUrls = force ? new Set<string>() : await db.getUrlsForCrawl(crawlId);
       keyValue("Crawl URLs", `${crawlUrls.size} tracked in ${crawlId}`);
 
@@ -433,13 +449,13 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       let docsAtLastUpdate = 0;
       let currentDocsPerSec = 0;
 
-      let prevLineCount = 2;
+      progressLines = 2;
 
       const onError = verbose
         ? (_status: number, url: string, message: string) => {
-            clearLines(prevLineCount);
+            clearLines(progressLines);
             logError(`${message} - ${url}`);
-            prevLineCount = 0;
+            progressLines = 0;
           }
         : undefined;
 
@@ -466,7 +482,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           elapsedMs: Date.now() - crawlStartTime,
         });
 
-        prevLineCount = writeMultiLineProgress(lines, prevLineCount);
+        progressLines = writeMultiLineProgress(lines, progressLines);
       };
 
       blank();
@@ -547,47 +563,43 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
                 return;
               }
               stats.failed++;
-              clearLines(prevLineCount);
+              clearLines(progressLines);
               const message = `Error processing ${record.url}: ${err instanceof Error ? err.message : String(err)}`;
               processingFailure ??= new Error(`${message}. The manifest was not regenerated.`, {
                 cause: err,
               });
               logError(message);
-              prevLineCount = 0;
+              progressLines = 0;
             }
           }).finally(() => tasks.delete(task));
 
           tasks.add(task);
 
           if (tasks.size >= source.concurrency * 2) {
-            await Promise.race(tasks);
+            await Promise.race([...tasks, stopped.promise]);
           }
         }
       } catch (err) {
-        clearLines(prevLineCount);
+        clearLines(progressLines);
         const message = err instanceof Error ? err.message : String(err);
         logError(`CDX stream error: ${message}`);
         streamFailures.push(`${crawlId}: ${message}`);
-        prevLineCount = 0;
+        progressLines = 0;
       }
 
-      const drained = await drainWithin(tasks, stopped.promise, stopTimeoutMs);
+      const drained = await drainBy(tasks, stopped.promise, () => stopDeadline);
       if (!drained) {
         throw new ScrapeInterrupted(
-          `Stopped after waiting ${Math.round(stopTimeoutMs / 1000)}s with ${tasks.size} records ` +
+          `Stopped after waiting ${Math.round(stopTimeoutMs / 1000)}s with ${downloadLimit.activeCount} records ` +
             "still in flight. They may have left staged files in incoming/; `corpus incoming` " +
             "lists them once they are old enough. The manifest was not regenerated.",
         );
       }
       await flushDups();
-      clearLines(prevLineCount);
+      clearLines(progressLines);
+      progressLines = 0;
       if (processingFailure) throw processingFailure;
-      if (stopRequested) {
-        throw new ScrapeInterrupted(
-          "Stopped. Records in flight finished and were recorded. The manifest was not " +
-            "regenerated. Rerun the same command to continue.",
-        );
-      }
+      if (stopRequested) throw stoppedCleanly();
 
       totalStats.saved += stats.saved;
       totalStats.skipped += stats.skipped;

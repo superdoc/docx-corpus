@@ -608,6 +608,56 @@ describe("scrape", () => {
       expect(String(err)).toContain("`corpus incoming`");
       expect(calls.manifest).toBe(0);
     });
+
+    test("gives up on time while the scan waits for a free worker", async () => {
+      let stop = () => {};
+      const started: string[] = [];
+      const { deps } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          for (const url of urls) yield record(url);
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: ({ url }) => {
+            started.push(url);
+            setTimeout(() => stop(), 10);
+            return new Promise(() => {});
+          },
+        }),
+      });
+      const err = await scrape({ ...options, stopTimeoutMs: 20 }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("with 1 records still in flight");
+      expect(started).toEqual(urls.slice(0, 1));
+    }, 2000);
+
+    test("scans no crawl when the signal came while loading", async () => {
+      let stop = () => {};
+      const scanned: string[] = [];
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        crawlCompleteness: async () => {
+          stop();
+          return completeness("complete");
+        },
+        streamCdx: async function* (_r2, crawlId) {
+          scanned.push(crawlId);
+          yield record(urls[0] ?? "");
+        },
+      });
+      const err = await scrape({ ...options, crawlIds: ["C", "D"] }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(scanned).toEqual([]);
+      expect(calls.outcomes).toEqual([]);
+      expect(calls.manifest).toBe(0);
+    });
   });
 
   test("a CDX stream error fails the run, keeps processed results, and skips the manifest", async () => {

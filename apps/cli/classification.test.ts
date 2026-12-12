@@ -71,8 +71,6 @@ describe("corpus classify flags", () => {
   });
 });
 
-// These tests delete every row in `documents`, so never point TEST_DATABASE_URL at real data.
-// They skip when it is unset.
 const url = process.env.TEST_DATABASE_URL ?? "";
 
 describe.skipIf(!url)("getClassificationStats", () => {

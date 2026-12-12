@@ -1,11 +1,6 @@
 import type { APIRoute } from "astro";
 import { absoluteUrl } from "../lib/routes";
 
-// /documents/ and /extracted/ are intentionally NOT disallowed.
-// X-Robots-Tag: noindex is applied to those paths via a Cloudflare Response
-// Header Transform Rule so Google can crawl them, see noindex, and exclude
-// them from the index without an "indexed, blocked by robots.txt" state.
-
 export const GET: APIRoute = async () => {
   const body = `# https://docxcorp.us/robots.txt
 

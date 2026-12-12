@@ -85,7 +85,6 @@ const defaultDeps: TakedownDeps = {
   log: (line) => writeLine(line),
 };
 
-/** The published objects that hold a stored file's bytes and extracted text. */
 export function publishedKeys(fileId: string): string[] {
   return [
     `${DOCUMENTS_PREFIX}/${fileId}.docx`,

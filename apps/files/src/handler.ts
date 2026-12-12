@@ -48,7 +48,6 @@ export interface HandlerDeps {
   waitUntil: (promise: Promise<unknown>) => void;
 }
 
-/** Who a download counts against: a key's prefix, or null for the anonymous meter. */
 type Downloader = { prefix: string } | null;
 
 const DOCUMENT_PATH = /^\/documents\/([0-9a-f]{64})\.docx$/;

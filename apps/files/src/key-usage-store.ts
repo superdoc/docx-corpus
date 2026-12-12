@@ -5,10 +5,6 @@ export const FLUSH_INTERVAL_MS = 5 * 60 * 1000;
 const KEEP_DAYS = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * One key's downloads per UTC day, in its `KeyCounter` Durable Object. `flushed` is the
- * total last written to Postgres, so only days with new downloads are written again.
- */
 export class KeyUsageStore {
   constructor(private readonly sql: Sql) {
     sql.exec(`CREATE TABLE IF NOT EXISTS key_downloads (

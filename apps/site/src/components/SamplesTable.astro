@@ -2,14 +2,12 @@
 export interface SampleRow {
   id: string;
   filename: string;
-  /** Either type or topic - the "other dimension" label for context */
   otherLabel: string;
   language: string;
   confidence: number;
 }
 export interface Props {
   rows: SampleRow[];
-  /** Header for the otherLabel column (e.g. "Topic" on a type page, "Type" on a topic page) */
   otherHeader: string;
 }
 const { rows, otherHeader } = Astro.props;

@@ -79,7 +79,6 @@ describe("corpus accounts", () => {
   });
 });
 
-// Deletes every row in the download key tables, so never point TEST_DATABASE_URL at real data.
 const url = process.env.TEST_DATABASE_URL ?? "";
 
 describe.skipIf(!url)("getDownloadAccounts", () => {

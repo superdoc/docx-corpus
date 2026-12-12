@@ -33,7 +33,6 @@ function md5Url(url: string): string {
   return new Bun.CryptoHasher("md5").update(url).digest("hex");
 }
 
-// Failures and duplicates store no content, so their IDs are scoped to the URL and crawl.
 function urlCrawlHash(url: string, crawlId: string): string {
   return new Bun.CryptoHasher("sha256").update(url + crawlId).digest("hex");
 }
@@ -89,7 +88,6 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       is_valid_docx: false,
     });
     stats.failed++;
-    // Another capture of this URL can still contain a valid document.
     return;
   }
 
@@ -102,7 +100,6 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   processedHashes.add(md5Url(record.url));
 }
 
-/** Runs `fn` once every earlier call with the same key has settled. */
 function keyedQueue() {
   const tails = new Map<string, Promise<void>>();
   return <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -119,7 +116,6 @@ function keyedQueue() {
   };
 }
 
-// Block queued ordinary failures even if writing the interruption itself fails.
 function captureOutcomes(db: ProcessContext["db"]): ProcessContext["db"] {
   const interrupted = new Set<string>();
   return {
@@ -134,8 +130,6 @@ function captureOutcomes(db: ProcessContext["db"]): ProcessContext["db"] {
   };
 }
 
-// Captures of the same bytes take turns, so the first is recorded under the hash and the others
-// see it and become duplicates instead of replacing its source URL.
 const oneAtATime = keyedQueue();
 
 async function recordDocx(
@@ -147,7 +141,6 @@ async function recordDocx(
 ) {
   const hash = fetched.sha256;
 
-  // A document taken down stays down, whichever URL serves its bytes and whatever its URL serves now
   const removed = await db.findRemoved(hash, record.url);
   if (removed) {
     await fetched.discard();
@@ -168,7 +161,6 @@ async function recordDocx(
     return;
   }
 
-  // Same content under another URL, or the corrected bytes of an earlier document
   const existing = await db.getDocument(hash);
   if (existing && (existing.id !== hash || existing.source_url !== record.url)) {
     await fetched.discard();
@@ -225,7 +217,6 @@ export interface ScrapeOptions {
   allowPartial?: boolean;
   crawlIds?: string[];
   version: string;
-  /** Fetch WARC records through the cc-fetch Lambda instead of data.commoncrawl.org. */
   lambda?: { region: string; invocations: number };
 }
 
@@ -277,7 +268,6 @@ function incompleteCrawlMessage({ crawlId, status, expected, missing }: CrawlCom
   );
 }
 
-/** A CDX read or persistence error leaves the published manifest as it was. */
 export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultDeps) {
   const { config, verbose, force, retryFailed, allowPartial, crawlIds, version } = options;
   const startTime = Date.now();
@@ -288,8 +278,6 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     );
   }
 
-  // Keep-alive: prevent Bun from exiting when event loop has no native I/O pending
-  // (Bun may drain the event loop while async generators/promises are still active)
   const keepAlive = setInterval(() => {}, 60_000);
   const cleanup = () => {
     clearInterval(keepAlive);
@@ -300,7 +288,6 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
   try {
     header("docx-corpus", version);
 
-    // Resolve crawl IDs: from param, config, or fetch latest
     let resolvedCrawlIds: string[];
     if (crawlIds !== undefined) {
       if (crawlIds.length === 0) {
@@ -342,28 +329,21 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
 
     const db = await deps.createDb(config.database.url);
 
-    // Pre-load known URL hashes for fast skip checking
-    // --retry-failed: exclude failed URLs so they get re-downloaded
-    // --force: skip loading entirely, re-process all URLs
     section("Loading");
     const processedHashes = force
       ? new Set<string>()
       : await db.getProcessedUrlHashes({ excludeFailed: retryFailed });
     keyValue("Processed", `${processedHashes.size} hashes`);
 
-    // Aggregate stats across all crawls
     const totalStats = { saved: 0, skipped: 0, failed: 0, invalidCdx: 0 };
     const streamFailures: string[] = [];
 
-    // Process each crawl
     for (const crawlId of resolvedCrawlIds) {
-      // Pre-load URLs already tracked under this crawl for cross-crawl dedup
       const crawlUrls = force ? new Set<string>() : await db.getUrlsForCrawl(crawlId);
       keyValue("Crawl URLs", `${crawlUrls.size} tracked in ${crawlId}`);
 
       const crawlStartTime = Date.now();
 
-      // Per-crawl stats
       const stats = {
         saved: 0,
         skipped: 0,
@@ -372,7 +352,6 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         invalidCdx: 0,
       };
 
-      // Parallel download setup
       const downloadLimit = pLimit(source.concurrency);
       const rateLimiter = createRateLimiter({
         initialRps: config.crawl.rateLimitRps,
@@ -380,15 +359,12 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         maxRps: config.crawl.maxRps,
       });
 
-      // Track throughput (reset per crawl)
       let lastThroughputUpdate = crawlStartTime;
       let docsAtLastUpdate = 0;
       let currentDocsPerSec = 0;
 
-      // Track line count for clearing
       let prevLineCount = 2;
 
-      // Error logging for verbose mode
       const onError = verbose
         ? (_status: number, url: string, message: string) => {
             clearLines(prevLineCount);
@@ -397,7 +373,6 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           }
         : undefined;
 
-      // Progress update function
       const updateProgress = () => {
         const now = Date.now();
         const elapsed = (now - lastThroughputUpdate) / 1000;
@@ -432,7 +407,6 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       const tasks: Set<Promise<void>> = new Set();
       let processingFailure: Error | undefined;
 
-      // Batch cross-crawl dup inserts to avoid per-record DB round trips
       type DupRecord = { id: string; sourceUrl: string; crawlId: string; filename: string };
       const pendingDups: DupRecord[] = [];
       const DUP_BATCH_SIZE = 100;
@@ -459,10 +433,8 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           if (processingFailure) break;
           stats.discovered++;
 
-          // Fast skip: URL already processed (outside downloadLimit for instant throughput)
           if (!force && processedHashes.has(md5Url(record.url))) {
             stats.skipped++;
-            // Queue cross-crawl dup record if URL exists in DB but not under this crawl
             if (!crawlUrls.has(record.url)) {
               pendingDups.push({
                 id: `dup-${urlCrawlHash(record.url, crawlId)}`,
@@ -522,13 +494,11 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         prevLineCount = 0;
       }
 
-      // Flush remaining cross-crawl dup records
       await Promise.all(tasks);
       await flushDups();
       clearLines(prevLineCount);
       if (processingFailure) throw processingFailure;
 
-      // Accumulate totals
       totalStats.saved += stats.saved;
       totalStats.skipped += stats.skipped;
       totalStats.failed += stats.failed;

@@ -1,6 +1,3 @@
-// The parts of Clerk's browser SDK (@clerk/clerk-js) that /keys uses. Clerk serves the SDK
-// from the instance's Frontend API, as @clerk/react does on ooxml.dev.
-
 export interface ClerkErrorItem {
   code: string;
   message: string;
@@ -95,10 +92,6 @@ export function clerkErrors(error: unknown): ClerkErrorItem[] {
   return Array.isArray(errors) ? errors.filter(isClerkErrorItem) : [];
 }
 
-/**
- * Sends a sign-in code to `email`, or a sign-up code when no account uses it. The
- * returned function checks the code and starts the session.
- */
 export async function sendEmailCode(
   clerk: Clerk,
   email: string,

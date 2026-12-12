@@ -498,8 +498,6 @@ describe("caching", () => {
   });
 });
 
-// Runs the handler's SQL against a database with db/schema.sql applied. Deletes every row in
-// `documents` and `document_corrections`, so never point TEST_DATABASE_URL at real data.
 describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
   let sql: SQL;
   let query: HandlerDeps["query"];

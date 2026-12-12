@@ -187,8 +187,6 @@ const LINK = [
   `<${SOURCE.license_url}>; rel="license"`,
 ].join(", ");
 
-// ---------- query parameters ----------
-
 class InvalidParameter extends Error {
   constructor(
     readonly parameter: string,
@@ -268,8 +266,6 @@ function parsePagination(params: URLSearchParams): Pagination {
     limit: parseInteger(params, "limit", 25, MAX_LIMIT),
   };
 }
-
-// ---------- responses ----------
 
 function allowedOrigin(requestOrigin: string | null, configured: string): string {
   return requestOrigin && isLocalOrigin(requestOrigin) ? requestOrigin : configured || "*";
@@ -358,14 +354,12 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
     case "/stats":
       if (isHead) return json(null, 200, true);
       return cached(request, deps, () => handleStats(deps.query));
-    // Uncached: independently cached pages could mix catalog snapshots and repeat or skip rows.
     case "/documents": {
       const filters = parseFilters(url.searchParams);
       const pagination = parsePagination(url.searchParams);
       if (isHead) return json(null, 200);
       return handleDocuments(deps.query, filters, pagination);
     }
-    // Bypasses the Cache API: a cache write can outrun a slow client and buffer the stream in memory.
     case "/manifest": {
       const filters = parseFilters(url.searchParams);
       const authorization = request.headers.get("Authorization");
@@ -379,8 +373,6 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
       return json({ error: "Not found" }, 404);
   }
 }
-
-// ---------- /stats ----------
 
 async function handleStats(query: QueryFn): Promise<Response> {
   const [heroRows, typeRows, topicRows, langRows] = await Promise.all([
@@ -462,15 +454,12 @@ async function handleStats(query: QueryFn): Promise<Response> {
   );
 }
 
-// ---------- shared filter builder ----------
-
 const FILTER_COLUMNS = [
   ["type", "document_type"],
   ["topic", "document_topic"],
   ["lang", "language"],
 ] as const;
 
-// `exclude` drops one dimension so its facet counts stay visible for every option.
 function buildFilters(
   filters: Filters,
   exclude?: (typeof FILTER_COLUMNS)[number][0],
@@ -493,9 +482,6 @@ function buildFilters(
   return { where: conditions.join(" AND "), params, paramIndex: params.length + 1 };
 }
 
-// ---------- /documents ----------
-
-// documents/{id}.docx serves the corrected bytes once a correction has been served in place.
 const SERVED_SHA256 = `COALESCE((
   SELECT c.corrected_id FROM document_corrections c
   WHERE c.raw_id = documents.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
@@ -583,8 +569,6 @@ async function handleDocuments(
   );
 }
 
-// ---------- /manifest ----------
-
 function manifestFilename(filters: Filters): string {
   const parts = ["docx-corpus"];
   if (filters.type) parts.push(filters.type);
@@ -613,7 +597,6 @@ function plainText(body: string, status: number, headers: Record<string, string>
   });
 }
 
-// With a valid key, every URL is signed for SIGNED_URL_TTL_SECONDS and names the key.
 async function handleSignedManifest(
   authorization: string,
   deps: HandlerDeps,
@@ -645,7 +628,6 @@ async function handleSignedManifest(
   );
 }
 
-// Neon's HTTP driver caps a response at 64 MB, so IDs are read in keyset pages and streamed.
 async function handleManifest(
   query: QueryFn,
   filters: Filters,

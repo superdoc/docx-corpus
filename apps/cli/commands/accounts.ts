@@ -40,10 +40,6 @@ const defaultDeps: AccountsDeps = {
   log: (line) => writeLine(line),
 };
 
-/**
- * Turns control characters into spaces, so answers can't split rows or send escape
- * sequences to a terminal, and starts formula-like answers with ' so sheets read text.
- */
 function cell(value: string | number | null): string {
   if (value === null) return "";
   if (typeof value === "number") return String(value);

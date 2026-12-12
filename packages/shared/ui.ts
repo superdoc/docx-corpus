@@ -31,12 +31,12 @@ function progressBar(current: number, total: number, width = 20): string {
 
 export function clearLines(count: number) {
   for (let i = 0; i < count; i++) {
-    process.stdout.write("\x1b[2K"); // Clear current line
+    process.stdout.write("\x1b[2K");
     if (i < count - 1) {
-      process.stdout.write("\x1b[1A"); // Move up one line
+      process.stdout.write("\x1b[1A");
     }
   }
-  process.stdout.write("\r"); // Move to start of line
+  process.stdout.write("\r");
 }
 
 export function writeMultiLineProgress(lines: string[], prevLineCount: number) {
@@ -74,7 +74,6 @@ export function formatProgress(stats: ProgressStats): string[] {
 
   const lines: string[] = [];
 
-  // Line 1: Progress bar with count and percentage
   if (total === Infinity) {
     lines.push(
       `━━━━━━━━━━━━━━━━━━━━ ${saved} saved${discovered ? ` (${discovered} scanned)` : ""}`,
@@ -85,7 +84,6 @@ export function formatProgress(stats: ProgressStats): string[] {
     lines.push(`${bar} ${saved}/${total} (${pct}%)`);
   }
 
-  // Line 2: Metrics
   const metrics: string[] = [];
   if (currentRps !== undefined && currentRps > 0) {
     metrics.push(`${docsPerSec.toFixed(1)}/s @ ${currentRps} RPS`);

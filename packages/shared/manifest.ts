@@ -3,10 +3,8 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { SQL } from "bun";
 import { createR2Client, type R2Config } from "./storage";
 
-/** The bucket-root object listing every uploaded document id; docxcorp.us serves it publicly. */
 export const MANIFEST_KEY = "manifest.txt";
 
-/** The ids the manifest lists: every uploaded document, so removed ones drop out. */
 export async function manifestIds(databaseUrl: string): Promise<string[]> {
   const sql = new SQL({ url: databaseUrl });
   try {
@@ -34,14 +32,12 @@ async function putManifest(r2: R2Config, content: string): Promise<void> {
   );
 }
 
-/** Rewrites the public manifest from the database, even when no document is left, and returns how many ids it lists. */
 export async function publishManifest(databaseUrl: string, r2: R2Config): Promise<number> {
   const ids = await manifestIds(databaseUrl);
   await putManifest(r2, manifestContent(ids));
   return ids.length;
 }
 
-/** Writes the manifest to {localPath}/manifest.txt and R2, or returns null, writing nothing, when no document is uploaded. */
 export async function generateManifest(
   databaseUrl: string,
   localPath: string,

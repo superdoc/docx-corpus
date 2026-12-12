@@ -56,7 +56,6 @@ export interface DbDeps {
   log: (line: string) => void;
 }
 
-/** The psql arguments and environment for a file, with the password moved out of the arguments into PGPASSWORD so it stays out of process listings. */
 export function psqlInvocation(
   databaseUrl: string,
   path: string,
@@ -97,7 +96,6 @@ export function psqlInvocation(
   };
 }
 
-/** Runs a file the way `psql -v ON_ERROR_STOP=1 -f` does: statement by statement, stopping at the first error. */
 export async function runWithPsql(databaseUrl: string, path: string): Promise<void> {
   const { cmd, env } = psqlInvocation(databaseUrl, path);
   let proc: Bun.Subprocess;
@@ -121,7 +119,6 @@ const defaultDeps: DbDeps = {
   log: (line) => writeLine(line),
 };
 
-/** Every NNN_*.sql file in the directory, in name order, with the SHA-256 of its bytes. */
 export async function readMigrations(dir: string): Promise<Migration[]> {
   const names = (await readdir(dir)).filter((name) => MIGRATION_FILE.test(name)).sort();
   return Promise.all(
@@ -133,7 +130,6 @@ export async function readMigrations(dir: string): Promise<Migration[]> {
   );
 }
 
-/** The files not yet run, after checking that every recorded file is unchanged. */
 export function pendingMigrations(files: Migration[], applied: Applied[]): Migration[] {
   const byName = new Map(files.map((f) => [f.name, f]));
   const problems: string[] = [];
@@ -168,7 +164,6 @@ async function ensureTable(sql: SQL): Promise<void> {
   `;
 }
 
-/** Holds a session advisory lock until the connection closes, so two runs cannot apply the same file. */
 async function lock(sql: SQL): Promise<void> {
   const [row] = await sql<{ locked: boolean }[]>`
     SELECT pg_try_advisory_lock(hashtext('corpus db migrate')) AS locked

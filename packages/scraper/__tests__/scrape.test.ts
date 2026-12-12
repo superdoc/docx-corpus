@@ -257,7 +257,6 @@ describe("scrape", () => {
             throw new Error("CDX unavailable");
           }
           if (attempt === 3) {
-            // Fill the queue so one invalid capture finishes before the valid one is read.
             yield invalid;
             yield invalid;
           }

@@ -5,7 +5,6 @@ import { version } from "../package.json";
 
 export type CrawlSpec = { count: number } | { ids: string[] };
 
-/** `--crawl 3` is the latest 3 crawls; otherwise one ID or a comma-separated list. */
 export function parseCrawlSpec(value: string): CrawlSpec {
   if (/^\d+$/.test(value)) return { count: parseInt(value, 10) };
   return {
@@ -59,7 +58,6 @@ Examples
   corpus scrape --crawl CC-MAIN-2026-12 --fetch lambda --retry-failed
 `;
 
-/** The cc-fetch settings for --fetch lambda, or undefined to fetch over HTTPS. */
 export function parseFetchFlags(flags: {
   fetch?: string;
   region?: string;
@@ -94,7 +92,6 @@ export async function runScrape(args: string[]) {
   const config = loadConfig();
   const spec = flags.crawl === undefined ? undefined : parseCrawlSpec(flags.crawl);
 
-  // Resolve crawl IDs from flags
   let crawlIds: string[] | undefined;
   if (spec && "count" in spec) {
     if (spec.count < 1) {

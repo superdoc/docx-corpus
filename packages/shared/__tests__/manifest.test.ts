@@ -2,8 +2,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { SQL } from "bun";
 import { generateManifest, publishManifest } from "../manifest";
 
-// Needs a database with db/schema.sql applied. Deletes every row in `documents`, so never point
-// TEST_DATABASE_URL at real data. Skips when it is unset.
 const url = process.env.TEST_DATABASE_URL ?? "";
 
 describe.skipIf(!url)("publishManifest", () => {

@@ -11,7 +11,6 @@ export type SourceFetchOptions = Pick<FetchOptions, "timeoutMs" | "rateLimiter" 
   crawlId: string;
 };
 
-/** A fetched CDX record: a valid docx, or a body that is not one. */
 export type FetchedRecord =
   | { kind: "invalid"; sizeBytes: number; error: string; contentDisposition?: string }
   | {
@@ -19,23 +18,17 @@ export type FetchedRecord =
       sha256: string;
       sizeBytes: number;
       contentDisposition?: string;
-      /** Stores the document at `documentKey(sha256)`; resolves true if this call stored it. */
       save(): Promise<boolean>;
-      /** Undoes any store the fetch itself made, for a document the scraper will not keep. */
       discard(): Promise<void>;
     };
 
-/** A source infrastructure failure that must fail the run after the URL is recorded. */
 export class SourceError extends Error {}
 
-/** Where the scraper gets WARC records from. `fetch` throws when a record cannot be fetched. */
 export interface WarcSource {
-  /** How many records the scraper keeps in flight. */
   concurrency: number;
   fetch(record: CdxRecord, options: SourceFetchOptions): Promise<FetchedRecord>;
 }
 
-/** Fetches each record from data.commoncrawl.org and stores valid documents only on `save`. */
 export function httpsSource(
   storage: Pick<Storage, "writeIfNotExists">,
   concurrency: number,

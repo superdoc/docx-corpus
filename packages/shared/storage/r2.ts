@@ -32,10 +32,6 @@ export function createR2Client(config: R2Config): S3Client {
   });
 }
 
-/**
- * Create a Cloudflare R2 storage adapter.
- * Keys are S3 object keys (e.g., "documents/abc123.docx").
- */
 export function createR2Storage(config: R2Config): Storage {
   const client = createR2Client(config);
 
@@ -68,8 +64,6 @@ export function createR2Storage(config: R2Config): Storage {
     },
 
     async write(key: string, content: Uint8Array | string): Promise<void> {
-      // Always convert to Uint8Array and set ContentLength to avoid
-      // "Stream of unknown length" errors with S3-compatible storage
       const body = typeof content === "string" ? new TextEncoder().encode(content) : content;
 
       await client.send(

@@ -203,7 +203,6 @@ describe("cc-fetch", () => {
       );
       const { results } = await run(deps, records, 300_000);
       expect(results.map((r) => r.status)).toEqual(records.map(() => "fetch_failed"));
-      // The fake clock adds up every record's backoff as if none ran in parallel.
       expect(calls.clock).toBeLessThan(270_000);
     });
   });

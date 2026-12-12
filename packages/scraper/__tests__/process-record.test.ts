@@ -9,9 +9,6 @@ import { type ProcessContext, processRecord } from "../scraper";
 import { type FetchWarcRecord, httpsSource, type WarcSource } from "../source";
 import { computeHash } from "../validation";
 
-// The guarantees under test live in Postgres (transactions, advisory locks), so these tests need
-// a database with db/schema.sql applied. They delete every row in `documents`, so never point
-// TEST_DATABASE_URL at real data. They skip when it is unset.
 const url = process.env.TEST_DATABASE_URL ?? "";
 
 const config: Config = {

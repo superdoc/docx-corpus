@@ -24,7 +24,6 @@ function decodeLatin1(value: string): string | null {
     : value.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 
-/** The file name a Content-Disposition header gives, preferring the RFC 5987 `filename*` form. */
 export function filenameFromContentDisposition(header: string): string | null {
   const extended = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(header);
   const [, charset, encoded] = extended ?? [];
@@ -39,7 +38,6 @@ export function filenameFromContentDisposition(header: string): string | null {
   return clean(plain[1]?.replace(/\\(.)/g, "$1") ?? plain[2]);
 }
 
-/** The URL's last path segment, only when it has a Word file extension. */
 export function filenameFromUrl(url: string): string | null {
   let segment: string | undefined;
   try {
@@ -51,11 +49,6 @@ export function filenameFromUrl(url: string): string | null {
   return name && WORD_EXTENSION.test(name) ? name : null;
 }
 
-/**
- * The name to store as a document's original_filename: the Content-Disposition name when the
- * response had one, else the URL's file name, else "unknown.docx" as the API, site and dataset
- * already show for documents without one.
- */
 export function originalFilename(url: string, contentDisposition?: string): string {
   return (
     (contentDisposition && filenameFromContentDisposition(contentDisposition)) ||

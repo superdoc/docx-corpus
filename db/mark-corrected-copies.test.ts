@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 
-// Exercise the original cleanup and the upgrade in a scratch schema.
 const url = process.env.TEST_DATABASE_URL;
 
 function databaseUrl(): string {
@@ -39,7 +38,6 @@ describe.skipIf(!url)("corrected copies", () => {
   });
 
   beforeEach(async () => {
-    // Seed the pre-015 state so triggers cannot hide a broken backfill.
     await sql`DROP TRIGGER IF EXISTS reconcile_after_classification ON documents`;
     await sql`DROP TRIGGER IF EXISTS reconcile_after_serving ON document_corrections`;
     await sql`DROP FUNCTION IF EXISTS check_corrected_copy()`;
@@ -183,7 +181,6 @@ describe.skipIf(!url)("corrected copies", () => {
           UPDATE document_corrections SET served_at = NOW() WHERE raw_id = 'raw-5'
         `.execute();
 
-          // Wait until serving reaches the lock before allowing this writer to finish.
           const deadline = Date.now() + 2000;
           while (true) {
             const row = firstRow(
@@ -196,7 +193,6 @@ describe.skipIf(!url)("corrected copies", () => {
             await Bun.sleep(5);
           }
           if (scenario === "copy-first batch") {
-            // Taking the raw row first in the serving transaction deadlocks here.
             await tx`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-5'`;
           }
           return { correction };

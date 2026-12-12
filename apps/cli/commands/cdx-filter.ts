@@ -67,7 +67,6 @@ export function describeCompleteness({ status, expected, present, missing }: Cra
   return `partial, ${present.length}/${expected.length} shards (${missing.length} missing)`;
 }
 
-/** Invokes the Lambda for each shard a crawl is missing. Returns the shard paths that failed to queue. */
 export async function filterMissingShards(
   crawlId: string,
   deps: CrawlDeps,

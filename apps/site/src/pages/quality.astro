@@ -10,8 +10,6 @@ const [stats, histogram] = await Promise.all([
   getConfidenceHistogram(),
 ]);
 
-// ConfidenceHistogram expects bins with `range` + `pct`. Use widths
-// scaled to the maximum bin so the bar lengths read as relative.
 const bins = histogram.map(h => ({ range: h.range, pct: h.pct }));
 
 const title = 'Quality · docx-corpus';

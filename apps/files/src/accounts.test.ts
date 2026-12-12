@@ -10,8 +10,6 @@ import {
   writeKeyUsage,
 } from "./accounts";
 
-// Runs against TEST_DATABASE_URL loaded from db/schema.sql, as login members of the roles
-// db/worker-roles.sql sets up. Deletes every row in the download key tables.
 const url = process.env.TEST_DATABASE_URL;
 const FILES_ROLE = `files_test_${process.pid}`;
 const API_ROLE = `api_test_${process.pid}`;
@@ -66,16 +64,13 @@ describe.skipIf(!url)("download key tables", () => {
 
   beforeAll(async () => {
     admin = new SQL({ url: databaseUrl(), max: 1 });
-    // API_ROLE exists already; the script creates FILES_ROLE.
     await admin.unsafe(`CREATE ROLE ${API_ROLE}`);
-    // As if ALTER DEFAULT PRIVILEGES had given the API role more than it needs.
     await admin.unsafe(
       `GRANT ALL ON download_accounts, download_keys, download_key_usage, documents TO ${API_ROLE}`,
     );
     await runGrants(FILES_ROLE, API_ROLE);
     await admin.unsafe(`CREATE ROLE ${FILES_LOGIN} LOGIN IN ROLE ${FILES_ROLE}`);
     await admin.unsafe(`CREATE ROLE ${API_LOGIN} LOGIN IN ROLE ${API_ROLE}`);
-    // A rerun keeps the roles and their members, and checks the members inherit.
     await runGrants(FILES_ROLE, API_ROLE);
     files = await connectAs(FILES_LOGIN);
     api = await connectAs(API_LOGIN);
@@ -253,7 +248,6 @@ describe.skipIf(!url)("download key tables", () => {
   });
 
   test("the API role reads documents and served corrections, and writes nothing", async () => {
-    // Other database tests share these tables, so only the reads succeeding is checked.
     await api`SELECT id, source_url, removal_reason FROM documents LIMIT 1`;
     await api`SELECT raw_id, corrected_id, status, served_at FROM document_corrections LIMIT 1`;
     await expect(api`SELECT reason FROM document_corrections`).rejects.toThrow(/permission denied/);
@@ -378,7 +372,6 @@ describe.skipIf(!url)("download key tables", () => {
     await admin.unsafe(`CREATE ROLE ${reader}`);
     await admin.unsafe(`GRANT SELECT ON documents TO ${reader}`);
     await admin.unsafe(`CREATE ROLE ${extra}`);
-    // The login can't switch to reader itself, only use it as extra.
     await admin.unsafe(`GRANT ${reader} TO ${extra} WITH INHERIT TRUE, SET FALSE`);
     await admin.unsafe(`GRANT ${extra} TO ${FILES_LOGIN} WITH INHERIT FALSE, SET TRUE`);
     try {

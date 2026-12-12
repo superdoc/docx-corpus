@@ -3,10 +3,8 @@ import { bearerToken } from "@docx-corpus/shared/download-keys";
 import type { ClerkUser } from "./keys-api";
 
 export const AUTHORIZED_PARTIES = ["https://docxcorp.us", "https://www.docxcorp.us"];
-/** `astro dev`'s address, which `bun run dev:site` serves /keys from. */
 export const LOCAL_SITE = "http://localhost:4321";
 
-/** The site origins whose session tokens count. A development instance (pk_test_) also takes the local site. */
 export function authorizedParties(publishableKey: string): string[] {
   return publishableKey.startsWith("pk_test_")
     ? [...AUTHORIZED_PARTIES, LOCAL_SITE]
@@ -19,10 +17,6 @@ export interface ClerkOptions {
   jwtKey?: string;
 }
 
-/**
- * Verifies the Clerk session token that docxcorp.us/keys sends as a Bearer token. Cookies
- * are dropped, so a signed-out request is a 401, never a handshake redirect.
- */
 export function createClerkAuth(options: ClerkOptions) {
   const clerk = createClerkClient({ ...options, telemetry: { disabled: true } });
   const parties = authorizedParties(options.publishableKey);

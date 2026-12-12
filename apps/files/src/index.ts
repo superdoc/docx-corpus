@@ -68,7 +68,6 @@ export class UsageCounter extends DurableObject<Env> {
   }
 }
 
-/** Counts one key's downloads and writes them to Postgres at most every FLUSH_INTERVAL_MS. */
 export class KeyCounter extends DurableObject<Env> {
   private readonly store: KeyUsageStore;
 

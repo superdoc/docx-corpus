@@ -26,32 +26,26 @@ const COMMONCRAWL_BUCKET = "commoncrawl";
 const MAX_RETRIES = 5;
 const MAX_BACKOFF_MS = 16_000;
 const PARALLEL_RECORDS = 8;
-/** Time kept back from the Lambda timeout to finish reads in flight, upload, and return results. */
 const RESERVE_MS = 30_000;
 
 export interface Deps {
-  /** Reads a byte range of an object in the commoncrawl bucket. */
   getRange: (key: string, range: string) => Promise<Uint8Array>;
-  /** Whether R2 already has the key. */
   exists: (key: string) => Promise<boolean>;
   put: (key: string, body: Uint8Array) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
 }
 
-/** The part of the Lambda context the handler uses. */
 export interface LambdaContext {
   getRemainingTimeInMillis(): number;
 }
 
-/** The commoncrawl bucket client calls awsDeps makes; an S3Client satisfies it. */
 export interface CommonCrawlClient {
   send(
     command: GetObjectCommand,
   ): Promise<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>;
 }
 
-/** The R2 client calls awsDeps makes; an S3Client satisfies it. */
 export interface R2Client {
   send(command: HeadObjectCommand): Promise<unknown>;
   send(command: PutObjectCommand): Promise<unknown>;
@@ -80,13 +74,11 @@ function errorText(err: unknown): string {
   return name && name !== "Error" ? `${name}: ${message}` : String(message ?? err);
 }
 
-/** SlowDown, 429, 5xx, and errors without an HTTP response (network failures) are worth retrying. */
 function isRetryable(err: unknown): boolean {
   const { name, httpStatusCode: status } = awsError(err);
   return name === "SlowDown" || status === undefined || status === 429 || status >= 500;
 }
 
-/** Gives up early rather than back off past `deadline`, so the invocation still returns its results. */
 async function getWithRetry(
   key: string,
   range: string,
@@ -218,7 +210,6 @@ export async function handler(
 ): Promise<CcFetchResponse> {
   handle ??= createHandler(
     awsDeps(
-      // getWithRetry is the only retry policy, so SlowDown is not retried twice over.
       new S3Client({ region: "us-east-1", maxAttempts: 1 }),
       new S3Client({
         region: "auto",

@@ -16,7 +16,7 @@ from typing import Any
 from lxml import etree
 
 from .package import Deadline, Package, PackageError, R, W
-from .styles import Numbering, Styles, ival, on
+from .styles import Numbering, Styles, ival, num, on
 
 WN = f"{{{W}}}"
 RN = f"{{{R}}}"
@@ -596,6 +596,8 @@ class Compiler:
                     code = int(ch.get(f"{WN}char", "0"), 16)
                 except ValueError:
                     continue
+                if code < 0:
+                    continue
                 self.stats.c["symbols"] += 1
                 para.pieces.append(sym_char(code, ch.get(f"{WN}font")))
             elif tag == f"{WN}lastRenderedPageBreak":
@@ -928,7 +930,7 @@ class Compiler:
                     "title_pg": bool(on(s.find(f"{WN}titlePg"))),
                     "type": typ.get(VAL) if typ is not None else "nextPage",
                     "orient": (pg.get(f"{WN}orient") if pg is not None else None) or "portrait",
-                    "cols": int(cols.get(f"{WN}num", "1") or 1)
+                    "cols": num(cols.get(f"{WN}num", "1") or 1, 1)
                     if cols is not None and (cols.get(f"{WN}num", "1") or "1").isdigit()
                     else 1,
                 }

@@ -65,13 +65,17 @@ def on(el, default=True):
     return v.lower() not in ("0", "false", "off", "none")
 
 
+def num(s, default=None):
+    try:
+        return int(s)
+    except (TypeError, ValueError):
+        return default
+
+
 def ival(el, default=None):
     if el is None:
         return default
-    try:
-        return int(el.get(VAL))
-    except (TypeError, ValueError):
-        return default
+    return num(el.get(VAL), default)
 
 
 class Styles:
@@ -244,7 +248,7 @@ def roman(n):
 
 
 def letters(n):
-    if n <= 0:
+    if n <= 0 or n > 32767:
         return str(n)
     k = (n - 1) // 26 + 1
     return chr(ord("a") + (n - 1) % 26) * k
@@ -329,7 +333,7 @@ class Numbering:
             aid = a.get(f"{WN}abstractNumId")
             levels = {}
             for lvl in a.findall(f"{WN}lvl"):
-                levels[int(lvl.get(f"{WN}ilvl", "0") or 0)] = self._lvl(lvl)
+                levels[num(lvl.get(f"{WN}ilvl"), 0)] = self._lvl(lvl)
             nsl = a.find(f"{WN}numStyleLink")
             self.abstract[aid] = {
                 "levels": levels,
@@ -340,7 +344,7 @@ class Numbering:
             an = n.find(f"{WN}abstractNumId")
             ov = {}
             for o in n.findall(f"{WN}lvlOverride"):
-                il = int(o.get(f"{WN}ilvl", "0") or 0)
+                il = num(o.get(f"{WN}ilvl"), 0)
                 so = o.find(f"{WN}startOverride")
                 lv = o.find(f"{WN}lvl")
                 ov[il] = {"start": ival(so), "lvl": self._lvl(lv) if lv is not None else None}
@@ -356,10 +360,10 @@ class Numbering:
         start = v("start")
         restart = v("lvlRestart")
         return {
-            "start": int(start) if start and start.lstrip("-").isdigit() else 1,
+            "start": num(start, 1) if start and start.lstrip("-").isdigit() else 1,
             "fmt": v("numFmt") or "decimal",
             "text": v("lvlText"),
-            "restart": int(restart) if restart and restart.isdigit() else None,
+            "restart": num(restart) if restart and restart.isdigit() else None,
             "isLgl": lvl.find(f"{WN}isLgl") is not None and on(lvl.find(f"{WN}isLgl")),
             "pStyle": v("pStyle"),
         }

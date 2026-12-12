@@ -232,6 +232,39 @@ class SafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(PackageError, "nested too deeply"):
             compile_bytes(docx)
 
+    def test_a_huge_lettered_list_number_keeps_its_labels_short(self):
+        numbering = synthetic.story(
+            "numbering",
+            '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="2000000000"/>'
+            '<w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>'
+            '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>',
+        )
+        num_pr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+        items = "".join(synthetic.p(f"Item{i}", extra_ppr=num_pr) for i in range(3))
+        docx = synthetic.write_docx(synthetic.doc(items), {"word/numbering.xml": numbering})
+        text = faithful(compile_bytes(docx))
+        self.assertIn("Item2", text)
+        self.assertLess(len(text), 1000)
+
+    def test_malformed_numbers_in_numbering_symbols_and_columns_are_ignored(self):
+        numbering = synthetic.story(
+            "numbering",
+            '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="x"><w:start w:val="1²"/>'
+            '<w:lvlRestart w:val="²"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>'
+            '<w:num w:numId="1"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="y"/></w:num>',
+        )
+        num_pr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+        body = synthetic.p("Listitem", extra_ppr=num_pr) + synthetic.p(
+            "", runs='<w:r><w:sym w:font="Symbol" w:char="-1"/></w:r>' + synthetic.r("Symbolline")
+        )
+        docx = synthetic.write_docx(
+            synthetic.doc(body, sect='<w:sectPr><w:cols w:num="²"/></w:sectPr>'),
+            {"word/numbering.xml": numbering},
+        )
+        text = faithful(compile_bytes(docx))
+        self.assertIn("Listitem", text)
+        self.assertIn("Symbolline", text)
+
     def test_many_block_content_controls_compile_well_within_the_time_limit(self):
         control = "<w:sdt><w:sdtContent>" + synthetic.p("Item") + "</w:sdtContent></w:sdt>"
         docx = synthetic.write_docx(synthetic.doc(control * 30_000))

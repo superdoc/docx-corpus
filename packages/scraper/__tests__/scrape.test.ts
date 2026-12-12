@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { createDb, type DbClient } from "@docx-corpus/shared";
+import { ConfigError, createDb, type DbClient } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
@@ -161,6 +161,34 @@ describe("scrape", () => {
       is_valid_docx: true,
     });
     expect(calls.outcomes[0]?.id).toStartWith("failed-");
+  });
+
+  test("R2 refusing the keys on save stops the run without marking the record failed", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record("https://a.example/x.docx");
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => ({
+          kind: "docx",
+          sha256: "a".repeat(64),
+          sizeBytes: 1024,
+          save: async () => {
+            throw Object.assign(new Error("UnknownError"), {
+              name: "Unknown",
+              $metadata: { httpStatusCode: 403 },
+            });
+          },
+          discard: async () => {},
+        }),
+      }),
+    });
+    const err = await scrape(options, deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect(String(err)).toContain(`R2 refused the upload of ${"a".repeat(64)}: HTTP 403.`);
+    expect(calls.manifest).toBe(0);
+    expect(calls.outcomes).toEqual([]);
   });
 
   test.skipIf(!testDatabaseUrl()).each(["save", "source"])(

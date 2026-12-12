@@ -148,13 +148,13 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
   ) {
     throw malformed();
   }
-  if (status === "storage_failed" && error !== undefined && isAuthError(error)) {
-    throw r2AuthError(error, `the ${CC_FETCH_FUNCTION} Lambda's upload to incoming/`);
-  }
   if (
     status === "storage_failed" ||
     (status === "fetch_failed" && error?.startsWith("R2 upload failed:"))
   ) {
+    if (error !== undefined && isAuthError(error)) {
+      throw r2AuthError(error, `the ${CC_FETCH_FUNCTION} Lambda's upload to incoming/`);
+    }
     throw new SourceError(error ?? "R2 upload failed");
   }
   if (status === "fetch_failed") throw new Error(`WARC fetch via Lambda failed: ${error}`);

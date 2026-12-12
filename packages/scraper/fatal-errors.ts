@@ -18,17 +18,26 @@ const AUTH_ERROR_NAMES = new Set([
 const AUTH_MESSAGE =
   /is not authorized to perform|security token included in the request is (invalid|expired)|could not load credentials|function not found/i;
 
-function nameAndMessage(err: unknown): { name?: string; message: string } {
+function nameAndMessage(err: unknown): { name?: string; message: string; status?: number } {
   if (typeof err === "string") return { message: err };
   if (typeof err !== "object" || err === null) return { message: String(err) };
   const name = "name" in err && typeof err.name === "string" ? err.name : undefined;
   const message =
     "message" in err && typeof err.message === "string" ? err.message : JSON.stringify(err);
-  return { name, message };
+  const metadata = "$metadata" in err ? err.$metadata : undefined;
+  const status =
+    typeof metadata === "object" &&
+    metadata !== null &&
+    "httpStatusCode" in metadata &&
+    typeof metadata.httpStatusCode === "number"
+      ? metadata.httpStatusCode
+      : undefined;
+  return { name, message, status };
 }
 
 export function isAuthError(err: unknown): boolean {
-  const { name, message } = nameAndMessage(err);
+  const { name, message, status } = nameAndMessage(err);
+  if (status === 403) return true;
   if (name !== undefined && AUTH_ERROR_NAMES.has(name)) return true;
   const leadingName = message.match(/^(?:R2 upload failed: )?(\w+):/)?.[1];
   if (leadingName !== undefined && AUTH_ERROR_NAMES.has(leadingName)) return true;
@@ -54,9 +63,10 @@ export function lambdaConfigError(message: string, functionName: string) {
 }
 
 export function r2AuthError(err: unknown, where: string) {
-  const { message } = nameAndMessage(err);
+  const { message, status } = nameAndMessage(err);
+  const detail = status !== undefined && message === "UnknownError" ? `HTTP ${status}` : message;
   return new ConfigError(
-    `R2 refused ${where}: ${message}. Check the R2 keys it uses. ` +
+    `R2 refused ${where}: ${detail}. Check the R2 keys it uses. ` +
       "The scrape stopped before publishing, and the record was not marked failed.",
     { cause: err },
   );

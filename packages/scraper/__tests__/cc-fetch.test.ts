@@ -754,22 +754,29 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
     expect(calls.scanned).toBeLessThan(urls.length);
   });
 
-  test("R2 refusing the Lambda's upload stops the run without marking the record failed", async () => {
-    const invoke: InvokeCcFetch = async ({ records }) => ({
-      results: records.map(({ url }) => ({
-        url,
-        status: "storage_failed",
-        error:
-          "R2 upload failed: InvalidAccessKeyId: The AWS Access Key Id you provided does not exist",
-      })),
-    });
-    const { deps, calls } = lambdaDeps(invoke, urls.slice(0, 1));
-    const err = await scrape(options, deps).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ConfigError);
-    expect(String(err)).toContain("R2 refused the cc-fetch Lambda's upload to incoming/");
-    expect(calls.outcomes).toEqual([]);
-    expect(calls.manifest).toBe(0);
-  });
+  const lambdaUploadRefusals: [CcFetchResult["status"], string][] = [
+    [
+      "storage_failed",
+      "R2 upload failed: InvalidAccessKeyId: The AWS Access Key Id you provided does not exist",
+    ],
+    ["storage_failed", "R2 upload failed: Forbidden: UnknownError"],
+    ["fetch_failed", "R2 upload failed: AccessDenied: Access Denied"],
+  ];
+
+  test.each(lambdaUploadRefusals)(
+    "R2 refusing the Lambda's upload (%s %s) stops the run without marking the record failed",
+    async (status, error) => {
+      const invoke: InvokeCcFetch = async ({ records }) => ({
+        results: records.map(({ url }) => ({ url, status, error })),
+      });
+      const { deps, calls } = lambdaDeps(invoke, urls.slice(0, 1));
+      const err = await scrape(options, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConfigError);
+      expect(String(err)).toContain("R2 refused the cc-fetch Lambda's upload to incoming/");
+      expect(calls.outcomes).toEqual([]);
+      expect(calls.manifest).toBe(0);
+    },
+  );
 
   test("R2 refusing the promotion to documents/ stops the run without marking the record failed", async () => {
     const invoke: InvokeCcFetch = async ({ records }) => ({
@@ -797,6 +804,34 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
     const err = await scrape(options, deps).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ConfigError);
     expect(String(err)).toContain(`R2 refused the upload of ${SHA}: Access Denied`);
+    expect(calls.outcomes).toEqual([]);
+  });
+
+  test("a 403 with no body from R2's HeadObject before the promotion stops the run", async () => {
+    const invoke: InvokeCcFetch = async ({ records }) => ({
+      results: records.map(({ url }) => ({
+        url,
+        status: "staged",
+        sha256: SHA,
+        sizeBytes: 10,
+        stagingKey: STAGED,
+      })),
+    });
+    const { deps, calls } = lambdaDeps(invoke, urls.slice(0, 1));
+    deps.createSource = () =>
+      lambdaSource({
+        invoke,
+        staging: r2Staging(async () => {
+          throw Object.assign(awsError("Unknown", "UnknownError"), {
+            $metadata: { httpStatusCode: 403 },
+          });
+        }, "bucket"),
+        invocations: 1,
+        lingerMs: 1,
+      });
+    const err = await scrape(options, deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect(String(err)).toContain(`R2 refused the upload of ${SHA}: HTTP 403.`);
     expect(calls.outcomes).toEqual([]);
   });
 });

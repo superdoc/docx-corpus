@@ -43,5 +43,5 @@ COPY ml/ ./ml/
 COPY scripts/ ./scripts/
 COPY db/ ./db/
 
-# Idle so operators can `docker exec` in for long runs (see README).
+# Idle so operators can `docker exec` in for long runs.
 ENTRYPOINT ["tail", "-f", "/dev/null"]

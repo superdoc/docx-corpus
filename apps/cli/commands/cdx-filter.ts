@@ -27,6 +27,9 @@ corpus cdx-filter - Filter Common Crawl indexes for .docx URLs via Lambda
 Usage
   corpus cdx-filter [options]
 
+The Lambda runs in us-east-1, next to Common Crawl's S3 bucket, which
+avoids the rate limits on Common Crawl's HTTPS API.
+
 With no flags, shows which crawls are complete, partial, or unfiltered.
 A crawl is complete when R2 has a filtered file for every CDX shard
 Common Crawl lists for it.

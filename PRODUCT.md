@@ -1,14 +1,5 @@
 # docx-corpus
 
-A public dataset and pipeline that collects, describes, and shares DOCX files from the public web for research and testing.
-
-## Owns
-
-- Finding, downloading, validating, and deduplicating documents.
-- Storing files and extracted data with stable IDs and metadata.
-- Text extraction, language detection, and classification.
-- Publishing the corpus through downloads, the API, and Hugging Face.
-
 ## Does not own
 
 - Rendering, editing, or application APIs for documents.

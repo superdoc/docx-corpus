@@ -31,6 +31,8 @@ def table_data(table: dict[str, Any]) -> TableData:
     open_vertical: dict[int, TableCell] = {}
     for row_idx, row in enumerate(table["rows"]):
         col = row.get("before", 0)
+        still_open: dict[int, TableCell] = {}
+        left: TableCell | None = None
         for cell in row["cells"]:
             span = cell.get("span", 1)
             merge = cell.get("vm")
@@ -38,7 +40,12 @@ def table_data(table: dict[str, Any]) -> TableData:
             if merge == "continue" and above is not None:
                 above.row_span += 1
                 above.end_row_offset_idx = row_idx + 1
-            elif merge != "hcontinue":
+                still_open[col] = above
+                left = None
+            elif merge == "hcontinue" and left is not None:
+                left.col_span += span
+                left.end_col_offset_idx = col + span
+            else:
                 item = TableCell(
                     text=cell_text(cell),
                     row_span=1,
@@ -50,11 +57,11 @@ def table_data(table: dict[str, Any]) -> TableData:
                     column_header=bool(row.get("hdr")),
                 )
                 cells.append(item)
-                for c in range(col, col + span):
-                    open_vertical.pop(c, None)
                 if merge == "restart":
-                    open_vertical[col] = item
+                    still_open[col] = item
+                left = item
             col += span
+        open_vertical = still_open
         num_cols = max(num_cols, col + row.get("after", 0))
     return TableData(num_rows=num_rows, num_cols=num_cols, table_cells=cells)
 

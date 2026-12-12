@@ -25,6 +25,7 @@ EXPECT = HERE / "expect"
 UPDATE = os.environ.get("UPDATE_EXPECT") == "1"
 DOCUMENTS = [
     "merged_cells",
+    "nested_table",
     "headings_lists",
     "sections_headers",
     "notes",
@@ -49,6 +50,22 @@ DOCLING_KEYS = [
 ]
 
 
+def legacy_merges():
+    """A vertical merge interrupted by a short row, then a cell merged with hMerge."""
+    t = synthetic
+    rows = [
+        t.tr([t.tc("Topa"), t.tc("Topb", '<w:vMerge w:val="restart"/>')]),
+        t.tr([t.tc("Shorta")], '<w:gridAfter w:val="1"/>'),
+        t.tr([t.tc("Lowa"), t.tc(t.p(""), "<w:vMerge/>")]),
+        t.tr([t.tc("Wide", '<w:hMerge w:val="restart"/>'), t.tc(t.p(""), "<w:hMerge/>")]),
+    ]
+    return t.write_docx(t.doc(t.tbl(rows, 2)))
+
+
+def empty():
+    return synthetic.write_docx(synthetic.doc(""))
+
+
 def run_server(paths):
     proc = subprocess.run(
         [sys.executable, str(HERE / "extract_server.py")],
@@ -69,6 +86,8 @@ class ExtractServerTests(unittest.TestCase):
         tmp = Path(cls.tmp.name)
         builds = {name: synthetic.CASES[name]["build"] for name in DOCUMENTS}
         builds["long_report"] = synthetic.long_report
+        builds["legacy_merges"] = legacy_merges
+        builds["empty"] = empty
         paths = []
         for name, build in builds.items():
             path = tmp / f"{name}.docx"
@@ -89,7 +108,7 @@ class ExtractServerTests(unittest.TestCase):
         self.assertEqual(self.signals, [{"ready": True}, {"initialized": True}])
 
     def test_extracted_json_keeps_the_docling_document_shape(self):
-        for name in [*DOCUMENTS, "long_report"]:
+        for name in [*DOCUMENTS, "long_report", "legacy_merges", "empty"]:
             with self.subTest(name):
                 extraction = self.responses[name]["extraction"]
                 self.assertEqual(list(extraction), DOCLING_KEYS)
@@ -99,23 +118,26 @@ class ExtractServerTests(unittest.TestCase):
     def test_responses_match_the_recordings(self):
         for name in self.names:
             with self.subTest(name):
-                response = json.dumps(self.responses[name], ensure_ascii=False, indent=1)
-                actual = response.replace(self.tmp_path, "<tmp>") + "\n"
-                path = EXPECT / f"{name}.txt"
-                if UPDATE:
-                    EXPECT.mkdir(exist_ok=True)
-                    path.write_text(actual, encoding="utf-8")
-                    continue
-                self.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
-                expected = path.read_text(encoding="utf-8")
-                if actual != expected:
-                    diff = difflib.unified_diff(
-                        expected.splitlines(keepends=True),
-                        actual.splitlines(keepends=True),
-                        f"expect/{name}.txt",
-                        "actual",
-                    )
-                    self.fail("".join(diff))
+                self.assert_recorded(name, self.responses[name])
+
+    def assert_recorded(self, name, response):
+        text = json.dumps(response, ensure_ascii=False, indent=1)
+        actual = text.replace(self.tmp_path, "<tmp>") + "\n"
+        path = EXPECT / f"{name}.txt"
+        if UPDATE:
+            EXPECT.mkdir(exist_ok=True)
+            path.write_text(actual, encoding="utf-8")
+            return
+        self.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
+        expected = path.read_text(encoding="utf-8")
+        if actual != expected:
+            diff = difflib.unified_diff(
+                expected.splitlines(keepends=True),
+                actual.splitlines(keepends=True),
+                f"expect/{name}.txt",
+                "actual",
+            )
+            self.fail("".join(diff))
 
 
 if __name__ == "__main__":

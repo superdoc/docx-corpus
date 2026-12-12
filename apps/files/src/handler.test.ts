@@ -30,7 +30,7 @@ function preconditionsPass(headers: Headers, uploaded: Date): boolean {
   const ifMatch = headers.get("If-Match");
   if (ifMatch !== null && !matchesAny(ifMatch, ETAG, false)) return false;
   const ifUnmodified = Date.parse(headers.get("If-Unmodified-Since") ?? "");
-  if (ifMatch === null && !Number.isNaN(ifUnmodified) && seconds > ifUnmodified) return false;
+  if (ifMatch === null && !Number.isNaN(ifUnmodified) && seconds >= ifUnmodified) return false;
   const ifNoneMatch = headers.get("If-None-Match");
   if (ifNoneMatch !== null) return !matchesAny(ifNoneMatch, ETAG, true);
   const ifModified = Date.parse(headers.get("If-Modified-Since") ?? "");
@@ -343,6 +343,29 @@ describe("conditional requests", () => {
   test("If-Match with the current ETag returns the file", async () => {
     const response = await conditional({ "If-Match": ETAG });
     expect(response.status).toBe(200);
+  });
+
+  test("If-Unmodified-Since at Last-Modified returns the file", async () => {
+    const response = await conditional({ "If-Unmodified-Since": LAST_MODIFIED });
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+  });
+
+  test("If-Unmodified-Since at Last-Modified keeps a range", async () => {
+    const response = await conditional({
+      "If-Unmodified-Since": LAST_MODIFIED,
+      Range: "bytes=0-9",
+    });
+    expect(response.status).toBe(206);
+    expect(await bytesOf(response)).toEqual(BYTES.slice(0, 10));
+  });
+
+  test("a failed If-Unmodified-Since wins over an unsatisfiable range", async () => {
+    const response = await conditional({
+      "If-Unmodified-Since": "Thu, 01 Jan 2026 00:00:00 GMT",
+      Range: "bytes=5000-",
+    });
+    expect(response.status).toBe(412);
   });
 
   test("If-Unmodified-Since before Last-Modified is 412", async () => {

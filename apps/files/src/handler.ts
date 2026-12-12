@@ -51,15 +51,18 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
 async function serveDocument(request: Request, key: string, deps: HandlerDeps): Promise<Response> {
   const isHead = request.method === "HEAD";
   const range = isHead ? undefined : parseRange(request.headers.get("Range"));
+  const onlyIf = new Headers(request.headers);
+  onlyIf.delete("If-Unmodified-Since");
   let object: StoredObject | StoredObjectBody | null;
   try {
-    object = await deps.bucket.get(key, { onlyIf: request.headers, range });
+    object = await deps.bucket.get(key, { onlyIf, range });
   } catch (error) {
     if (!range) throw error;
-    const whole = await deps.bucket.get(key, { onlyIf: request.headers });
+    const whole = await deps.bucket.get(key, { onlyIf });
     if (!whole) return notFound(request);
     if (!("body" in whole)) return notModified(request, whole);
     await whole.body.cancel();
+    if (preconditionFailed(request.headers, whole)) return notModified(request, whole);
     if (resolveRange(range, whole.size)) throw error;
     if (!ifRangeMatches(request.headers.get("If-Range"), whole)) {
       return serveDocument(withoutRange(request), key, deps);
@@ -68,6 +71,10 @@ async function serveDocument(request: Request, key: string, deps: HandlerDeps): 
   }
   if (!object) return notFound(request);
   if (!("body" in object)) return notModified(request, object);
+  if (preconditionFailed(request.headers, object)) {
+    await object.body.cancel();
+    return notModified(request, object);
+  }
 
   if (range && !ifRangeMatches(request.headers.get("If-Range"), object)) {
     await object.body.cancel();

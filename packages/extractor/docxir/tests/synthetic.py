@@ -656,6 +656,37 @@ def _altchunk_nested():
 
 
 @case(
+    "altchunk_later_section",
+    "altChunk in the second section: its text stays before that section's footer",
+    [
+        {"count": "Chunkline", "n": 1},
+        {"order": ["Footerone", "Sectiontwobody", "Chunkline", "Sectiontwoend", "Footertwo"]},
+    ],
+)
+def _altchunk_section():
+    parts = {
+        "word/footer1.xml": story("ftr", p("Footerone")),
+        "word/footer2.xml": story("ftr", p("Footertwo")),
+        "word/chunk1.txt": "Chunkline",
+    }
+    rels = [
+        ("rIdF1", "footer", "footer1.xml", False),
+        ("rIdF2", "footer", "footer2.xml", False),
+        ("rIdAlt", "aFChunk", "chunk1.txt", False),
+    ]
+    ov = {f"/word/footer{i}.xml": f"{CT_W}.footer+xml" for i in (1, 2)}
+    s1 = '<w:sectPr><w:footerReference w:type="default" r:id="rIdF1"/></w:sectPr>'
+    s2 = '<w:sectPr><w:footerReference w:type="default" r:id="rIdF2"/></w:sectPr>'
+    body = (
+        p("Sectiononebody", extra_ppr=s1)
+        + p("Sectiontwobody")
+        + '<w:altChunk r:id="rIdAlt"/>'
+        + p("Sectiontwoend")
+    )
+    return write_docx(doc(body, sect=s2), parts, rels, ov, defaults={"txt": "text/plain"})
+
+
+@case(
     "strict_ooxml",
     "ISO Strict namespaces",
     [{"contains": "Stricttext"}, {"contains": "Strictsecond"}],

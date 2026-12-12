@@ -249,7 +249,9 @@ class Compiler:
             elif tag in (f"{WN}del", f"{WN}moveFrom"):
                 self.stats.c["del_blocks"] += 1
             elif tag == f"{WN}altChunk":
-                out.extend(self.altchunk(el))
+                for b in self.altchunk(el):
+                    b["sect"] = story.section
+                    out.append(b)
             elif tag == f"{MC}AlternateContent":
                 ch = self.choose(el)
                 if ch is not None:

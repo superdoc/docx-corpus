@@ -1,11 +1,13 @@
+import { routeLocalNeon } from '@docx-corpus/shared/neon';
 import { type DocumentType, isDocumentType, isTopic, TOPIC_LABELS, type Topic, TYPE_LABELS } from '@docx-corpus/shared/taxonomy';
-import { neon } from '@neondatabase/serverless';
+import { neon, neonConfig } from '@neondatabase/serverless';
 
 const DATABASE_URL = import.meta.env.DATABASE_URL;
 if (!DATABASE_URL) {
   throw new Error('DATABASE_URL is required at build time');
 }
 
+routeLocalNeon(neonConfig);
 const sql = neon(DATABASE_URL);
 
 export { isDocumentType, isTopic, TOPIC_LABELS, TYPE_LABELS };

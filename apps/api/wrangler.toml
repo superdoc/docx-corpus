@@ -5,4 +5,7 @@ compatibility_date = "2025-03-01"
 [vars]
 CORS_ORIGIN = "https://docxcorp.us"
 
-# Secrets: DATABASE_URL (read-only role) and URL_SIGNING_SECRET, uploaded by deploy-worker.yml.
+# deploy-worker.yml uploads these. `wrangler dev` reads them from its environment, such as
+# `secretspec run --profile development` (see Development in README.md).
+[secrets]
+required = ["DATABASE_URL", "URL_SIGNING_SECRET"]

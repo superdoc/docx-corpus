@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { importSigningKey } from "@docx-corpus/shared/download-keys";
-import { neon } from "@neondatabase/serverless";
+import { routeLocalNeon } from "@docx-corpus/shared/neon";
+import { neon, neonConfig } from "@neondatabase/serverless";
 import {
   createAccountStore,
   createKeyDirectory,
@@ -16,6 +17,8 @@ import { FLUSH_INTERVAL_MS, KeyUsageStore } from "./key-usage-store";
 import { handleKeysApi } from "./keys-api";
 import { type ClientKind, createMeter, type DayUsage } from "./metering";
 import { nextClose, UsageStore } from "./usage-store";
+
+routeLocalNeon(neonConfig);
 
 interface Env {
   DOCUMENTS: R2Bucket;

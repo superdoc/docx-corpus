@@ -9,6 +9,7 @@ on:
       - "apps/api/**"
       - "packages/shared/taxonomy.ts"
       - "packages/shared/download-keys.ts"
+      - "packages/shared/neon.ts"
       - "packages/shared/package.json"
       - "bun.lock"
 

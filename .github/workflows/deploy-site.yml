@@ -8,6 +8,7 @@ on:
       - ".github/workflows/deploy-site.yml"
       - "apps/site/**"
       - "packages/shared/taxonomy.ts"
+      - "packages/shared/neon.ts"
       - "packages/shared/package.json"
       - "bun.lock"
 

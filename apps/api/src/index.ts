@@ -1,6 +1,9 @@
 import { importSigningKey } from "@docx-corpus/shared/download-keys";
-import { neon } from "@neondatabase/serverless";
+import { routeLocalNeon } from "@docx-corpus/shared/neon";
+import { neon, neonConfig } from "@neondatabase/serverless";
 import { handleRequest } from "./handler";
+
+routeLocalNeon(neonConfig);
 
 interface Env {
   DATABASE_URL: string;

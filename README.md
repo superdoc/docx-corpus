@@ -55,7 +55,7 @@ Requires [Bun](https://bun.sh) and Docker.
 ```bash
 bun install
 cp .env.example .env
-docker compose up -d       # Local Postgres
+docker compose up -d       # Local Postgres and its Neon HTTP proxy
 bun run corpus status      # Pipeline stats
 ```
 
@@ -94,12 +94,13 @@ Reading from S3 inside `us-east-1` is free, but each document uploaded to R2 lea
 
 ## Configuration
 
-Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. If that vault isn't in your default 1Password account, set `OP_ACCOUNT` to the account's sign-in address so secretspec and keypin look there. Local development needs no secrets: `.env` points `DATABASE_URL` at the docker compose Postgres. Each profile is a separate set of production keys:
+Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are declared in [`secretspec.toml`](secretspec.toml) and kept in the `docx-corpus` 1Password vault, never in `.env`. If that vault isn't in your default 1Password account, set `OP_ACCOUNT` to the account's sign-in address so secretspec and keypin look there. `corpus` needs no secrets locally: `.env` points `DATABASE_URL` at the docker compose Postgres. Each profile is a separate set of keys:
 
 | Profile | Used by | Keys |
 |---|---|---|
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
 | `deploy` | GitHub Actions, including the site build, and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (a [`docx_corpus_api` member](#database-roles)), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `METER_SECRET`, `USAGE_TOKEN`, `FILES_DATABASE_URL` (a `docx_corpus_files` member), `URL_SIGNING_SECRET`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` |
+| `development` | [Running the site and the Workers on your machine](#run-the-site-and-workers-locally) | `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` of the Clerk development instance, `METER_SECRET`, `USAGE_TOKEN`, `URL_SIGNING_SECRET`; `DATABASE_URL` and `FILES_DATABASE_URL` default to the docker compose Postgres |
 
 ```bash
 bun run corpus status                                          # Local, with .env
@@ -174,11 +175,37 @@ Migration 015 replaces the manual reruns of migration 010. It marks existing eli
 | `apps/cdx-filter` | Lambda that filters Common Crawl indexes ([deploy](apps/cdx-filter/README.md)) |
 | `apps/cc-fetch` | Lambda that downloads documents from Common Crawl's S3 bucket into R2 ([deploy](apps/cc-fetch/README.md)) |
 | `apps/api` | Cloudflare Worker for api.docxcorp.us |
+| `apps/files` | Cloudflare Worker for docxcorp.us/documents/* and the keys API ([details](apps/files/README.md)) |
 | `apps/site` | Static Astro site for docxcorp.us, served by a Cloudflare Worker with static assets |
 | `packages/*` | Scraper, extractor, and shared database and storage code |
 | `ml` | Classifier training and inference, and the Hugging Face export ([details](ml/README.md)) |
 | `scripts` | The WARC trailing-bytes fixer for copies downloaded before 2026-06-12 |
 | `db/schema.sql` | Postgres schema; `db/migrations/` brings existing databases up to it |
+
+### Run the site and Workers locally
+
+```bash
+docker compose up -d   # Postgres, and the Neon HTTP proxy that the site and the Workers query it through
+bun run dev:files      # docx-corpus-files on localhost:8788
+bun run dev:api        # docx-corpus-api on localhost:8787
+bun run dev:site       # The site on localhost:4321
+```
+
+Each script runs under `secretspec run --profile development`, which passes the keys from the vault. The first time, make the random keys with keypin and save the Clerk development instance's keys:
+
+```bash
+keypin rotate METER_SECRET --profile development
+keypin rotate USAGE_TOKEN --profile development
+keypin rotate URL_SIGNING_SECRET --profile development
+secretspec set CLERK_PUBLISHABLE_KEY --profile development   # pk_test_...
+secretspec set CLERK_SECRET_KEY --profile development        # sk_test_...
+secretspec check --profile development
+```
+
+- `wrangler dev` gives a Worker the environment variables listed under `[secrets] required` in its `wrangler.toml`, and none of them while a `.dev.vars` file exists, so don't make one.
+- `DATABASE_URL` and `FILES_DATABASE_URL` default to the docker compose Postgres as `postgres`, at `db.localtest.me`, which public DNS resolves to 127.0.0.1. [`packages/shared/neon.ts`](packages/shared/neon.ts) sends that host's queries to the proxy on port 4444. Offline, add `127.0.0.1 db.localtest.me` to `/etc/hosts`.
+- `/keys` signs in with the Clerk development instance, and `astro dev` forwards its `/keys/api/*` calls to the local files Worker. That Worker accepts session tokens from `http://localhost:4321` only with a `pk_test_` key, so keep the site on that port.
+- The homepage explorer calls the local API Worker. Previews and signed manifest URLs still point at `docxcorp.us/documents`.
 
 ## Docker
 

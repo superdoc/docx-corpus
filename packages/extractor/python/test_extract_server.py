@@ -1,0 +1,122 @@
+"""
+stdlib unittest tests for extract_server.py: what it answers for documents built in code,
+recorded in expect/, and that extracted/{id}.json keeps the DoclingDocument shape.
+
+Run from packages/extractor/python with:
+  uv run --locked python -I test_extract_server.py
+
+Set UPDATE_EXPECT=1 to rewrite the recordings, then read the diff before committing it.
+"""
+
+import difflib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "docxir" / "tests"))
+import synthetic  # noqa: E402
+
+EXPECT = HERE / "expect"
+UPDATE = os.environ.get("UPDATE_EXPECT") == "1"
+DOCUMENTS = [
+    "merged_cells",
+    "headings_lists",
+    "sections_headers",
+    "notes",
+    "textbox",
+    "math",
+    "tracked_changes",
+]
+DOCLING_KEYS = [
+    "schema_name",
+    "version",
+    "name",
+    "origin",
+    "furniture",
+    "body",
+    "groups",
+    "texts",
+    "pictures",
+    "tables",
+    "key_value_items",
+    "form_items",
+    "pages",
+]
+
+
+def run_server(paths):
+    proc = subprocess.run(
+        [sys.executable, str(HERE / "extract_server.py")],
+        input="".join(f"{p}\n" for p in paths),
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=True,
+    )
+    lines = [json.loads(line) for line in proc.stdout.splitlines()]
+    return lines[:2], lines[2:]
+
+
+class ExtractServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls.tmp.name)
+        builds = {name: synthetic.CASES[name]["build"] for name in DOCUMENTS}
+        builds["long_report"] = synthetic.long_report
+        paths = []
+        for name, build in builds.items():
+            path = tmp / f"{name}.docx"
+            path.write_bytes(build())
+            paths.append(path)
+        not_zip = tmp / "not_a_zip.docx"
+        not_zip.write_text("plain text")
+        cls.names = [*builds, "not_a_zip", "missing"]
+        cls.signals, responses = run_server([*paths, not_zip, tmp / "missing.docx"])
+        cls.responses = dict(zip(cls.names, responses, strict=True))
+        cls.tmp_path = str(tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_the_server_signals_ready_then_initialized(self):
+        self.assertEqual(self.signals, [{"ready": True}, {"initialized": True}])
+
+    def test_extracted_json_keeps_the_docling_document_shape(self):
+        for name in [*DOCUMENTS, "long_report"]:
+            with self.subTest(name):
+                extraction = self.responses[name]["extraction"]
+                self.assertEqual(list(extraction), DOCLING_KEYS)
+                self.assertEqual(extraction["schema_name"], "DoclingDocument")
+                self.assertEqual(extraction["name"], name)
+
+    def test_responses_match_the_recordings(self):
+        for name in self.names:
+            with self.subTest(name):
+                response = json.dumps(self.responses[name], ensure_ascii=False, indent=1)
+                actual = response.replace(self.tmp_path, "<tmp>") + "\n"
+                path = EXPECT / f"{name}.txt"
+                if UPDATE:
+                    EXPECT.mkdir(exist_ok=True)
+                    path.write_text(actual, encoding="utf-8")
+                    continue
+                self.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
+                expected = path.read_text(encoding="utf-8")
+                if actual != expected:
+                    diff = difflib.unified_diff(
+                        expected.splitlines(keepends=True),
+                        actual.splitlines(keepends=True),
+                        f"expect/{name}.txt",
+                        "actual",
+                    )
+                    self.fail("".join(diff))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,164 @@
+{
+ "success": true,
+ "text": "Firstpagehdr\nDefaulthdrone\nEvenhdr\nSectiononebody\nEnd of one\nFooterone\nSectiontwohdr\nSectiontwobody\n",
+ "wordCount": 10,
+ "charCount": 100,
+ "tableCount": 0,
+ "imageCount": 0,
+ "language": "yo",
+ "languageConfidence": 0.3914,
+ "extraction": {
+  "schema_name": "DoclingDocument",
+  "version": "1.9.0",
+  "name": "sections_headers",
+  "origin": {
+   "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "binary_hash": 3697012818513885152,
+   "filename": "sections_headers.docx"
+  },
+  "furniture": {
+   "self_ref": "#/furniture",
+   "children": [],
+   "content_layer": "furniture",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "body": {
+   "self_ref": "#/body",
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    },
+    {
+     "$ref": "#/texts/1"
+    },
+    {
+     "$ref": "#/texts/2"
+    },
+    {
+     "$ref": "#/texts/3"
+    },
+    {
+     "$ref": "#/texts/4"
+    },
+    {
+     "$ref": "#/texts/5"
+    },
+    {
+     "$ref": "#/texts/6"
+    },
+    {
+     "$ref": "#/texts/7"
+    }
+   ],
+   "content_layer": "body",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+   {
+    "self_ref": "#/texts/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "prov": [],
+    "orig": "Firstpagehdr",
+    "text": "Firstpagehdr"
+   },
+   {
+    "self_ref": "#/texts/1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "prov": [],
+    "orig": "Defaulthdrone",
+    "text": "Defaulthdrone"
+   },
+   {
+    "self_ref": "#/texts/2",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "prov": [],
+    "orig": "Evenhdr",
+    "text": "Evenhdr"
+   },
+   {
+    "self_ref": "#/texts/3",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_footer",
+    "prov": [],
+    "orig": "Footerone",
+    "text": "Footerone"
+   },
+   {
+    "self_ref": "#/texts/4",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Sectiononebody",
+    "text": "Sectiononebody"
+   },
+   {
+    "self_ref": "#/texts/5",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "End of one",
+    "text": "End of one"
+   },
+   {
+    "self_ref": "#/texts/6",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "prov": [],
+    "orig": "Sectiontwohdr",
+    "text": "Sectiontwohdr"
+   },
+   {
+    "self_ref": "#/texts/7",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Sectiontwobody",
+    "text": "Sectiontwobody"
+   }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+ },
+ "extractor": "docxir/1.0.0"
+}

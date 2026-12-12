@@ -1,0 +1,284 @@
+{
+ "success": true,
+ "text": "Doctitle\nHeadone\nIntro paragraph text.\nHeadtwolocal\nClauseoutline\n1. Itemone\n2. Itemtwo\n2.1. Subitem\n• Bulleta\n• Bulletb\nArticle I Articleone\nArticle II Articletwo\n",
+ "wordCount": 23,
+ "charCount": 164,
+ "tableCount": 0,
+ "imageCount": 0,
+ "language": "en",
+ "languageConfidence": 0.9937,
+ "extraction": {
+  "schema_name": "DoclingDocument",
+  "version": "1.9.0",
+  "name": "headings_lists",
+  "origin": {
+   "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "binary_hash": 17649998940022306687,
+   "filename": "headings_lists.docx"
+  },
+  "furniture": {
+   "self_ref": "#/furniture",
+   "children": [],
+   "content_layer": "furniture",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "body": {
+   "self_ref": "#/body",
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    },
+    {
+     "$ref": "#/texts/1"
+    },
+    {
+     "$ref": "#/texts/2"
+    },
+    {
+     "$ref": "#/texts/3"
+    },
+    {
+     "$ref": "#/texts/4"
+    },
+    {
+     "$ref": "#/groups/0"
+    },
+    {
+     "$ref": "#/groups/1"
+    },
+    {
+     "$ref": "#/groups/2"
+    }
+   ],
+   "content_layer": "body",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "groups": [
+   {
+    "self_ref": "#/groups/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [
+     {
+      "$ref": "#/texts/5"
+     },
+     {
+      "$ref": "#/texts/6"
+     },
+     {
+      "$ref": "#/texts/7"
+     }
+    ],
+    "content_layer": "body",
+    "name": "list",
+    "label": "list"
+   },
+   {
+    "self_ref": "#/groups/1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [
+     {
+      "$ref": "#/texts/8"
+     },
+     {
+      "$ref": "#/texts/9"
+     }
+    ],
+    "content_layer": "body",
+    "name": "list",
+    "label": "list"
+   },
+   {
+    "self_ref": "#/groups/2",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [
+     {
+      "$ref": "#/texts/10"
+     },
+     {
+      "$ref": "#/texts/11"
+     }
+    ],
+    "content_layer": "body",
+    "name": "list",
+    "label": "list"
+   }
+  ],
+  "texts": [
+   {
+    "self_ref": "#/texts/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "title",
+    "prov": [],
+    "orig": "Doctitle",
+    "text": "Doctitle"
+   },
+   {
+    "self_ref": "#/texts/1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "section_header",
+    "prov": [],
+    "orig": "Headone",
+    "text": "Headone",
+    "level": 1
+   },
+   {
+    "self_ref": "#/texts/2",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Intro paragraph text.",
+    "text": "Intro paragraph text."
+   },
+   {
+    "self_ref": "#/texts/3",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "section_header",
+    "prov": [],
+    "orig": "Headtwolocal",
+    "text": "Headtwolocal",
+    "level": 2
+   },
+   {
+    "self_ref": "#/texts/4",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "section_header",
+    "prov": [],
+    "orig": "Clauseoutline",
+    "text": "Clauseoutline",
+    "level": 3
+   },
+   {
+    "self_ref": "#/texts/5",
+    "parent": {
+     "$ref": "#/groups/0"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "list_item",
+    "prov": [],
+    "orig": "Itemone",
+    "text": "Itemone",
+    "enumerated": true,
+    "marker": "1."
+   },
+   {
+    "self_ref": "#/texts/6",
+    "parent": {
+     "$ref": "#/groups/0"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "list_item",
+    "prov": [],
+    "orig": "Itemtwo",
+    "text": "Itemtwo",
+    "enumerated": true,
+    "marker": "2."
+   },
+   {
+    "self_ref": "#/texts/7",
+    "parent": {
+     "$ref": "#/groups/0"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "list_item",
+    "prov": [],
+    "orig": "Subitem",
+    "text": "Subitem",
+    "enumerated": true,
+    "marker": "2.1."
+   },
+   {
+    "self_ref": "#/texts/8",
+    "parent": {
+     "$ref": "#/groups/1"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "list_item",
+    "prov": [],
+    "orig": "Bulleta",
+    "text": "Bulleta",
+    "enumerated": false,
+    "marker": "•"
+   },
+   {
+    "self_ref": "#/texts/9",
+    "parent": {
+     "$ref": "#/groups/1"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "list_item",
+    "prov": [],
+    "orig": "Bulletb",
+    "text": "Bulletb",
+    "enumerated": false,
+    "marker": "•"
+   },
+   {
+    "self_ref": "#/texts/10",
+    "parent": {
+     "$ref": "#/groups/2"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "list_item",
+    "prov": [],
+    "orig": "Articleone",
+    "text": "Articleone",
+    "enumerated": true,
+    "marker": "Article I"
+   },
+   {
+    "self_ref": "#/texts/11",
+    "parent": {
+     "$ref": "#/groups/2"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "list_item",
+    "prov": [],
+    "orig": "Articletwo",
+    "text": "Articletwo",
+    "enumerated": true,
+    "marker": "Article II"
+   }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+ },
+ "extractor": "docxir/1.0.0"
+}

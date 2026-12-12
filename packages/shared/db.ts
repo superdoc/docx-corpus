@@ -41,6 +41,7 @@ interface DocumentRecord {
   language: string | null;
   language_confidence: number | null;
   extraction_error: string | null;
+  extractor: string | null;
 
   document_type: string | null;
   document_topic: string | null;
@@ -60,6 +61,7 @@ interface ExtractionData {
   image_count: number;
   language: string;
   language_confidence: number;
+  extractor: string;
   extracted_at?: string;
 }
 
@@ -413,6 +415,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           image_count = ${data.image_count},
           language = ${data.language},
           language_confidence = ${data.language_confidence},
+          extractor = ${data.extractor},
           extraction_error = NULL
         WHERE id = ${data.id}
       `;

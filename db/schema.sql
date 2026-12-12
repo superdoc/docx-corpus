@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS documents (
     removal_reason TEXT,
 
     classified_at TIMESTAMP WITH TIME ZONE,            -- set by ml/classify.py; NULL for rows labeled before migration 013
+    extractor TEXT,                                    -- name/version that wrote extracted/{id}.txt; NULL for rows Docling extracted before migration 017
 
     CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate', 'removed')),
     CONSTRAINT removal_recorded CHECK (

@@ -25,6 +25,7 @@ export type ExtractionResponse =
       language: string;
       languageConfidence: number;
       extraction: Record<string, unknown>;
+      extractor: string;
     }
   | { success: false; error: string };
 
@@ -64,6 +65,7 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
     language,
     languageConfidence,
     extraction,
+    extractor,
   } = value;
   if (
     value.success === true &&
@@ -74,7 +76,8 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
     typeof imageCount === "number" &&
     typeof language === "string" &&
     typeof languageConfidence === "number" &&
-    isRecord(extraction)
+    isRecord(extraction) &&
+    typeof extractor === "string"
   ) {
     return {
       success: true,
@@ -86,6 +89,7 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
       language,
       languageConfidence,
       extraction,
+      extractor,
     };
   }
   throw new WorkerError(MALFORMED_RESPONSE, { cause: line.slice(0, 200) });

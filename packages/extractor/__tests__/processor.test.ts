@@ -42,12 +42,14 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
       .slice(0, limit)
       .map(([id]) => ({ id }));
 
+  const extractions: Parameters<ExtractDb["updateExtraction"]>[0][] = [];
   const db: ExtractDb = {
     getExtractionStats: async () => ({ extracted: 0, pending: 0, errors: 0 }),
     getUnextractedDocuments: async (limit) => pick((r) => !r.extracted && !r.error, limit),
     getDocumentsWithExtractionErrors: async (errs, limit) =>
       pick((r) => !r.extracted && r.error !== null && errs.includes(r.error), limit),
     updateExtraction: async (data) => {
+      extractions.push(data);
       rows.set(data.id, { extracted: true, error: null });
     },
     updateExtractionError: async (id, error) => {
@@ -69,7 +71,7 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
   const outputs = (id: string) =>
     [`extracted/${id}.txt`, `extracted/${id}.json`].filter((key) => files.has(key));
 
-  return { db, storage, rows, outputs };
+  return { db, storage, rows, outputs, extractions };
 }
 
 function run(
@@ -89,6 +91,7 @@ const ok: ExtractionResponse = {
   language: "en",
   languageConfidence: 1,
   extraction: {},
+  extractor: "fake/1",
 };
 
 let scratch: string;
@@ -107,6 +110,19 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const spy of quiet) spy.mockRestore();
   await rm(scratch, { recursive: true, force: true });
+});
+
+describe("extraction", () => {
+  test("the text, the JSON and the extractor that wrote them are recorded", async () => {
+    const c = corpus({ a: "ok" });
+
+    await run(c, { startWorker: fakePython });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+    expect(
+      c.extractions.map(({ id, word_count, extractor }) => ({ id, word_count, extractor })),
+    ).toEqual([{ id: "a", word_count: 3, extractor: "fake/1" }]);
+  });
 });
 
 describe("worker crashes", () => {
@@ -216,7 +232,7 @@ describe("malformed responses", () => {
     },
   );
 
-  test("a document error from Docling is recorded without retrying", async () => {
+  test("a document error from the extractor is recorded without retrying", async () => {
     const c = corpus({ a: "fail", b: "ok" });
     let starts = 0;
     const startWorker = () => {
@@ -226,7 +242,7 @@ describe("malformed responses", () => {
 
     await run(c, { startWorker });
 
-    expect(c.rows.get("a")).toEqual({ extracted: false, error: "Docling failed" });
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: "Unreadable document: not a zip" });
     expect(starts).toBe(1);
   });
 });

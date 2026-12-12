@@ -253,6 +253,7 @@ async function processBatch(
         image_count: result.imageCount,
         language: result.language || "unknown",
         language_confidence: result.languageConfidence || 0,
+        extractor: result.extractor,
         extracted_at: new Date().toISOString(),
       });
       return result.wordCount;

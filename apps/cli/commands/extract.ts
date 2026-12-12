@@ -16,7 +16,7 @@ import {
 import { parseFlags, positiveInt } from "../flags";
 
 const HELP = `
-corpus extract - Extract text from DOCX files using Docling
+corpus extract - Extract text from DOCX files with docxir
 
 Usage
   corpus extract [options]

@@ -38,7 +38,7 @@ for await (const line of console) {
     continue;
   }
   if (behavior === "fail") {
-    out({ success: false, error: "Docling failed" });
+    out({ success: false, error: "Unreadable document: not a zip" });
     continue;
   }
   out({
@@ -51,5 +51,6 @@ for await (const line of console) {
     language: "en",
     languageConfidence: 0.9,
     extraction: { name: "doc" },
+    extractor: "fake/1",
   });
 }

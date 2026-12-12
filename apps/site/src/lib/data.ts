@@ -333,7 +333,7 @@ export const getLanguagesForTopic = (topicId: Topic, limit = 20) =>
 export interface HistogramBin {
   range: string;
   count: number;
-  pct: number;
+  percent: number;
 }
 
 function isBucketCount(value: unknown): value is { bucket: string; count: number } {
@@ -376,6 +376,6 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
     const count = byBucket.get(b);
     return count === undefined
       ? []
-      : [{ range: b, count, pct: Math.round((1000 * count) / total) / 10 }];
+      : [{ range: b, count, percent: Math.round((1000 * count) / total) / 10 }];
   });
 }

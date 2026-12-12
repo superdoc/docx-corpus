@@ -13,6 +13,7 @@ const QUARANTINE_LIST = QUARANTINE_MESSAGES.map((m) => `'${m.replaceAll("'", "''
 export const INTERRUPTED_PREFIX = "failed-infra-";
 
 const CROSS_CRAWL = "cross-crawl duplicate";
+const LOCK_ORDER_THAT_AVOIDS_DEADLOCKS = "ORDER BY hashtext(source_url), hashtext(crawl_id)";
 const SETTLED_CAPTURE = `(
   status IN ('uploaded', 'removed')
   OR (status = 'duplicate' AND error_message IS DISTINCT FROM '${CROSS_CRAWL}')
@@ -297,7 +298,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       await sql.begin(async (tx) => {
         await tx.unsafe(
           `SELECT pg_advisory_xact_lock(hashtext(source_url), hashtext(crawl_id))
-           FROM ${batch} ORDER BY hashtext(source_url), hashtext(crawl_id)`,
+           FROM ${batch} ${LOCK_ORDER_THAT_AVOIDS_DEADLOCKS}`,
           params,
         );
         await tx.unsafe(

@@ -268,6 +268,11 @@ function incompleteCrawlMessage({ crawlId, status, expected, missing }: CrawlCom
   );
 }
 
+function keepBunAliveWhileAsyncGeneratorsRun(): () => void {
+  const timer = setInterval(() => {}, 60_000);
+  return () => clearInterval(timer);
+}
+
 export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultDeps) {
   const { config, verbose, force, retryFailed, allowPartial, crawlIds, version } = options;
   const startTime = Date.now();
@@ -278,9 +283,9 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     );
   }
 
-  const keepAlive = setInterval(() => {}, 60_000);
+  const stopKeepingAlive = keepBunAliveWhileAsyncGeneratorsRun();
   const cleanup = () => {
-    clearInterval(keepAlive);
+    stopKeepingAlive();
     process.exit(0);
   };
   process.on("SIGINT", cleanup);
@@ -531,7 +536,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     const duration = Date.now() - startTime;
     writeLine(`Done in ${formatDuration(duration)}`);
   } finally {
-    clearInterval(keepAlive);
+    stopKeepingAlive();
     process.off("SIGINT", cleanup);
     process.off("SIGTERM", cleanup);
   }

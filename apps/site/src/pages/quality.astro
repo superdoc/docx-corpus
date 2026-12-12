@@ -10,7 +10,7 @@ const [stats, histogram] = await Promise.all([
   getConfidenceHistogram(),
 ]);
 
-const bins = histogram.map(h => ({ range: h.range, pct: h.pct }));
+const bins = histogram.map(h => ({ range: h.range, percent: h.percent }));
 
 const title = 'Quality · docx-corpus';
 const description = 'Validation rules, deduplication, classification confidence distribution, and known limitations.';

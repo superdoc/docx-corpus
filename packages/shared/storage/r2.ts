@@ -32,6 +32,10 @@ export function createR2Client(config: R2Config): S3Client {
   });
 }
 
+function bytesWithKnownLengthForS3(content: Uint8Array | string): Uint8Array {
+  return typeof content === "string" ? new TextEncoder().encode(content) : content;
+}
+
 export function createR2Storage(config: R2Config): Storage {
   const client = createR2Client(config);
 
@@ -64,7 +68,7 @@ export function createR2Storage(config: R2Config): Storage {
     },
 
     async write(key: string, content: Uint8Array | string): Promise<void> {
-      const body = typeof content === "string" ? new TextEncoder().encode(content) : content;
+      const body = bytesWithKnownLengthForS3(content);
 
       await client.send(
         new PutObjectCommand({

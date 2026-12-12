@@ -168,7 +168,7 @@ const MAX_PAGE = 100_000;
 const MAX_LIMIT = 100;
 const R2_BASE = "https://docxcorp.us/documents/";
 const MANIFEST_MAX_URLS = 2_000_000;
-const MANIFEST_PAGE_SIZE = 50_000;
+const IDS_PER_QUERY_UNDER_NEON_64MB_RESPONSE_CAP = 50_000;
 
 const SOURCE = {
   name: "docx-corpus",
@@ -367,7 +367,11 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
         return handleSignedManifest(authorization, deps, filters, isHead);
       }
       if (isHead) return new Response(null, { status: 200, headers: manifestHeaders(filters) });
-      return handleManifest(deps.query, filters, async (id) => `${R2_BASE}${id}.docx\n`);
+      return streamManifestInKeysetPages(
+        deps.query,
+        filters,
+        async (id) => `${R2_BASE}${id}.docx\n`,
+      );
     }
     default:
       return json({ error: "Not found" }, 404);
@@ -620,7 +624,7 @@ async function handleSignedManifest(
   const signingKey = await deps.signingKey;
   const kid = checkRow(row, isPrefixRow, "download key").prefix;
   const exp = Math.floor((deps.now?.() ?? new Date()).getTime() / 1000) + SIGNED_URL_TTL_SECONDS;
-  return handleManifest(
+  return streamManifestInKeysetPages(
     deps.query,
     filters,
     async (id) => `${R2_BASE}${id}.docx?${await signDocumentQuery(signingKey, id, exp, kid)}\n`,
@@ -628,7 +632,7 @@ async function handleSignedManifest(
   );
 }
 
-async function handleManifest(
+async function streamManifestInKeysetPages(
   query: QueryFn,
   filters: Filters,
   line: (id: string) => Promise<string>,
@@ -642,7 +646,7 @@ async function handleManifest(
 
   const encoder = new TextEncoder();
   let emitted = 0;
-  let requested = Math.min(MANIFEST_PAGE_SIZE, MANIFEST_MAX_URLS);
+  let requested = Math.min(IDS_PER_QUERY_UNDER_NEON_64MB_RESPONSE_CAP, MANIFEST_MAX_URLS);
   let rows = await fetchPage("", requested);
 
   const body = new ReadableStream<Uint8Array>({
@@ -659,7 +663,7 @@ async function handleManifest(
         rows = [];
         return;
       }
-      requested = Math.min(MANIFEST_PAGE_SIZE, remaining);
+      requested = Math.min(IDS_PER_QUERY_UNDER_NEON_64MB_RESPONSE_CAP, remaining);
       const last = rows.at(-1);
       if (last === undefined) throw new Error("Manifest page is unexpectedly empty");
       rows = await fetchPage(last.id, requested);

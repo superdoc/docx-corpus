@@ -441,7 +441,7 @@ describe("caching", () => {
     });
   }
 
-  test("/documents pages are not cacheable", async () => {
+  test("/documents pages are not cacheable, so pages never mix catalog snapshots", async () => {
     const res = await handleRequest(request("/documents?page=2"), deps());
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBeNull();
@@ -472,8 +472,14 @@ describe("caching", () => {
     expect(await second.json()).toEqual(await first.json());
   });
 
-  for (const path of ["/documents?type=legal", "/manifest?type=legal"]) {
-    test(`${path} bypasses the response cache`, async () => {
+  for (const { path, reason } of [
+    { path: "/documents?type=legal", reason: "so its pages come from one catalog snapshot" },
+    {
+      path: "/manifest?type=legal",
+      reason: "so a cache write never buffers the stream for a slow client",
+    },
+  ]) {
+    test(`${path} bypasses the response cache ${reason}`, async () => {
       const { query, calls } = fakeQuery();
       const { cache, entries, settle } = fakeCache();
 

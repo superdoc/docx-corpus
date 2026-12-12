@@ -7,14 +7,15 @@ import { type FetchedRecord, SourceError, type WarcSource } from "../source";
 import {
   CC_FETCH_FUNCTION,
   CC_FETCH_MAX_RECORDS,
+  type CcFetchPayload,
   type CcFetchRequest,
-  type CcFetchResponse,
   type CcFetchResult,
-  isCcFetchResponse,
+  isCcFetchPayload,
+  isCcFetchResult,
 } from "./cc-fetch-protocol";
 import type { CdxRecord } from "./cdx-r2";
 
-export type InvokeCcFetch = (request: CcFetchRequest) => Promise<CcFetchResponse>;
+export type InvokeCcFetch = (request: CcFetchRequest) => Promise<CcFetchPayload>;
 
 function lambdaErrorMessage(payload: string): string {
   try {
@@ -57,7 +58,7 @@ export function ccFetchInvoker(send: SendInvoke, functionName = CC_FETCH_FUNCTIO
     }
     if (StatusCode !== 200) throw new Error(`${functionName} Lambda returned status ${StatusCode}`);
     const response: unknown = JSON.parse(payload);
-    if (!isCcFetchResponse(response)) {
+    if (!isCcFetchPayload(response)) {
       throw new Error(
         `${functionName} Lambda returned an unexpected payload: ${payload.slice(0, 200)}`,
       );
@@ -216,17 +217,21 @@ export function lambdaSource({
           length: Number(record.length),
         })),
       });
-      if (!Array.isArray(results) || results.length !== items.length) {
-        throw new Error(`cc-fetch returned ${results?.length} results for ${items.length} records`);
+      if (results.length !== items.length) {
+        throw new Error(`cc-fetch returned ${results.length} results for ${items.length} records`);
       }
       items.forEach((item, i) => {
         try {
-          if (results[i]?.url !== item.record.url) {
+          const result: unknown = results[i];
+          if (!isCcFetchResult(result)) {
+            throw new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+          }
+          if (result.url !== item.record.url) {
             throw new SourceError(
-              `cc-fetch result ${i} is for ${results[i]?.url}, not ${item.record.url}`,
+              `cc-fetch result ${i} is for ${result.url}, not ${item.record.url}`,
             );
           }
-          item.resolve(toFetchedRecord(results[i], staging));
+          item.resolve(toFetchedRecord(result, staging));
         } catch (err) {
           item.reject(err);
         }

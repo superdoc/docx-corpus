@@ -45,7 +45,7 @@ export interface CcFetchResponse {
 const optional = (value: unknown, type: "string" | "number") =>
   value === undefined || typeof value === type;
 
-function isCcFetchResult(value: unknown): value is CcFetchResult {
+export function isCcFetchResult(value: unknown): value is CcFetchResult {
   if (typeof value !== "object" || value === null) return false;
   const fields = new Map<string, unknown>(Object.entries(value));
   const field = (name: keyof CcFetchResult) => fields.get(name);
@@ -60,12 +60,15 @@ function isCcFetchResult(value: unknown): value is CcFetchResult {
   );
 }
 
-export function isCcFetchResponse(value: unknown): value is CcFetchResponse {
+export interface CcFetchPayload {
+  results: readonly unknown[];
+}
+
+export function isCcFetchPayload(value: unknown): value is CcFetchPayload {
   return (
     typeof value === "object" &&
     value !== null &&
     "results" in value &&
-    Array.isArray(value.results) &&
-    value.results.every(isCcFetchResult)
+    Array.isArray(value.results)
   );
 }

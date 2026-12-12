@@ -1,7 +1,7 @@
 # Ruff and pyright settings for every Python file in the repo: ml/, scripts/,
-# and the extractor's server. Run them from the repo root with the tools from
-# the ml project, as `bun run check:python` does. The Python projects
-# themselves are ml/ and packages/extractor/python.
+# the extractor's server and docxir. Run them from the repo root with the tools
+# from the ml project, as `bun run check:python` does. The Python projects
+# themselves are ml/, packages/extractor/python and packages/extractor/docxir.
 
 [tool.ruff]
 line-length = 100

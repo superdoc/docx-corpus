@@ -2,7 +2,7 @@
 
 import re
 
-WS = re.compile(r"[ \t  -​　]+")
+WS = re.compile(r"[ \t\u00a0\u2000-\u200b\u3000]+")
 NOTE_MARK = re.compile(r"\[(e?\d+)\]")
 TOC_PAGE = re.compile(r"\t\s*\d+\s*$")
 MD_LEAD = re.compile(r"^(\s*)(?:([#>*+\-])|(\d+)([.)]\s))")

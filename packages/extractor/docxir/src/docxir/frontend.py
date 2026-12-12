@@ -127,7 +127,7 @@ class Stats:
 
 
 class Field:
-    __slots__ = ("instr", "phase", "kind", "ff", "start_para")
+    __slots__ = ("instr", "phase", "kind", "ff")
 
     def __init__(self, ff):
         self.instr = []
@@ -162,9 +162,7 @@ class Para:
         "max_sz",
         "page_break",
         "rendered_break",
-        "links",
         "images",
-        "hidden",
         "style_bold",
     )
 
@@ -177,9 +175,7 @@ class Para:
         self.max_sz = 0
         self.page_break = False
         self.rendered_break = False
-        self.links = []
         self.images = 0
-        self.hidden = 0
         self.style_bold = None
 
 
@@ -218,8 +214,6 @@ class Compiler:
         self.settings = self._opt_part("settings")
         self.note_numbers = {"footnote": {}, "endnote": {}}
         self.note_counter = {"footnote": 0, "endnote": 0}
-        self.comment_refs = []
-        self.hyperlinks = []
         self.image_alts = []
 
     def _opt_part(self, kind):
@@ -461,7 +455,7 @@ class Compiler:
         if sect is not None:
             story.section += 1
 
-    def inline(self, el, story, para, hidden=False):
+    def inline(self, el, story, para):
         for ch in el:
             self.deadline.check()
             tag = ch.tag
@@ -477,15 +471,8 @@ class Compiler:
                 for t in ch.iter(f"{WN}delText", T_T):
                     self.stats.c["deleted_chars"] += len(t.text or "")
             elif tag == f"{WN}hyperlink":
-                rid = ch.get(f"{RN}id")
-                url = None
-                if rid and rid in self.main_rels and self.main_rels[rid][2]:
-                    url = self.main_rels[rid][1]
-                start = len(para.pieces)
                 self.inline(ch, story, para)
                 self.stats.c["hyperlinks"] += 1
-                if url:
-                    para.links.append((start, len(para.pieces), url[:300]))
             elif tag == f"{WN}fldSimple":
                 instr = ch.get(f"{WN}instr", "")
                 m = FIELD_WORD.match(instr)
@@ -618,8 +605,6 @@ class Compiler:
                 self.note_numbers[kind][nid] = num
                 para.notes.append([kind, nid])
                 para.pieces.append(f"[{'' if kind == 'footnote' else 'e'}{num}]")
-            elif tag == f"{WN}commentReference":
-                self.comment_refs.append(ch.get(f"{WN}id"))
             elif tag in (f"{WN}drawing", f"{WN}pict", f"{WN}object", f"{MC}AlternateContent"):
                 self.graphic(ch, story, para)
             elif tag == f"{WN}ruby":

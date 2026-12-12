@@ -123,6 +123,14 @@ class CatalogRecordTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertLessEqual(len(view_digest(compile_bytes(case["build"]()))), 2000)
 
+    def test_a_page_count_that_is_not_a_number_is_left_out(self):
+        body = synthetic.doc(synthetic.p("Bodytext"))
+        for pages, shown in (("3", True), ("²", False)):
+            with self.subTest(pages):
+                props = synthetic.doc_props(app={"Pages": pages})
+                ir = compile_bytes(synthetic.write_docx(body, props))
+                self.assertEqual(f"{pages} pages" in view_digest(ir), shown)
+
 
 def zip_bytes(entries, compression=zipfile.ZIP_DEFLATED):
     buf = io.BytesIO()

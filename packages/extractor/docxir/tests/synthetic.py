@@ -1018,6 +1018,35 @@ def _markdown_escapes():
     return write_docx(doc(p("1. Manualnum") + p("2) Parenlead") + p("# Hashlead") + after_break))
 
 
+CORE_PREFIX = {"title": "dc", "subject": "dc", "keywords": "cp", "category": "cp"}
+
+
+def doc_props(core=None, app=None):
+    """docProps/core.xml and docProps/app.xml parts holding the given properties."""
+    decl = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    parts = {}
+    if core:
+        inner = "".join(
+            f"<{CORE_PREFIX[k]}:{k}>{v}</{CORE_PREFIX[k]}:{k}>" for k, v in core.items()
+        )
+        parts["docProps/core.xml"] = (
+            decl
+            + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+            + 'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            + inner
+            + "</cp:coreProperties>"
+        )
+    if app:
+        inner = "".join(f"<{k}>{v}</{k}>" for k, v in app.items())
+        parts["docProps/app.xml"] = (
+            decl
+            + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+            + inner
+            + "</Properties>"
+        )
+    return parts
+
+
 def long_report():
     """A report too long for the catalog record to hold whole, so every section of it is used."""
     blocks = []

@@ -91,7 +91,7 @@ def _profile(ir):
     m, s = ir["meta"], ir["stats"]
     items = []
     pages = m.get("pages")
-    if pages and pages.isdigit() and int(pages) > 0:
+    if pages and pages.isdecimal() and int(pages) > 0:
         items.append(f"{pages} page" + ("s" if pages != "1" else ""))
     items.append(f"{words(ir)} words")
     for key, label in (

@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import type { DbClient } from "@docx-corpus/shared";
+import { createDb, type DbClient } from "@docx-corpus/shared";
+import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { processRecord, type ScrapeDeps, scrape } from "../scraper";
-import { type FetchWarcRecord, httpsSource } from "../source";
+import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
 
 const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
 const config: Config = {
@@ -131,6 +132,75 @@ describe("scrape", () => {
     });
     expect(calls.outcomes[0].id).toStartWith("failed-");
   });
+
+  test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "source"])(
+    "a plain rerun recovers a %s failure before publishing and skips ordinary failures",
+    async (failure) => {
+      const databaseUrl = process.env.TEST_DATABASE_URL as string;
+      const db = await createDb(databaseUrl);
+      const sql = new SQL(databaseUrl);
+      const url = `https://example.org/${crypto.randomUUID()}.docx`;
+      const hash = new Bun.CryptoHasher("sha256").update(url).digest("hex");
+      const events: string[] = [];
+      let recovered = false;
+      const { deps } = fakeDeps({
+        createDb: async () => db,
+        streamCdx: async function* () {
+          yield record(`${url}/404`);
+          yield record(`${url}/invalid`);
+          yield record(url);
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async (item) => {
+            if (item.url !== url) {
+              events.push("ordinary");
+              if (item.url.endsWith("/404")) throw new Error("404");
+              return { kind: "invalid", sizeBytes: 1, error: "too small" };
+            }
+            events.push("fetch");
+            if (!recovered && failure === "source") throw new SourceError("Lambda unavailable");
+            return {
+              kind: "docx",
+              sha256: hash,
+              sizeBytes: 1024,
+              save: async () => {
+                if (!recovered) throw new Error("write unavailable");
+                events.push("saved");
+                return true;
+              },
+              discard: async () => {},
+            };
+          },
+        }),
+        generateManifest: async () => {
+          events.push("published");
+          return null;
+        },
+      });
+      try {
+        const retryFailed = failure === "source";
+        if (retryFailed) {
+          await db.recordOutcome({
+            id: `failed-${hash}`,
+            source_url: url,
+            crawl_id: "earlier",
+            status: "failed",
+            error_message: "404",
+          });
+        }
+        await expect(scrape({ ...options, retryFailed }, deps)).rejects.toThrow("unavailable");
+        recovered = true;
+        await scrape(options, deps);
+        expect(events).toEqual(["ordinary", "ordinary", "fetch", "fetch", "saved", "published"]);
+        expect(await db.getDocument(hash)).toMatchObject({ source_url: url });
+      } finally {
+        await sql`DELETE FROM documents WHERE source_url LIKE ${`${url}%`}`;
+        await sql.close();
+        await db.close();
+      }
+    },
+  );
 
   test.each([
     { StatusCode: 500 },

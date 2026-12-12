@@ -138,6 +138,8 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
     };
   }
   const valid =
+    sizeBytes !== undefined &&
+    sizeBytes > 0 &&
     typeof sha256 === "string" &&
     /^[0-9a-f]{64}$/.test(sha256) &&
     (status === "exists" ||
@@ -145,7 +147,7 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
         typeof stagingKey === "string" &&
         isStagingKeyFor(stagingKey, sha256)));
   if (!valid) throw new SourceError(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
-  const docx = { kind: "docx" as const, sha256, sizeBytes: sizeBytes ?? 0, contentDisposition };
+  const docx = { kind: "docx" as const, sha256, sizeBytes, contentDisposition };
   if (status === "exists" || stagingKey === undefined) {
     return { ...docx, save: async () => false, discard: async () => {} };
   }

@@ -216,6 +216,31 @@ describe("lambdaSource", () => {
     );
   });
 
+  test.each([
+    "staged",
+    "exists",
+  ] as const)("rejects %s results with missing or zero bytes", async (status) => {
+    for (const sizeBytes of [undefined, 0]) {
+      const source = lambdaSource({
+        invoke: async ({ records }) => ({
+          results: records.map(({ url }) => ({
+            url,
+            status,
+            sha256: SHA,
+            sizeBytes,
+            stagingKey: STAGED,
+          })),
+        }),
+        staging,
+        invocations: 1,
+        batchSize: 1,
+      });
+      await expect(source.fetch(record("https://a.example/x.docx"), fetchOptions)).rejects.toThrow(
+        "Unexpected cc-fetch result",
+      );
+    }
+  });
+
   test("rejects a staging key outside incoming/{sha256}/", async () => {
     const source = lambdaSource({
       invoke: async ({ records }) => ({
@@ -223,6 +248,7 @@ describe("lambdaSource", () => {
           url,
           status: "staged",
           sha256: SHA,
+          sizeBytes: 10,
           stagingKey: `documents/${SHA}.docx`,
         })),
       }),

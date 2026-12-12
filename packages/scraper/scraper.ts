@@ -10,6 +10,7 @@ import {
   formatProgress,
   generateManifest,
   header,
+  INTERRUPTED_PREFIX,
   keyValue,
   logError,
   type R2Config,
@@ -61,7 +62,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     });
   } catch (err) {
     await db.recordOutcome({
-      id: `failed-${scopedId}`,
+      id: err instanceof SourceError ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
       original_filename: originalFilename(record.url),
@@ -172,7 +173,7 @@ async function recordDocx(
     isNew = await fetched.save();
   } catch (err) {
     await db.recordOutcome({
-      id: `failed-${scopedId}`,
+      id: `${INTERRUPTED_PREFIX}${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
       original_filename: filename,

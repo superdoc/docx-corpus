@@ -255,18 +255,29 @@ export class ScrapeInterrupted extends Error {}
 
 export const STOP_TIMEOUT_MS = 330_000;
 
-function processStopSignals(stop: () => void): () => void {
+type StopSignal = "SIGINT" | "SIGTERM";
+
+interface StopSignals {
+  on(signal: StopSignal, listener: () => void): unknown;
+  off(signal: StopSignal, listener: () => void): unknown;
+}
+
+export function processStopSignals(
+  stop: () => void,
+  signals: StopSignals = process,
+  exit: (code: number) => never = (code) => process.exit(code),
+): () => void {
   let stopping = false;
   const handler = () => {
-    if (stopping) process.exit(130);
+    if (stopping) exit(130);
     stopping = true;
     stop();
   };
-  process.on("SIGINT", handler);
-  process.on("SIGTERM", handler);
+  signals.on("SIGINT", handler);
+  signals.on("SIGTERM", handler);
   return () => {
-    process.off("SIGINT", handler);
-    process.off("SIGTERM", handler);
+    signals.off("SIGINT", handler);
+    signals.off("SIGTERM", handler);
   };
 }
 

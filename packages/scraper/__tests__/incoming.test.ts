@@ -102,4 +102,9 @@ describe("r2IncomingBucket", () => {
       [DeleteObjectCommand.name, { Bucket: "bucket", Key: staged(1) }],
     ]);
   });
+
+  test("lists nothing when a response has no listing", async () => {
+    const bucket = r2IncomingBucket(async () => undefined, "bucket");
+    expect(await bucket.list()).toEqual({ objects: [] });
+  });
 });

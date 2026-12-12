@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { ConfigError, createDb, type DbClient } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
@@ -6,7 +7,13 @@ import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
-import { processRecord, type ScrapeDeps, ScrapeInterrupted, scrape } from "../scraper";
+import {
+  processRecord,
+  processStopSignals,
+  type ScrapeDeps,
+  ScrapeInterrupted,
+  scrape,
+} from "../scraper";
 import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { docxBytes } from "../test-zip";
@@ -552,6 +559,32 @@ describe("scrape", () => {
     expect(output).toContain("Not retried 1 permanent failures (not a docx, truncated or corrupt)");
   });
 
+  test("--verbose logs each fetch error with its URL", async () => {
+    const url = "https://a.example/x.docx";
+    const { deps } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async (_record, { onError }) => {
+          onError?.(503, url, "Slow down");
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    const written: string[] = [];
+    const write = spyOn(console, "log").mockImplementation((line: string) => {
+      written.push(line);
+    });
+    try {
+      await scrape({ ...options, verbose: true }, deps);
+    } finally {
+      write.mockRestore();
+    }
+    expect(written.join("\n")).toContain(`Slow down - ${url}`);
+  });
+
   describe("on a stop signal", () => {
     const urls = ["a", "b", "c", "d", "e", "f"].map((x) => `https://${x}.example/x.docx`);
 
@@ -747,6 +780,40 @@ describe("scrape", () => {
     await expect(scrape(options, deps)).rejects.toThrow("C: R2 connection reset");
     expect(calls.duplicates).toEqual([url]);
     expect(calls.manifest).toBe(0);
+  });
+});
+
+describe("processStopSignals", () => {
+  class Exited extends Error {
+    constructor(readonly code: number) {
+      super(`exit ${code}`);
+    }
+  }
+  const exit = (code: number): never => {
+    throw new Exited(code);
+  };
+
+  test("stops on the first SIGINT or SIGTERM and exits 130 on the second", () => {
+    const signals = new EventEmitter();
+    let stops = 0;
+    processStopSignals(() => stops++, signals, exit);
+    signals.emit("SIGTERM");
+    expect(stops).toBe(1);
+    expect(() => signals.emit("SIGINT")).toThrow(new Exited(130));
+    expect(stops).toBe(1);
+  });
+
+  test("stops listening once unsubscribed", () => {
+    const signals = new EventEmitter();
+    let stops = 0;
+    const unsubscribe = processStopSignals(() => stops++, signals, exit);
+    expect(signals.listenerCount("SIGINT")).toBe(1);
+    expect(signals.listenerCount("SIGTERM")).toBe(1);
+    unsubscribe();
+    signals.emit("SIGINT");
+    expect(stops).toBe(0);
+    expect(signals.listenerCount("SIGINT")).toBe(0);
+    expect(signals.listenerCount("SIGTERM")).toBe(0);
   });
 });
 

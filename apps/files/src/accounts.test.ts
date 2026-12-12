@@ -355,11 +355,13 @@ describe.skipIf(!url)("download key tables", () => {
     const reader = `reader_test_${process.pid}`;
     await admin.unsafe(`CREATE ROLE ${reader}`);
     await admin.unsafe(`GRANT SELECT ON documents TO ${reader}`);
-    await admin.unsafe(`CREATE ROLE ${extra} IN ROLE ${reader}`);
+    await admin.unsafe(`CREATE ROLE ${extra}`);
+    // The login can't switch to reader itself, only use it as extra.
+    await admin.unsafe(`GRANT ${reader} TO ${extra} WITH INHERIT TRUE, SET FALSE`);
     await admin.unsafe(`GRANT ${extra} TO ${FILES_LOGIN} WITH INHERIT FALSE, SET TRUE`);
     try {
       await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
-        `role ${FILES_LOGIN} can SELECT documents.id through role ${reader}`,
+        `role ${FILES_LOGIN} can SELECT documents.id through role ${extra}`,
       );
     } finally {
       for (const role of [extra, reader]) {

@@ -3,7 +3,7 @@
 ## Checks
 
 ```bash
-bun run lint
+bun run lint           # Vite+ format and lint check; `bunx vp check --fix` fixes what it can
 bun run typecheck
 bun test
 bun run check:python   # ruff, pyright and the Python tests; needs uv

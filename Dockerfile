@@ -19,7 +19,7 @@ COPY apps/cdx-filter/package.json ./apps/cdx-filter/
 COPY apps/cli/package.json ./apps/cli/
 COPY apps/site/package.json ./apps/site/
 
-# Install TS dependencies (strip devDeps - biome/lefthook not needed in container)
+# Install TS dependencies (strip devDeps - lint, format and hook tools are not needed in container)
 RUN python3 -c "import json; p=json.load(open('package.json')); p.pop('devDependencies',None); json.dump(p,open('package.json','w'),indent=2)"
 RUN bun install --ignore-scripts --no-frozen-lockfile
 

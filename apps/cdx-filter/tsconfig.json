@@ -1,9 +1,5 @@
 {
-  "compilerOptions": {
-    "strict": true,
-    "module": "commonjs",
-    "types": ["node"],
-    "outDir": "dist"
-  },
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "module": "commonjs", "types": ["node"], "outDir": "dist" },
   "include": ["index.ts"]
 }

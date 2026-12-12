@@ -11,13 +11,15 @@ generated=$(node -e '
 ') || exit 1
 
 problems() {
-  git ls-files --cached --others --exclude-standard -- '*.md' '*.mdx' | while IFS= read -r file; do
+  git -c core.quotePath=false ls-files --cached --others --exclude-standard -- '*.md' '*.mdx' | while IFS= read -r file; do
     [ -f "$file" ] || continue
     printf '%s\n' "$generated" | grep -Fxq -- "$file" && continue
     limit=$(awk -v f="$file" 'substr($0, index($0, " ") + 1) == f { print $1 }' "$list")
-    lines=$(wc -l < "$file" | tr -d ' ')
+    lines=$(awk 'END { print NR }' < "$file")
     if [ -z "$limit" ]; then
       echo "$file is not in $list."
+    elif [ "$(printf '%s\n' "$limit" | wc -l)" -gt 1 ]; then
+      echo "$file is in $list more than once."
     elif [ "$lines" -gt "$limit" ]; then
       echo "$file has $lines lines; the limit is $limit."
     fi

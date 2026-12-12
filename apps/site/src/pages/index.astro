@@ -51,8 +51,6 @@ const structuredData = {
   structuredData={structuredData}
 >
   <style is:inline>
-    /* Header */
-    /* Hero */
     .hero {
       padding: 64px 0 48px;
       border-bottom: 1px solid #f0f0f0;
@@ -123,7 +121,6 @@ const structuredData = {
       letter-spacing: 0.02em;
     }
 
-    /* About */
     .about-dataset {
       padding: 32px 0 24px;
       border-bottom: 1px solid #f0f0f0;
@@ -195,7 +192,6 @@ const structuredData = {
       }
     }
 
-    /* Taxonomy grid */
     .taxonomy {
       padding: 24px 0;
       border-bottom: 1px solid #f0f0f0;
@@ -263,7 +259,6 @@ const structuredData = {
       border-radius: 2px;
     }
 
-    /* Language strip */
     .lang-section {
       padding: 0 0 24px;
       border-bottom: 1px solid #f0f0f0;
@@ -333,7 +328,6 @@ const structuredData = {
       flex-shrink: 0;
     }
 
-    /* Explore table */
     .explore-section {
       padding-bottom: 64px;
     }
@@ -458,7 +452,6 @@ const structuredData = {
       cursor: wait;
     }
 
-    /* Table */
     .dtable {
       width: 100%;
       border-collapse: collapse;
@@ -550,7 +543,6 @@ const structuredData = {
       color: #dc2626;
     }
 
-    /* Skeleton loading */
     @keyframes shimmer {
       0% {
         background-position: -400px 0;
@@ -592,14 +584,12 @@ const structuredData = {
       width: 100%;
     }
 
-    /* Loading state */
     .loading-row td {
       text-align: center;
       color: var(--muted);
       padding: 24px 0;
     }
 
-    /* Pagination */
     .pagination {
       display: flex;
       align-items: center;
@@ -652,8 +642,6 @@ const structuredData = {
       border-color: var(--coral);
     }
 
-    /* Footer */
-    /* Preview modal */
     .preview-overlay {
       position: fixed;
       inset: 0;
@@ -838,7 +826,6 @@ const structuredData = {
     }
   </style>
 
-    <!-- Hero -->
     <div class="hero">
       <div class="hero-kicker">Open Research Dataset</div>
       <h1>The largest open DOCX dataset and document corpus.</h1>
@@ -864,7 +851,6 @@ const structuredData = {
       </div>
     </div>
 
-    <!-- About -->
     <section class="about-dataset">
       <div class="section-label">About the dataset</div>
       <div class="about-prose">
@@ -904,26 +890,22 @@ const structuredData = {
       </div>
     </section>
 
-    <!-- Document Types -->
     <div class="taxonomy">
       <div class="section-label">Document Types</div>
       <div class="taxonomy-grid" id="types-grid"></div>
     </div>
 
-    <!-- Topics -->
     <div class="taxonomy">
       <div class="section-label">Topics</div>
       <div class="taxonomy-grid" id="topics-grid"></div>
     </div>
 
-    <!-- Languages -->
     <div class="lang-section">
       <div class="section-label">Languages</div>
       <div class="lang-row" id="lang-row"></div>
       <div class="lang-legend" id="lang-legend"></div>
     </div>
 
-    <!-- Explore -->
     <div class="explore-section" id="explore">
       <div class="explore-header">
         <div class="section-label" style="margin-bottom:0">Browse Documents</div>

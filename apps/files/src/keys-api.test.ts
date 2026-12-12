@@ -128,6 +128,11 @@ describe("keys API", () => {
     ["an array", [], 400],
     ["broken JSON", "{", 400],
     ["a huge body", { building: "other", padding: "x".repeat(5000) }, 413],
+    [
+      "a body over 4096 bytes in fewer characters",
+      { building: "other", padding: "é".repeat(2100) },
+      413,
+    ],
   ];
   for (const [name, body, status] of invalid) {
     test(`rejects ${name}`, async () => {
@@ -137,6 +142,28 @@ describe("keys API", () => {
       expect(accounts.size).toBe(0);
     });
   }
+
+  test("stops reading a streamed body once it passes the limit", async () => {
+    const { deps, accounts } = setup();
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(1024).fill(32));
+      },
+    });
+    const response = await handleKeysApi(
+      new Request("https://docxcorp.us/keys/api/account", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${SESSION}`, "Content-Type": "application/json" },
+        body,
+      }),
+      deps,
+    );
+    expect(response.status).toBe(413);
+    expect(pulled).toBeLessThan(10);
+    expect(accounts.size).toBe(0);
+  });
 
   test("rejects answers that aren't JSON", async () => {
     const { deps, accounts } = setup();

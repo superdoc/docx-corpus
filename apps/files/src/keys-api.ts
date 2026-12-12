@@ -76,12 +76,36 @@ function optionalText(body: Record<string, unknown>, field: keyof typeof LIMITS)
   return text || null;
 }
 
+/** Reads the body as UTF-8 and stops at `MAX_BODY_BYTES`, whatever Content-Length says. */
+async function readText(request: Request): Promise<string> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new BadRequest("The request body is too large", 413);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 async function readAnswers(request: Request): Promise<AccountAnswers> {
   if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
     throw new BadRequest("Send the answers as application/json", 415);
   }
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) throw new BadRequest("The request body is too large", 413);
+  const text = await readText(request);
   let body: unknown;
   try {
     body = JSON.parse(text);

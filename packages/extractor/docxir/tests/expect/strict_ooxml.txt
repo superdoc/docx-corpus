@@ -1,0 +1,22 @@
+case: strict_ooxml
+ISO Strict namespaces
+
+== faithful
+Stricttext
+Strictsecond
+
+== markdown
+Stricttext
+
+Strictsecond
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

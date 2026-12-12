@@ -97,7 +97,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: ml/uv.lock
+          cache-dependency-glob: |
+            ml/uv.lock
+            packages/extractor/docxir/uv.lock
 
       - run: uv sync --locked
 
@@ -127,3 +129,6 @@ jobs:
       # The fixer is stdlib-only, so run it on the runner's Python, outside the ml environment.
       - name: Test (WARC fixer)
         run: python3 -I scripts/test_fix_trailing_warc_bytes.py
+
+      - name: Test (docxir)
+        run: uv run --project packages/extractor/docxir --locked python -I packages/extractor/docxir/tests/test_docxir.py

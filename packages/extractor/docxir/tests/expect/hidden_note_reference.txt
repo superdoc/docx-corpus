@@ -1,0 +1,23 @@
+case: hidden_note_reference
+policy: a note whose only reference is in a hidden run is not visible in Word, so its text is dropped and the visible note keeps number 1
+
+== faithful
+Notebody[1]
+[1] Shownnotetext
+
+== markdown
+Notebody[^1]
+
+[^1]: Shownnotetext
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "footnotes": 1,
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

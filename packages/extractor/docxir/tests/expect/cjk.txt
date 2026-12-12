@@ -1,0 +1,28 @@
+case: cjk
+Chinese, Japanese, Korean text and ruby base
+
+== faithful
+中华人民共和国合同法
+東京都の天気
+대한민국 헌법
+漢字
+
+== markdown
+中华人民共和国合同法
+
+東京都の天気
+
+대한민국 헌법
+
+漢字
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 4,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

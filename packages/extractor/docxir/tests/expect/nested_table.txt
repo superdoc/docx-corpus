@@ -1,0 +1,29 @@
+case: nested_table
+table inside a cell: inner text once, in place
+
+== faithful
+Outera [Innera | Innerb; Innerc | Innerd]	Outerb
+Outerc	Outerd
+Afternested
+
+== markdown
+| Outera<br>[Innera \| Innerb; Innerc \| Innerd] | Outerb |
+|---|---|
+| Outerc | Outerd |
+
+Afternested
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "nested_tables": 1,
+ "paragraphs": 10,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1,
+ "table_cells": 8,
+ "table_rows": 4,
+ "tables": 2
+}

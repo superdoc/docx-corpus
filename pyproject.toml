@@ -1,7 +1,7 @@
 # Ruff and pyright settings for every Python file in the repo: ml/, scripts/,
-# and the extractor's server. Run them from the repo root with the tools from
-# the ml project, as `bun run check:python` does. The Python projects
-# themselves are ml/ and packages/extractor/python.
+# the extractor's server and docxir. Run them from the repo root with the tools
+# from the ml project, as `bun run check:python` does. The Python projects
+# themselves are ml/, packages/extractor/python and packages/extractor/docxir.
 
 [tool.ruff]
 line-length = 100
@@ -15,7 +15,7 @@ extend-exclude = ["*.md"]
 select = ["B", "E", "F", "I", "UP", "W"]
 
 [tool.pyright]
-include = ["ml", "scripts", "packages/extractor/python"]
+include = ["ml", "scripts", "packages/extractor/python", "packages/extractor/docxir"]
 exclude = ["**/.venv", "**/__pycache__"]
 typeCheckingMode = "standard"
 venvPath = "ml"
@@ -25,5 +25,7 @@ executionEnvironments = [
     # Docling and lingua live in the extractor's own environment, whose lock
     # pulls CUDA torch; installing it here only to resolve them isn't worth it.
     { root = "packages/extractor/python", pythonVersion = "3.10", reportMissingImports = "none" },
+    # lxml lives in docxir's own environment, which pyright does not load.
+    { root = "packages/extractor/docxir", pythonVersion = "3.10", reportMissingImports = "none", extraPaths = ["packages/extractor/docxir/src", "packages/extractor/docxir/tests"] },
     { root = "ml" },
 ]

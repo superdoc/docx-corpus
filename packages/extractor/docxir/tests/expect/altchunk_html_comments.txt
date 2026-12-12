@@ -1,0 +1,33 @@
+case: altchunk_html_comments
+altChunk HTML comments and processing instructions are dropped and the text after them kept
+
+== faithful
+Beforechunk
+CommentbeforeCommentafter
+PibeforePiafter
+Bodytail
+Afterchunk
+
+== markdown
+Beforechunk
+
+CommentbeforeCommentafter
+
+PibeforePiafter
+
+Bodytail
+
+Afterchunk
+
+== stats
+{
+ "altchunks": {
+  "html": 1
+ },
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

@@ -1,0 +1,29 @@
+case: notes
+footnote and endnote text present; a note whose only reference was deleted is left out
+
+== faithful
+Bodywithnote[1] and endnote[e1] commented
+[1] Footnotetext
+[e1] Endnotetext
+
+== markdown
+Bodywithnote[^1] and endnote[^e1] commented
+
+[^1]: Footnotetext
+
+[^e1]: Endnotetext
+
+== stats
+{
+ "altchunks": {},
+ "comments": 1,
+ "del": 1,
+ "endnotes": 1,
+ "fields": {},
+ "footnotes": 1,
+ "inferred_headings": 0,
+ "paragraphs": 4,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

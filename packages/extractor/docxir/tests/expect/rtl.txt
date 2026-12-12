@@ -1,0 +1,23 @@
+case: rtl
+Arabic and Hebrew in logical order
+
+== faithful
+مرحبا بالعالم
+שלום עולם Latinmix
+
+== markdown
+مرحبا بالعالم
+
+שלום עולם Latinmix
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "rtl_paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

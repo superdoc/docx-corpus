@@ -537,11 +537,23 @@ describe("download metering", () => {
     const { meter, recorded } = fakeMeter();
     const headers = { "CF-Connecting-IP": IP };
     await handleRequest(request(missing, { headers }), deps({ meter }));
-    await handleRequest(
-      request(URL_PATH, { headers: { ...headers, "If-None-Match": ETAG } }),
-      deps({ meter }),
-    );
-    expect(recorded).toHaveLength(2);
+    const statuses: number[] = [];
+    const cases: Record<string, string>[] = [
+      { "If-None-Match": ETAG },
+      { "If-Match": '"other"' },
+      { "If-Unmodified-Since": "Thu, 01 Jan 2026 00:00:00 GMT" },
+      { "If-Unmodified-Since": "Thu, 01 Jan 2026 00:00:00 GMT", Range: "bytes=5000-" },
+      { Range: "bytes=5000-" },
+    ];
+    for (const conditions of cases) {
+      const response = await handleRequest(
+        request(URL_PATH, { headers: { ...headers, ...conditions } }),
+        deps({ meter }),
+      );
+      statuses.push(response.status);
+    }
+    expect(statuses).toEqual([304, 412, 412, 412, 416]);
+    expect(recorded).toHaveLength(6);
   });
 
   test("counts every ranged GET, so a range from byte 1 can't skip the meter", async () => {

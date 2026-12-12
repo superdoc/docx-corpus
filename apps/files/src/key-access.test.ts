@@ -75,6 +75,51 @@ describe("LookupCache", () => {
     cache.delete("a");
     expect(await cache.get("a")).toBe(2);
   });
+
+  test("a lookup under way when delete runs is neither shared nor cached", async () => {
+    const answers: ((value: string) => void)[] = [];
+    const cache = new LookupCache(
+      () => new Promise<string>((resolve) => answers.push(resolve)),
+      clock().now,
+    );
+    const before = cache.get("a");
+    cache.delete("a");
+    const after = cache.get("a");
+    expect(answers).toHaveLength(2);
+    answers[0]?.("active");
+    expect(await before).toBe("active");
+    answers[1]?.("revoked");
+    expect(await after).toBe("revoked");
+    expect(await cache.get("a")).toBe("revoked");
+
+    const late = cache.get("b");
+    cache.delete("b");
+    answers[2]?.("active");
+    expect(await late).toBe("active");
+    void cache.get("b");
+    expect(answers).toHaveLength(4);
+  });
+
+  test("a lookup that fails after delete doesn't serve the forgotten value", async () => {
+    const time = clock();
+    let fail: ((error: Error) => void) | undefined;
+    let calls = 0;
+    const cache = new LookupCache(
+      () =>
+        ++calls === 1
+          ? Promise.resolve("active")
+          : new Promise<string>((_, reject) => {
+              fail = reject;
+            }),
+      time.now,
+    );
+    expect(await cache.get("a")).toBe("active");
+    time.advance(KEY_CACHE_TTL_MS);
+    const refreshing = cache.get("a");
+    cache.delete("a");
+    fail?.(new Error("database unavailable"));
+    await expect(refreshing).rejects.toThrow("database unavailable");
+  });
 });
 
 describe("createKeyAccess", () => {

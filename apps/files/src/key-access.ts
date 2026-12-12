@@ -30,8 +30,9 @@ export class LookupCache<V> {
     if (entry && this.now() - entry.loadedAt < this.ttlMs) return Promise.resolve(entry.value);
     const inFlight = this.pending.get(key);
     if (inFlight) return inFlight;
-    const loading = this.load(key)
+    const loading: Promise<V> = this.load(key)
       .then((value) => {
+        if (this.pending.get(key) !== loading) return value;
         this.entries.delete(key);
         if (this.entries.size >= MAX_ENTRIES) {
           const oldest = this.entries.keys().next().value;
@@ -41,16 +42,21 @@ export class LookupCache<V> {
         return value;
       })
       .catch((error: unknown) => {
-        if (entry && this.now() - entry.loadedAt < this.staleMs) return entry.value;
+        const current = this.pending.get(key) === loading;
+        if (current && entry && this.now() - entry.loadedAt < this.staleMs) return entry.value;
         throw error;
       })
-      .finally(() => this.pending.delete(key));
+      .finally(() => {
+        if (this.pending.get(key) === loading) this.pending.delete(key);
+      });
     this.pending.set(key, loading);
     return loading;
   }
 
+  /** Forgets the value, and keeps a lookup already under way from caching or serving it. */
   delete(key: string): void {
     this.entries.delete(key);
+    this.pending.delete(key);
   }
 }
 

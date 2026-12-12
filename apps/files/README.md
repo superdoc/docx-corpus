@@ -48,7 +48,7 @@ It returns one entry per UTC day for the last 30 days, newest first, for anonymo
 |---|---|
 | `METER_SECRET` | Key for the daily client hash. Without it nothing is counted or limited, but files are still served. Rotate it just after 00:00 UTC: rows hashed under the old key stay in the day's report, so a client that downloads before and after a mid-day rotation counts as two clients that day and gets a fresh limit for the rest of it. |
 | `USAGE_TOKEN` | Bearer token for the usage report. |
-| `FILES_DATABASE_URL` | Postgres as the role that [`db/download-key-grants.sql`](../../db/download-key-grants.sql) grants `files_role`. Without it, keys can't be issued and keyed downloads are served as anonymous ones, which count toward the anonymous limit. |
+| `FILES_DATABASE_URL` | Postgres as `docx_corpus_files_a` or `docx_corpus_files_b`, the login members of `docx_corpus_files`, which [`db/worker-roles.sql`](../../db/worker-roles.sql) sets up. Without it, keys can't be issued and keyed downloads are served as anonymous ones, which count toward the anonymous limit. |
 | `URL_SIGNING_SECRET` | HMAC key for signed URLs, shared with the API Worker. Rotating it ends every signed manifest at once. |
 | `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` | The Clerk production instance for docxcorp.us. Without them, the keys API returns 503. |
 

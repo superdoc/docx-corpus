@@ -185,7 +185,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 
 -- Free download keys (docxcorp.us/keys). The files Worker (apps/files) writes
--- these as the role in db/download-key-grants.sql; the API reads only
+-- these as the files role in db/worker-roles.sql; the API reads only
 -- download_keys' prefix, key_hash and revoked_at to sign manifests.
 CREATE TABLE IF NOT EXISTS download_accounts (
     clerk_user_id TEXT PRIMARY KEY,

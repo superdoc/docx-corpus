@@ -99,7 +99,7 @@ Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are de
 | Profile | Used by | Keys |
 |---|---|---|
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
-| `deploy` | GitHub Actions, including the site build, and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `METER_SECRET`, `USAGE_TOKEN`, `FILES_DATABASE_URL` (the files Worker's role), `URL_SIGNING_SECRET`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` |
+| `deploy` | GitHub Actions, including the site build, and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (a [`docx_corpus_api` member](#database-roles)), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `METER_SECRET`, `USAGE_TOKEN`, `FILES_DATABASE_URL` (a `docx_corpus_files` member), `URL_SIGNING_SECRET`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` |
 
 ```bash
 bun run corpus status                                          # Local, with .env
@@ -119,6 +119,25 @@ keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
 
 The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, give the pair to the [cdx-filter](apps/cdx-filter/README.md#rotate-the-r2-keys) and [cc-fetch](apps/cc-fetch/README.md#rotate-the-r2-keys) Lambdas, and revoke the old pair 15 minutes after both updates report `Successful`.
 
+## Database roles
+
+The site build and the two Workers connect to production as login members of two group roles that [`db/worker-roles.sql`](db/worker-roles.sql) creates and grants. `docx_corpus_api` reads documents, the served columns of `document_corrections` and download keys' hashes. `docx_corpus_files` records download accounts, keys and counts. Neither group can log in. Each has two members, `_a` and `_b`, so keypin can reset one's password while the Workers use the other. Set them up once as the database owner, with the `production` profile's read-write `DATABASE_URL`:
+
+```bash
+secretspec run --profile production -- sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -v api_role=docx_corpus_api -v files_role=docx_corpus_files -f db/worker-roles.sql'
+secretspec run --profile production -- sh -c 'psql "$DATABASE_URL"'
+```
+
+```sql
+CREATE ROLE docx_corpus_api_a WITH LOGIN INHERIT IN ROLE docx_corpus_api PASSWORD '<password>';
+CREATE ROLE docx_corpus_api_b WITH LOGIN INHERIT IN ROLE docx_corpus_api PASSWORD '<password>';
+CREATE ROLE docx_corpus_files_a WITH LOGIN INHERIT IN ROLE docx_corpus_files PASSWORD '<password>';
+CREATE ROLE docx_corpus_files_b WITH LOGIN INHERIT IN ROLE docx_corpus_files PASSWORD '<password>';
+```
+
+Use a different long random password for each, such as from `openssl rand -hex 32`. Run `db/worker-roles.sql` again: it fails if a member doesn't inherit its group's privileges. Then save the `_a` members' connection strings, with `secretspec set DATABASE_URL --profile deploy` for `docx_corpus_api_a` and `secretspec set FILES_DATABASE_URL --profile deploy` for `docx_corpus_files_a`, and run `keypin publish --all --profile deploy`. Either may use the pooled `-pooler` host: the Neon issuer keeps the host and changes only the role and password. Run `db/worker-roles.sql` again after a migration adds a table either group uses. The `production` profile's `DATABASE_URL` stays the owner.
+
 ## Development
 
 ```bash
@@ -137,7 +156,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun run check:python
 ```
 
-`db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. `bun run corpus db migrate` lists the migrations a database hasn't run, and `--apply` runs them in order with `psql -v ON_ERROR_STOP=1`, stopping at the first failure. It records each one in `schema_migrations` with its SHA-256 and refuses to run if a recorded file has changed. A database created from `schema.sql` runs `--apply` once to record every migration, which changes nothing there; one migrated by hand records them without running them with `--baseline <last file it ran>`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have. After migration 016, run [`db/download-key-grants.sql`](db/download-key-grants.sql) as the database owner to give the files and API Workers' roles their access to the download key tables. The migrations upgrade production only. A local database created from a `schema.sql` written before it matched production has different column types, nullability, index names, and column order that no migration changes, so recreate it from the current `schema.sql`.
+`db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. `bun run corpus db migrate` lists the migrations a database hasn't run, and `--apply` runs them in order with `psql -v ON_ERROR_STOP=1`, stopping at the first failure. It records each one in `schema_migrations` with its SHA-256 and refuses to run if a recorded file has changed. A database created from `schema.sql` runs `--apply` once to record every migration, which changes nothing there; one migrated by hand records them without running them with `--baseline <last file it ran>`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have. After migration 016, run [`db/worker-roles.sql`](db/worker-roles.sql) as the database owner (see [Database roles](#database-roles)). The migrations upgrade production only. A local database created from a `schema.sql` written before it matched production has different column types, nullability, index names, and column order that no migration changes, so recreate it from the current `schema.sql`.
 
 Migration 015 replaces the manual reruns of migration 010. It marks existing eligible copies as duplicates and installs Postgres triggers that check copies when a correction starts being served, a document is uploaded, or a classification changes. The original download URL stays in the catalog. If only the clean copy has a classification, it stays listed until the original gets one too. As in migration 010, retirement is one-way. Editing a correction record alone cannot verify the bytes in storage or republish a retired copy.
 

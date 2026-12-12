@@ -233,6 +233,7 @@ class Compiler:
 
     def blocks(self, container, story, out=None, sdt=None):
         out = [] if out is None else out
+        start = max(len(out) - 1, 0)
         for el in container:
             self.deadline.check()
             tag = el.tag
@@ -263,25 +264,42 @@ class Compiler:
                 txt = self.math_text(el)
                 if txt:
                     out.append({"t": "p", "text": txt, "math": True})
-        self._merge_deleted_marks(out)
+        self._merge_deleted_marks(out, start)
         return out
 
     @staticmethod
-    def _merge_deleted_marks(out):
-        i = 0
-        while i < len(out) - 1:
-            b = out[i]
-            if b.get("t") == "p" and b.pop("_delmark", False) and out[i + 1].get("t") == "p":
-                nxt = out[i + 1]
-                nxt["text"] = b["text"] + nxt["text"]
-                for k in ("h", "hsrc", "list", "style"):
-                    if k in b and k not in nxt:
-                        nxt[k] = b[k]
-                del out[i]
+    def _merge_deleted_marks(out, start):
+        """Join each paragraph whose mark was deleted to the paragraph after it, from out[start]
+        on. Earlier blocks are left to the enclosing call, which covers them."""
+        kept = []
+        pending: dict[str, Any] | None = None
+        texts = []
+        for b in out[start:]:
+            is_p = b.get("t") == "p"
+            joined = False
+            if pending is not None:
+                if is_p:
+                    for k in ("h", "hsrc", "list", "style"):
+                        if k in pending and k not in b:
+                            b[k] = pending[k]
+                    texts.append(b["text"])
+                    joined = True
+                else:
+                    pending["text"] = "".join(texts)
+                    kept.append(pending)
+                pending = None
+            if is_p and not joined:
+                texts = [b["text"]]
+            if is_p and b.pop("_delmark", False):
+                pending = b
                 continue
-            i += 1
-        for b in out:
-            b.pop("_delmark", None)
+            if joined:
+                b["text"] = "".join(texts)
+            kept.append(b)
+        if pending is not None:
+            pending["text"] = "".join(texts)
+            kept.append(pending)
+        out[start:] = kept
 
     def sdt_props(self, el):
         pr = el.find(f"{WN}sdtPr")

@@ -232,6 +232,11 @@ class SafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(PackageError, "nested too deeply"):
             compile_bytes(docx)
 
+    def test_many_block_content_controls_compile_well_within_the_time_limit(self):
+        control = "<w:sdt><w:sdtContent>" + synthetic.p("Item") + "</w:sdtContent></w:sdt>"
+        docx = synthetic.write_docx(synthetic.doc(control * 30_000))
+        self.assertEqual(len(compile_bytes(docx, time_limit=10)["body"]), 30_000)
+
     def test_a_document_over_its_time_limit_is_a_package_error(self):
         docx = synthetic.write_docx(synthetic.doc(synthetic.p("Body") * 50))
         with self.assertRaisesRegex(PackageError, "took longer than"):

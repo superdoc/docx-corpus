@@ -9,8 +9,13 @@
 -- Both are NOLOGIN group roles, created here if they don't exist. Nothing logs
 -- in as them: each has two LOGIN members, <role>_a and <role>_b, that inherit
 -- its privileges, so keypin can rotate a password by moving the connection
--- string to the other member. Create the members yourself (README, "Database
--- roles"); a rerun keeps them.
+-- string to the other member. Create the members yourself in SQL, not in the
+-- Neon Console or API, with a different random password for each, such as from
+-- `openssl rand -hex 32`; a rerun keeps them:
+--
+--   CREATE ROLE docx_corpus_api_a WITH LOGIN INHERIT IN ROLE docx_corpus_api PASSWORD '...';
+--
+-- and the same for docx_corpus_api_b, docx_corpus_files_a and docx_corpus_files_b.
 --
 -- api_role is the read-only DATABASE_URL of the docx-corpus-api Worker and of
 -- the site build: it reads documents, the served columns of

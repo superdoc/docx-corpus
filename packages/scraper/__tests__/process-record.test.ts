@@ -115,6 +115,49 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C2 failed ${URL_A}`]);
   });
 
+  const urlHash = (source: string) => new Bun.CryptoHasher("md5").update(source).digest("hex");
+
+  test("a later crawl records cross-crawl duplicates only for settled URLs", async () => {
+    await run(URL_A, "C1", fails);
+    await run(URL_B, "C1", returns(DOCX));
+    await run(URL_C, "C1", returns(DOCX));
+    await db.upsertDuplicateBatch(
+      [URL_A, URL_B, URL_C].map((sourceUrl, i) => ({
+        id: `dup-${i}`,
+        sourceUrl,
+        crawlId: "C2",
+        filename: "x.docx",
+      })),
+    );
+    expect(await rows()).toEqual([
+      `C1 duplicate ${URL_C}`,
+      `C1 failed ${URL_A}`,
+      `C1 uploaded ${URL_B}`,
+      `C2 duplicate ${URL_B}`,
+      `C2 duplicate ${URL_C}`,
+    ]);
+    expect(await db.getProcessedUrlHashes({ excludeFailed: true })).toEqual(
+      new Set([urlHash(URL_B), urlHash(URL_C)]),
+    );
+  });
+
+  test("an old cross-crawl duplicate allows a retry and gives way to its outcome", async () => {
+    await run(URL_A, "C1", fails);
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message)
+      VALUES ('dup-old', ${URL_A}, 'C2', 'duplicate', 'cross-crawl duplicate')
+    `;
+    const hash = urlHash(URL_A);
+    expect((await db.getProcessedUrlHashes()).has(hash)).toBe(true);
+    expect((await db.getProcessedUrlHashes({ excludeFailed: true })).has(hash)).toBe(false);
+
+    await run(URL_A, "C2", fails);
+    expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C2 failed ${URL_A}`]);
+    await run(URL_A, "C2", returns(DOCX));
+    expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C2 uploaded ${URL_A}`]);
+    expect((await db.getProcessedUrlHashes({ excludeFailed: true })).has(hash)).toBe(true);
+  });
+
   test("a successful retry replaces the failure in its own crawl only", async () => {
     await run(URL_A, "C1", fails);
     await run(URL_A, "C2", fails);
@@ -334,8 +377,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     test("stays in the URLs a retry of failed captures skips", async () => {
       await run(URL_B, "C1", returns(DOCX));
       const skipped = await db.getProcessedUrlHashes({ excludeFailed: true });
-      const md5 = (u: string) => new Bun.CryptoHasher("md5").update(u).digest("hex");
-      expect([URL_A, URL_B].map((u) => skipped.has(md5(u)))).toEqual([true, true]);
+      expect([URL_A, URL_B].map((u) => skipped.has(urlHash(u)))).toEqual([true, true]);
     });
   });
 });

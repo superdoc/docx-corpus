@@ -11,6 +11,15 @@ export const QUARANTINE_MESSAGES = [
 
 const QUARANTINE_LIST = QUARANTINE_MESSAGES.map((m) => `'${m.replaceAll("'", "''")}'`).join(", ");
 
+// A cross-crawl skip only records that the URL was seen. It cannot establish that
+// the URL was fetched successfully, even if older runs marked it as a duplicate.
+const CROSS_CRAWL = "cross-crawl duplicate";
+const SETTLED_CAPTURE = `(
+  status IN ('uploaded', 'removed')
+  OR (status = 'duplicate' AND error_message IS DISTINCT FROM '${CROSS_CRAWL}')
+  OR (status = 'failed' AND error_message IN (${QUARANTINE_LIST}))
+)`;
+
 interface DocumentRecord {
   id: string; // SHA-256 hash
   source_url: string;
@@ -100,7 +109,7 @@ const CLASSIFICATION_NO_TEXT_WHERE = `${UNCLASSIFIED_TEXT_WHERE} AND COALESCE(wo
 
 export interface DbClient {
   // Scraping
-  // Writes one CDX URL's outcome in its crawl, replacing that URL's earlier failed rows.
+  // A capture replaces earlier retryable failures and cross-crawl skips for its URL and crawl.
   recordOutcome(doc: Partial<DocumentRecord> & OutcomeKey): Promise<void>;
   // The document whose URL serves bytes hashing to `sha256`: a raw document already serving its correction before an exact match.
   getDocument(sha256: string): Promise<Pick<DocumentRecord, "id" | "source_url"> | null>;
@@ -187,8 +196,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         await tx`
           DELETE FROM documents
           WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-            AND status = 'failed' AND id <> ${doc.id}
-            AND (error_message IS NULL OR error_message <> ALL(${quarantined}))
+            AND id <> ${doc.id}
+            AND ((status = 'failed' AND (error_message IS NULL OR error_message <> ALL(${quarantined})))
+                 OR (status = 'duplicate' AND error_message = ${CROSS_CRAWL}))
         `;
         if (doc.status === "failed") {
           const [settled] = await tx`
@@ -243,17 +253,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getProcessedUrlHashes(opts?: { excludeFailed?: boolean }) {
-      // A stored file found unreadable (migration 014) is settled, so a retry skips its URL too.
-      const rows = opts?.excludeFailed
-        ? await sql<{ h: string }[]>`
-            SELECT md5(source_url) as h FROM documents
-            WHERE status IN ('uploaded', 'duplicate', 'removed')
-               OR (status = 'failed'
-                   AND error_message = ANY(${sql.array([...QUARANTINE_MESSAGES], "TEXT")}))
-          `
-        : await sql<{ h: string }[]>`
-            SELECT md5(source_url) as h FROM documents
-          `;
+      const rows = await sql.unsafe<{ h: string }[]>(
+        `SELECT md5(source_url) AS h FROM documents ${opts?.excludeFailed ? `WHERE ${SETTLED_CAPTURE}` : ""}`,
+      );
       return new Set(rows.map((r) => r.h));
     },
 
@@ -261,21 +263,18 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       if (records.length === 0) return;
       const values = records
         .map((_, i) => {
-          const b = i * 6;
-          return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6})`;
+          const b = i * 4;
+          return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4})`;
         })
         .join(", ");
-      const params = records.flatMap((r) => [
-        r.id,
-        r.sourceUrl,
-        r.crawlId,
-        r.filename,
-        "duplicate",
-        "cross-crawl duplicate",
-      ]);
+      const params = records.flatMap((r) => [r.id, r.sourceUrl, r.crawlId, r.filename]);
       await sql.unsafe(
         `INSERT INTO documents (id, source_url, crawl_id, original_filename, status, error_message)
-         VALUES ${values}
+         SELECT v.*, 'duplicate', '${CROSS_CRAWL}'
+         FROM (VALUES ${values}) AS v(id, source_url, crawl_id, original_filename)
+         WHERE EXISTS (
+           SELECT 1 FROM documents WHERE source_url = v.source_url AND ${SETTLED_CAPTURE}
+         )
          ON CONFLICT (id) DO NOTHING`,
         params,
       );

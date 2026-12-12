@@ -56,6 +56,36 @@ function withZip64Records(zip: Uint8Array): Uint8Array {
   ]);
 }
 
+function withShortZip64ExtraOnLastEntry(zip: Uint8Array): Uint8Array {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const end = zip.length - 22;
+  let entry = view.getUint32(end + 16, true);
+  for (let at = entry; at < end;) {
+    entry = at;
+    at +=
+      46 +
+      view.getUint16(at + 28, true) +
+      view.getUint16(at + 30, true) +
+      view.getUint16(at + 32, true);
+  }
+  const extraAt = entry + 46 + view.getUint16(entry + 28, true);
+  const out = new Uint8Array([
+    ...zip.subarray(0, extraAt),
+    0x01,
+    0x00,
+    24,
+    0x00,
+    ...zip.subarray(extraAt),
+  ]);
+  const ov = new DataView(out.buffer);
+  ov.setUint32(entry + 20, 0xffffffff, true);
+  ov.setUint32(entry + 24, 0xffffffff, true);
+  ov.setUint32(entry + 42, 0xffffffff, true);
+  ov.setUint16(entry + 30, 4, true);
+  ov.setUint32(out.length - 22 + 12, view.getUint32(end + 12, true) + 4, true);
+  return out;
+}
+
 describe("validateDocx", () => {
   test("accepts a complete docx", async () => {
     expect(await validateDocx(docxBytes())).toEqual({ isValid: true });
@@ -137,6 +167,12 @@ describe("validateDocx", () => {
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     view.setUint32(zip.length - 22 + 12, zip.length, true);
     expect((await validateDocx(zip)).error).toBe(INVALID_DOCX.badCentralDirectory);
+  });
+
+  test("rejects a zip64 extra field that claims more bytes than the entry has", async () => {
+    expect((await validateDocx(withShortZip64ExtraOnLastEntry(docxBytes()))).error).toBe(
+      INVALID_DOCX.badCentralDirectory,
+    );
   });
 
   test("rejects a zip without [Content_Types].xml", async () => {

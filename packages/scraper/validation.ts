@@ -160,8 +160,9 @@ function applyZip64Extra(view: DataView, start: number, length: number, entry: Z
     const size = view.getUint16(at + 2, true);
     if (id === ZIP64_EXTRA) {
       let field = at + 4;
+      const fieldEnd = Math.min(at + 4 + size, start + length);
       const next = () => {
-        if (field + 8 > at + 4 + size) throw new ZipError("short zip64 extra field");
+        if (field + 8 > fieldEnd) throw new ZipError("short zip64 extra field");
         const value = readUint64(view, field);
         field += 8;
         return value;

@@ -617,6 +617,7 @@ describe("scrape --fetch lambda --retry-failed", () => {
         getDocument: async () => null,
         findRemoved: async () => null,
         getProcessedUrlHashes: async (opts) => new Set(opts?.excludeFailed ? [] : [md5(failedUrl)]),
+        getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set([failedUrl]),
         upsertDuplicateBatch: async () => {},
       }),
@@ -691,6 +692,7 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
           calls.loaded++;
           return new Set();
         },
+        getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set(),
         upsertDuplicateBatch: async () => {},
       }),

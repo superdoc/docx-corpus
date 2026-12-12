@@ -17,7 +17,7 @@ export interface CcFetchRequest {
  * `staged`: a valid docx not yet in `documents/`, uploaded to `stagingKey` for the CLI to promote
  * or drop. `exists`: a valid docx already in `documents/`; nothing was uploaded.
  */
-export type CcFetchStatus = "staged" | "exists" | "invalid" | "fetch_failed";
+export type CcFetchStatus = "staged" | "exists" | "invalid" | "fetch_failed" | "storage_failed";
 
 /** One result per request record, in request order. */
 export interface CcFetchResult {

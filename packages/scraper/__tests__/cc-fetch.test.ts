@@ -354,6 +354,33 @@ describe("processRecord with cc-fetch results", () => {
     ]);
   });
 
+  test.each([
+    "storage_failed",
+    "fetch_failed",
+  ] as const)("a Lambda staging failure (%s) records the failed URL and rejects", async (status) => {
+    const outcomes: Outcome[] = [];
+    const error = "R2 upload failed: socket hang up";
+    await expect(
+      run(WORD, { status, error }, fakeBucket().staging, {}, (doc) => outcomes.push(doc)),
+    ).rejects.toThrow(error);
+    expect(outcomes).toMatchObject([{ source_url: WORD, status: "failed", error_message: error }]);
+  });
+
+  test("a failed promotion records the failure and cleans up the staged copy", async () => {
+    const bucket = fakeBucket([STAGED]);
+    const outcomes: Outcome[] = [];
+    bucket.staging.promote = async () => {
+      throw new Error("copy failed");
+    };
+    await expect(
+      run(WORD, staged(), bucket.staging, {}, (doc) => outcomes.push(doc)),
+    ).rejects.toThrow("copy failed");
+    expect(outcomes).toMatchObject([
+      { source_url: WORD, status: "failed", error_message: "R2 upload failed: copy failed" },
+    ]);
+    expect(bucket.objects.has(STAGED)).toBe(false);
+  });
+
   describe("a rejected document deletes only its staged copy", () => {
     const other = "https://other.example/x.docx";
 

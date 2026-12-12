@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { DbClient } from "@docx-corpus/shared";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
@@ -33,7 +34,8 @@ const completeness = (status: CrawlCompleteness["status"]): CrawlCompleteness =>
 });
 
 function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } = {}) {
-  const calls = { createDb: 0, manifest: 0, duplicates: [] as string[] };
+  const outcomes: Parameters<DbClient["recordOutcome"]>[0][] = [];
+  const calls = { createDb: 0, manifest: 0, duplicates: [] as string[], outcomes };
   const processed = new Set(
     (overrides.processedUrls ?? []).map((url) =>
       new Bun.CryptoHasher("md5").update(url).digest("hex"),
@@ -43,7 +45,9 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
     createDb: async () => {
       calls.createDb++;
       return {
-        recordOutcome: async () => {},
+        recordOutcome: async (doc) => {
+          outcomes.push(doc);
+        },
         getDocument: async () => null,
         findRemoved: async () => null,
         getProcessedUrlHashes: async () => processed,
@@ -92,6 +96,79 @@ describe("scrape", () => {
   test("scrapes a partially filtered crawl with --allow-partial", async () => {
     const { deps, calls } = fakeDeps({ crawlCompleteness: async () => completeness("partial") });
     await scrape({ ...options, allowPartial: true }, deps);
+    expect(calls.manifest).toBe(1);
+  });
+
+  test("a failed save leaves a retryable outcome and fails the run without publishing", async () => {
+    const url = "https://a.example/x.docx";
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => ({
+          kind: "docx",
+          sha256: "a".repeat(64),
+          sizeBytes: 1024,
+          save: async () => {
+            throw new Error("write unavailable");
+          },
+          discard: async () => {},
+        }),
+      }),
+    });
+    await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
+    expect(calls.manifest).toBe(0);
+    expect(calls.outcomes).toHaveLength(1);
+    expect(calls.outcomes[0]).toMatchObject({
+      status: "failed",
+      source_url: url,
+      crawl_id: "C",
+      error_message: "R2 upload failed: write unavailable",
+      is_valid_docx: true,
+    });
+    expect(calls.outcomes[0].id).toStartWith("failed-");
+  });
+
+  test("a failed database write fails the run without publishing", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record("https://a.example/x.docx");
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => ({ kind: "invalid", sizeBytes: 1, error: "too small" }),
+      }),
+    });
+    const db = await deps.createDb(config.database.url);
+    db.recordOutcome = async () => {
+      throw new Error("connection refused");
+    };
+    deps.createDb = async () => db;
+    await expect(scrape(options, deps)).rejects.toThrow("connection refused");
+    expect(calls.manifest).toBe(0);
+  });
+
+  test("ordinary WARC and validation failures still let the run publish", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record("https://a.example/x.docx");
+        yield record("https://a.example/y.docx");
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async ({ url }) => {
+          if (url.endsWith("x.docx")) throw new Error("WARC unavailable");
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    await scrape(options, deps);
+    expect(calls.outcomes.map((doc) => doc.error_message)).toEqual([
+      "WARC unavailable",
+      "too small",
+    ]);
     expect(calls.manifest).toBe(1);
   });
 

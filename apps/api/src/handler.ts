@@ -427,7 +427,7 @@ async function handleDocuments(
       `SELECT id, ${SERVED_SHA256} AS sha256, original_filename AS filename, document_type,
               document_topic, language, word_count, classification_confidence
        FROM documents WHERE ${where}
-       ORDER BY classification_confidence DESC NULLS LAST
+       ORDER BY classification_confidence DESC NULLS LAST, id
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
       [...params, limit, offset],
     ),

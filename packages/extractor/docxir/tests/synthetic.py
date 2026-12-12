@@ -606,6 +606,58 @@ def _notes():
 
 
 @case(
+    "hidden_note_reference",
+    "policy: a note whose only reference is in a hidden run is not visible in Word, so its "
+    "text is dropped and the visible note keeps number 1",
+    [
+        {"contains": "Shownnotetext"},
+        {"absent": "Stylehiddennotetext"},
+        {"absent": "Directhiddenendnotetext"},
+        {"order": ["Notebody", "Shownnotetext"]},
+    ],
+    kind="policy",
+)
+def _hidden_note_reference():
+    styles = STYLES.replace(
+        "</w:styles>",
+        '<w:style w:type="character" w:styleId="HiddenChar"><w:name w:val="Hidden Char"/>'
+        "<w:rPr><w:vanish/></w:rPr></w:style></w:styles>",
+    )
+    fn = story(
+        "footnotes",
+        '<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>'
+        + r(" Stylehiddennotetext")
+        + "</w:p></w:footnote>"
+        + '<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r>'
+        + r(" Shownnotetext")
+        + "</w:p></w:footnote>",
+    )
+    en = story(
+        "endnotes",
+        '<w:endnote w:id="1"><w:p><w:r><w:endnoteRef/></w:r>'
+        + r(" Directhiddenendnotetext")
+        + "</w:p></w:endnote>",
+    )
+    body = p(
+        "",
+        runs=r("Notebody")
+        + '<w:r><w:rPr><w:rStyle w:val="HiddenChar"/></w:rPr><w:footnoteReference w:id="1"/></w:r>'
+        + '<w:r><w:footnoteReference w:id="2"/></w:r>'
+        + '<w:r><w:rPr><w:vanish/></w:rPr><w:endnoteReference w:id="1"/></w:r>',
+    )
+    parts = {"word/styles.xml": styles, "word/footnotes.xml": fn, "word/endnotes.xml": en}
+    rels = [
+        ("rIdFn", "footnotes", "footnotes.xml", False),
+        ("rIdEn", "endnotes", "endnotes.xml", False),
+    ]
+    ov = {
+        "/word/footnotes.xml": f"{CT_W}.footnotes+xml",
+        "/word/endnotes.xml": f"{CT_W}.endnotes+xml",
+    }
+    return write_docx(doc(body), parts, rels, ov)
+
+
+@case(
     "headings_lists",
     "heading levels (built-in, localized styleId, outlineLvl style) and list labels",
     [

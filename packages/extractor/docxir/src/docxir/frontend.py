@@ -600,6 +600,8 @@ class Compiler:
                 para.rendered_break = True
                 self.stats.c["rendered_page_breaks"] += 1
             elif tag in (f"{WN}footnoteReference", f"{WN}endnoteReference"):
+                if hidden:
+                    continue
                 kind = "footnote" if "foot" in tag else "endnote"
                 nid = ch.get(f"{WN}id")
                 if on(ch.find(f"{WN}customMarkFollows")) or ch.get(f"{WN}customMarkFollows") in (

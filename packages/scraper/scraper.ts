@@ -118,20 +118,17 @@ function keyedQueue() {
   };
 }
 
-// Draining queued captures must not replace an interrupted upload with an ordinary
-// failure. A new run starts fresh, so a genuine failure on retry can replace it.
+// Block queued ordinary failures even if writing the interruption itself fails.
 function captureOutcomes(db: ProcessContext["db"]): ProcessContext["db"] {
-  const failures = keyedQueue();
   const interrupted = new Set<string>();
   return {
     ...db,
-    recordOutcome(doc) {
-      if (doc.status !== "failed") return db.recordOutcome(doc);
-      return failures(doc.source_url, async () => {
-        if (interrupted.has(doc.source_url)) return;
-        await db.recordOutcome(doc);
+    async recordOutcome(doc) {
+      if (doc.status === "failed") {
         if (doc.id.startsWith(INTERRUPTED_PREFIX)) interrupted.add(doc.source_url);
-      });
+        else if (interrupted.has(doc.source_url)) return;
+      }
+      await db.recordOutcome(doc);
     },
   };
 }

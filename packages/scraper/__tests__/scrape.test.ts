@@ -203,7 +203,7 @@ describe("scrape", () => {
   );
 
   test.skipIf(!process.env.TEST_DATABASE_URL)(
-    "a queued invalid capture cannot erase an interrupted upload for the same URL",
+    "queued invalid captures and a broken recovery scan preserve an interrupted upload",
     async () => {
       const databaseUrl = process.env.TEST_DATABASE_URL as string;
       const db = await createDb(databaseUrl);
@@ -211,18 +211,22 @@ describe("scrape", () => {
       const url = `https://example.org/${crypto.randomUUID()}.docx`;
       const hash = new Bun.CryptoHasher("sha256").update(url).digest("hex");
       const events: string[] = [];
-      let recovered = false;
+      let attempt = 0;
       const { deps, calls } = fakeDeps({
         createDb: async () => db,
         streamCdx: async function* () {
           const invalid = { ...record(url), offset: "1" };
-          if (recovered) {
+          if (++attempt === 2) {
+            yield invalid;
+            throw new Error("CDX unavailable");
+          }
+          if (attempt === 3) {
             // Fill the queue so one invalid capture finishes before the valid one is read.
             yield invalid;
             yield invalid;
           }
           yield record(url);
-          if (!recovered) yield invalid;
+          if (attempt === 1) yield invalid;
         },
         createSource: () => ({
           concurrency: 1,
@@ -237,7 +241,7 @@ describe("scrape", () => {
               sizeBytes: 1024,
               save: async () => {
                 events.push("save");
-                if (!recovered) throw new Error("write unavailable");
+                if (attempt === 1) throw new Error("write unavailable");
                 return true;
               },
               discard: async () => {},
@@ -249,10 +253,12 @@ describe("scrape", () => {
         await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
         expect(events).toEqual(["save", "invalid"]);
         expect(calls.manifest).toBe(0);
-        recovered = true;
+        await expect(scrape(options, deps)).rejects.toThrow("CDX unavailable");
+        expect(calls.manifest).toBe(0);
         await scrape(options, deps);
-        expect(events).toEqual(["save", "invalid", "invalid", "invalid", "save"]);
-        expect(await db.getDocument(hash)).toMatchObject({ source_url: url });
+        expect(events).toEqual(["save", "invalid", "invalid", "invalid", "invalid", "save"]);
+        const rows = await sql`SELECT id, status FROM documents WHERE source_url = ${url}`;
+        expect([...rows]).toEqual([{ id: hash, status: "uploaded" }]);
         expect(calls.manifest).toBe(1);
       } finally {
         await sql`DELETE FROM documents WHERE source_url = ${url}`;
@@ -261,6 +267,33 @@ describe("scrape", () => {
       }
     },
   );
+
+  test("a queued ordinary failure stays out of the way if recording the interruption fails", async () => {
+    const url = "https://example.org/interrupted.docx";
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+        yield { ...record(url), offset: "1" };
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async ({ offset }) => {
+          if (offset === "0") throw new SourceError("Lambda unavailable");
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    const db = await deps.createDb(config.database.url);
+    const recordOutcome = db.recordOutcome;
+    db.recordOutcome = async (doc) => {
+      if (doc.error_message === "Lambda unavailable") throw new Error("database unavailable");
+      await recordOutcome(doc);
+    };
+    deps.createDb = async () => db;
+    await expect(scrape(options, deps)).rejects.toThrow("database unavailable");
+    expect(calls.outcomes).toEqual([]);
+    expect(calls.manifest).toBe(0);
+  });
 
   test.each([
     { StatusCode: 500 },

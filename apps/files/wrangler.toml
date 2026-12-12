@@ -10,6 +10,22 @@ routes = [
 [vars]
 ANON_DAILY_LIMIT = "100"
 
+# deploy-files.yml uploads these. `wrangler dev` reads them from its environment, such as
+# `secretspec run --profile development` (see Development in README.md).
+[secrets]
+required = [
+  "METER_SECRET",
+  "USAGE_TOKEN",
+  "FILES_DATABASE_URL",
+  "URL_SIGNING_SECRET",
+  "CLERK_SECRET_KEY",
+  "CLERK_PUBLISHABLE_KEY",
+]
+
+# The API Worker's wrangler dev takes 8787.
+[dev]
+port = 8788
+
 [[r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "docx-corpus"

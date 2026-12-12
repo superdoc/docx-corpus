@@ -6,7 +6,7 @@
 -- UTC day, which the files Worker (apps/files) writes in batches.
 --
 -- The tables are new, so this takes no lock on existing ones. Rerunning it is
--- safe. Grant the Workers' roles access with db/download-key-grants.sql.
+-- safe. Grant the Workers' roles access with db/worker-roles.sql.
 
 BEGIN;
 

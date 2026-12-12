@@ -10,6 +10,24 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "docx_corpus"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  # Neon's HTTP query endpoint for the local Postgres, so the site and the Workers, which
+  # query through @neondatabase/serverless, reach it at db.localtest.me (see packages/shared/neon.ts).
+  neon-proxy:
+    image: ghcr.io/timowilhelm/local-neon-http-proxy@sha256:cd2ae14edf2feafbc3330492de5c80506f77274c3bd013154cdef697bdeb768a
+    environment:
+      PG_CONNECTION_STRING: postgres://postgres:postgres@postgres:5432/docx_corpus
+    ports:
+      - "127.0.0.1:4444:4444"
+      - "[::1]:4444:4444"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:

@@ -12,6 +12,9 @@
   ],
   "scripts": {
     "corpus": "bun run apps/cli/index.ts",
+    "dev:site": "secretspec run --profile development -- bun run --cwd apps/site dev",
+    "dev:api": "secretspec run --profile development -- bun run --cwd apps/api dev",
+    "dev:files": "secretspec run --profile development -- bun run --cwd apps/files dev",
     "lint": "biome check",
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun test",

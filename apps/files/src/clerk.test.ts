@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { createClerkAuth } from "./clerk";
 
 const PUBLISHABLE_KEY = `pk_live_${btoa("clerk.docxcorp.us$")}`;
+const DEVELOPMENT_KEY = `pk_test_${btoa("docx-corpus-test.clerk.accounts.dev$")}`;
 const SESSION_TOKEN_CATEGORY = "cl_B7d4PD111AAA";
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -47,10 +48,10 @@ async function sessionToken(claims: Record<string, unknown> = {}, signer = keys.
   return `${header}.${payload}.${Buffer.from(signature).toString("base64url")}`;
 }
 
-function authenticate(headers: Record<string, string>) {
+function authenticate(headers: Record<string, string>, publishableKey = PUBLISHABLE_KEY) {
   const clerk = createClerkAuth({
-    secretKey: "sk_live_test",
-    publishableKey: PUBLISHABLE_KEY,
+    secretKey: publishableKey.startsWith("pk_test_") ? "sk_test_test" : "sk_live_test",
+    publishableKey,
     jwtKey: publicPem,
   });
   return clerk.authenticate(new Request("https://docxcorp.us/keys/api/account", { headers }));
@@ -70,6 +71,21 @@ describe("createClerkAuth().authenticate", () => {
   test("rejects a token minted for another site", async () => {
     const token = await sessionToken({ azp: "https://example.com" });
     expect(await authenticate({ Authorization: `Bearer ${token}` })).toBeNull();
+  });
+
+  test("rejects a token minted on the local site", async () => {
+    const token = await sessionToken({ azp: "http://localhost:4321" });
+    expect(await authenticate({ Authorization: `Bearer ${token}` })).toBeNull();
+  });
+
+  test("a development instance also accepts tokens minted on the local site", async () => {
+    const token = await sessionToken({ azp: "http://localhost:4321" });
+    const headers = { Authorization: `Bearer ${token}` };
+    expect(await authenticate(headers, DEVELOPMENT_KEY)).toBe("user_123");
+    const elsewhere = await sessionToken({ azp: "http://localhost:3000" });
+    expect(
+      await authenticate({ Authorization: `Bearer ${elsewhere}` }, DEVELOPMENT_KEY),
+    ).toBeNull();
   });
 
   test("rejects an expired token", async () => {

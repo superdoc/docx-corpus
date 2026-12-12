@@ -30,7 +30,7 @@ A key is `dxc_<prefix>_<secret>`: a 12-hex-digit prefix and 48 hex digits of sec
 - **Signed URLs.** `GET api.docxcorp.us/manifest` with a valid key lists URLs with `?exp=<unix>&kid=<prefix>&sig=<signature>`, valid for 7 days. `sig` is the first 16 bytes of HMAC-SHA256 over the document path, `exp` and `kid` under `URL_SIGNING_SECRET`, base64url-encoded ([`packages/shared/download-keys.ts`](../../packages/shared/download-keys.ts)). A tampered or expired URL is a 401 that says how to get a fresh manifest; a URL whose key is revoked is a 401 like a revoked key.
 - **Validation.** Each isolate caches key lookups (by hash, and by prefix for signed URLs) for 60 seconds, so a download doesn't wait on Postgres and a revoked key stops working within about a minute. When Postgres can't be reached, a cached answer is used for up to an hour; with none, the request is served as an anonymous download, counted toward the anonymous limit, and the error is logged.
 - **Counting.** Keyed and signed downloads count against the key and never against the anonymous meter, and only downloads that return the file from its first byte count: a 200, or a 206 whose range starts at 0. A keyed download never waits for its count. Each key has a `KeyCounter` Durable Object that keeps its daily counts in SQLite and writes their running totals to `download_key_usage` at most every 5 minutes, along with `download_keys.last_used_on`. Writing a total is idempotent, and a failed write is retried 5 minutes later.
-- **Keys API.** `docxcorp.us/keys/api/*` serves the keys page. It takes the Clerk session token as a Bearer token and verifies it with `@clerk/backend` for `https://docxcorp.us` and `https://www.docxcorp.us`; cookies are ignored. `GET /keys/api/account` returns the account and its keys (prefix only), `PUT /keys/api/account` saves the answers (the email comes from Clerk), `POST /keys/api/keys` creates a key and returns it once, and `DELETE /keys/api/keys/<prefix>` revokes one. An account has at most 5 active keys.
+- **Keys API.** `docxcorp.us/keys/api/*` serves the keys page. It takes the Clerk session token as a Bearer token and verifies it with `@clerk/backend` for `https://docxcorp.us` and `https://www.docxcorp.us`, and also for `http://localhost:4321` when the publishable key is a development instance's `pk_test_`; cookies are ignored. `GET /keys/api/account` returns the account and its keys (prefix only), `PUT /keys/api/account` saves the answers (the email comes from Clerk), `POST /keys/api/keys` creates a key and returns it once, and `DELETE /keys/api/keys/<prefix>` revokes one. An account has at most 5 active keys.
 
 Keys, signatures, raw IPs and Clerk tokens are never logged. `bun run corpus accounts` lists the accounts, their answers and their downloads.
 
@@ -48,9 +48,9 @@ It returns one entry per UTC day for the last 30 days, newest first, for anonymo
 |---|---|
 | `METER_SECRET` | Key for the daily client hash. Without it nothing is counted or limited, but files are still served. Rotate it just after 00:00 UTC: rows hashed under the old key stay in the day's report, so a client that downloads before and after a mid-day rotation counts as two clients that day and gets a fresh limit for the rest of it. |
 | `USAGE_TOKEN` | Bearer token for the usage report. |
-| `FILES_DATABASE_URL` | Postgres as the role that [`db/download-key-grants.sql`](../../db/download-key-grants.sql) grants `files_role`. Without it, keys can't be issued and keyed downloads are served as anonymous ones, which count toward the anonymous limit. |
+| `FILES_DATABASE_URL` | Postgres as `docx_corpus_files_a` or `docx_corpus_files_b`, the login members of `docx_corpus_files`, which [`db/worker-roles.sql`](../../db/worker-roles.sql) sets up. Without it, keys can't be issued and keyed downloads are served as anonymous ones, which count toward the anonymous limit. |
 | `URL_SIGNING_SECRET` | HMAC key for signed URLs, shared with the API Worker. Rotating it ends every signed manifest at once. |
-| `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` | The Clerk production instance for docxcorp.us. Without them, the keys API returns 503. |
+| `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` | The Clerk production instance for docxcorp.us, or its development instance locally. Without them, the keys API returns 503. |
 
 All are in the `deploy` profile of [`secretspec.toml`](../../secretspec.toml). keypin publishes them to GitHub Actions and the Worker, and [`deploy-files.yml`](../../.github/workflows/deploy-files.yml) uploads them again on each deploy.
 
@@ -59,7 +59,9 @@ All are in the `deploy` profile of [`secretspec.toml`](../../secretspec.toml). k
 ```bash
 bun test
 bun run typecheck
-bunx wrangler dev --local --var METER_SECRET:dev --var USAGE_TOKEN:dev --var URL_SIGNING_SECRET:dev
+bun run dev:files   # From the repo root: wrangler dev on localhost:8788 with the development profile's keys
 ```
+
+`wrangler dev` passes a Worker the environment variables named in `[secrets] required` in [`wrangler.toml`](wrangler.toml), and ignores them while a `.dev.vars` file exists, so don't make one. See Development in the [root README](../../README.md#development).
 
 Put a file in the local bucket with `bunx wrangler r2 object put docx-corpus/documents/<id>.docx --file <path> --local`.

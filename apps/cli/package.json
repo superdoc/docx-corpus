@@ -15,5 +15,6 @@
     "@docx-corpus/scraper": "workspace:*",
     "@docx-corpus/extractor": "workspace:*",
     "@docx-corpus/shared": "workspace:*"
-  }
+  },
+  "private": true
 }

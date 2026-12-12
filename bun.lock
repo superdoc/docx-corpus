@@ -69,7 +69,6 @@
     },
     "apps/site": {
       "name": "@docx-corpus/site",
-      "version": "0.0.0",
       "dependencies": {
         "@docx-corpus/shared": "workspace:*",
         "@neondatabase/serverless": "^1.0.0",
@@ -82,14 +81,12 @@
     },
     "packages/extractor": {
       "name": "@docx-corpus/extractor",
-      "version": "0.1.0",
       "dependencies": {
         "@docx-corpus/shared": "workspace:*",
       },
     },
     "packages/scraper": {
       "name": "@docx-corpus/scraper",
-      "version": "0.22.0",
       "dependencies": {
         "@aws-sdk/client-lambda": "^3.1006.0",
         "@aws-sdk/client-s3": "^3.971.0",
@@ -99,7 +96,6 @@
     },
     "packages/shared": {
       "name": "@docx-corpus/shared",
-      "version": "0.1.0",
       "dependencies": {
         "@aws-sdk/client-s3": "^3.971.0",
       },

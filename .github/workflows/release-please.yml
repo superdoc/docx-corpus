@@ -14,28 +14,32 @@ jobs:
       pull-requests: write
       issues: write
     outputs:
-      cdx_filter_released: ${{ steps.release.outputs['apps/cdx-filter--release_created'] }}
-      cdx_filter_tag: ${{ steps.release.outputs['apps/cdx-filter--tag_name'] }}
+      paths_released: ${{ steps.release.outputs.paths_released }}
     steps:
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          # A token from a person, not github.token, so the release PR runs CI and can merge.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
-  cdx-filter-package:
+  lambda-package:
     needs: release-please
-    if: needs.release-please.outputs.cdx_filter_released == 'true'
+    if: needs.release-please.outputs.paths_released != '' && needs.release-please.outputs.paths_released != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    strategy:
+      matrix:
+        path: ${{ fromJSON(needs.release-please.outputs.paths_released) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.release-please.outputs.cdx_filter_tag }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run --cwd apps/cdx-filter build
       - name: Attach the Lambda package to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.release-please.outputs.cdx_filter_tag }}" apps/cdx-filter/function.zip --clobber
+          PACKAGE: ${{ matrix.path }}
+        run: |
+          bun run --cwd "$PACKAGE" build
+          tag="$(basename "$PACKAGE")-v$(jq -r .version "$PACKAGE/package.json")"
+          gh release upload "$tag" "$PACKAGE/function.zip" --clobber

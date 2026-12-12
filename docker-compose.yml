@@ -11,7 +11,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "docx_corpus"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "docx_corpus"]
       interval: 2s
       timeout: 5s
       retries: 15
@@ -24,6 +24,7 @@ services:
       PG_CONNECTION_STRING: postgres://postgres:postgres@postgres:5432/docx_corpus
     ports:
       - "127.0.0.1:4444:4444"
+      - "[::1]:4444:4444"
     depends_on:
       postgres:
         condition: service_healthy

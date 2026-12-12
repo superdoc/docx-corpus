@@ -216,7 +216,7 @@ secretspec check --profile development
 ```
 
 - `wrangler dev` gives a Worker the environment variables listed under `[secrets] required` in its `wrangler.toml`, and none of them while a `.dev.vars` file exists, so don't make one.
-- `DATABASE_URL` and `FILES_DATABASE_URL` default to the docker compose Postgres as `postgres`, at `db.localtest.me`, which public DNS resolves to 127.0.0.1. [`packages/shared/neon.ts`](packages/shared/neon.ts) sends that host's queries to the proxy on port 4444. Offline, add `127.0.0.1 db.localtest.me` to `/etc/hosts`.
+- `DATABASE_URL` and `FILES_DATABASE_URL` default to the docker compose Postgres as `postgres`, at `db.localtest.me`, which public DNS resolves to 127.0.0.1 and ::1. [`packages/shared/neon.ts`](packages/shared/neon.ts) sends that host's queries to the proxy on port 4444. Offline, add `127.0.0.1 db.localtest.me` to `/etc/hosts`.
 - `/keys` signs in with the Clerk development instance, and `astro dev` forwards its `/keys/api/*` calls to the local files Worker. That Worker accepts session tokens from `http://localhost:4321` only with a `pk_test_` key, so keep the site on that port.
 - The homepage explorer calls the local API Worker. Previews and signed manifest URLs still point at `docxcorp.us/documents`.
 

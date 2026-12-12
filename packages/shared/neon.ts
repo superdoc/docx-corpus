@@ -2,7 +2,7 @@
  * Local development for code that queries through @neondatabase/serverless. Its HTTP driver
  * can't reach plain Postgres, so docker-compose.yml runs a Neon HTTP proxy for the local
  * database on port 4444. A connection string whose host is LOCAL_NEON_HOST, which resolves to
- * 127.0.0.1, is sent there; every other host goes to Neon as before.
+ * 127.0.0.1 and ::1, is sent there; every other host goes to Neon as before.
  */
 
 export const LOCAL_NEON_HOST = "db.localtest.me";

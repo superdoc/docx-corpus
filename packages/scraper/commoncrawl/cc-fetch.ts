@@ -126,11 +126,18 @@ export function r2StagingFor(r2: R2Config): Staging {
   );
 }
 
+const FILE_SIZE_BYTES_INTEGER_COLUMN_MAX = 2_147_483_647;
+
 /** Maps one Lambda result to what processRecord expects; throws for a record that was not fetched. */
 export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
   const { status, sha256, sizeBytes, stagingKey, contentDisposition, error } = result;
   const malformed = () => new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
-  if (sizeBytes !== undefined && (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0)) {
+  if (
+    sizeBytes !== undefined &&
+    (!Number.isInteger(sizeBytes) ||
+      sizeBytes < 0 ||
+      sizeBytes > FILE_SIZE_BYTES_INTEGER_COLUMN_MAX)
+  ) {
     throw malformed();
   }
   // Older cc-fetch versions report staging failures as fetch_failed.

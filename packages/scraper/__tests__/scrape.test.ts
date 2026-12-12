@@ -372,6 +372,8 @@ describe("scrape", () => {
     { url: badUrl, status: "fetch_failed", error: 42 },
     { url: badUrl, status: "exists", sha256: sha, sizeBytes: -1 },
     { url: badUrl, status: "exists", sha256: sha, sizeBytes: 1.5 },
+    { url: badUrl, status: "exists", sha256: sha, sizeBytes: 2_147_483_648 },
+    { url: badUrl, status: "invalid", sizeBytes: 2_147_483_648 },
     { url: badUrl, status: "exists", sha256: "not-a-sha", sizeBytes: 10 },
     { url: badUrl, status: "staged", sha256: sha, sizeBytes: 10, stagingKey: `documents/${sha}` },
   ])("a malformed cc-fetch result fails only its own record (%#)", async (bad) => {

@@ -265,6 +265,17 @@ class SafetyTests(unittest.TestCase):
         self.assertIn("Listitem", text)
         self.assertIn("Symbolline", text)
 
+    def test_an_rtf_altchunk_keeps_characters_outside_the_basic_plane(self):
+        rtf = r"{\rtf1\ansi Rtfbefore \u55357?\u56832? Rtfafter\par}"
+        docx = synthetic.write_docx(
+            synthetic.doc('<w:altChunk r:id="rIdAlt"/>'),
+            {"word/chunk.rtf": rtf},
+            [("rIdAlt", "aFChunk", "chunk.rtf", False)],
+        )
+        text = faithful(compile_bytes(docx))
+        self.assertIn("Rtfbefore \U0001f600 Rtfafter", text)
+        text.encode("utf-8")
+
     def test_many_block_content_controls_compile_well_within_the_time_limit(self):
         control = "<w:sdt><w:sdtContent>" + synthetic.p("Item") + "</w:sdtContent></w:sdt>"
         docx = synthetic.write_docx(synthetic.doc(control * 30_000))

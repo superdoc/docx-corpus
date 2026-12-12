@@ -990,7 +990,7 @@ def rtf_text(data):
     s = re.sub(r"\{\\\*[^{}]*\}", "", s)
     s = re.sub(r"\\[a-zA-Z]+-?\d* ?", "", s)
     s = s.replace("{", "").replace("}", "")
-    return s
+    return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
 def mht_blocks(data):

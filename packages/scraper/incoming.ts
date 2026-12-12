@@ -1,11 +1,11 @@
 import { DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import pLimit from "p-limit";
+import { STAGING_KEY } from "./core";
 
 export const INCOMING_PREFIX = "incoming/";
 export const MIN_ORPHAN_AGE_HOURS = 1;
 
-const STAGED_KEY = /^incoming\/[0-9a-f]{64}\/[0-9a-z-]+\.docx$/;
 const PARALLEL_DELETES = 16;
 
 export interface StagedObject {
@@ -86,7 +86,7 @@ export async function findOrphanedStagedObjects(
   do {
     const page = await bucket.list(token);
     for (const object of page.objects) {
-      if (STAGED_KEY.test(object.key) && object.lastModified.getTime() < cutoff) {
+      if (STAGING_KEY.test(object.key) && object.lastModified.getTime() < cutoff) {
         orphans.push(object);
       }
     }
@@ -99,7 +99,7 @@ export async function deleteStagedObjects(
   bucket: IncomingBucket,
   objects: StagedObject[],
 ): Promise<{ deleted: number; errors: string[] }> {
-  if (objects.some((object) => !STAGED_KEY.test(object.key))) {
+  if (objects.some((object) => !STAGING_KEY.test(object.key))) {
     throw new Error("Refusing to delete a key outside incoming/{sha256}/{id}.docx");
   }
   const limit = pLimit(PARALLEL_DELETES);

@@ -30,5 +30,7 @@ export const documentKey = (sha256: string) => `${DOCUMENTS_PREFIX}/${sha256}.do
 
 export const stagingKey = (sha256: string, id: string) => `incoming/${sha256}/${id}.docx`;
 
+export const STAGING_KEY = /^incoming\/[0-9a-f]{64}\/[0-9a-z-]+\.docx$/;
+
 export const isStagingKeyFor = (key: string, sha256: string) =>
-  /^incoming\/[0-9a-f]{64}\/[0-9a-z-]+\.docx$/.test(key) && key.startsWith(`incoming/${sha256}/`);
+  STAGING_KEY.test(key) && key.startsWith(`incoming/${sha256}/`);

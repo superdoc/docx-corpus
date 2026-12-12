@@ -517,6 +517,7 @@ class Compiler:
         bold = None
         sz = None
         hidden = None
+        char_hidden = None
         if rpr is not None:
             bold = on(rpr.find(f"{WN}b"))
             sz = ival(rpr.find(f"{WN}sz"))
@@ -527,14 +528,13 @@ class Compiler:
                     bold = self.styles.prop(rs.get(VAL), "b")
                 if sz is None:
                     sz = self.styles.prop(rs.get(VAL), "sz")
-                if hidden is None:
-                    hidden = self.styles.prop(rs.get(VAL), "vanish")
+                char_hidden = self.styles.prop(rs.get(VAL), "vanish")
             if rpr.find(f"{WN}rPrChange") is not None:
                 self.stats.c["fmt_changes"] += 1
         if bold is None:
             bold = para.style_bold
         if hidden is None:
-            hidden = para.style_hidden
+            hidden = bool(para.style_hidden) != bool(char_hidden)
         self.run_items(r, story, para, bold, sz, bool(hidden))
 
     def run_items(self, items, story, para, bold=None, sz=None, hidden=False):

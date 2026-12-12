@@ -875,6 +875,44 @@ def _hidden():
     return write_docx(doc(body), {"word/styles.xml": hidden_styles})
 
 
+@case(
+    "hidden_style_toggle",
+    "policy: w:vanish is a toggle across style levels (ECMA-376 17.7.3): the first value along "
+    "a basedOn chain wins, and the paragraph and character style values combine by XOR",
+    [
+        {"absent": "Charfalsestillhidden"},
+        {"contains": "Bothtogglesshown"},
+        {"contains": "Basedonfalseshown"},
+        {"contains": "Charonlyshownafter"},
+        {"absent": "Charonlyhidden"},
+    ],
+    kind="policy",
+)
+def _hidden_style_toggle():
+    styles = STYLES.replace(
+        "</w:styles>",
+        '<w:style w:type="character" w:styleId="HiddenChar"><w:name w:val="Hidden Char"/>'
+        "<w:rPr><w:vanish/></w:rPr></w:style>"
+        '<w:style w:type="character" w:styleId="ShownChar"><w:name w:val="Shown Char"/>'
+        '<w:rPr><w:vanish w:val="0"/></w:rPr></w:style>'
+        '<w:style w:type="paragraph" w:styleId="HiddenPara"><w:name w:val="Hidden Para"/>'
+        '<w:basedOn w:val="Normal"/><w:rPr><w:vanish/></w:rPr></w:style>'
+        '<w:style w:type="paragraph" w:styleId="ShownChild"><w:name w:val="Shown Child"/>'
+        '<w:basedOn w:val="HiddenPara"/><w:rPr><w:vanish w:val="0"/></w:rPr></w:style>'
+        "</w:styles>",
+    )
+    body = (
+        p("", style="HiddenPara", runs=r("Charfalsestillhidden", '<w:rStyle w:val="ShownChar"/>'))
+        + p("", style="HiddenPara", runs=r("Bothtogglesshown", '<w:rStyle w:val="HiddenChar"/>'))
+        + p("", style="ShownChild", runs=r("Basedonfalseshown"))
+        + p(
+            "",
+            runs=r("Charonlyhidden", '<w:rStyle w:val="HiddenChar"/>') + r(" Charonlyshownafter"),
+        )
+    )
+    return write_docx(doc(body), {"word/styles.xml": styles})
+
+
 @case("math", "OMML equation text kept", [{"contains": "Eqvar"}, {"contains": "Aftermath"}])
 def _math():
     body = (

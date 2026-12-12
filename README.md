@@ -108,14 +108,22 @@ secretspec run --profile production -- bun run corpus status   # Production
 
 `scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` and `scrape --fetch lambda` invoke their Lambdas with the `docx-corpus-operator` access key in the `production` profile, which may invoke, deploy and update only `cdx-filter` and `cc-fetch`. The AWS SDK prefers `AWS_PROFILE` over that key, so leave it unset in your shell and `.env` to use the key, or set it to use a profile of your own instead, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
 
-[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the Workers, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
+[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the Workers, and makes a new one when it's due:
 
 ```bash
 keypin check                                       # What's missing or unpublished
 keypin status                                      # When each key is due
 keypin publish --all --profile deploy              # After saving a key with secretspec set
 keypin rotate CLOUDFLARE_API_TOKEN --profile deploy
+keypin rotate METER_SECRET --profile deploy        # Also USAGE_TOKEN and URL_SIGNING_SECRET
+keypin rotate DATABASE_URL --profile deploy        # Also FILES_DATABASE_URL
 ```
+
+`METER_SECRET`, `USAGE_TOKEN` and `URL_SIGNING_SECRET` have a `random` issuer, so `keypin rotate <KEY> --profile deploy` makes the first value as well as each new one, saves it to the vault and publishes it. Until `docx-corpus-files` exists, its Worker destination fails: once [`deploy-files.yml`](.github/workflows/deploy-files.yml) has deployed it with the GitHub secrets, run the same command again to finish. A new `METER_SECRET` starts the day's download counts over, and a new `URL_SIGNING_SECRET` ends every signed manifest URL.
+
+`DATABASE_URL` and `FILES_DATABASE_URL` have a Neon issuer that moves each to the other [login member](#database-roles) of its group and resets that member's password. A reset drops every open connection to the compute, including `corpus` commands running against production.
+
+`CLERK_SECRET_KEY` has no issuer: make a new secret key for the production instance in the Clerk dashboard, save it with `secretspec set CLERK_SECRET_KEY --profile deploy`, run `keypin publish CLERK_SECRET_KEY --profile deploy`, and delete the old key in Clerk.
 
 The R2 keys have no issuer or destination yet: make a new pair in Cloudflare, save both with `secretspec set <NAME> --profile production` and set each item's `rotated` date to today, give the pair to the [cdx-filter](apps/cdx-filter/README.md#rotate-the-r2-keys) and [cc-fetch](apps/cc-fetch/README.md#rotate-the-r2-keys) Lambdas, and revoke the old pair 15 minutes after both updates report `Successful`.
 

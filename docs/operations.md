@@ -8,7 +8,7 @@ Plain settings go in `.env` (see [`.env.example`](../.env.example)). Secrets are
 
 | Profile | Used by | Keys |
 |---|---|---|
-| `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
+| `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `deploy` | GitHub Actions, including the site build, and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (a [`docx_corpus_api` member](#database-roles)), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `METER_SECRET`, `USAGE_TOKEN`, `FILES_DATABASE_URL` (a `docx_corpus_files` member), `URL_SIGNING_SECRET`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` |
 | `development` | [Running the site and the Workers on your machine](../CONTRIBUTING.md#run-the-site-and-workers-locally) | `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` of the Clerk development instance, `METER_SECRET`, `USAGE_TOKEN`, `URL_SIGNING_SECRET`; `DATABASE_URL` and `FILES_DATABASE_URL` default to the docker compose Postgres |
 

@@ -17,7 +17,7 @@
 </p>
 
 > [!IMPORTANT]
-> Copies downloaded before 2026-06-12 can end with 4 extra bytes that make Word for Mac report unreadable content ([#8](https://github.com/superdoc/docx-corpus/issues/8)). Repair them with `python3 scripts/fix_trailing_warc_bytes.py <file-or-directory> --in-place`.
+> Copies downloaded before 2026-06-12 can end with 4 extra bytes that make Word for Mac report unreadable content ([#8](https://github.com/superdoc/docx-corpus/issues/8)). Check or repair them with `python3 scripts/fix_trailing_warc_bytes.py <file-or-directory>` (add `--in-place` to repair). A repaired file's SHA-256 no longer matches its `id`, so compare it with the `sha256` field in the API or the Hugging Face dataset.
 
 ## Get the data
 
@@ -30,7 +30,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
-Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, file downloads are limited to 100 requests a day per IP address.
+Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, file downloads are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests.
 
 ## Pipeline
 
@@ -60,7 +60,7 @@ bun run corpus status
 ## Commands
 
 ```bash
-bun run corpus cdx-filter --latest 1   # Filter the newest crawl
+bun run corpus cdx-filter --latest 1   # Filter the newest incomplete crawl
 bun run corpus scrape --crawl 3        # Scrape the latest 3 crawls
 bun run corpus extract                 # Extract text from pending documents
 bun run corpus classify                # Classify pending documents

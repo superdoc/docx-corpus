@@ -65,6 +65,19 @@ def legacy_merges():
     return t.write_docx(t.doc(t.tbl(rows, 2)))
 
 
+def cell_images():
+    """A table with an image in a cell and another in a nested table, then an image outside it."""
+    t = synthetic
+    image = t.p(
+        "",
+        runs="<w:r><w:drawing><wp:inline><a:graphic><a:graphicData>"
+        '<a:blip r:embed="rIdImage"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>',
+    )
+    nested = t.tbl([t.tr([t.tc("Innercell"), t.tc(image)])], 2)
+    rows = [t.tr([t.tc(image + t.p("Logocell")), t.tc(nested + t.p(""))])]
+    return t.write_docx(t.doc(t.tbl(rows, 2) + image + t.p("Aftertable")))
+
+
 def empty():
     return synthetic.write_docx(synthetic.doc(""))
 
@@ -90,6 +103,7 @@ class ExtractServerTests(unittest.TestCase):
         builds = {name: synthetic.CASES[name]["build"] for name in DOCUMENTS}
         builds["long_report"] = synthetic.long_report
         builds["legacy_merges"] = legacy_merges
+        builds["cell_images"] = cell_images
         builds["empty"] = empty
         paths = []
         for name, build in builds.items():
@@ -112,7 +126,7 @@ class ExtractServerTests(unittest.TestCase):
         self.assertEqual(self.signals, [{"ready": True}, {"initialized": True}])
 
     def test_extracted_json_keeps_the_docling_document_shape(self):
-        for name in [*DOCUMENTS, "long_report", "legacy_merges", "empty"]:
+        for name in [*DOCUMENTS, "long_report", "legacy_merges", "cell_images", "empty"]:
             with self.subTest(name):
                 extraction = self.responses[name]["extraction"]
                 self.assertEqual(list(extraction), DOCLING_KEYS)

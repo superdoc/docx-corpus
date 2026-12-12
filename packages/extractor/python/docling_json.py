@@ -4,7 +4,8 @@ Body paragraphs become text, title, section_header, list_item and formula items,
 order, with text boxes after the paragraph that anchors them. Tables keep merged cells once,
 with their spans. Headers and footers go in the furniture layer as page_header and page_footer
 items, and footnotes and endnotes follow the body as footnote items. Images become pictures
-without image data. Nested tables appear as bracketed text in their cell.
+without image data; those inside a table, nested tables included, follow the table. Nested tables
+appear as bracketed text in their cell.
 """
 
 from typing import Any
@@ -66,6 +67,18 @@ def table_data(table: dict[str, Any]) -> TableData:
     return TableData(num_rows=num_rows, num_cols=num_cols, table_cells=cells)
 
 
+def cell_images(blocks: list[dict[str, Any]]) -> int:
+    total = 0
+    for b in blocks:
+        if b["t"] == "p":
+            total += b.get("img", 0)
+        elif b["t"] == "table":
+            total += sum(cell_images(c["blocks"]) for row in b["rows"] for c in row["cells"])
+        elif b["t"] == "textbox":
+            total += cell_images(b["blocks"])
+    return total
+
+
 class Builder:
     def __init__(self, doc: DoclingDocument):
         self.doc = doc
@@ -88,6 +101,8 @@ class Builder:
             current_num = num
             if kind == "table":
                 self.doc.add_table(data=table_data(b), parent=parent, content_layer=layer)
+                for _ in range(cell_images([b])):
+                    self.doc.add_picture(parent=parent, content_layer=layer)
             elif kind == "textbox":
                 self.blocks(b["blocks"], parent, layer, label)
             elif kind == "p":

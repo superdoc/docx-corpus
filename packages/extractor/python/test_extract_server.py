@@ -78,6 +78,24 @@ def cell_images():
     return t.write_docx(t.doc(t.tbl(rows, 2) + image + t.p("Aftertable")))
 
 
+def section_altchunk():
+    """An HTML altChunk between two paragraphs of the second section."""
+    t = synthetic
+    html = "<html><body><p>Chunktext</p></body></html>"
+    body = (
+        t.p("Firstsection", extra_ppr="<w:sectPr/>")
+        + t.p("Secondbefore")
+        + '<w:altChunk r:id="rIdAlt"/>'
+        + t.p("Secondafter")
+    )
+    return t.write_docx(
+        t.doc(body),
+        {"word/chunk1.html": html},
+        [("rIdAlt", "aFChunk", "chunk1.html", False)],
+        defaults={"html": "text/html"},
+    )
+
+
 def empty():
     return synthetic.write_docx(synthetic.doc(""))
 
@@ -104,6 +122,7 @@ class ExtractServerTests(unittest.TestCase):
         builds["long_report"] = synthetic.long_report
         builds["legacy_merges"] = legacy_merges
         builds["cell_images"] = cell_images
+        builds["section_altchunk"] = section_altchunk
         builds["empty"] = empty
         paths = []
         for name, build in builds.items():
@@ -113,6 +132,7 @@ class ExtractServerTests(unittest.TestCase):
         cls.long_report = tmp / "long_report.docx"
         not_zip = tmp / "not_a_zip.docx"
         not_zip.write_text("plain text")
+        cls.documents = list(builds)
         cls.names = [*builds, "not_a_zip", "missing"]
         cls.signals, responses = run_server([*paths, not_zip, tmp / "missing.docx"])
         cls.responses = dict(zip(cls.names, responses, strict=True))
@@ -126,7 +146,7 @@ class ExtractServerTests(unittest.TestCase):
         self.assertEqual(self.signals, [{"ready": True}, {"initialized": True}])
 
     def test_extracted_json_keeps_the_docling_document_shape(self):
-        for name in [*DOCUMENTS, "long_report", "legacy_merges", "cell_images", "empty"]:
+        for name in self.documents:
             with self.subTest(name):
                 extraction = self.responses[name]["extraction"]
                 self.assertEqual(list(extraction), DOCLING_KEYS)

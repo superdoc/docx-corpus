@@ -20,7 +20,7 @@ from docling_core.types.doc import (
     TableData,
 )
 from docling_core.types.doc.document import DocumentOrigin
-from docxir.backends import cell_text, para_text, section_stories
+from docxir.backends import by_section, cell_text, para_text, section_stories
 
 DOCX_MIMETYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -164,10 +164,7 @@ def docling_document(ir: dict[str, Any], name: str, binary_hash: str) -> Docling
     build = Builder(doc)
     furniture = ContentLayer.FURNITURE
     shown: set[str] = set()
-    sections: dict[int, list[dict[str, Any]]] = {}
-    for b in ir["body"]:
-        sections.setdefault(b.get("sect", 0), []).append(b)
-    for idx, blocks in sorted(sections.items()) or [(0, [])]:
+    for idx, blocks in by_section(ir["body"]) or [(0, [])]:
         for which, label in (
             ("header", DocItemLabel.PAGE_HEADER),
             ("footer", DocItemLabel.PAGE_FOOTER),

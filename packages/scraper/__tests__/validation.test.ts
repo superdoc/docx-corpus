@@ -108,6 +108,27 @@ describe("validateDocx", () => {
     expect(await validateDocx(withZip64Records(docxBytes()))).toEqual({ isValid: true });
   });
 
+  test("accepts zip64 sizes and offsets in each entry's extra field", async () => {
+    const entries = docxEntries().map((entry) => ({ ...entry, zip64: true }));
+    expect(await validateDocx(buildZip(entries))).toEqual({ isValid: true });
+  });
+
+  test("accepts entries whose sizes and CRC follow the data in a data descriptor", async () => {
+    for (const zip64 of [false, true]) {
+      const entries = docxEntries().map((entry) => ({ ...entry, zip64, dataDescriptor: true }));
+      expect(await validateDocx(buildZip(entries))).toEqual({ isValid: true });
+    }
+  });
+
+  test("accepts an empty deflated entry with no compressed bytes", async () => {
+    const zip = buildZip([...docxEntries(), { name: "word/empty.bin", data: "", method: 0 }]);
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const local = indexOf(zip, "word/empty.bin");
+    view.setUint16(local - 30 + 8, 8, true);
+    view.setUint16(indexOf(zip, "word/empty.bin", local + 1) - 46 + 10, 8, true);
+    expect(await validateDocx(zip)).toEqual({ isValid: true });
+  });
+
   test("rejects a file smaller than 100 bytes", async () => {
     expect(await validateDocx(new Uint8Array(50))).toEqual({
       isValid: false,
@@ -159,6 +180,14 @@ describe("validateDocx", () => {
     const central = indexOf(zip, "word/document.xml", indexOf(zip, "word/document.xml") + 1) - 46;
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     view.setUint32(central + 24, view.getUint32(central + 24, true) + 1, true);
+    expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
+  });
+
+  test("rejects a deflated entry whose compressed bytes stop early", async () => {
+    const zip = docxBytes("x".repeat(3000));
+    const central = indexOf(zip, "word/document.xml", indexOf(zip, "word/document.xml") + 1) - 46;
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    view.setUint32(central + 20, view.getUint32(central + 20, true) - 4, true);
     expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
   });
 

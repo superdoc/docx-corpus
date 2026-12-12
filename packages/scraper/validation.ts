@@ -221,7 +221,10 @@ function inflatedChecksum(
       }
     });
     inflate.on("end", () => resolve({ crc, size }));
-    inflate.on("error", () => resolve(null));
+    inflate.on("error", (err) => {
+      const inputRanOut = "code" in err && err.code === "Z_BUF_ERROR";
+      resolve(inputRanOut ? { crc, size } : null);
+    });
     inflate.end(compressed);
   });
 }

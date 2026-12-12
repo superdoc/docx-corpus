@@ -4,12 +4,37 @@ export interface ZipEntry {
   name: string;
   data: string | Uint8Array;
   method?: 0 | 8;
+  zip64?: boolean;
+  dataDescriptor?: boolean;
 }
 
 const encoder = new TextEncoder();
+const MAX32 = 0xffffffff;
 
 function bytesOf(data: string | Uint8Array): Uint8Array {
   return typeof data === "string" ? encoder.encode(data) : data;
+}
+
+function zip64Extra(values: number[]): Uint8Array {
+  const extra = new DataView(new ArrayBuffer(4 + values.length * 8));
+  extra.setUint16(0, 0x0001, true);
+  extra.setUint16(2, values.length * 8, true);
+  values.forEach((value, i) => extra.setBigUint64(4 + i * 8, BigInt(value), true));
+  return new Uint8Array(extra.buffer);
+}
+
+function dataDescriptor(crc: number, compressed: number, raw: number, zip64: boolean) {
+  const descriptor = new DataView(new ArrayBuffer(zip64 ? 24 : 16));
+  descriptor.setUint32(0, 0x08074b50, true);
+  descriptor.setUint32(4, crc, true);
+  if (zip64) {
+    descriptor.setBigUint64(8, BigInt(compressed), true);
+    descriptor.setBigUint64(16, BigInt(raw), true);
+  } else {
+    descriptor.setUint32(8, compressed, true);
+    descriptor.setUint32(12, raw, true);
+  }
+  return new Uint8Array(descriptor.buffer);
 }
 
 export function buildZip(entries: ZipEntry[], comment = ""): Uint8Array {
@@ -22,32 +47,52 @@ export function buildZip(entries: ZipEntry[], comment = ""): Uint8Array {
     const method = entry.method ?? 8;
     const stored = method === 8 ? new Uint8Array(deflateRawSync(raw)) : raw;
     const crc = crc32(raw);
+    const zip64 = entry.zip64 ?? false;
+    const deferred = entry.dataDescriptor ?? false;
+    const version = zip64 ? 45 : 20;
 
-    const local = new Uint8Array(30 + name.length + stored.length);
+    const localExtra = zip64 ? zip64Extra(deferred ? [0, 0] : [raw.length, stored.length]) : [];
+    const descriptor = deferred ? dataDescriptor(crc, stored.length, raw.length, zip64) : [];
+    const local = new Uint8Array(
+      30 + name.length + localExtra.length + stored.length + descriptor.length,
+    );
     const lv = new DataView(local.buffer);
     lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true);
+    lv.setUint16(4, version, true);
+    lv.setUint16(6, deferred ? 8 : 0, true);
     lv.setUint16(8, method, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, stored.length, true);
-    lv.setUint32(22, raw.length, true);
+    if (!deferred) lv.setUint32(14, crc, true);
+    if (zip64) {
+      lv.setUint32(18, MAX32, true);
+      lv.setUint32(22, MAX32, true);
+    } else if (!deferred) {
+      lv.setUint32(18, stored.length, true);
+      lv.setUint32(22, raw.length, true);
+    }
     lv.setUint16(26, name.length, true);
+    lv.setUint16(28, localExtra.length, true);
     local.set(name, 30);
-    local.set(stored, 30 + name.length);
+    local.set(localExtra, 30 + name.length);
+    local.set(stored, 30 + name.length + localExtra.length);
+    local.set(descriptor, 30 + name.length + localExtra.length + stored.length);
     locals.push(local);
 
-    const central = new Uint8Array(46 + name.length);
+    const centralExtra = zip64 ? zip64Extra([raw.length, stored.length, offset]) : [];
+    const central = new Uint8Array(46 + name.length + centralExtra.length);
     const cv = new DataView(central.buffer);
     cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, 20, true);
-    cv.setUint16(6, 20, true);
+    cv.setUint16(4, version, true);
+    cv.setUint16(6, version, true);
+    cv.setUint16(8, deferred ? 8 : 0, true);
     cv.setUint16(10, method, true);
     cv.setUint32(16, crc, true);
-    cv.setUint32(20, stored.length, true);
-    cv.setUint32(24, raw.length, true);
+    cv.setUint32(20, zip64 ? MAX32 : stored.length, true);
+    cv.setUint32(24, zip64 ? MAX32 : raw.length, true);
     cv.setUint16(28, name.length, true);
-    cv.setUint32(42, offset, true);
+    cv.setUint16(30, centralExtra.length, true);
+    cv.setUint32(42, zip64 ? MAX32 : offset, true);
     central.set(name, 46);
+    central.set(centralExtra, 46 + name.length);
     centrals.push(central);
 
     offset += local.length;

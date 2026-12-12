@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DbClient } from "@docx-corpus/shared";
+import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
@@ -129,6 +130,34 @@ describe("scrape", () => {
       is_valid_docx: true,
     });
     expect(calls.outcomes[0].id).toStartWith("failed-");
+  });
+
+  test.each([
+    { StatusCode: 500 },
+    { StatusCode: 200, Payload: new TextEncoder().encode('{"results":[null]}') },
+    {
+      StatusCode: 200,
+      Payload: new TextEncoder().encode(
+        '{"results":[{"url":"https://a.example/x.docx","status":"fetch_failed","error":42}]}',
+      ),
+    },
+  ])("a failed or malformed Lambda response blocks publication (%#)", async (response) => {
+    const url = "https://a.example/x.docx";
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+      },
+      createSource: () =>
+        lambdaSource({
+          invoke: ccFetchInvoker(async () => response),
+          staging: { promote: async () => true, drop: async () => {} },
+          invocations: 1,
+          batchSize: 1,
+        }),
+    });
+    await expect(scrape(options, deps)).rejects.toThrow("manifest was not regenerated");
+    expect(calls.manifest).toBe(0);
+    expect(calls.outcomes).toMatchObject([{ source_url: url, status: "failed" }]);
   });
 
   test("a failed database write fails the run without publishing", async () => {

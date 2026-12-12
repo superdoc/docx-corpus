@@ -1,10 +1,11 @@
 {
   "name": "@docx-corpus/cli",
   "version": "0.21.0",
-  "type": "module",
+  "private": true,
   "bin": {
     "corpus": "./index.ts"
   },
+  "type": "module",
   "scripts": {
     "start": "bun run index.ts",
     "typecheck": "tsc --noEmit",
@@ -12,9 +13,8 @@
     "build": "bun build index.ts --outdir dist --target bun"
   },
   "dependencies": {
-    "@docx-corpus/scraper": "workspace:*",
     "@docx-corpus/extractor": "workspace:*",
+    "@docx-corpus/scraper": "workspace:*",
     "@docx-corpus/shared": "workspace:*"
-  },
-  "private": true
+  }
 }

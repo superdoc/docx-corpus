@@ -176,9 +176,14 @@ describe.skipIf(!url)("migration 014", () => {
 
   test("a takedown still deletes the stored file", async () => {
     await sql.unsafe(migration);
-    const plan = await db.getTakedownPlan({ ids: [], urls: ["https://example.com/truncated.docx"] });
+    const plan = await db.getTakedownPlan({
+      ids: [],
+      urls: ["https://example.com/truncated.docx"],
+    });
     expect(plan).toEqual({
-      rows: [{ id: "truncated", source_url: "https://example.com/truncated.docx", status: "failed" }],
+      rows: [
+        { id: "truncated", source_url: "https://example.com/truncated.docx", status: "failed" },
+      ],
       fileIds: ["truncated"],
     });
   });

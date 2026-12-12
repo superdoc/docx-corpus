@@ -140,57 +140,56 @@ describe.skipIf(!url)("corrected copies", () => {
     expect(await outcomes()).toContain("clean-1 duplicate duplicate content of raw-1");
   });
 
-  test.each([
-    "raw classification",
-    "copy-first batch",
-    "copy insert",
-  ])("serving waits for an overlapping %s", async (scenario) => {
-    await sql.unsafe(automate);
-    if (scenario === "copy insert") {
-      await sql`DELETE FROM documents WHERE id = 'clean-5'`;
-    } else if (scenario === "raw classification") {
-      await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'clean-5'`;
-    }
-    const serving = new SQL({ url: url as string, max: 1 });
-    try {
-      await serving.unsafe(`SET search_path TO ${schema}`);
-      const [writer] = await serving`SELECT pg_backend_pid() AS pid`;
-      const { correction } = await sql.begin(async (tx) => {
-        if (scenario === "copy insert") {
-          await tx`
+  test.each(["raw classification", "copy-first batch", "copy insert"])(
+    "serving waits for an overlapping %s",
+    async (scenario) => {
+      await sql.unsafe(automate);
+      if (scenario === "copy insert") {
+        await sql`DELETE FROM documents WHERE id = 'clean-5'`;
+      } else if (scenario === "raw classification") {
+        await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'clean-5'`;
+      }
+      const serving = new SQL({ url: url as string, max: 1 });
+      try {
+        await serving.unsafe(`SET search_path TO ${schema}`);
+        const [writer] = await serving`SELECT pg_backend_pid() AS pid`;
+        const { correction } = await sql.begin(async (tx) => {
+          if (scenario === "copy insert") {
+            await tx`
             INSERT INTO documents (id, source_url, crawl_id, status)
             VALUES ('clean-5', 'https://example.org/copy.docx', 'C3', 'uploaded')
           `;
-        } else {
-          const id = scenario === "copy-first batch" ? "clean-5" : "raw-5";
-          await tx`UPDATE documents SET document_type = 'legal' WHERE id = ${id}`;
-        }
-        const correction = serving`
+          } else {
+            const id = scenario === "copy-first batch" ? "clean-5" : "raw-5";
+            await tx`UPDATE documents SET document_type = 'legal' WHERE id = ${id}`;
+          }
+          const correction = serving`
           UPDATE document_corrections SET served_at = NOW() WHERE raw_id = 'raw-5'
         `.execute();
 
-        // Wait until serving reaches the lock before allowing this writer to finish.
-        const deadline = Date.now() + 2000;
-        while (true) {
-          const [row] = await tx`
+          // Wait until serving reaches the lock before allowing this writer to finish.
+          const deadline = Date.now() + 2000;
+          while (true) {
+            const [row] = await tx`
             SELECT pg_backend_pid() = ANY(pg_blocking_pids(${writer.pid})) AS blocked
           `;
-          if (row.blocked) break;
-          if (Date.now() >= deadline) throw new Error("Serving never waited for the writer");
-          await Bun.sleep(5);
-        }
-        if (scenario === "copy-first batch") {
-          // Taking the raw row first in the serving transaction deadlocks here.
-          await tx`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-5'`;
-        }
-        return { correction };
-      });
-      await correction;
-      expect(await outcomes()).toContain("clean-5 duplicate duplicate content of raw-5");
-    } finally {
-      await serving.close();
-    }
-  });
+            if (row.blocked) break;
+            if (Date.now() >= deadline) throw new Error("Serving never waited for the writer");
+            await Bun.sleep(5);
+          }
+          if (scenario === "copy-first batch") {
+            // Taking the raw row first in the serving transaction deadlocks here.
+            await tx`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-5'`;
+          }
+          return { correction };
+        });
+        await correction;
+        expect(await outcomes()).toContain("clean-5 duplicate duplicate content of raw-5");
+      } finally {
+        await serving.close();
+      }
+    },
+  );
 
   test("inserting served corrections picks the lowest uploaded raw ID", async () => {
     await sql.unsafe(automate);

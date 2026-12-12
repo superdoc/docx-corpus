@@ -1,6 +1,6 @@
-import type { APIRoute } from 'astro';
-import { absoluteUrl, routes } from '../lib/routes';
-import { getTypeFacets, getTopicFacets, getCorpusStats } from '../lib/data';
+import type { APIRoute } from "astro";
+import { absoluteUrl, routes } from "../lib/routes";
+import { getTypeFacets, getTopicFacets, getCorpusStats } from "../lib/data";
 
 // Generated llms.txt for AI assistants per https://llmstxt.org
 // Built at deploy time from live counts so AI consumers see current numbers.
@@ -43,11 +43,11 @@ If DOCXCORPUS_KEY isn't set and the task needs more than 100 files, ask the user
 
 ## Document types
 
-${types.map(t => `- [${t.label}](${absoluteUrl(routes.type(t.id))}): ${t.count.toLocaleString()} documents`).join('\n')}
+${types.map((t) => `- [${t.label}](${absoluteUrl(routes.type(t.id))}): ${t.count.toLocaleString()} documents`).join("\n")}
 
 ## Topics
 
-${topics.map(t => `- [${t.label}](${absoluteUrl(routes.topic(t.id))}): ${t.count.toLocaleString()} documents`).join('\n')}
+${topics.map((t) => `- [${t.label}](${absoluteUrl(routes.topic(t.id))}): ${t.count.toLocaleString()} documents`).join("\n")}
 
 ## Links
 
@@ -59,6 +59,6 @@ ${topics.map(t => `- [${t.label}](${absoluteUrl(routes.topic(t.id))}): ${t.count
 `;
 
   return new Response(body, {
-    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 };

@@ -1,5 +1,6 @@
 {
   "name": "@docx-corpus/scraper",
+  "private": true,
   "type": "module",
   "exports": {
     ".": "./index.ts",
@@ -14,6 +15,5 @@
     "@aws-sdk/client-s3": "^3.971.0",
     "@docx-corpus/shared": "workspace:*",
     "p-limit": "^7.2.0"
-  },
-  "private": true
+  }
 }

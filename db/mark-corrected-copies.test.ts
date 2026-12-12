@@ -128,28 +128,60 @@ describe.skipIf(!url)("corrected copies", () => {
     expect(await outcomes()).toEqual(reconciled);
   });
 
-  test("serving sees a raw classification committed while the correction waits", async () => {
+  test("reconciles clean uploads that arrive after serving, including status changes", async () => {
     await sql.unsafe(automate);
-    await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'clean-5'`;
+    await sql`DELETE FROM documents WHERE id = 'clean-1'`;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status)
+      VALUES ('clean-1', 'https://example.org/new.docx', 'C3', 'uploaded')
+    `;
+    expect(await outcomes()).toContain("clean-1 duplicate duplicate content of raw-1");
+    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = 'clean-1'`;
+    expect(await outcomes()).toContain("clean-1 duplicate duplicate content of raw-1");
+  });
+
+  test.each([
+    "raw classification",
+    "copy-first batch",
+    "copy insert",
+  ])("serving waits for an overlapping %s", async (scenario) => {
+    await sql.unsafe(automate);
+    if (scenario === "copy insert") {
+      await sql`DELETE FROM documents WHERE id = 'clean-5'`;
+    } else if (scenario === "raw classification") {
+      await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'clean-5'`;
+    }
     const serving = new SQL({ url: url as string, max: 1 });
     try {
       await serving.unsafe(`SET search_path TO ${schema}`);
       const [writer] = await serving`SELECT pg_backend_pid() AS pid`;
       const { correction } = await sql.begin(async (tx) => {
-        await tx`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-5'`;
+        if (scenario === "copy insert") {
+          await tx`
+            INSERT INTO documents (id, source_url, crawl_id, status)
+            VALUES ('clean-5', 'https://example.org/copy.docx', 'C3', 'uploaded')
+          `;
+        } else {
+          const id = scenario === "copy-first batch" ? "clean-5" : "raw-5";
+          await tx`UPDATE documents SET document_type = 'legal' WHERE id = ${id}`;
+        }
         const correction = serving`
           UPDATE document_corrections SET served_at = NOW() WHERE raw_id = 'raw-5'
         `.execute();
 
-        // Wait for the serving transaction to reach the row lock before committing.
+        // Wait until serving reaches the lock before allowing this writer to finish.
         const deadline = Date.now() + 2000;
         while (true) {
           const [row] = await tx`
             SELECT pg_backend_pid() = ANY(pg_blocking_pids(${writer.pid})) AS blocked
           `;
           if (row.blocked) break;
-          if (Date.now() >= deadline) throw new Error("Serving never waited for classification");
+          if (Date.now() >= deadline) throw new Error("Serving never waited for the writer");
           await Bun.sleep(5);
+        }
+        if (scenario === "copy-first batch") {
+          // Taking the raw row first in the serving transaction deadlocks here.
+          await tx`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-5'`;
         }
         return { correction };
       });

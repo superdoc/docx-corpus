@@ -74,6 +74,14 @@ def fetch_documents_text_parallel(
     return {doc_id: texts.get(doc_id, "") for doc_id in doc_ids}
 
 
+# Serving a correction can retire a clean copy in the same batch as its raw
+# document. Both writers lock the pair in ID order before changing either row.
+LOCK_LABEL_ROWS = """
+    SELECT id FROM documents WHERE id = ANY(%s) AND status = 'uploaded'
+    ORDER BY id FOR NO KEY UPDATE
+"""
+
+
 def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
     """
     Save classification labels to the database.
@@ -86,6 +94,7 @@ def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
         with conn.cursor() as cur:
             for i in range(0, len(labels), batch_size):
                 batch = labels[i : i + batch_size]
+                cur.execute(LOCK_LABEL_ROWS, ([label["id"] for label in batch],))
                 for label in batch:
                     cur.execute(
                         """
@@ -95,7 +104,7 @@ def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
                             classification_confidence = %s,
                             classification_model = %s,
                             classified_at = NOW()
-                        WHERE id = %s
+                        WHERE id = %s AND status = 'uploaded'
                         """,
                         (
                             label["document_type"],
@@ -105,7 +114,7 @@ def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
                             label["id"],
                         ),
                     )
-                    total += 1
+                    total += cur.rowcount
                 conn.commit()
     finally:
         conn.close()

@@ -152,7 +152,9 @@ class RunLocalTests(unittest.TestCase):
                 mock.patch.object(classify, "get_unclassified_documents", return_value=docs),
                 mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
                 mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
-                mock.patch.object(classify, "save_labels_to_db") as save,
+                mock.patch.object(
+                    classify, "save_labels_to_db", side_effect=lambda rows, **_: len(rows)
+                ) as save,
                 contextlib.redirect_stdout(io.StringIO()) as out,
                 contextlib.redirect_stderr(io.StringIO()),
             ):
@@ -260,6 +262,27 @@ class SaveLabelsTests(unittest.TestCase):
         with self.conn.cursor() as cur:
             cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
         self.conn.close()
+
+    def test_skips_a_copy_retired_while_inference_ran(self):
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE documents SET status = 'duplicate' WHERE id = %s", (self.IDS[0],))
+        labels = [
+            {
+                "id": doc_id,
+                "document_type": "legal",
+                "document_topic": "finance",
+                "confidence": 0.8,
+                "model": "xlm-roberta-base-v2",
+            }
+            for doc_id in self.IDS
+        ]
+        with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
+            self.assertEqual(common.save_labels_to_db(labels), 1)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT document_type FROM documents WHERE id IN %s ORDER BY id", (self.IDS,)
+            )
+            self.assertEqual(cur.fetchall(), [(None,), ("legal",)])
 
     def test_labeling_a_document_records_when(self):
         label = {

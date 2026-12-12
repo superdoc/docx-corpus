@@ -122,11 +122,18 @@ CREATE OR REPLACE FUNCTION check_corrected_copy()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_TABLE_NAME = 'document_corrections' THEN
-    -- Serialize with classification of this raw row so the second writer
-    -- sees both changes even when the transactions overlap.
-    PERFORM 1 FROM documents WHERE id = NEW.raw_id FOR NO KEY UPDATE;
+    -- Take both rows in the same order as a classification batch.
+    PERFORM 1 FROM documents WHERE id IN (NEW.raw_id, NEW.corrected_id)
+    ORDER BY id FOR NO KEY UPDATE;
+    -- An uncommitted insert has no visible row to lock. Share a per-ID
+    -- lock with the insert so the second writer sees the first commit.
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.corrected_id, 15));
     PERFORM reconcile_corrected_copy(NEW.corrected_id);
   ELSE
+    IF TG_OP = 'INSERT' THEN
+      PERFORM pg_advisory_xact_lock(hashtextextended(NEW.id, 15));
+    END IF;
+    PERFORM reconcile_corrected_copy(NEW.id);
     PERFORM reconcile_corrected_copy(corrected_id)
     FROM document_corrections
     WHERE raw_id = NEW.id AND status = 'corrected' AND served_at IS NOT NULL;
@@ -141,8 +148,8 @@ FOR EACH ROW WHEN (NEW.status = 'corrected' AND NEW.served_at IS NOT NULL)
 EXECUTE FUNCTION check_corrected_copy();
 
 CREATE OR REPLACE TRIGGER reconcile_after_classification
-AFTER UPDATE OF document_type ON documents
-FOR EACH ROW WHEN (NEW.status = 'uploaded' AND NEW.document_type IS NOT NULL)
+AFTER INSERT OR UPDATE OF status, document_type ON documents
+FOR EACH ROW WHEN (NEW.status = 'uploaded')
 EXECUTE FUNCTION check_corrected_copy();
 
 -- Font usage scan results: one row per uploaded document, with the fonts

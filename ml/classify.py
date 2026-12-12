@@ -28,6 +28,7 @@ from tqdm import tqdm
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from common import (
+    LOCK_LABEL_ROWS,
     fetch_texts,
     get_db_connection,
     save_labels_to_db,
@@ -335,8 +336,9 @@ def run_local(args):
             model_name,
         )
         if labels and not args.dry_run:
-            save_labels_to_db(labels, batch_size=args.db_batch_size)
-        total_classified += len(labels)
+            total_classified += save_labels_to_db(labels, batch_size=args.db_batch_size)
+        else:
+            total_classified += len(labels)
         total_errors += len(errors)
         error_examples.extend(f"{doc_id}: {error}" for doc_id, error in errors.items())
         del error_examples[ERROR_EXAMPLES:]
@@ -444,13 +446,15 @@ def run_modal(args):
             conn = psycopg2.connect(os.environ["DATABASE_URL"])
             try:
                 with conn.cursor() as cur:
+                    cur.execute(LOCK_LABEL_ROWS, ([label["id"] for label in labels],))
+                    written = 0
                     for label in labels:
                         cur.execute(
                             """
                             UPDATE documents SET document_type=%s, document_topic=%s,
                                 classification_confidence=%s, classification_model=%s,
                                 classified_at=NOW()
-                            WHERE id=%s
+                            WHERE id=%s AND status='uploaded'
                         """,
                             (
                                 label["document_type"],
@@ -460,7 +464,9 @@ def run_modal(args):
                                 label["id"],
                             ),
                         )
+                        written += cur.rowcount
                 conn.commit()
+                return written
             finally:
                 conn.close()
 
@@ -532,8 +538,9 @@ def run_modal(args):
                 for did, (dt, tc), (tp, tpc) in zip(vids, tr, tpr, strict=True)
             ]
             if labels and not dry_run:
-                save_batch(labels)
-            total_classified += len(labels)
+                total_classified += save_batch(labels)
+            else:
+                total_classified += len(labels)
             if (i // 100) % 10 == 0:
                 elapsed = time.time() - start
                 rate = total_classified / elapsed if elapsed > 0 else 0

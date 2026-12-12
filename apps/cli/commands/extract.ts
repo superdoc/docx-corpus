@@ -38,7 +38,8 @@ Options
                           of this kind, instead of pending documents:
                             worker   the Python worker crashed, was not running,
                                      or sent a malformed response
-                            timeout  extraction took longer than 30s
+                            timeout  docxir took longer than 20s, or the worker
+                                     did not answer within 30s
   --verbose, -v           Show detailed progress
   --help, -h              Show this help
 

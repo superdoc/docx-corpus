@@ -50,6 +50,9 @@ DOCLING_KEYS = [
 ]
 
 
+TIME_LIMIT = "20"
+
+
 def legacy_merges():
     """A vertical merge interrupted by a short row, then a cell merged with hMerge."""
     t = synthetic
@@ -66,9 +69,9 @@ def empty():
     return synthetic.write_docx(synthetic.doc(""))
 
 
-def run_server(paths):
+def run_server(paths, time_limit=TIME_LIMIT):
     proc = subprocess.run(
-        [sys.executable, str(HERE / "extract_server.py")],
+        [sys.executable, str(HERE / "extract_server.py"), time_limit],
         input="".join(f"{p}\n" for p in paths),
         capture_output=True,
         text=True,
@@ -93,6 +96,7 @@ class ExtractServerTests(unittest.TestCase):
             path = tmp / f"{name}.docx"
             path.write_bytes(build())
             paths.append(path)
+        cls.long_report = tmp / "long_report.docx"
         not_zip = tmp / "not_a_zip.docx"
         not_zip.write_text("plain text")
         cls.names = [*builds, "not_a_zip", "missing"]
@@ -119,6 +123,10 @@ class ExtractServerTests(unittest.TestCase):
         for name in self.names:
             with self.subTest(name):
                 self.assert_recorded(name, self.responses[name])
+
+    def test_a_document_still_compiling_at_the_time_limit_is_reported_as_timed_out(self):
+        _, responses = run_server([self.long_report], time_limit="0")
+        self.assert_recorded("time_limit", responses)
 
     def assert_recorded(self, name, response):
         text = json.dumps(response, ensure_ascii=False, indent=1)

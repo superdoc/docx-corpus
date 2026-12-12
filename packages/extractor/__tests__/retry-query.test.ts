@@ -37,6 +37,7 @@ describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
     await insert("crashed", "Python process closed unexpectedly");
     await insert("uninit", "Extractor not initialized");
     await insert("timedout", "Document processing timed out after 30s");
+    await insert("overlimit", "Document processing timed out after 20s");
     await insert("docling", "Input document x.docx is not valid.");
     await insert("pending", null);
     await insert("failedrow", "Python process closed unexpectedly", { status: "failed" });
@@ -53,6 +54,7 @@ describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
     ]);
     expect(await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS.timeout)).toEqual([
       { id: "timedout" },
+      { id: "overlimit" },
     ]);
     expect(await db.getDocumentsWithExtractionErrors([])).toEqual([]);
   });

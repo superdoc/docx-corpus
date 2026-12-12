@@ -12,9 +12,11 @@ import {
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import {
+  DOCUMENT_TIME_LIMIT_SECONDS,
   type ExtractionWorker,
   MALFORMED_RESPONSE,
   pythonWorkerFactory,
+  timeoutMessage,
   WORKER_CRASHED,
   WORKER_NOT_INITIALIZED,
   WorkerError,
@@ -44,11 +46,12 @@ const DEFAULT_TIMEOUTS: Timeouts = {
   errorWriteMs: 5_000,
 };
 
-const timeoutMessage = (ms: number) => `Document processing timed out after ${ms / 1000}s`;
-
 export const RETRYABLE_ERRORS = {
   worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE],
-  timeout: [timeoutMessage(DEFAULT_TIMEOUTS.documentMs)],
+  timeout: [
+    timeoutMessage(DOCUMENT_TIME_LIMIT_SECONDS),
+    timeoutMessage(DEFAULT_TIMEOUTS.documentMs / 1000),
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RetryKind = keyof typeof RETRYABLE_ERRORS;
@@ -280,7 +283,7 @@ async function processBatch(
     const late = await within(work, timeouts.settleMs);
     if (!late) return { kind: "abandoned" };
     if (late.kind === "extracted") return { ...late, workerStopped: true };
-    return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs) };
+    return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs / 1000) };
   };
 
   const record = async (doc: { id: string }, outcome: Attempt) => {

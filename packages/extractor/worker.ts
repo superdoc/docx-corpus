@@ -1,10 +1,15 @@
 import { dirname, join } from "node:path";
 
 const PYTHON_DIR = join(dirname(import.meta.path), "python");
+export const DOCUMENT_TIME_LIMIT_SECONDS = 20;
 const PYTHON_COMMAND = [
   join(PYTHON_DIR, ".venv", "bin", "python"),
   join(PYTHON_DIR, "extract_server.py"),
+  String(DOCUMENT_TIME_LIMIT_SECONDS),
 ];
+
+export const timeoutMessage = (seconds: number) =>
+  `Document processing timed out after ${seconds}s`;
 
 export const WORKER_CRASHED = "Python process closed unexpectedly";
 export const WORKER_NOT_INITIALIZED = "Extractor not initialized";

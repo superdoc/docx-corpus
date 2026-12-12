@@ -347,6 +347,7 @@ describe("--retry-errors", () => {
     uninitialized: WORKER_NOT_INITIALIZED,
     malformed: MALFORMED_RESPONSE,
     timedOut: "Document processing timed out after 30s",
+    overTimeLimit: "Document processing timed out after 20s",
     docling: "Input document x.docx is not valid.",
   };
 
@@ -357,6 +358,7 @@ describe("--retry-errors", () => {
         uninitialized: "ok",
         malformed: "ok",
         timedOut: "ok",
+        overTimeLimit: "ok",
         docling: "ok",
         new: "ok",
       },
@@ -370,8 +372,9 @@ describe("--retry-errors", () => {
     expect(c.rows.get("docling")?.error).toBe(errors.docling);
   });
 
-  test("timeout selects only timed-out documents", () => {
-    expect(RETRYABLE_ERRORS.timeout).toEqual([errors.timedOut]);
+  test("timeout selects documents over the extractor's time limit or the worker's timeout", () => {
+    expect(RETRYABLE_ERRORS.timeout).toEqual([errors.overTimeLimit, errors.timedOut]);
     expect(RETRYABLE_ERRORS.worker).not.toContain(errors.timedOut);
+    expect(RETRYABLE_ERRORS.worker).not.toContain(errors.overTimeLimit);
   });
 });

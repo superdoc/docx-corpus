@@ -41,6 +41,7 @@ export class UsageStore {
   }
 
   record(day: string, client: string, kind: ClientKind): number {
+    if (this.sql.exec("SELECT 1 FROM closed_days WHERE day = ?", day).toArray().length) return 0;
     this.sql.exec(
       `INSERT INTO kind_downloads (day, kind, downloads) VALUES (?, ?, 1)
        ON CONFLICT (day, kind) DO UPDATE SET downloads = downloads + 1`,

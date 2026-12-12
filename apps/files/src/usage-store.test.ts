@@ -85,13 +85,13 @@ describe("UsageStore.close", () => {
     usage.close(new Date("2026-12-11T00:05:00Z"));
     const closed = usage.usage();
 
-    usage.record("2026-12-10", "late", "python");
+    expect(usage.record("2026-12-10", "late", "browser")).toBe(0);
+    expect(sql.rows("SELECT * FROM client_downloads")).toEqual([]);
+    expect(usage.usage()).toEqual(closed);
+
     usage.close(new Date("2026-12-11T00:06:00Z"));
     usage.close(new Date("2026-12-11T00:07:00Z"));
-
-    expect(sql.rows("SELECT * FROM client_downloads")).toEqual([]);
-    expect(usage.usage()[0]?.clients).toBe(closed[0]?.clients ?? -1);
-    expect(usage.usage()[0]?.downloads).toBe(closed[0]?.downloads ?? -1);
+    expect(usage.usage()).toEqual(closed);
   });
 
   test("deletes days older than the 30-day retention", () => {

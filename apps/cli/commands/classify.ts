@@ -43,7 +43,7 @@ Setup
   Install uv (https://docs.astral.sh/uv/). --modal also installs the
   project's modal group and needs Modal set up once:
     uv run --project ml --only-group modal modal setup
-    uv run --project ml --only-group modal modal secret create docx-db DATABASE_URL=...
+    uv run --project ml --only-group modal modal secret create docx-db DATABASE_URL="postgres://..."
 
 Examples
   corpus classify                              # Classify all pending

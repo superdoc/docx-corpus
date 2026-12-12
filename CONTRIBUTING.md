@@ -28,7 +28,7 @@ secretspec check --profile development
 
 - Don't create a `.dev.vars` file: while one exists, `wrangler dev` ignores the keys passed in from the environment.
 - Offline, add `127.0.0.1 db.localtest.me` to `/etc/hosts`.
-- Put a document in the local bucket with `bunx wrangler r2 object put docx-corpus/documents/<id>.docx --file <path> --local`.
+- Put a document in the local bucket from `apps/files` with `bunx wrangler r2 object put docx-corpus/documents/<id>.docx --file <path> --local`.
 
 ## Logging
 

@@ -16,6 +16,14 @@ Chinese, Japanese, Korean text and ruby base
 
 漢字
 
+== b_digest/1
+Profile: 5 words
+Text:
+中华人民共和国合同法
+東京都の天気
+대한민국 헌법
+漢字
+
 == stats
 {
  "altchunks": {},

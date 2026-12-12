@@ -34,6 +34,20 @@ Inlinebold text Lastline
 
 Afterchunk
 
+== b_digest/1
+Profile: 12 words
+Text:
+Beforechunk
+## Htmlhead
+Cellfirst
+Cellsecond
+Divbefore
+Divinside
+Divafter
+Scripttail
+Inlinebold text Lastline
+Afterchunk
+
 == stats
 {
  "altchunks": {

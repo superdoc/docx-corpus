@@ -21,7 +21,15 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from docxir import PackageError, compile_docx, faithful, markdown, package
+from docxir import (
+    DIGEST_VERSION,
+    PackageError,
+    compile_docx,
+    faithful,
+    markdown,
+    package,
+    view_digest,
+)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -41,8 +49,30 @@ def recording(name, case, ir):
         f"case: {name}\n{case['desc']}\n\n"
         f"== faithful\n{faithful(ir)}\n"
         f"== markdown\n{markdown(ir)}\n"
+        f"== {DIGEST_VERSION}\n{view_digest(ir)}\n\n"
         f"== stats\n{stats}\n"
     )
+
+
+def assert_matches_recording(test, name, actual):
+    path = EXPECT / f"{name}.txt"
+    if UPDATE:
+        EXPECT.mkdir(exist_ok=True)
+        path.write_text(actual, encoding="utf-8")
+        return
+    test.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
+    expected = path.read_text(encoding="utf-8")
+    if actual != expected:
+        diff = difflib.unified_diff(
+            expected.splitlines(keepends=True),
+            actual.splitlines(keepends=True),
+            f"expect/{name}.txt",
+            "actual",
+        )
+        test.fail("".join(diff))
+
+
+EXTRA_RECORDINGS = {"long_report"}
 
 
 class SyntheticCaseTests(unittest.TestCase):
@@ -63,24 +93,10 @@ class SyntheticCaseTests(unittest.TestCase):
                 self.assertTrue(ok, f"{results}\n{text}")
 
     def test_targets_match_the_recordings(self):
-        EXPECT.mkdir(exist_ok=True)
         for name, case in synthetic.CASES.items():
             with self.subTest(name):
                 actual = recording(name, case, compile_bytes(case["build"]()))
-                path = EXPECT / f"{name}.txt"
-                if UPDATE:
-                    path.write_text(actual, encoding="utf-8")
-                    continue
-                self.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
-                expected = path.read_text(encoding="utf-8")
-                if actual != expected:
-                    diff = difflib.unified_diff(
-                        expected.splitlines(keepends=True),
-                        actual.splitlines(keepends=True),
-                        f"expect/{name}.txt",
-                        "actual",
-                    )
-                    self.fail("".join(diff))
+                assert_matches_recording(self, name, actual)
 
     def test_a_hidden_run_counts_no_picture_on_its_paragraph(self):
         ir = compile_bytes(synthetic.CASES["hidden_textbox"]["build"]())
@@ -88,7 +104,24 @@ class SyntheticCaseTests(unittest.TestCase):
 
     def test_no_recording_is_left_without_a_case(self):
         recorded = {p.stem for p in EXPECT.glob("*.txt")}
-        self.assertEqual(recorded - set(synthetic.CASES), set())
+        self.assertEqual(recorded - set(synthetic.CASES) - EXTRA_RECORDINGS, set())
+
+
+class CatalogRecordTests(unittest.TestCase):
+    def test_a_long_document_uses_every_section_of_the_record(self):
+        ir = compile_bytes(synthetic.long_report())
+        digest = view_digest(ir)
+        actual = f"== {DIGEST_VERSION}\n{digest}\n"
+        assert_matches_recording(self, "long_report", actual)
+
+    def test_the_record_never_exceeds_its_limit(self):
+        ir = compile_bytes(synthetic.long_report())
+        for limit in (2000, 1200, 600):
+            with self.subTest(limit):
+                self.assertLessEqual(len(view_digest(ir, limit)), limit)
+        for name, case in synthetic.CASES.items():
+            with self.subTest(name):
+                self.assertLessEqual(len(view_digest(compile_bytes(case["build"]()))), 2000)
 
 
 def zip_bytes(entries, compression=zipfile.ZIP_DEFLATED):

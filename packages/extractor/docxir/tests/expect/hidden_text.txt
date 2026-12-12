@@ -17,6 +17,14 @@ Overrideshown
 
 Parastyleshown
 
+== b_digest/1
+Profile: 4 words
+Text:
+Visibletext
+Shownafter
+Overrideshown
+Parastyleshown
+
 == stats
 {
  "altchunks": {},

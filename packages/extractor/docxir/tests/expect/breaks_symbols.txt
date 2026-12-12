@@ -18,6 +18,14 @@ Lineb
 
 self-made
 
+== b_digest/1
+Profile: 7 words
+Text:
+Colone Coltwo
+Linea Lineb
+☒ Checkeditem
+self-made
+
 == stats
 {
  "altchunks": {},

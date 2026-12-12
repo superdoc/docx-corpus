@@ -10,6 +10,12 @@ Eqvar=2
 
 Aftermath
 
+== b_digest/1
+Profile: 2 words, 1 equations
+Text:
+Eqvar=2
+Aftermath
+
 == stats
 {
  "altchunks": {},

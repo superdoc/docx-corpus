@@ -1018,6 +1018,37 @@ def _markdown_escapes():
     return write_docx(doc(p("1. Manualnum") + p("2) Parenlead") + p("# Hashlead") + after_break))
 
 
+def long_report():
+    """A report too long for the catalog record to hold whole, so every section of it is used."""
+    blocks = []
+    for n in range(1, 13):
+        blocks.append(p(f"Sectionhead{n}", "Heading1"))
+        blocks.append(p(f"Sectionlead{n} explains the findings of this part in plain words."))
+        blocks.append(p("Filler paragraph with more detail about the work. " * 4))
+    rows = [
+        tr([tc("Item"), tc("Amount"), tc("Owner")]),
+        tr([tc("Rowone"), tc("12"), tc("Team")]),
+    ]
+    body = (
+        p("Reporttitle", "Title")
+        + "".join(blocks[:6])
+        + tbl(rows, 3)
+        + "".join(blocks[6:])
+        + p("Signedby Closingname")
+    )
+    sect = '<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:footerReference w:type="default" r:id="rIdF"/></w:sectPr>'
+    parts = {
+        "word/header1.xml": story("hdr", p("Letterheadname Example Agency")),
+        "word/footer1.xml": story("ftr", p("Footerline")),
+    }
+    rels = [("rIdH", "header", "header1.xml", False), ("rIdF", "footer", "footer1.xml", False)]
+    ov = {
+        "/word/header1.xml": f"{CT_W}.header+xml",
+        "/word/footer1.xml": f"{CT_W}.footer+xml",
+    }
+    return write_docx(doc(body, sect=sect), parts, rels, ov)
+
+
 UNESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|<>~])")
 LIST_LEAD = re.compile(
     r"^\s*(?:[-*+•▪◦]\s+|\d+[.)]\s+|\(?[a-zA-Z0-9]{1,4}[.)]\s+|Article\s+[IVX\d]+\s+)"

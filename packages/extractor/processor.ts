@@ -2,6 +2,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ConfigError,
   type DbClient,
   DOCUMENTS_PREFIX,
   EXTRACTED_PREFIX,
@@ -26,6 +27,7 @@ import {
 export type ExtractDb = Pick<
   DbClient,
   | "getExtractionStats"
+  | "hasExtractorColumn"
   | "getUnextractedDocuments"
   | "getDocumentsWithExtractionErrors"
   | "updateExtraction"
@@ -83,6 +85,12 @@ export async function processDirectory(
   verbose: boolean = false,
 ): Promise<void> {
   const { db, limit, retryErrors } = config;
+
+  if (!(await db.hasExtractorColumn())) {
+    throw new ConfigError(
+      "documents has no extractor column. Run `corpus db migrate --apply` to apply migration 017, then extract again.",
+    );
+  }
 
   const stats = await db.getExtractionStats();
   if (stats.extracted > 0) {

@@ -98,6 +98,8 @@ export async function runExtract(args: string[]) {
     failed = true;
     if (err instanceof IncompleteExtractionError) {
       writeErrorLine(`Extraction incomplete: ${err.message}`);
+    } else if (err instanceof ConfigError) {
+      writeErrorLine(`Error: ${err.message}`);
     } else {
       writeErrorLine(`Fatal error: ${Bun.inspect(err)}`);
     }

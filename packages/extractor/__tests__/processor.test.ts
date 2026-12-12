@@ -44,6 +44,7 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
 
   const extractions: Parameters<ExtractDb["updateExtraction"]>[0][] = [];
   const db: ExtractDb = {
+    hasExtractorColumn: async () => true,
     getExtractionStats: async () => ({ extracted: 0, pending: 0, errors: 0 }),
     getUnextractedDocuments: async (limit) => pick((r) => !r.extracted && !r.error, limit),
     getDocumentsWithExtractionErrors: async (errs, limit) =>
@@ -122,6 +123,24 @@ describe("extraction", () => {
     expect(
       c.extractions.map(({ id, word_count, extractor }) => ({ id, word_count, extractor })),
     ).toEqual([{ id: "a", word_count: 3, extractor: "fake/1" }]);
+  });
+});
+
+describe("schema", () => {
+  test("a database without migration 017 stops the run before any document or worker", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.hasExtractorColumn = async () => false;
+    let starts = 0;
+    const startWorker = () => {
+      starts++;
+      return fakePython();
+    };
+
+    await expect(run(c, { startWorker })).rejects.toThrow("corpus db migrate --apply");
+
+    expect(starts).toBe(0);
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+    expect(c.outputs("a")).toEqual([]);
   });
 });
 

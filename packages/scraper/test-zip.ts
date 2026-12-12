@@ -10,6 +10,7 @@ export interface ZipEntry {
 
 const encoder = new TextEncoder();
 const MAX32 = 0xffffffff;
+const UTF8_NAMES = 0x0800;
 
 function bytesOf(data: string | Uint8Array): Uint8Array {
   return typeof data === "string" ? encoder.encode(data) : data;
@@ -50,6 +51,7 @@ export function buildZip(entries: ZipEntry[], comment = ""): Uint8Array {
     const zip64 = entry.zip64 ?? false;
     const deferred = entry.dataDescriptor ?? false;
     const version = zip64 ? 45 : 20;
+    const flags = UTF8_NAMES | (deferred ? 8 : 0);
 
     const localExtra = zip64 ? zip64Extra(deferred ? [0, 0] : [raw.length, stored.length]) : [];
     const descriptor = deferred ? dataDescriptor(crc, stored.length, raw.length, zip64) : [];
@@ -59,7 +61,7 @@ export function buildZip(entries: ZipEntry[], comment = ""): Uint8Array {
     const lv = new DataView(local.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, version, true);
-    lv.setUint16(6, deferred ? 8 : 0, true);
+    lv.setUint16(6, flags, true);
     lv.setUint16(8, method, true);
     if (!deferred) lv.setUint32(14, crc, true);
     if (zip64) {
@@ -83,7 +85,7 @@ export function buildZip(entries: ZipEntry[], comment = ""): Uint8Array {
     cv.setUint32(0, 0x02014b50, true);
     cv.setUint16(4, version, true);
     cv.setUint16(6, version, true);
-    cv.setUint16(8, deferred ? 8 : 0, true);
+    cv.setUint16(8, flags, true);
     cv.setUint16(10, method, true);
     cv.setUint32(16, crc, true);
     cv.setUint32(20, zip64 ? MAX32 : stored.length, true);
@@ -126,8 +128,12 @@ export const CONTENT_TYPES =
 export const PACKAGE_RELS =
   '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
 
+function escapeXml(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 export function documentXml(text = "Hello"): string {
-  return `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${escapeXml(text)}</w:t></w:r></w:p></w:body></w:document>`;
 }
 
 export function docxEntries(text = "Hello"): ZipEntry[] {

@@ -1,4 +1,4 @@
-import { getCrawlIds, loadConfig, scrape } from "@docx-corpus/scraper";
+import { getCrawlIds, loadConfig, ScrapeInterrupted, scrape } from "@docx-corpus/scraper";
 import { ConfigError, writeErrorLine } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 import { version } from "../package.json";
@@ -49,6 +49,12 @@ run stops before fetching any record. If R2 refuses its keys, the run stops
 with an error without marking the refused records failed; other records in
 flight can still be marked failed for their own errors.
 Rerun the same command to retry interrupted uploads and Lambda requests.
+
+Ctrl-C stops starting new records and waits up to 5.5 minutes, the
+Lambda's timeout plus a margin, for records in flight to finish and be
+recorded, then exits without regenerating the manifest. Press Ctrl-C
+again to quit at once. Staged files a stopped scrape leaves in incoming/
+can be deleted later with 'corpus incoming'.
 Use --retry-failed to also retry ordinary download failures, such as
 network errors, throttling and Lambda errors. A URL whose every capture was
 not a docx, or was truncated or corrupt, is never retried.
@@ -84,7 +90,13 @@ export function parseFetchFlags(flags: {
   return { region: flags.region ?? "us-east-1", invocations: invocations ?? 10 };
 }
 
-export async function runScrape(args: string[]) {
+export async function runScrape(
+  args: string[],
+  {
+    run = scrape,
+    exit = (code) => process.exit(code),
+  }: { run?: typeof scrape; exit?: (code: number) => never } = {},
+) {
   const flags = parseFlags(args, HELP, {
     crawl: { type: "string" },
     verbose: { type: "boolean", short: "v" },
@@ -121,16 +133,22 @@ export async function runScrape(args: string[]) {
     crawlIds = spec.ids;
   }
 
-  await scrape({
-    config,
-    verbose: flags.verbose,
-    force: flags.force,
-    retryFailed: flags["retry-failed"],
-    allowPartial: flags["allow-partial"],
-    crawlIds,
-    version,
-    lambda,
-  });
+  try {
+    await run({
+      config,
+      verbose: flags.verbose,
+      force: flags.force,
+      retryFailed: flags["retry-failed"],
+      allowPartial: flags["allow-partial"],
+      crawlIds,
+      version,
+      lambda,
+    });
+  } catch (err) {
+    if (!(err instanceof ScrapeInterrupted)) throw err;
+    writeErrorLine(err.message);
+    exit(130);
+  }
 
-  process.exit(0);
+  exit(0);
 }

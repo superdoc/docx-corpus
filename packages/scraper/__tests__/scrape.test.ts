@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { ConfigError, createDb, type DbClient } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
@@ -6,7 +7,13 @@ import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
-import { processRecord, type ScrapeDeps, scrape } from "../scraper";
+import {
+  processRecord,
+  processStopSignals,
+  type ScrapeDeps,
+  ScrapeInterrupted,
+  scrape,
+} from "../scraper";
 import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { docxBytes } from "../test-zip";
@@ -38,7 +45,11 @@ const completeness = (status: CrawlCompleteness["status"]): CrawlCompleteness =>
 });
 
 function fakeDeps(
-  overrides: Partial<ScrapeDeps> & { processedUrls?: string[]; permanentUrls?: string[] } = {},
+  overrides: Partial<ScrapeDeps> & {
+    processedUrls?: string[];
+    permanentUrls?: string[];
+    db?: Partial<Awaited<ReturnType<ScrapeDeps["createDb"]>>>;
+  } = {},
 ) {
   const outcomes: Parameters<DbClient["recordOutcome"]>[0][] = [];
   const duplicates: string[] = [];
@@ -61,6 +72,7 @@ function fakeDeps(
         upsertDuplicateBatch: async (batch) => {
           calls.duplicates.push(...batch.map((d) => d.sourceUrl));
         },
+        ...overrides.db,
       };
     },
     createStorage: () => ({
@@ -547,6 +559,215 @@ describe("scrape", () => {
     expect(output).toContain("Not retried 1 permanent failures (not a docx, truncated or corrupt)");
   });
 
+  test("--verbose logs each fetch error with its URL", async () => {
+    const url = "https://a.example/x.docx";
+    const { deps } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async (_record, { onError }) => {
+          onError?.(503, url, "Slow down");
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    const written: string[] = [];
+    const write = spyOn(console, "log").mockImplementation((line: string) => {
+      written.push(line);
+    });
+    try {
+      await scrape({ ...options, verbose: true }, deps);
+    } finally {
+      write.mockRestore();
+    }
+    expect(written.join("\n")).toContain(`Slow down - ${url}`);
+  });
+
+  describe("on a stop signal", () => {
+    const urls = ["a", "b", "c", "d", "e", "f"].map((x) => `https://${x}.example/x.docx`);
+
+    test("finishes and records the records in flight, starts no new ones, and skips the manifest", async () => {
+      let stop = () => {};
+      const started: string[] = [];
+      const scanned: string[] = [];
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          for (const url of urls) {
+            scanned.push(url);
+            yield record(url);
+          }
+        },
+        createSource: () => ({
+          concurrency: 2,
+          fetch: async ({ url }) => {
+            started.push(url);
+            if (started.length === 2) stop();
+            await Bun.sleep(5);
+            return { kind: "invalid", sizeBytes: 1, error: "too small" };
+          },
+        }),
+      });
+      const err = await scrape(options, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Records in flight finished and were recorded");
+      expect(started).toEqual(urls.slice(0, 2));
+      expect(calls.outcomes.map((o) => o.source_url)).toEqual(urls.slice(0, 2));
+      expect(scanned.length).toBeLessThan(urls.length);
+      expect(calls.manifest).toBe(0);
+    });
+
+    test("gives up on records still in flight after the timeout and says how to clean up", async () => {
+      let stop = () => {};
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          yield record(urls[0] ?? "");
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: () => {
+            stop();
+            return new Promise(() => {});
+          },
+        }),
+      });
+      const err = await scrape({ ...options, stopTimeoutMs: 20 }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("with 1 records still in flight");
+      expect(String(err)).toContain("`corpus incoming`");
+      expect(calls.manifest).toBe(0);
+    });
+
+    test("gives up on time while the scan waits for a free worker", async () => {
+      let stop = () => {};
+      const started: string[] = [];
+      const { deps } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          for (const url of urls) yield record(url);
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: ({ url }) => {
+            started.push(url);
+            setTimeout(() => stop(), 10);
+            return new Promise(() => {});
+          },
+        }),
+      });
+      const err = await scrape({ ...options, stopTimeoutMs: 20 }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("with 1 records still in flight");
+      expect(started).toEqual(urls.slice(0, 1));
+    }, 2000);
+
+    test("scans no crawl when the signal came while loading", async () => {
+      let stop = () => {};
+      const scanned: string[] = [];
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        crawlCompleteness: async () => {
+          stop();
+          return completeness("complete");
+        },
+        streamCdx: async function* (_r2, crawlId) {
+          scanned.push(crawlId);
+          yield record(urls[0] ?? "");
+        },
+      });
+      const err = await scrape({ ...options, crawlIds: ["C", "D"] }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(scanned).toEqual([]);
+      expect(calls.outcomes).toEqual([]);
+      expect(calls.manifest).toBe(0);
+    });
+
+    test("opens no CDX stream when the signal came while loading the crawl's URLs", async () => {
+      let stop = () => {};
+      const scanned: string[] = [];
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        db: {
+          getUrlsForCrawl: async () => {
+            stop();
+            return new Set();
+          },
+        },
+        streamCdx: async function* (_r2, crawlId) {
+          scanned.push(crawlId);
+          yield record(urls[0] ?? "");
+        },
+      });
+      const err = await scrape(options, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Records in flight finished and were recorded");
+      expect(scanned).toEqual([]);
+      expect(calls.manifest).toBe(0);
+    });
+
+    test("stops at once while the CDX stream is waiting for its next record", async () => {
+      let stop = () => {};
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          yield record(urls[0] ?? "");
+          setTimeout(() => stop(), 5);
+          await new Promise(() => {});
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async () => ({ kind: "invalid", sizeBytes: 1, error: "too small" }),
+        }),
+      });
+      const err = await scrape(options, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Records in flight finished and were recorded");
+      expect(calls.outcomes.map((o) => o.source_url)).toEqual(urls.slice(0, 1));
+      expect(calls.manifest).toBe(0);
+    }, 2000);
+
+    test("gives up on time when a database call hangs after the signal", async () => {
+      let stop = () => {};
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        db: {
+          getProcessedUrlHashes: () => {
+            stop();
+            return new Promise(() => {});
+          },
+        },
+      });
+      const err = await scrape({ ...options, stopTimeoutMs: 20 }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Stopped after waiting");
+      expect(calls.manifest).toBe(0);
+    }, 2000);
+  });
+
   test("a CDX stream error fails the run, keeps processed results, and skips the manifest", async () => {
     const url = "https://a.example/x.docx";
     const { deps, calls } = fakeDeps({
@@ -559,6 +780,40 @@ describe("scrape", () => {
     await expect(scrape(options, deps)).rejects.toThrow("C: R2 connection reset");
     expect(calls.duplicates).toEqual([url]);
     expect(calls.manifest).toBe(0);
+  });
+});
+
+describe("processStopSignals", () => {
+  class Exited extends Error {
+    constructor(readonly code: number) {
+      super(`exit ${code}`);
+    }
+  }
+  const exit = (code: number): never => {
+    throw new Exited(code);
+  };
+
+  test("stops on the first SIGINT or SIGTERM and exits 130 on the second", () => {
+    const signals = new EventEmitter();
+    let stops = 0;
+    processStopSignals(() => stops++, signals, exit);
+    signals.emit("SIGTERM");
+    expect(stops).toBe(1);
+    expect(() => signals.emit("SIGINT")).toThrow(new Exited(130));
+    expect(stops).toBe(1);
+  });
+
+  test("stops listening once unsubscribed", () => {
+    const signals = new EventEmitter();
+    let stops = 0;
+    const unsubscribe = processStopSignals(() => stops++, signals, exit);
+    expect(signals.listenerCount("SIGINT")).toBe(1);
+    expect(signals.listenerCount("SIGTERM")).toBe(1);
+    unsubscribe();
+    signals.emit("SIGINT");
+    expect(stops).toBe(0);
+    expect(signals.listenerCount("SIGINT")).toBe(0);
+    expect(signals.listenerCount("SIGTERM")).toBe(0);
   });
 });
 

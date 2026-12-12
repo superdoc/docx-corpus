@@ -15,7 +15,7 @@ import type { CcFetchRequest, CcFetchResult } from "../commoncrawl/cc-fetch-prot
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
-import { processRecord, type ScrapeDeps, scrape } from "../scraper";
+import { processRecord, type ScrapeDeps, ScrapeInterrupted, scrape } from "../scraper";
 
 const SHA = "a".repeat(64);
 const config = {
@@ -838,5 +838,74 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
     expect(err).toBeInstanceOf(ConfigError);
     expect(String(err)).toContain(`R2 refused the upload of ${SHA}: HTTP 403.`);
     expect(calls.outcomes).toEqual([]);
+  });
+});
+
+describe("scrape --fetch lambda stopped mid-batch", () => {
+  test("promotes or drops every staged copy in flight before it exits", async () => {
+    const urls = Array.from({ length: 6 }, (_, i) => `https://a.example/${i}.docx`);
+    const { objects, staging } = fakeBucket();
+    let stop = () => {};
+    let batches = 0;
+    const invoke: InvokeCcFetch = async ({ records }) => {
+      if (records.length === 0) return { results: [] };
+      batches++;
+      stop();
+      await Bun.sleep(5);
+      return {
+        results: records.map(({ url }, i) => {
+          const stagingKey = `incoming/${SHA}/00000000-0000-0000-0000-00000000000${i}.docx`;
+          objects.add(stagingKey);
+          return { url, status: "staged", sha256: SHA, sizeBytes: 10, stagingKey };
+        }),
+      };
+    };
+    const outcomes: string[] = [];
+    const deps: ScrapeDeps = {
+      createDb: async () => ({
+        recordOutcome: async (doc) => {
+          outcomes.push(doc.status);
+        },
+        getDocument: async () => null,
+        findRemoved: async () => null,
+        getProcessedUrlHashes: async () => new Set(),
+        getPermanentlyFailedUrlHashes: async () => new Set(),
+        getUrlsForCrawl: async () => new Set(),
+        upsertDuplicateBatch: async () => {},
+      }),
+      createStorage: () => ({
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      }),
+      createSource: () =>
+        lambdaSource({ invoke, staging, invocations: 1, batchSize: 2, lingerMs: 1 }),
+      streamCdx: async function* () {
+        for (const url of urls) yield record(url);
+      },
+      crawlCompleteness: async () => ({
+        crawlId: "C",
+        status: "complete",
+        expected: [],
+        present: [],
+        missing: [],
+      }),
+      generateManifest: async () => null,
+      onStopSignal: (handler) => {
+        stop = handler;
+        return () => {};
+      },
+    };
+    const options = {
+      config,
+      crawlIds: ["C"],
+      version: "test",
+      lambda: { region: "r", invocations: 1 },
+    };
+    await expect(scrape(options, deps)).rejects.toBeInstanceOf(ScrapeInterrupted);
+    expect(batches).toBe(1);
+    expect(outcomes).toEqual(["uploaded", "uploaded"]);
+    expect([...objects].filter((key) => key.startsWith("incoming/"))).toEqual([]);
   });
 });

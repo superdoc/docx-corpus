@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import type { CrawlDeps } from "@docx-corpus/scraper";
+import { describe, expect, spyOn, test } from "bun:test";
+import { type CrawlDeps, ScrapeInterrupted, type scrape } from "@docx-corpus/scraper";
 import { filterMissingShards, runCdxFilter } from "./commands/cdx-filter";
 import { retryKind } from "./commands/extract";
-import { parseCrawlSpec, parseFetchFlags } from "./commands/scrape";
+import { parseCrawlSpec, parseFetchFlags, runScrape } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
 
 describe("filterMissingShards", () => {
@@ -140,5 +140,60 @@ describe("retryKind", () => {
     for (const value of ["", "docling", "all", "toString"]) {
       expect(() => retryKind(value)).toThrow("--retry-errors must be one of worker, timeout");
     }
+  });
+});
+
+describe("runScrape", () => {
+  class Exited extends Error {
+    constructor(readonly code: number) {
+      super(`exit ${code}`);
+    }
+  }
+  const exit = (code: number): never => {
+    throw new Exited(code);
+  };
+
+  async function scrapeWith(run: typeof scrape) {
+    const saved = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = "postgres://localhost/unused";
+    const errors: string[] = [];
+    const writeError = spyOn(console, "error").mockImplementation((line: string) => {
+      errors.push(line);
+    });
+    try {
+      const outcome = await runScrape(["--crawl", "C"], { run, exit }).catch((e: unknown) => e);
+      return { outcome, errors };
+    } finally {
+      writeError.mockRestore();
+      if (saved === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = saved;
+    }
+  }
+
+  test("exits 0 after a finished scrape of the requested crawls", async () => {
+    const scraped: (string[] | undefined)[] = [];
+    const { outcome, errors } = await scrapeWith(async (options) => {
+      scraped.push(options.crawlIds);
+    });
+    expect(scraped).toEqual([["C"]]);
+    expect(outcome).toEqual(new Exited(0));
+    expect(errors).toEqual([]);
+  });
+
+  test("prints why a stopped scrape ended and exits 130", async () => {
+    const { outcome, errors } = await scrapeWith(async () => {
+      throw new ScrapeInterrupted("Stopped. Rerun the same command to continue.");
+    });
+    expect(outcome).toEqual(new Exited(130));
+    expect(errors).toEqual(["Stopped. Rerun the same command to continue."]);
+  });
+
+  test("lets any other failure propagate without exiting", async () => {
+    const { outcome, errors } = await scrapeWith(async () => {
+      throw new Error("R2 refused the keys");
+    });
+    expect(outcome).not.toBeInstanceOf(Exited);
+    expect(String(outcome)).toContain("R2 refused the keys");
+    expect(errors).toEqual([]);
   });
 });

@@ -24,7 +24,7 @@ function allowedValues(sql: string, name: string, column: string): string[] | nu
   const matches = [...sql.matchAll(pattern)];
   const last = matches.at(-1);
   if (!last) return null;
-  return [...last[1].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+  return [...(last[1] ?? "").matchAll(/'([^']*)'/g)].map((m) => m[1] ?? "");
 }
 
 async function latestMigrationDefining(name: string) {

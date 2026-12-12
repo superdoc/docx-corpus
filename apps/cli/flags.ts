@@ -1,5 +1,5 @@
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
-import { ConfigError } from "@docx-corpus/shared";
+import { ConfigError, writeLine } from "@docx-corpus/shared";
 
 /** Parses a command's flags, rejecting unknown ones; prints the help and exits on --help or -h. */
 export function parseFlags<T extends ParseArgsOptionsConfig>(
@@ -8,7 +8,7 @@ export function parseFlags<T extends ParseArgsOptionsConfig>(
   options: T,
 ) {
   if (args.includes("--help") || args.includes("-h")) {
-    console.log(help);
+    writeLine(help);
     process.exit(0);
   }
   try {

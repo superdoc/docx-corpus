@@ -63,9 +63,9 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
   const warcHeaderText = decoder.decode(data.slice(0, doubleCrlf));
   let warcContentLength: number | null = null;
   for (const line of warcHeaderText.split("\r\n")) {
-    const m = line.match(/^Content-Length:\s*(\d+)/i);
-    if (m) {
-      warcContentLength = parseInt(m[1], 10);
+    const digits = line.match(/^Content-Length:\s*(\d+)/i)?.[1];
+    if (digits !== undefined) {
+      warcContentLength = parseInt(digits, 10);
       break;
     }
   }
@@ -96,10 +96,14 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
   let httpContentLength: number | null = null;
   let contentDisposition: string | undefined;
   for (const line of httpLines) {
-    const clMatch = line.match(/^Content-Length:\s*(\d+)/i);
-    if (clMatch && httpContentLength === null) httpContentLength = parseInt(clMatch[1], 10);
-    const cdMatch = line.match(/^Content-Disposition:\s*(.+)$/i);
-    if (cdMatch && contentDisposition === undefined) contentDisposition = cdMatch[1].trim();
+    const clDigits = line.match(/^Content-Length:\s*(\d+)/i)?.[1];
+    if (clDigits !== undefined && httpContentLength === null) {
+      httpContentLength = parseInt(clDigits, 10);
+    }
+    const cdValue = line.match(/^Content-Disposition:\s*(.+)$/i)?.[1];
+    if (cdValue !== undefined && contentDisposition === undefined) {
+      contentDisposition = cdValue.trim();
+    }
   }
 
   // Extract body. Within the WARC-bounded httpData, prefer HTTP

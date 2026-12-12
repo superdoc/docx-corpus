@@ -22,13 +22,82 @@ interface AccountResponse {
   max_active_keys: number;
 }
 
+interface CreatedKey {
+  key: string;
+  prefix: string;
+}
+
 const STATES = ["loading", "unavailable", "signin", "answers", "keys"] as const;
 type State = (typeof STATES)[number];
 
-function element<T extends HTMLElement>(id: string): T {
+type Kind<T> = abstract new (...args: never[]) => T;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isAccount(value: unknown): value is Account {
+  return (
+    isRecord(value) &&
+    typeof value.email === "string" &&
+    isStringOrNull(value.name) &&
+    isStringOrNull(value.company) &&
+    typeof value.building === "string" &&
+    isStringOrNull(value.building_note) &&
+    typeof value.contact_opt_in === "boolean"
+  );
+}
+
+function isKeySummary(value: unknown): value is KeySummary {
+  return (
+    isRecord(value) &&
+    typeof value.prefix === "string" &&
+    typeof value.created_at === "string" &&
+    isStringOrNull(value.last_used_on) &&
+    isStringOrNull(value.revoked_at)
+  );
+}
+
+function isAccountResponse(value: unknown): value is AccountResponse {
+  return (
+    isRecord(value) &&
+    (value.account === null || isAccount(value.account)) &&
+    Array.isArray(value.keys) &&
+    value.keys.every(isKeySummary) &&
+    typeof value.max_active_keys === "number"
+  );
+}
+
+function isCreatedKey(value: unknown): value is CreatedKey {
+  return isRecord(value) && typeof value.key === "string" && typeof value.prefix === "string";
+}
+
+function instance<T>(value: unknown, kind: Kind<T>, what: string): T {
+  if (!(value instanceof kind)) throw new Error(`Expected ${what} to be a ${kind.name}`);
+  return value;
+}
+
+function element(id: string): HTMLElement {
   const found = document.getElementById(id);
   if (!found) throw new Error(`Missing #${id}`);
-  return found as T;
+  return found;
+}
+
+function elementOf<T>(id: string, kind: Kind<T>): T {
+  return instance(element(id), kind, `#${id}`);
+}
+
+function formField<T>(form: HTMLFormElement, name: string, kind: Kind<T>): T {
+  return instance(form.elements.namedItem(name), kind, `field "${name}"`);
+}
+
+function submitButton(form: HTMLFormElement): HTMLButtonElement | null {
+  const found = form.querySelector('button[type="submit"]');
+  return found instanceof HTMLButtonElement ? found : null;
 }
 
 function show(state: State): void {
@@ -53,7 +122,12 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong. Try again.";
 }
 
-async function api<T>(clerk: Clerk, method: string, path: string, body?: unknown): Promise<T> {
+async function request(
+  clerk: Clerk,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<unknown> {
   const token = await clerk.session?.getToken();
   if (!token) throw new Error("Your session ended. Reload the page and sign in again.");
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
@@ -63,8 +137,22 @@ async function api<T>(clerk: Clerk, method: string, path: string, body?: unknown
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status})`);
+  const data: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = isRecord(data) && typeof data.error === "string" ? data.error : undefined;
+    throw new Error(error ?? `Request failed (${response.status})`);
+  }
+  return data;
+}
+
+async function api<T>(
+  clerk: Clerk,
+  method: string,
+  path: string,
+  is: (value: unknown) => value is T,
+): Promise<T> {
+  const data = await request(clerk, method, path);
+  if (!is(data)) throw new Error("The server sent a response this page does not understand.");
   return data;
 }
 
@@ -75,12 +163,15 @@ function companyGuess(clerk: Clerk): string {
 }
 
 function fillAnswers(clerk: Clerk, account: Account | null): void {
-  const form = element<HTMLFormElement>("answers-form");
-  const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
-  field("name").value = account ? (account.name ?? "") : (clerk.user?.fullName ?? "");
-  field("company").value = account ? (account.company ?? "") : companyGuess(clerk);
-  field("building_note").value = account?.building_note ?? "";
-  field("contact_opt_in").checked = account?.contact_opt_in ?? false;
+  const form = elementOf("answers-form", HTMLFormElement);
+  formField(form, "name", HTMLInputElement).value = account
+    ? (account.name ?? "")
+    : (clerk.user?.fullName ?? "");
+  formField(form, "company", HTMLInputElement).value = account
+    ? (account.company ?? "")
+    : companyGuess(clerk);
+  formField(form, "building_note", HTMLTextAreaElement).value = account?.building_note ?? "";
+  formField(form, "contact_opt_in", HTMLInputElement).checked = account?.contact_opt_in ?? false;
   const choice = form.querySelector<HTMLInputElement>(
     `input[name="building"][value="${account?.building ?? ""}"]`,
   );
@@ -93,7 +184,7 @@ function renderKeys(
   refresh: () => Promise<void>,
   onRevoked: (prefix: string) => void,
 ): void {
-  const body = element<HTMLTableSectionElement>("keys-rows");
+  const body = elementOf("keys-rows", HTMLTableSectionElement);
   body.replaceChildren();
   for (const key of data.keys) {
     const row = body.insertRow();
@@ -118,7 +209,7 @@ function renderKeys(
       }
       revoke.disabled = true;
       try {
-        await api(clerk, "DELETE", `keys/${key.prefix}`);
+        await request(clerk, "DELETE", `keys/${key.prefix}`);
         onRevoked(key.prefix);
         await refresh();
         element("create-key").focus();
@@ -131,7 +222,7 @@ function renderKeys(
   }
   element("keys-empty").hidden = data.keys.length > 0;
   const active = data.keys.filter((key) => !key.revoked_at).length;
-  element<HTMLButtonElement>("create-key").disabled = active >= data.max_active_keys;
+  elementOf("create-key", HTMLButtonElement).disabled = active >= data.max_active_keys;
   element("signed-in-as").textContent = data.account?.email ?? "";
 }
 
@@ -146,14 +237,14 @@ function showNewKey(key: string): void {
 }
 
 async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<void> {
-  const emailForm = element<HTMLFormElement>("email-form");
-  const codeForm = element<HTMLFormElement>("code-form");
+  const emailForm = elementOf("email-form", HTMLFormElement);
+  const codeForm = elementOf("code-form", HTMLFormElement);
   let verify: ((code: string) => Promise<void>) | undefined;
 
   emailForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     message("signin-error", "");
-    const email = (emailForm.elements.namedItem("email") as HTMLInputElement).value.trim();
+    const email = formField(emailForm, "email", HTMLInputElement).value.trim();
     const button = emailForm.querySelector("button");
     if (button) button.disabled = true;
     try {
@@ -161,7 +252,7 @@ async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<vo
       element("code-email").textContent = email;
       emailForm.hidden = true;
       codeForm.hidden = false;
-      (codeForm.elements.namedItem("code") as HTMLInputElement).focus();
+      formField(codeForm, "code", HTMLInputElement).focus();
     } catch (error) {
       message("signin-error", describe(error));
     } finally {
@@ -172,8 +263,8 @@ async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<vo
   codeForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     message("signin-error", "");
-    const code = (codeForm.elements.namedItem("code") as HTMLInputElement).value.trim();
-    const button = codeForm.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+    const code = formField(codeForm, "code", HTMLInputElement).value.trim();
+    const button = submitButton(codeForm);
     if (!verify) return;
     if (button) button.disabled = true;
     try {
@@ -221,7 +312,7 @@ async function start(): Promise<void> {
   }
 
   async function refresh(): Promise<void> {
-    const data = await api<AccountResponse>(clerk, "GET", "account");
+    const data = await api(clerk, "GET", "account", isAccountResponse);
     account = data.account;
     if (!account) return editAnswers(false);
     renderKeys(clerk, data, refresh, (prefix) => {
@@ -233,14 +324,14 @@ async function start(): Promise<void> {
   }
 
   async function createKey(): Promise<void> {
-    const created = await api<{ key: string; prefix: string }>(clerk, "POST", "keys");
+    const created = await api(clerk, "POST", "keys", isCreatedKey);
     shownKeyPrefix = created.prefix;
     try {
       await refresh();
     } catch (error) {
       show("keys");
       message("keys-error", describe(error));
-      element<HTMLButtonElement>("create-key").disabled = false;
+      elementOf("create-key", HTMLButtonElement).disabled = false;
     }
     showNewKey(created.key);
   }
@@ -254,16 +345,16 @@ async function start(): Promise<void> {
     }
   }
 
-  const answers = element<HTMLFormElement>("answers-form");
+  const answers = elementOf("answers-form", HTMLFormElement);
   answers.addEventListener("submit", async (event) => {
     event.preventDefault();
     message("answers-error", "");
     const data = new FormData(answers);
-    const button = answers.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+    const button = submitButton(answers);
     if (button) button.disabled = true;
     const firstTime = account === null;
     try {
-      await api(clerk, "PUT", "account", {
+      await request(clerk, "PUT", "account", {
         name: data.get("name"),
         company: data.get("company"),
         building: data.get("building"),
@@ -289,10 +380,10 @@ async function start(): Promise<void> {
 
   element("edit-answers").addEventListener("click", () => {
     editAnswers(true);
-    element<HTMLInputElement>("name").focus();
+    element("name").focus();
   });
 
-  const createButton = element<HTMLButtonElement>("create-key");
+  const createButton = elementOf("create-key", HTMLButtonElement);
   createButton.addEventListener("click", async () => {
     message("keys-error", "");
     createButton.disabled = true;

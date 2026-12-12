@@ -80,15 +80,15 @@ describe("corpus accounts", () => {
 });
 
 // Deletes every row in the download key tables, so never point TEST_DATABASE_URL at real data.
-const url = process.env.TEST_DATABASE_URL;
+const url = process.env.TEST_DATABASE_URL ?? "";
 
 describe.skipIf(!url)("getDownloadAccounts", () => {
   let db: DbClient;
   let sql: SQL;
 
   beforeEach(async () => {
-    db ??= await createDb(url as string);
-    sql ??= new SQL({ url: url as string, max: 1 });
+    db ??= await createDb(url);
+    sql ??= new SQL({ url: url, max: 1 });
     await sql`DELETE FROM download_key_usage`;
     await sql`DELETE FROM download_keys`;
     await sql`DELETE FROM download_accounts`;

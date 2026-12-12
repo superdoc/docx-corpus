@@ -7,6 +7,19 @@ import {
 } from "@aws-sdk/client-s3";
 import type { R2Config, Storage } from "./types";
 
+export function isMissingObjectError(err: unknown, name: string): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  if ("name" in err && err.name === name) return true;
+  if (!("$metadata" in err)) return false;
+  const metadata = err.$metadata;
+  return (
+    typeof metadata === "object" &&
+    metadata !== null &&
+    "httpStatusCode" in metadata &&
+    metadata.httpStatusCode === 404
+  );
+}
+
 export function createR2Client(config: R2Config): S3Client {
   return new S3Client({
     region: "auto",
@@ -32,8 +45,8 @@ export function createR2Storage(config: R2Config): Storage {
     try {
       await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
       return true;
-    } catch (err: any) {
-      if (err.name === "NotFound" || err.$metadata?.httpStatusCode === 404) {
+    } catch (err) {
+      if (isMissingObjectError(err, "NotFound")) {
         return false;
       }
       throw err;
@@ -46,8 +59,8 @@ export function createR2Storage(config: R2Config): Storage {
         const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
         if (!response.Body) return null;
         return new Uint8Array(await response.Body.transformToByteArray());
-      } catch (err: any) {
-        if (err.name === "NoSuchKey" || err.$metadata?.httpStatusCode === 404) {
+      } catch (err) {
+        if (isMissingObjectError(err, "NoSuchKey")) {
           return null;
         }
         throw err;

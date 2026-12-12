@@ -5,7 +5,9 @@ const out = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n
 
 if (process.argv[2] === "die-on-start") process.exit(1);
 if (process.argv[2] === "hang-on-start") {
-  writeFileSync(process.argv[3], String(process.pid));
+  const pidFile = process.argv[3];
+  if (pidFile === undefined) throw new Error("hang-on-start needs a pid file path");
+  writeFileSync(pidFile, String(process.pid));
   out({ ready: true });
   setInterval(() => {}, 1_000);
   await new Promise(() => {});
@@ -19,9 +21,12 @@ for await (const line of console) {
   if (!path) continue;
   const [behavior, arg] = readFileSync(path, "utf8").split(":");
 
-  if (behavior === "crash-once" && !existsSync(arg)) {
-    writeFileSync(arg, "");
-    process.exit(1);
+  if (behavior === "crash-once") {
+    if (arg === undefined) throw new Error("crash-once needs a marker file path");
+    if (!existsSync(arg)) {
+      writeFileSync(arg, "");
+      process.exit(1);
+    }
   }
   if (behavior === "crash") process.exit(1);
   if (behavior === "hang") await new Promise(() => {});

@@ -5,7 +5,14 @@ import {
   RETRYABLE_ERRORS,
   type RetryKind,
 } from "@docx-corpus/extractor";
-import { ConfigError, createDb, loadDatabaseUrl, loadStorage } from "@docx-corpus/shared";
+import {
+  ConfigError,
+  createDb,
+  loadDatabaseUrl,
+  loadStorage,
+  writeErrorLine,
+  writeLine,
+} from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 
 const HELP = `
@@ -75,13 +82,13 @@ export async function runExtract(args: string[]) {
     retryErrors,
   };
 
-  console.log("Text Extractor");
-  console.log("==============");
-  console.log(`Storage: ${location}`);
-  console.log(`Workers: ${config.workers}`);
-  console.log(`Batch:   ${config.limit ?? "all"}`);
-  if (retryErrors) console.log(`Retry:   ${retryErrors} errors`);
-  console.log("");
+  writeLine("Text Extractor");
+  writeLine("==============");
+  writeLine(`Storage: ${location}`);
+  writeLine(`Workers: ${config.workers}`);
+  writeLine(`Batch:   ${config.limit ?? "all"}`);
+  if (retryErrors) writeLine(`Retry:   ${retryErrors} errors`);
+  writeLine("");
 
   let failed = false;
   try {
@@ -89,9 +96,9 @@ export async function runExtract(args: string[]) {
   } catch (err) {
     failed = true;
     if (err instanceof IncompleteExtractionError) {
-      console.error(`Extraction incomplete: ${err.message}`);
+      writeErrorLine(`Extraction incomplete: ${err.message}`);
     } else {
-      console.error("Fatal error:", err);
+      writeErrorLine(`Fatal error: ${Bun.inspect(err)}`);
     }
   } finally {
     await db.close();
@@ -102,7 +109,11 @@ export async function runExtract(args: string[]) {
 /** The `--retry-errors` kind, or undefined when the flag is absent. */
 export function retryKind(value: string | undefined): RetryKind | undefined {
   if (value === undefined) return undefined;
-  if (Object.hasOwn(RETRYABLE_ERRORS, value)) return value as RetryKind;
+  if (isRetryKind(value)) return value;
   const kinds = Object.keys(RETRYABLE_ERRORS).join(", ");
   throw new ConfigError(`--retry-errors must be one of ${kinds}, got "${value}"`);
+}
+
+function isRetryKind(value: string): value is RetryKind {
+  return Object.hasOwn(RETRYABLE_ERRORS, value);
 }

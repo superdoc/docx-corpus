@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { ConfigError, loadDatabaseUrl } from "@docx-corpus/shared";
+import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { parseFlags } from "../flags";
 
@@ -118,7 +118,7 @@ const defaultDeps: DbDeps = {
   databaseUrl: loadDatabaseUrl,
   migrationsDir: resolve(import.meta.dir, "../../../db/migrations"),
   runFile: runWithPsql,
-  log: (line) => console.log(line),
+  log: (line) => writeLine(line),
 };
 
 /** Every NNN_*.sql file in the directory, in name order, with the SHA-256 of its bytes. */
@@ -150,10 +150,11 @@ export function pendingMigrations(files: Migration[], applied: Applied[]): Migra
 }
 
 async function readApplied(sql: SQL): Promise<Applied[]> {
-  const [{ exists }] = await sql<{ exists: boolean }[]>`
+  const [row] = await sql<{ exists: boolean }[]>`
     SELECT to_regclass('schema_migrations') IS NOT NULL AS exists
   `;
-  if (!exists) return [];
+  if (!row) throw new Error("SELECT to_regclass returned no row");
+  if (!row.exists) return [];
   return sql<Applied[]>`SELECT name, sha256 FROM schema_migrations ORDER BY name COLLATE "C"`;
 }
 
@@ -169,10 +170,12 @@ async function ensureTable(sql: SQL): Promise<void> {
 
 /** Holds a session advisory lock until the connection closes, so two runs cannot apply the same file. */
 async function lock(sql: SQL): Promise<void> {
-  const [{ locked }] = await sql<{ locked: boolean }[]>`
+  const [row] = await sql<{ locked: boolean }[]>`
     SELECT pg_try_advisory_lock(hashtext('corpus db migrate')) AS locked
   `;
-  if (!locked) throw new ConfigError("another corpus db migrate is running against this database");
+  if (!row) throw new Error("SELECT pg_try_advisory_lock returned no row");
+  if (!row.locked)
+    throw new ConfigError("another corpus db migrate is running against this database");
 }
 
 async function record(sql: SQL, file: Migration): Promise<void> {
@@ -182,7 +185,7 @@ async function record(sql: SQL, file: Migration): Promise<void> {
 export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
   if (args[0] !== "migrate") {
     if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
-      console.log(HELP);
+      writeLine(HELP);
       return;
     }
     throw new ConfigError(USAGE);

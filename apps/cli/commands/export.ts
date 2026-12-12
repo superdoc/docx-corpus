@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { writeErrorLine, writeLine } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
 
 const HELP = `
@@ -42,12 +43,12 @@ export async function runExport(args: string[]) {
   if (flags.private) uvArgs.push("--private");
   uvArgs.push("--output", flags.output);
 
-  console.log("HuggingFace Export");
-  console.log("==================");
-  console.log(`Script: ${scriptPath}`);
-  console.log(`Output: ${flags.output}`);
-  console.log(`Push:   ${flags.push ? "yes" : "no (dry run)"}`);
-  console.log("");
+  writeLine("HuggingFace Export");
+  writeLine("==================");
+  writeLine(`Script: ${scriptPath}`);
+  writeLine(`Output: ${flags.output}`);
+  writeLine(`Push:   ${flags.push ? "yes" : "no (dry run)"}`);
+  writeLine("");
 
   const proc = Bun.spawn(uvArgs, {
     cwd: resolve(import.meta.dir, "../../.."),
@@ -57,7 +58,7 @@ export async function runExport(args: string[]) {
   const exitCode = await proc.exited;
 
   if (exitCode !== 0) {
-    console.error(`\nExport failed with exit code ${exitCode}`);
+    writeErrorLine(`\nExport failed with exit code ${exitCode}`);
     process.exit(1);
   }
 }

@@ -16,6 +16,7 @@ import {
   type R2Config,
   type Storage,
   section,
+  writeLine,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import pLimit from "p-limit";
@@ -552,7 +553,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     }
 
     const duration = Date.now() - startTime;
-    console.log(`Done in ${formatDuration(duration)}`);
+    writeLine(`Done in ${formatDuration(duration)}`);
   } finally {
     clearInterval(keepAlive);
     process.off("SIGINT", cleanup);

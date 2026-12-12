@@ -46,7 +46,7 @@ describe("ccFetchInvoker", () => {
     };
     const request: CcFetchRequest = { crawlId: "C", records: [] };
     expect(await ccFetchInvoker(send)(request)).toEqual({ results: [] });
-    expect(sent[0].input).toMatchObject({
+    expect(sent[0]?.input).toMatchObject({
       FunctionName: "cc-fetch",
       InvocationType: "RequestResponse",
       Payload: JSON.stringify(request),
@@ -160,14 +160,15 @@ describe("lambdaSource", () => {
     const { invoke, requests, maxInFlight } = recordingInvoke(existsAll);
     const source = lambdaSource({ invoke, staging, invocations: 2, batchSize: 2, lingerMs: 1 });
     expect(source.concurrency).toBe(4);
-    const urls = ["a", "b", "c", "d", "e", "f", "g"].map((x) => `https://${x}.example/x.docx`);
+    const exampleUrl = (x: string) => `https://${x}.example/x.docx`;
+    const urls = ["a", "b", "c", "d", "e", "f", "g"].map(exampleUrl);
     await Promise.all(urls.map((url) => source.fetch(record(url), fetchOptions)));
     expect(requests.map((r) => r.records.length)).toEqual([2, 2, 2, 1]);
     expect(requests[0]).toEqual({
       crawlId: "C",
       records: [
-        { url: urls[0], warcFilename: record("").filename, offset: 100, length: 50 },
-        { url: urls[1], warcFilename: record("").filename, offset: 100, length: 50 },
+        { url: exampleUrl("a"), warcFilename: record("").filename, offset: 100, length: 50 },
+        { url: exampleUrl("b"), warcFilename: record("").filename, offset: 100, length: 50 },
       ],
     });
     expect(maxInFlight()).toBe(2);
@@ -357,7 +358,7 @@ describe("processRecord with cc-fetch results", () => {
         error_message: "File too small to be valid docx",
       },
     ]);
-    expect(outcomes[0].id).toStartWith("failed-");
+    expect(outcomes[0]?.id).toStartWith("failed-");
     expect(stats.failed).toBe(1);
     expect(bucket.log).toEqual([]);
   });

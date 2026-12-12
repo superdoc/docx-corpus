@@ -17,7 +17,15 @@ export interface CcFetchRequest {
  * `staged`: a valid docx not yet in `documents/`, uploaded to `stagingKey` for the CLI to promote
  * or drop. `exists`: a valid docx already in `documents/`; nothing was uploaded.
  */
-export type CcFetchStatus = "staged" | "exists" | "invalid" | "fetch_failed" | "storage_failed";
+export const CC_FETCH_STATUSES = [
+  "staged",
+  "exists",
+  "invalid",
+  "fetch_failed",
+  "storage_failed",
+] as const;
+
+export type CcFetchStatus = (typeof CC_FETCH_STATUSES)[number];
 
 /** One result per request record, in request order. */
 export interface CcFetchResult {
@@ -32,4 +40,32 @@ export interface CcFetchResult {
 
 export interface CcFetchResponse {
   results: CcFetchResult[];
+}
+
+const optional = (value: unknown, type: "string" | "number") =>
+  value === undefined || typeof value === type;
+
+function isCcFetchResult(value: unknown): value is CcFetchResult {
+  if (typeof value !== "object" || value === null) return false;
+  const fields = new Map<string, unknown>(Object.entries(value));
+  const field = (name: keyof CcFetchResult) => fields.get(name);
+  return (
+    typeof field("url") === "string" &&
+    CC_FETCH_STATUSES.some((status) => status === field("status")) &&
+    optional(field("sha256"), "string") &&
+    optional(field("sizeBytes"), "number") &&
+    optional(field("stagingKey"), "string") &&
+    optional(field("contentDisposition"), "string") &&
+    optional(field("error"), "string")
+  );
+}
+
+export function isCcFetchResponse(value: unknown): value is CcFetchResponse {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "results" in value &&
+    Array.isArray(value.results) &&
+    value.results.every(isCcFetchResult)
+  );
 }

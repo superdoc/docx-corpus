@@ -16,8 +16,9 @@ import {
   type Topic,
   TYPE_LABELS,
 } from "@docx-corpus/shared/taxonomy";
+import { logWorkerError } from "@docx-corpus/shared/worker-log";
 
-export type Row = Record<string, any>;
+export type Row = Record<string, unknown>;
 export type QueryFn = (text: string, params?: unknown[]) => Promise<Row[]>;
 
 export interface ResponseCache {
@@ -52,6 +53,77 @@ interface DocumentRow {
   language: string | null;
   word_count: number | null;
   classification_confidence: number | null;
+}
+
+interface HeroRow {
+  total: number;
+  languages: number;
+  avg_confidence: number | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isNumberOrNull(value: unknown): value is number | null {
+  return value === null || typeof value === "number";
+}
+
+function isFacet<Id extends string>(isId: (value: unknown) => value is Id) {
+  return (value: unknown): value is Facet<Id> =>
+    isRecord(value) && isId(value.id) && typeof value.count === "number";
+}
+
+function isLanguageFacet(value: unknown): value is LanguageFacet {
+  return isRecord(value) && typeof value.code === "string" && typeof value.count === "number";
+}
+
+function isHeroRow(value: unknown): value is HeroRow {
+  return (
+    isRecord(value) &&
+    typeof value.total === "number" &&
+    typeof value.languages === "number" &&
+    isNumberOrNull(value.avg_confidence)
+  );
+}
+
+function isTotalRow(value: unknown): value is { total: number } {
+  return isRecord(value) && typeof value.total === "number";
+}
+
+function isDocumentRow(value: unknown): value is DocumentRow {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.sha256 === "string" &&
+    isStringOrNull(value.filename) &&
+    isDocumentType(value.document_type) &&
+    (value.document_topic === null || isTopic(value.document_topic)) &&
+    isStringOrNull(value.language) &&
+    isNumberOrNull(value.word_count) &&
+    isNumberOrNull(value.classification_confidence)
+  );
+}
+
+function isIdRow(value: unknown): value is { id: string } {
+  return isRecord(value) && typeof value.id === "string";
+}
+
+function isPrefixRow(value: unknown): value is { prefix: string } {
+  return isRecord(value) && typeof value.prefix === "string";
+}
+
+function checkRow<T>(row: Row, is: (value: unknown) => value is T, what: string): T {
+  if (!is(row)) throw new Error(`Unexpected ${what} row from the database`);
+  return row;
+}
+
+function checkRows<T>(rows: Row[], is: (value: unknown) => value is T, what: string): T[] {
+  return rows.map((row) => checkRow(row, is, what));
 }
 
 const LANG_NAMES: Record<string, string> = {
@@ -272,7 +344,7 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
         isHead,
       );
     }
-    console.error(
+    logWorkerError(
       `${new URL(request.url).pathname} error:`,
       err instanceof Error ? err.message : err,
     );
@@ -346,10 +418,14 @@ async function handleStats(query: QueryFn): Promise<Response> {
     `),
   ]);
 
-  const hero = heroRows[0] ?? { total: 0, languages: 0, avg_confidence: null };
-  const types = typeRows as Facet<DocumentType>[];
-  const topics = topicRows as Facet<Topic>[];
-  const languages = langRows as LanguageFacet[];
+  const [heroRow] = heroRows;
+  const hero: HeroRow =
+    heroRow === undefined
+      ? { total: 0, languages: 0, avg_confidence: null }
+      : checkRow(heroRow, isHeroRow, "stats");
+  const types = checkRows(typeRows, isFacet(isDocumentType), "type facet");
+  const topics = checkRows(topicRows, isFacet(isTopic), "topic facet");
+  const languages = checkRows(langRows, isLanguageFacet, "language facet");
   const totalClassified = types.reduce((s, t) => s + t.count, 0);
 
   return json(
@@ -388,22 +464,22 @@ async function handleStats(query: QueryFn): Promise<Response> {
 
 // ---------- shared filter builder ----------
 
-const FILTER_COLUMNS = {
-  type: "document_type",
-  topic: "document_topic",
-  lang: "language",
-} as const;
+const FILTER_COLUMNS = [
+  ["type", "document_type"],
+  ["topic", "document_topic"],
+  ["lang", "language"],
+] as const;
 
 // `exclude` drops one dimension so its facet counts stay visible for every option.
 function buildFilters(
   filters: Filters,
-  exclude?: keyof typeof FILTER_COLUMNS,
+  exclude?: (typeof FILTER_COLUMNS)[number][0],
 ): { where: string; params: unknown[]; paramIndex: number } {
   const conditions: string[] = ["status = 'uploaded'", "document_type IS NOT NULL"];
   const params: unknown[] = [];
 
-  for (const [key, column] of Object.entries(FILTER_COLUMNS)) {
-    const value = key === exclude ? undefined : filters[key as keyof typeof FILTER_COLUMNS];
+  for (const [key, column] of FILTER_COLUMNS) {
+    const value = key === exclude ? undefined : filters[key];
     if (value) {
       params.push(value);
       conditions.push(`${column} = $${params.length}`);
@@ -467,8 +543,9 @@ async function handleDocuments(
     ),
   ]);
 
-  const total = (countResult[0]?.total as number | undefined) ?? 0;
-  const documents = (rows as DocumentRow[]).map((r) => ({
+  const [countRow] = countResult;
+  const total = countRow === undefined ? 0 : checkRow(countRow, isTotalRow, "count").total;
+  const documents = checkRows(rows, isDocumentRow, "document").map((r) => ({
     id: r.id,
     sha256: r.sha256,
     filename: r.filename,
@@ -479,15 +556,15 @@ async function handleDocuments(
     confidence: r.classification_confidence,
   }));
 
-  const languages = langCounts as LanguageFacet[];
+  const languages = checkRows(langCounts, isLanguageFacet, "language facet");
   const langTotal = languages.reduce((s, l) => s + l.count, 0);
   const facets = {
-    types: (typeCounts as Facet<DocumentType>[]).map((t) => ({
+    types: checkRows(typeCounts, isFacet(isDocumentType), "type facet").map((t) => ({
       id: t.id,
       label: TYPE_LABELS[t.id],
       count: t.count,
     })),
-    topics: (topicCounts as Facet<Topic>[]).map((t) => ({
+    topics: checkRows(topicCounts, isFacet(isTopic), "topic facet").map((t) => ({
       id: t.id,
       label: TOPIC_LABELS[t.id],
       count: t.count,
@@ -558,7 +635,7 @@ async function handleSignedManifest(
   const headers = manifestHeaders(filters, "private, no-store");
   if (isHead) return new Response(null, { status: 200, headers });
   const signingKey = await deps.signingKey;
-  const kid = String(row.prefix);
+  const kid = checkRow(row, isPrefixRow, "download key").prefix;
   const exp = Math.floor((deps.now?.() ?? new Date()).getTime() / 1000) + SIGNED_URL_TTL_SECONDS;
   return handleManifest(
     deps.query,
@@ -579,7 +656,7 @@ async function handleManifest(
   const text = `SELECT id FROM documents WHERE ${where} AND id > $${paramIndex}
                 ORDER BY id LIMIT $${paramIndex + 1}`;
   const fetchPage = async (after: string, size: number) =>
-    (await query(text, [...params, after, size])) as { id: string }[];
+    checkRows(await query(text, [...params, after, size]), isIdRow, "manifest");
 
   const encoder = new TextEncoder();
   let emitted = 0;
@@ -601,7 +678,9 @@ async function handleManifest(
         return;
       }
       requested = Math.min(MANIFEST_PAGE_SIZE, remaining);
-      rows = await fetchPage(rows[rows.length - 1].id, requested);
+      const last = rows.at(-1);
+      if (last === undefined) throw new Error("Manifest page is unexpectedly empty");
+      rows = await fetchPage(last.id, requested);
     },
   });
 

@@ -43,17 +43,45 @@ export interface LambdaContext {
   getRemainingTimeInMillis(): number;
 }
 
-type AwsError = { name?: string; message?: string; $metadata?: { httpStatusCode?: number } };
+/** The commoncrawl bucket client calls awsDeps makes; an S3Client satisfies it. */
+export interface CommonCrawlClient {
+  send(
+    command: GetObjectCommand,
+  ): Promise<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>;
+}
+
+/** The R2 client calls awsDeps makes; an S3Client satisfies it. */
+export interface R2Client {
+  send(command: HeadObjectCommand): Promise<unknown>;
+  send(command: PutObjectCommand): Promise<unknown>;
+}
+
+type AwsError = { name?: string; message?: string; httpStatusCode?: number };
+
+function awsError(err: unknown): AwsError {
+  if (typeof err !== "object" || err === null) return {};
+  const metadata = "$metadata" in err ? err.$metadata : undefined;
+  return {
+    name: "name" in err && typeof err.name === "string" ? err.name : undefined,
+    message: "message" in err && typeof err.message === "string" ? err.message : undefined,
+    httpStatusCode:
+      typeof metadata === "object" &&
+      metadata !== null &&
+      "httpStatusCode" in metadata &&
+      typeof metadata.httpStatusCode === "number"
+        ? metadata.httpStatusCode
+        : undefined,
+  };
+}
 
 function errorText(err: unknown): string {
-  const { name, message } = (err ?? {}) as AwsError;
+  const { name, message } = awsError(err);
   return name && name !== "Error" ? `${name}: ${message}` : String(message ?? err);
 }
 
 /** SlowDown, 429, 5xx, and errors without an HTTP response (network failures) are worth retrying. */
 function isRetryable(err: unknown): boolean {
-  const { name, $metadata } = (err ?? {}) as AwsError;
-  const status = $metadata?.httpStatusCode;
+  const { name, httpStatusCode: status } = awsError(err);
   return name === "SlowDown" || status === undefined || status === 429 || status >= 500;
 }
 
@@ -141,7 +169,9 @@ export function createHandler(deps: Deps) {
 
     const counts: Record<string, number> = {};
     for (const { status } of results) counts[status] = (counts[status] ?? 0) + 1;
-    console.log(JSON.stringify({ crawlId: event.crawlId, records: records.length, ...counts }));
+    process.stdout.write(
+      `${JSON.stringify({ crawlId: event.crawlId, records: records.length, ...counts })}\n`,
+    );
     return { results };
   };
 }
@@ -152,7 +182,7 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-export function awsDeps(commoncrawl: S3Client, r2: S3Client, bucket: string): Deps {
+export function awsDeps(commoncrawl: CommonCrawlClient, r2: R2Client, bucket: string): Deps {
   return {
     async getRange(key, range) {
       const { Body } = await commoncrawl.send(
@@ -166,8 +196,8 @@ export function awsDeps(commoncrawl: S3Client, r2: S3Client, bucket: string): De
         await r2.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
         return true;
       } catch (err) {
-        const { name, $metadata } = err as AwsError;
-        if (name === "NotFound" || $metadata?.httpStatusCode === 404) return false;
+        const { name, httpStatusCode } = awsError(err);
+        if (name === "NotFound" || httpStatusCode === 404) return false;
         throw err;
       }
     },

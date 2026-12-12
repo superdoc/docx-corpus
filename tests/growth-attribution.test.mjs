@@ -6,9 +6,12 @@ import {
   ctaPayload,
   installGrowthAttribution,
 } from "../apps/site/src/lib/growth-attribution.mjs";
+/** @import { GrowthClickListener, GrowthDocument, GrowthWindow } from "../apps/site/src/lib/growth-attribution.mjs" */
 function surface() {
-  const calls = [],
-    listeners = new Map();
+  /** @type {unknown[][]} */
+  const calls = [];
+  /** @type {Map<string, Set<GrowthClickListener>>} */
+  const listeners = new Map();
   const navigation = { prevented: 0, stopped: 0, assigned: 0, replaced: 0 };
   const win = {
     location: {
@@ -26,17 +29,18 @@ function surface() {
     navigator: {},
     gtag: (...args) => calls.push(args),
   };
-  const doc = {
+  const doc = /** @satisfies {GrowthDocument} */ ({
     addEventListener(name, fn) {
-      if (!listeners.has(name)) listeners.set(name, new Set());
-      listeners.get(name).add(fn);
+      const callbacks = listeners.get(name) ?? new Set();
+      callbacks.add(fn);
+      listeners.set(name, callbacks);
     },
     removeEventListener(name, fn) {
       const callbacks = listeners.get(name);
       callbacks?.delete(fn);
       if (!callbacks?.size) listeners.delete(name);
     },
-  };
+  });
   const anchor = {
     getAttribute: () => "https://superdoc.dev/?utm_source=ooxml.dev&email=private@example.com",
     closest: () => null,
@@ -112,28 +116,29 @@ await test("payload excludes arbitrary keys and only accepts bounded enums", () 
   );
 });
 await test("respects opt-out, DNT, GPC and private/non-production surfaces", () => {
+  let { win } = surface();
   for (const mutate of [
-    (w) => {
-      w.superdocAnalyticsOptOut = true;
+    () => {
+      win.superdocAnalyticsOptOut = true;
     },
-    (w) => {
-      w.navigator.doNotTrack = "1";
+    () => {
+      win.navigator.doNotTrack = "1";
     },
-    (w) => {
-      w.navigator.globalPrivacyControl = true;
+    () => {
+      win.navigator.globalPrivacyControl = true;
     },
-    (w) => {
-      w.location.hostname = "localhost";
+    () => {
+      win.location.hostname = "localhost";
     },
-    (w) => {
-      w.location.pathname = "/account";
+    () => {
+      win.location.pathname = "/account";
     },
-    (w) => {
-      w.gtag = undefined;
+    () => {
+      win.gtag = undefined;
     },
   ]) {
-    const { win } = surface();
-    mutate(win);
+    ({ win } = surface());
+    mutate();
     assert.equal(analyticsAllowed(win, "ooxml_dev"), false);
   }
 });
@@ -148,7 +153,7 @@ await test("single listener preserves navigation and never emits raw link/query 
   assert.equal(s.listenerCount(), 1);
   s.dispatch();
   assert.equal(s.calls.length, 1);
-  assert.equal(s.calls[0][1], "superdoc_cta_clicked");
+  assert.equal(s.calls[0]?.[1], "superdoc_cta_clicked");
   assert.doesNotMatch(JSON.stringify(s.calls), /private|email=|utm_/);
   assert.equal(s.click.defaultPrevented, false);
   assert.deepEqual(s.navigation, { prevented: 0, stopped: 0, assigned: 0, replaced: 0 });
@@ -170,20 +175,24 @@ await test("single listener preserves navigation and never emits raw link/query 
 await test("event context replaces inherited page URL, title and referrer with constants", () => {
   const s = surface();
   s.win.location.href = "https://ooxml.dev/private-file?email=private@example.com#secret";
-  s.doc.title = "Private document title";
-  s.doc.referrer = "https://customer.example/private-case";
   const inherited = {
     page_location: s.win.location.href,
-    page_title: s.doc.title,
-    page_referrer: s.doc.referrer,
+    page_title: "Private document title",
+    page_referrer: "https://customer.example/private-case",
   };
-  s.win.gtag = (_command, _name, payload) => s.calls.push({ ...inherited, ...payload });
+  s.doc.title = inherited.page_title;
+  s.doc.referrer = inherited.page_referrer;
+  /** @type {Record<string, string>[]} */
+  const events = [];
+  s.win.gtag = /** @satisfies {NonNullable<GrowthWindow["gtag"]>} */ (
+    (_command, _name, payload) => events.push({ ...inherited, ...payload })
+  );
   installGrowthAttribution({ ...s, sourceProject: "ooxml_dev", measurementId: "G-SYNTHETIC" });
   s.dispatch();
-  assert.equal(s.calls[0].page_location, "https://ooxml.dev/");
-  assert.equal(s.calls[0].page_title, "SuperDoc / ooxml_dev");
-  assert.equal(s.calls[0].page_referrer, "");
-  assert.doesNotMatch(JSON.stringify(s.calls), /private|Private|secret|customer\.example/);
+  assert.equal(events[0]?.page_location, "https://ooxml.dev/");
+  assert.equal(events[0]?.page_title, "SuperDoc / ooxml_dev");
+  assert.equal(events[0]?.page_referrer, "");
+  assert.doesNotMatch(JSON.stringify(events), /private|Private|secret|customer\.example/);
 });
 await test("client-side router prevention does not hide CTA intent", () => {
   const s = surface();

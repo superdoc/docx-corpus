@@ -1,18 +1,21 @@
 // Growth contract v1: aggregate first-party CTA signals, never document/user content.
-const PROJECTS = Object.freeze({
-  homepage: ["superdoc.dev", "www.superdoc.dev"],
-  ooxml_dev: ["ooxml.dev", "www.ooxml.dev"],
-  docx_tools: ["docx.tools", "www.docx.tools"],
-  docx_corpus: ["docxcorp.us", "www.docxcorp.us"],
-  docs: ["docs.superdoc.dev"],
-});
+const PROJECTS = new Map([
+  ["homepage", ["superdoc.dev", "www.superdoc.dev"]],
+  ["ooxml_dev", ["ooxml.dev", "www.ooxml.dev"]],
+  ["docx_tools", ["docx.tools", "www.docx.tools"]],
+  ["docx_corpus", ["docxcorp.us", "www.docxcorp.us"]],
+  ["docs", ["docs.superdoc.dev"]],
+]);
 const PLACEMENTS = new Set(["header", "footer", "hero", "content", "pricing"]);
 const INSTALLED = new WeakMap();
 
+/**
+ * @param {import("./growth-attribution.mjs").GrowthWindow | undefined} win
+ * @param {string} sourceProject
+ */
 export function analyticsAllowed(win, sourceProject) {
   return Boolean(
-    Object.hasOwn(PROJECTS, sourceProject) &&
-    PROJECTS[sourceProject]?.includes(win?.location?.hostname) &&
+    PROJECTS.get(sourceProject)?.includes(win?.location?.hostname ?? "") &&
     typeof win?.gtag === "function" &&
     win?.navigator?.globalPrivacyControl !== true &&
     ![win?.navigator?.doNotTrack, win?.doNotTrack].some((value) =>
@@ -25,6 +28,10 @@ export function analyticsAllowed(win, sourceProject) {
 
 // Classify locally. Observed URLs, queries, fragments, referrers, anchor text
 // and document IDs are never copied into this event.
+/**
+ * @param {string} href
+ * @param {string} origin
+ */
 export function classifyDestination(href, origin) {
   let url;
   try {
@@ -49,14 +56,18 @@ export function classifyDestination(href, origin) {
   return null;
 }
 
+/** @param {import("./growth-attribution.mjs").CtaInput} input */
 export function ctaPayload({ sourceProject, measurementId, destination, placement }) {
+  const hosts = PROJECTS.get(sourceProject);
   if (
-    !Object.hasOwn(PROJECTS, sourceProject) ||
+    !hosts ||
     !/^G-[A-Z0-9]+$/.test(measurementId ?? "") ||
     !["superdoc_home", "docs", "quickstart", "pricing", "signup"].includes(destination) ||
     !PLACEMENTS.has(placement)
   )
     return null;
+  const [canonicalHost] = hosts;
+  if (!canonicalHost) throw new Error(`No canonical host for ${sourceProject}`);
   return Object.freeze({
     send_to: measurementId,
     event_version: "growth-v1",
@@ -65,12 +76,13 @@ export function ctaPayload({ sourceProject, measurementId, destination, placemen
     placement,
     // gtag otherwise inherits location, title and referrer from the page.
     // These event-scoped constants do not change the site's existing tag config.
-    page_location: `https://${PROJECTS[sourceProject][0]}/`,
+    page_location: `https://${canonicalHost}/`,
     page_title: `SuperDoc / ${sourceProject}`,
     page_referrer: "",
   });
 }
 
+/** @param {Partial<import("./growth-attribution.mjs").InstallInput>} [input] */
 export function installGrowthAttribution({
   sourceProject,
   measurementId,
@@ -80,17 +92,22 @@ export function installGrowthAttribution({
   if (
     !win ||
     !doc ||
-    !Object.hasOwn(PROJECTS, sourceProject) ||
-    !/^G-[A-Z0-9]+$/.test(measurementId ?? "")
+    sourceProject === undefined ||
+    !PROJECTS.has(sourceProject) ||
+    measurementId === undefined ||
+    !/^G-[A-Z0-9]+$/.test(measurementId)
   )
     return () => {};
   if (INSTALLED.has(doc)) return () => {};
+  /** @type {import("./growth-attribution.mjs").GrowthClickListener} */
   const click = (event) => {
     try {
       if (!analyticsAllowed(win, sourceProject) || event.button > 0) return;
       const anchor = event.target?.closest?.("a[href]");
       if (!anchor) return;
-      const destination = classifyDestination(anchor.getAttribute("href"), win.location.origin);
+      const href = anchor.getAttribute("href");
+      if (href === null) return;
+      const destination = classifyDestination(href, win.location.origin);
       if (!destination) return;
       // Only external referrals or a specific conversion CTA, never ordinary home navigation.
       if (sourceProject === "homepage" && destination === "superdoc_home") return;
@@ -98,15 +115,16 @@ export function installGrowthAttribution({
       const explicit = anchor
         .closest("[data-growth-placement]")
         ?.getAttribute("data-growth-placement");
-      const placement = PLACEMENTS.has(explicit)
-        ? explicit
-        : anchor.closest("footer")
-          ? "footer"
-          : anchor.closest("header, nav")
-            ? "header"
-            : "content";
+      const placement =
+        explicit && PLACEMENTS.has(explicit)
+          ? explicit
+          : anchor.closest("footer")
+            ? "footer"
+            : anchor.closest("header, nav")
+              ? "header"
+              : "content";
       const payload = ctaPayload({ sourceProject, measurementId, destination, placement });
-      if (payload) win.gtag("event", "superdoc_cta_clicked", payload);
+      if (payload) win.gtag?.("event", "superdoc_cta_clicked", payload);
     } catch {
       /* Analytics must never interrupt navigation or the developer tool. */
     }

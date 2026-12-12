@@ -12,7 +12,16 @@ const migrations = readdirSync(new URL("migrations/", dbDir))
   .filter((f) => f.endsWith(".sql"))
   .sort();
 
-async function snapshot(sql: SQL, schema: string) {
+interface Snapshot {
+  relations: unknown;
+  columns: unknown;
+  constraints: unknown;
+  indexes: unknown;
+  functions: unknown;
+  triggers: unknown;
+}
+
+async function snapshot(sql: SQL, schema: string): Promise<Snapshot> {
   return {
     relations: await sql`
       SELECT c.relname, c.relkind FROM pg_class c
@@ -54,7 +63,8 @@ async function snapshot(sql: SQL, schema: string) {
 }
 
 test.skipIf(!url)("db/schema.sql already contains every migration", async () => {
-  const sql = new SQL({ url: url as string, max: 1 });
+  if (!url) throw new Error("TEST_DATABASE_URL is not set");
+  const sql = new SQL({ url, max: 1 });
   const schema = `schema_replay_${process.pid}`;
   try {
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -62,7 +72,8 @@ test.skipIf(!url)("db/schema.sql already contains every migration", async () => 
     await sql.unsafe(`SET search_path TO ${schema}`);
     await sql.unsafe(await read("schema.sql"));
     const fromSchema = await snapshot(sql, schema);
-    expect(fromSchema.relations.length).toBeGreaterThan(0);
+    expect(fromSchema.relations).toBeArray();
+    expect(fromSchema.relations).not.toHaveLength(0);
 
     for (const file of migrations) {
       await sql.unsafe(await read(`migrations/${file}`));

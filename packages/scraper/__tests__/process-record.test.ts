@@ -12,7 +12,14 @@ import { computeHash } from "../validation";
 // The guarantees under test live in Postgres (transactions, advisory locks), so these tests need
 // a database with db/schema.sql applied. They delete every row in `documents`, so never point
 // TEST_DATABASE_URL at real data. They skip when it is unset.
-const url = process.env.TEST_DATABASE_URL;
+const url = process.env.TEST_DATABASE_URL ?? "";
+
+const config: Config = {
+  crawl: { id: "", concurrency: 1, rateLimitRps: 1, maxRps: 1, minRps: 1, timeoutMs: 1000 },
+  storage: { localPath: "/nonexistent" },
+  database: { url: "postgres://unused" },
+  r2: null,
+};
 
 const stored: string[] = [];
 const storage: Storage = {
@@ -51,8 +58,8 @@ describe.skipIf(!url)("processRecord outcomes", () => {
   let sql: SQL;
 
   beforeEach(async () => {
-    db ??= await createDb(url as string);
-    sql ??= new SQL({ url: url as string });
+    db ??= await createDb(url);
+    sql ??= new SQL({ url: url });
     await sql`DELETE FROM documents`;
   });
 
@@ -79,7 +86,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     return processRecord(record, {
       db: ctxDb,
       source: httpsSource(storage, 1, fetch),
-      config: { crawl: { timeoutMs: 1000 } } as Config,
+      config,
       crawlId,
       stats: { saved: 0, skipped: 0, failed: 0 },
       rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
@@ -100,7 +107,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     expect(recorded).toHaveLength(2);
     expect(recorded.filter((r) => r.startsWith("C1 uploaded "))).toHaveLength(1);
     expect(recorded.filter((r) => r.startsWith("C1 duplicate "))).toHaveLength(1);
-    expect(recorded.map((r) => r.split(" ")[2]).sort()).toEqual([URL_A, URL_B].sort());
+    expect(recorded.map((r) => r.split(" ")[2] ?? "").sort()).toEqual([URL_A, URL_B].sort());
   });
 
   test("two URLs with the same invalid content keep one record each", async () => {
@@ -150,13 +157,14 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       ]);
       const deadline = Date.now() + 2000;
       while (true) {
-        const [row] = await tx`
+        const result: unknown = await tx`
           SELECT EXISTS (
             SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
               AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
           ) AS waiting
         `;
-        if (row.waiting) break;
+        const row: unknown = Array.isArray(result) ? result[0] : undefined;
+        if (typeof row === "object" && row !== null && "waiting" in row && row.waiting) break;
         if (Date.now() >= deadline) throw new Error("Skip never waited for the capture");
         await Bun.sleep(5);
       }
@@ -449,7 +457,7 @@ describe("a fetched duplicate", () => {
         },
       },
       source,
-      config: { crawl: { timeoutMs: 1000 } } as Config,
+      config,
       crawlId: "C1",
       stats: { saved: 0, skipped: 0, failed: 0 },
       rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),

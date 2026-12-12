@@ -93,16 +93,18 @@ const ok: ExtractionResponse = {
 };
 
 let scratch: string;
+let quiet: { mockRestore(): void }[] = [];
 
 beforeEach(async () => {
-  spyOn(console, "log").mockImplementation(() => {});
-  spyOn(console, "error").mockImplementation(() => {});
+  quiet = [
+    spyOn(process.stdout, "write").mockImplementation(() => true),
+    spyOn(process.stderr, "write").mockImplementation(() => true),
+  ];
   scratch = await mkdtemp(join(tmpdir(), "extractor-test-"));
 });
 
 afterEach(async () => {
-  (console.log as unknown as { mockRestore(): void }).mockRestore();
-  (console.error as unknown as { mockRestore(): void }).mockRestore();
+  for (const spy of quiet) spy.mockRestore();
   await rm(scratch, { recursive: true, force: true });
 });
 
@@ -147,10 +149,11 @@ describe("worker crashes", () => {
 
   test("a worker that never starts fails the run before any document is touched", async () => {
     const c = corpus({ a: "ok", b: "ok" });
+    const reason: unknown = expect.stringContaining("Could not start");
 
     await expect(run(c, { startWorker: deadPython, workers: 2 })).rejects.toMatchObject({
       unprocessed: 2,
-      reason: expect.stringContaining("Could not start"),
+      reason,
     });
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
   });
@@ -159,10 +162,11 @@ describe("worker crashes", () => {
     const c = corpus({ a: "ok" });
     const pidFile = join(scratch, "pid");
     const hanging = pythonWorkerFactory([process.execPath, SERVER, "hang-on-start", pidFile]);
+    const reason: unknown = expect.stringContaining("did not start");
 
     await expect(
       run(c, { startWorker: hanging, timeouts: { startMs: 1_000 } }),
-    ).rejects.toMatchObject({ unprocessed: 1, reason: expect.stringContaining("did not start") });
+    ).rejects.toMatchObject({ unprocessed: 1, reason });
 
     const pid = Number(await Bun.file(pidFile).text());
     const alive = () => {

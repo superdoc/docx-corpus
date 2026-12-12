@@ -1,4 +1,4 @@
-import { createDb, type DownloadAccount, loadDatabaseUrl } from "@docx-corpus/shared";
+import { createDb, type DownloadAccount, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 
 const HELP = `
@@ -37,7 +37,7 @@ export interface AccountsDeps {
 
 const defaultDeps: AccountsDeps = {
   openDb: () => createDb(loadDatabaseUrl()),
-  log: (line) => console.log(line),
+  log: (line) => writeLine(line),
 };
 
 /**

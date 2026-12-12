@@ -38,13 +38,15 @@ export async function invokeCdxFilter(
     const settled = await Promise.allSettled(
       batch.map((cdxPath) => options.invoke({ cdxPath, crawlId })),
     );
-    settled.forEach((outcome, j) => {
+    batch.forEach((path, j) => {
+      const outcome = settled[j];
+      if (!outcome) throw new Error(`No invocation outcome for ${path}`);
       if (outcome.status === "fulfilled") {
-        result.queued.push(batch[j]);
+        result.queued.push(path);
       } else {
-        const { reason } = outcome;
+        const reason: unknown = outcome.reason;
         result.failed.push({
-          path: batch[j],
+          path,
           error: reason instanceof Error ? reason.message : String(reason),
         });
       }
@@ -53,7 +55,7 @@ export async function invokeCdxFilter(
       `\r  Invoked ${result.queued.length + result.failed.length}/${shardPaths.length} lambdas`,
     );
   }
-  if (shardPaths.length > 0) console.log();
+  if (shardPaths.length > 0) process.stdout.write("\n");
 
   return result;
 }

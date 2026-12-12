@@ -1,26 +1,56 @@
 import { describe, expect, test } from "bun:test";
-import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { streamCdxFromR2 } from "../commoncrawl/cdx-r2";
 
-const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
+const cdxLine = (url: string) =>
+  JSON.stringify({
+    url,
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    status: "200",
+    digest: "D",
+    length: "1",
+    offset: "0",
+    filename: "f",
+  });
+
+const listing = (key: string, nextToken?: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>bucket</Name>
+  <Contents><Key>${key}</Key></Contents>
+  <IsTruncated>${nextToken !== undefined}</IsTruncated>
+  ${nextToken !== undefined ? `<NextContinuationToken>${nextToken}</NextContinuationToken>` : ""}
+</ListBucketResult>`;
 
 describe("streamCdxFromR2", () => {
   test("follows R2 list continuation tokens", async () => {
-    const pages: Record<string, { Contents: { Key: string }[]; NextContinuationToken?: string }> = {
-      first: { Contents: [{ Key: "cdx-filtered/C/a.jsonl" }], NextContinuationToken: "next" },
-      next: { Contents: [{ Key: "cdx-filtered/C/b.jsonl" }] },
+    const pages = new Map([
+      ["first", listing("cdx-filtered/C/a.jsonl", "next")],
+      ["next", listing("cdx-filtered/C/b.jsonl")],
+    ]);
+    const server = Bun.serve({
+      port: 0,
+      hostname: "localhost",
+      fetch(req) {
+        const { pathname, searchParams } = new URL(req.url);
+        if (searchParams.get("list-type") === "2") {
+          const page = pages.get(searchParams.get("continuation-token") ?? "first");
+          return page === undefined
+            ? new Response(null, { status: 400 })
+            : new Response(page, { headers: { "content-type": "application/xml" } });
+        }
+        if (pathname.startsWith("/bucket/")) {
+          return new Response(`${cdxLine(`https://example.com${pathname.slice(7)}.docx`)}\n`);
+        }
+        return new Response(null, { status: 400 });
+      },
+    });
+    const r2 = {
+      accountId: "test",
+      accessKeyId: "test",
+      secretAccessKey: "test",
+      bucket: "bucket",
+      endpoint: `http://localhost:${server.port}`,
     };
-    const original = S3Client.prototype.send;
-    S3Client.prototype.send = (async (command: unknown) => {
-      if (command instanceof ListObjectsV2Command) {
-        return pages[command.input.ContinuationToken ?? "first"];
-      }
-      if (command instanceof GetObjectCommand) {
-        const url = `https://example.com/${command.input.Key}.docx`;
-        return { Body: { transformToString: async () => `${JSON.stringify({ url })}\n` } };
-      }
-      throw new Error("unexpected command");
-    }) as typeof original;
 
     try {
       const urls: string[] = [];
@@ -30,7 +60,7 @@ describe("streamCdxFromR2", () => {
         "https://example.com/cdx-filtered/C/b.jsonl.docx",
       ]);
     } finally {
-      S3Client.prototype.send = original;
+      await server.stop(true);
     }
   });
 });

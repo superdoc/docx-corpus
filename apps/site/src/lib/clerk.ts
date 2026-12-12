@@ -75,10 +75,24 @@ export function loadClerk(publishableKey: string): Promise<Clerk> {
   });
 }
 
+function isClerkErrorItem(value: unknown): value is ClerkErrorItem {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    typeof value.code === "string" &&
+    "message" in value &&
+    typeof value.message === "string" &&
+    (!("longMessage" in value) ||
+      value.longMessage === undefined ||
+      typeof value.longMessage === "string")
+  );
+}
+
 export function clerkErrors(error: unknown): ClerkErrorItem[] {
   if (typeof error !== "object" || error === null || !("errors" in error)) return [];
-  const { errors } = error as { errors: unknown };
-  return Array.isArray(errors) ? (errors as ClerkErrorItem[]) : [];
+  const { errors } = error;
+  return Array.isArray(errors) ? errors.filter(isClerkErrorItem) : [];
 }
 
 /**

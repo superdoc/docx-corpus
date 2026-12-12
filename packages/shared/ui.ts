@@ -1,17 +1,25 @@
+export function writeLine(text = "") {
+  process.stdout.write(`${text}\n`);
+}
+
+export function writeErrorLine(text: string) {
+  process.stderr.write(`${text}\n`);
+}
+
 export function header(name: string, version: string) {
-  console.log(`\n${name} v${version}\n`);
+  writeLine(`\n${name} v${version}\n`);
 }
 
 export function section(title: string) {
-  console.log(`${title}`);
+  writeLine(title);
 }
 
 export function keyValue(key: string, value: string | number) {
-  console.log(`  ${key.padEnd(10)} ${value}`);
+  writeLine(`  ${key.padEnd(10)} ${value}`);
 }
 
 export function blank() {
-  console.log();
+  writeLine();
 }
 
 function progressBar(current: number, total: number, width = 20): string {
@@ -97,5 +105,5 @@ export function formatProgress(stats: ProgressStats): string[] {
 export function logError(message: string) {
   const now = new Date();
   const time = now.toLocaleTimeString("en-US", { hour12: false });
-  console.log(`[${time}] ${message}`);
+  writeLine(`[${time}] ${message}`);
 }

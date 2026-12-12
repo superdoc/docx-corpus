@@ -11,6 +11,14 @@ export interface CdxRecord {
   filename: string;
 }
 
+const CDX_FIELDS = ["url", "mime", "status", "digest", "length", "offset", "filename"] as const;
+
+function isCdxRecord(value: unknown): value is CdxRecord {
+  if (typeof value !== "object" || value === null) return false;
+  const fields = new Map(Object.entries(value));
+  return CDX_FIELDS.every((field) => typeof fields.get(field) === "string");
+}
+
 export async function* streamCdxFromR2(r2: R2Config, crawlId: string): AsyncGenerator<CdxRecord> {
   const client = createR2Client(r2);
 
@@ -39,7 +47,11 @@ export async function* streamCdxFromR2(r2: R2Config, crawlId: string): AsyncGene
 
       for (const line of text.split("\n")) {
         if (line.trim()) {
-          yield JSON.parse(line) as CdxRecord;
+          const record: unknown = JSON.parse(line);
+          if (!isCdxRecord(record)) {
+            throw new Error(`Unexpected CDX record in ${obj.Key}: ${line.slice(0, 200)}`);
+          }
+          yield record;
         }
       }
     }

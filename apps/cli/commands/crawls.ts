@@ -1,5 +1,13 @@
 import { listFilteredCrawls, r2CrawlDeps } from "@docx-corpus/scraper";
-import { blank, header, keyValue, loadR2Config, section } from "@docx-corpus/shared";
+import {
+  blank,
+  header,
+  keyValue,
+  loadR2Config,
+  section,
+  writeErrorLine,
+  writeLine,
+} from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
 import { describeCompleteness } from "./cdx-filter";
 
@@ -31,8 +39,8 @@ export async function runCrawls(args: string[]) {
   parseFlags(args, HELP, {});
   const r2 = loadR2Config();
   if (!r2) {
-    console.error("Error: Cloudflare R2 credentials are required");
-    console.error("Set CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY");
+    writeErrorLine("Error: Cloudflare R2 credentials are required");
+    writeErrorLine("Set CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY");
     process.exit(1);
   }
 
@@ -41,8 +49,8 @@ export async function runCrawls(args: string[]) {
   const crawls = await listFilteredCrawls(r2CrawlDeps(r2));
 
   if (crawls.length === 0) {
-    console.log("No filtered crawls found in R2.");
-    console.log("Run the cdx-filter Lambda first: corpus cdx-filter --latest 1");
+    writeLine("No filtered crawls found in R2.");
+    writeLine("Run the cdx-filter Lambda first: corpus cdx-filter --latest 1");
     process.exit(0);
   }
 
@@ -54,7 +62,7 @@ export async function runCrawls(args: string[]) {
 
   blank();
   const partial = crawls.find((c) => c.completeness.status === "partial");
-  if (partial) console.log(`Filter missing shards: corpus cdx-filter --crawl ${partial.id}`);
+  if (partial) writeLine(`Filter missing shards: corpus cdx-filter --crawl ${partial.id}`);
   const complete = crawls.find((c) => c.completeness.status === "complete");
-  if (complete) console.log(`Scrape the latest complete: corpus scrape --crawl ${complete.id}`);
+  if (complete) writeLine(`Scrape the latest complete: corpus scrape --crawl ${complete.id}`);
 }

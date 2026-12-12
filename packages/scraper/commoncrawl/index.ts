@@ -1,5 +1,18 @@
 const COLLINFO_URL = "https://index.commoncrawl.org/collinfo.json";
 
+function isCrawlList(value: unknown): value is { id: string }[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (crawl: unknown) =>
+        typeof crawl === "object" &&
+        crawl !== null &&
+        "id" in crawl &&
+        typeof crawl.id === "string",
+    )
+  );
+}
+
 /**
  * Fetch all crawl IDs from Common Crawl's index API, newest first.
  */
@@ -8,16 +21,19 @@ export async function getAllCrawlIds(): Promise<string[]> {
   if (!res.ok) {
     throw new Error(`Failed to fetch crawl list: ${res.status} ${res.statusText}`);
   }
-  const data = (await res.json()) as { id: string }[];
+  const data: unknown = await res.json();
+  if (!isCrawlList(data)) {
+    throw new Error(`Unexpected crawl list from ${COLLINFO_URL}`);
+  }
   return data.map((c) => c.id);
 }
 
 export async function getLatestCrawlId(): Promise<string> {
-  const ids = await getAllCrawlIds();
-  if (ids.length === 0) {
+  const [latest] = await getAllCrawlIds();
+  if (latest === undefined) {
     throw new Error("No crawls available");
   }
-  return ids[0];
+  return latest;
 }
 
 export async function getCrawlIds(count: number): Promise<string[]> {

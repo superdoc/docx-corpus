@@ -1,6 +1,5 @@
 {
   "name": "@docx-corpus/extractor",
-  "version": "0.1.0",
   "type": "module",
   "exports": {
     ".": "./index.ts"
@@ -11,5 +10,6 @@
   },
   "dependencies": {
     "@docx-corpus/shared": "workspace:*"
-  }
+  },
+  "private": true
 }

@@ -8,6 +8,7 @@ on:
       - ".github/workflows/deploy-files.yml"
       - "apps/files/**"
       - "packages/shared/download-keys.ts"
+      - "packages/shared/storage/keys.ts"
       - "packages/shared/package.json"
       - "bun.lock"
 

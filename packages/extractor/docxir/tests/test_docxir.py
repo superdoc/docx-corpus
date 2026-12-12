@@ -10,6 +10,7 @@ Set UPDATE_EXPECT=1 to rewrite the recordings, then read the diff before committ
 
 import difflib
 import io
+import itertools
 import json
 import os
 import sys
@@ -178,6 +179,58 @@ class SafetyTests(unittest.TestCase):
         text = faithful(compile_bytes(docx))
         self.assertLess(time.monotonic() - started, 5)
         self.assertLess(len(text), 1000)
+
+    def test_going_over_the_inflate_budget_after_the_main_part_is_refused(self):
+        notes = synthetic.story("footnotes", synthetic.p("Footnotetext" * 4000))
+        docx = synthetic.write_docx(
+            synthetic.doc(synthetic.p("Body")),
+            {"word/footnotes.xml": notes},
+            [("rIdFn", "footnotes", "footnotes.xml", False)],
+        )
+        with mock.patch.object(package, "MAX_INFLATED_BYTES", 30_000):
+            with self.assertRaisesRegex(PackageError, "inflates to more than the limit"):
+                compile_bytes(docx)
+
+    def test_nested_altchunk_packages_count_against_the_inflate_budget(self):
+        chunk = synthetic.write_docx(synthetic.doc(synthetic.p("Chunktext" * 3000)))
+        docx = synthetic.write_docx(
+            synthetic.doc('<w:altChunk r:id="rIdAlt"/>' * 3),
+            {"word/chunk.docx": chunk},
+            [("rIdAlt", "aFChunk", "chunk.docx", False)],
+        )
+        self.assertIn("Chunktext", faithful(compile_bytes(docx)))
+        with mock.patch.object(package, "MAX_INFLATED_BYTES", 60_000):
+            with self.assertRaisesRegex(PackageError, "inflates to more than the limit"):
+                compile_bytes(docx)
+
+    def test_the_time_limit_applies_inside_one_paragraph(self):
+        runs = "".join(synthetic.r(f"Word{i}") for i in range(200))
+        docx = synthetic.write_docx(synthetic.doc(synthetic.p("", runs=runs)))
+        clock = itertools.count()
+        with mock.patch.object(package.time, "monotonic", lambda: next(clock)):
+            with self.assertRaisesRegex(PackageError, "took longer than"):
+                compile_bytes(docx, time_limit=100)
+
+    def test_the_time_limit_applies_inside_a_nested_altchunk(self):
+        chunk = synthetic.write_docx(synthetic.doc(synthetic.p("Chunktext") * 300))
+        document = (
+            f'<?xml version="1.0" encoding="UTF-8"?>\n<w:document {synthetic.NS}><w:body>'
+            '<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:altChunk r:id="rIdAlt"/></w:body></w:document>'
+        )
+        docx = synthetic.write_docx(
+            document, {"word/chunk.docx": chunk}, [("rIdAlt", "aFChunk", "chunk.docx", False)]
+        )
+        clock = itertools.count()
+        with mock.patch.object(package.time, "monotonic", lambda: next(clock)):
+            with self.assertRaisesRegex(PackageError, "took longer than"):
+                compile_bytes(docx, time_limit=100)
+
+    def test_deeply_nested_markup_is_a_package_error(self):
+        depth = 5000
+        runs = "<w:customXml>" * depth + synthetic.r("Deep") + "</w:customXml>" * depth
+        docx = synthetic.write_docx(synthetic.doc(synthetic.p("", runs=runs)))
+        with self.assertRaisesRegex(PackageError, "nested too deeply"):
+            compile_bytes(docx)
 
     def test_a_document_over_its_time_limit_is_a_package_error(self):
         docx = synthetic.write_docx(synthetic.doc(synthetic.p("Body") * 50))

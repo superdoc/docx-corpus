@@ -99,7 +99,10 @@ def source_size(source: str | os.PathLike[str] | IO[bytes]) -> int:
 
 
 class Package:
-    def __init__(self, source: str | os.PathLike[str] | IO[bytes]):
+    """An OPC package. A package opened from a part of another, such as an altChunk, shares its
+    parent's inflated-bytes budget."""
+
+    def __init__(self, source: str | os.PathLike[str] | IO[bytes], parent: "Package | None" = None):
         try:
             size = source_size(source)
         except OSError as e:
@@ -117,6 +120,7 @@ class Package:
         self.names = {}
         for info in infos:
             self.names[info.filename.lower().lstrip("/")] = info.filename
+        self.root: Package = self if parent is None else parent.root
         self.inflated = 0
         self.strict = False
         self.content_types = self._content_types()
@@ -154,10 +158,13 @@ class Package:
             raise PackageError(f"cannot inflate {name}: {e}") from e
         if len(data) > MAX_PART_BYTES:
             raise PackageError(f"part too large after inflate: {name}")
-        self.inflated += len(data)
-        if self.inflated > MAX_INFLATED_BYTES:
-            raise PackageError("package inflates to more than the limit")
+        self.root.inflated += len(data)
+        self.check_budget()
         return data
+
+    def check_budget(self):
+        if self.root.inflated > MAX_INFLATED_BYTES:
+            raise PackageError("package inflates to more than the limit")
 
     def xml(self, name):
         data = self.read(name)

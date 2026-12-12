@@ -445,6 +445,7 @@ class Compiler:
 
     def inline(self, el, story, para, hidden=False):
         for ch in el:
+            self.deadline.check()
             tag = ch.tag
             if not isinstance(tag, str):
                 continue
@@ -524,6 +525,7 @@ class Compiler:
 
     def run_items(self, items, story, para, bold=None, sz=None, hidden=False):
         for ch in items:
+            self.deadline.check()
             tag = ch.tag
             if not isinstance(tag, str):
                 continue
@@ -804,10 +806,14 @@ class Compiler:
                 return []
             try:
                 sub = compile_package(
-                    Package(io.BytesIO(data)), depth=self.depth + 1, deadline=self.deadline
+                    Package(io.BytesIO(data), parent=self.pkg),
+                    depth=self.depth + 1,
+                    deadline=self.deadline,
                 )
                 return sub["body"]
             except Exception:
+                self.deadline.check()
+                self.pkg.check_budget()
                 self.stats.altchunks["docx_error"] += 1
                 return []
         if "rtf" in ct or ext == "rtf":
@@ -1144,9 +1150,15 @@ def compile_package(pkg, depth=0, deadline=None):
 
 def compile_docx(source, time_limit=None):
     """Compile a .docx path or binary stream to the IR. Raises PackageError when the file is not
-    a readable package, breaks a safety limit or takes longer than time_limit seconds."""
+    a readable package, its main part or the whole package breaks a safety limit, its markup is
+    nested too deeply or it takes longer than time_limit seconds. An optional part that breaks a
+    per-part limit or does not parse is left out."""
     pkg = Package(source)
     try:
-        return compile_package(pkg, deadline=Deadline(time_limit))
+        ir = compile_package(pkg, deadline=Deadline(time_limit))
+        pkg.check_budget()
+        return ir
+    except RecursionError as e:
+        raise PackageError("markup nested too deeply") from e
     finally:
         pkg.close()

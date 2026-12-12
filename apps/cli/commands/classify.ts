@@ -9,6 +9,8 @@ import {
   keyValue,
   loadDatabaseUrl,
   section,
+  writeErrorLine,
+  writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 
@@ -102,7 +104,7 @@ export async function runClassify(args: string[]) {
     blank();
 
     if (stats.pending === 0) {
-      console.log("All documents are already classified.");
+      writeLine("All documents are already classified.");
       return;
     }
 
@@ -124,13 +126,13 @@ export async function runClassify(args: string[]) {
     ];
 
     section("Running classifier");
-    console.log(`Script:    ${scriptPath}`);
-    console.log(`Models:    ${modelsDir}`);
-    console.log(`Batch:     ${batchSize}`);
-    console.log(`Limit:     ${limit ?? "all pending"}`);
-    console.log(`Min words: ${minWords}`);
-    console.log(`Modal:     ${modal ? `yes (${workers} workers, ${gpu})` : "no (local)"}`);
-    if (languages) console.log(`Languages: ${languages}`);
+    writeLine(`Script:    ${scriptPath}`);
+    writeLine(`Models:    ${modelsDir}`);
+    writeLine(`Batch:     ${batchSize}`);
+    writeLine(`Limit:     ${limit ?? "all pending"}`);
+    writeLine(`Min words: ${minWords}`);
+    writeLine(`Modal:     ${modal ? `yes (${workers} workers, ${gpu})` : "no (local)"}`);
+    if (languages) writeLine(`Languages: ${languages}`);
     blank();
 
     const proc = Bun.spawn(pythonArgs, {
@@ -141,7 +143,7 @@ export async function runClassify(args: string[]) {
     const exitCode = await proc.exited;
 
     if (exitCode !== 0) {
-      console.error(`\nClassification failed with exit code ${exitCode}`);
+      writeErrorLine(`\nClassification failed with exit code ${exitCode}`);
       process.exit(1);
     }
 

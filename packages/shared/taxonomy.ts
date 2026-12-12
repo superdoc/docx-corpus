@@ -53,9 +53,9 @@ export const TOPIC_LABELS: Record<Topic, string> = {
 };
 
 export function isDocumentType(value: unknown): value is DocumentType {
-  return (DOCUMENT_TYPES as readonly unknown[]).includes(value);
+  return DOCUMENT_TYPES.some((type) => type === value);
 }
 
 export function isTopic(value: unknown): value is Topic {
-  return (TOPICS as readonly unknown[]).includes(value);
+  return TOPICS.some((topic) => topic === value);
 }

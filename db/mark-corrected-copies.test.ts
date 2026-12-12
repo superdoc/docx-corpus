@@ -3,6 +3,22 @@ import { SQL } from "bun";
 
 // Exercise the original cleanup and the upgrade in a scratch schema.
 const url = process.env.TEST_DATABASE_URL;
+
+function databaseUrl(): string {
+  if (!url) throw new Error("TEST_DATABASE_URL is not set");
+  return url;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function firstRow(rows: unknown): Record<string, unknown> {
+  if (!Array.isArray(rows)) throw new Error("Expected query rows");
+  const row: unknown = rows[0];
+  if (!isRecord(row)) throw new Error("Expected at least one row");
+  return row;
+}
 const migration = await Bun.file(
   new URL("./migrations/010_mark_corrected_copies_duplicate.sql", import.meta.url),
 ).text();
@@ -16,7 +32,7 @@ describe.skipIf(!url)("corrected copies", () => {
 
   const schema = `corrected_copies_${process.pid}`;
   beforeAll(async () => {
-    sql = new SQL({ url: url as string, max: 1 });
+    sql = new SQL({ url: databaseUrl(), max: 1 });
     await sql.unsafe(`CREATE SCHEMA ${schema}`);
     await sql.unsafe(`SET search_path TO ${schema}`);
     await sql.unsafe(await Bun.file(new URL("./schema.sql", import.meta.url)).text());
@@ -149,10 +165,10 @@ describe.skipIf(!url)("corrected copies", () => {
       } else if (scenario === "raw classification") {
         await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'clean-5'`;
       }
-      const serving = new SQL({ url: url as string, max: 1 });
+      const serving = new SQL({ url: databaseUrl(), max: 1 });
       try {
         await serving.unsafe(`SET search_path TO ${schema}`);
-        const [writer] = await serving`SELECT pg_backend_pid() AS pid`;
+        const writer = firstRow(await serving`SELECT pg_backend_pid() AS pid`);
         const { correction } = await sql.begin(async (tx) => {
           if (scenario === "copy insert") {
             await tx`
@@ -170,9 +186,11 @@ describe.skipIf(!url)("corrected copies", () => {
           // Wait until serving reaches the lock before allowing this writer to finish.
           const deadline = Date.now() + 2000;
           while (true) {
-            const [row] = await tx`
+            const row = firstRow(
+              await tx`
             SELECT pg_backend_pid() = ANY(pg_blocking_pids(${writer.pid})) AS blocked
-          `;
+          `,
+            );
             if (row.blocked) break;
             if (Date.now() >= deadline) throw new Error("Serving never waited for the writer");
             await Bun.sleep(5);

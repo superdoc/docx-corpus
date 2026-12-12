@@ -83,7 +83,7 @@ export async function inspectDocx(content: Uint8Array): Promise<DocxCheck> {
  * Compute SHA-256 hash of data
  */
 export async function computeHash(data: Uint8Array): Promise<string> {
-  const hashBuffer = await crypto.subtle.digest("SHA-256", data as unknown as BufferSource);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", new Uint8Array(data));
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }

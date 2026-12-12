@@ -5,15 +5,15 @@ import { RETRYABLE_ERRORS } from "../processor";
 
 // Needs a database with db/schema.sql applied. Deletes every row in `documents`, so never point
 // TEST_DATABASE_URL at real data. Skips when it is unset.
-const url = process.env.TEST_DATABASE_URL;
+const url = process.env.TEST_DATABASE_URL ?? "";
 
 describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
   let db: DbClient;
   let sql: SQL;
 
   beforeEach(async () => {
-    db ??= await createDb(url as string);
-    sql ??= new SQL({ url: url as string });
+    db ??= await createDb(url);
+    sql ??= new SQL({ url: url });
     await sql`DELETE FROM documents`;
   });
 

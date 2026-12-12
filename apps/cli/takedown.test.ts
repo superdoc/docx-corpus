@@ -160,15 +160,15 @@ describe("corpus takedown", () => {
 
 // These tests delete every row in `documents` and `document_corrections`, so never point
 // TEST_DATABASE_URL at real data. They skip when it is unset.
-const url = process.env.TEST_DATABASE_URL;
+const url = process.env.TEST_DATABASE_URL ?? "";
 
 describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
   let db: DbClient;
   let sql: SQL;
 
   beforeEach(async () => {
-    db ??= await createDb(url as string);
-    sql ??= new SQL({ url: url as string });
+    db ??= await createDb(url);
+    sql ??= new SQL({ url: url });
     await sql`DELETE FROM documents`;
     await sql`DELETE FROM document_corrections`;
     await sql`
@@ -236,10 +236,10 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
   });
 
   test("the manifest stops listing removed documents", async () => {
-    expect(await manifestIds(url as string)).toEqual(["other", "raw", "sibling"]);
+    expect(await manifestIds(url)).toEqual(["other", "raw", "sibling"]);
     const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
     await db.markRemoved(ids(p), "Owner request");
-    expect(await manifestIds(url as string)).toEqual(["other"]);
+    expect(await manifestIds(url)).toEqual(["other"]);
   });
 
   test("a URL or id of an uploaded clean copy removes the documents serving its bytes", async () => {

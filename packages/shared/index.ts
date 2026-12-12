@@ -15,6 +15,7 @@ export {
   createR2Storage,
   DOCUMENTS_PREFIX,
   EXTRACTED_PREFIX,
+  isMissingObjectError,
   type R2Config,
   type Storage,
 } from "./storage";
@@ -27,5 +28,7 @@ export {
   keyValue,
   logError,
   section,
+  writeErrorLine,
+  writeLine,
   writeMultiLineProgress,
 } from "./ui";

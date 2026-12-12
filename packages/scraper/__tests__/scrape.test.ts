@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createDb, type DbClient } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
@@ -37,7 +37,8 @@ const completeness = (status: CrawlCompleteness["status"]): CrawlCompleteness =>
 
 function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } = {}) {
   const outcomes: Parameters<DbClient["recordOutcome"]>[0][] = [];
-  const calls = { createDb: 0, manifest: 0, duplicates: [] as string[], outcomes };
+  const duplicates: string[] = [];
+  const calls = { createDb: 0, manifest: 0, duplicates, outcomes };
   const processed = new Set(
     (overrides.processedUrls ?? []).map((url) =>
       new Bun.CryptoHasher("md5").update(url).digest("hex"),
@@ -79,6 +80,12 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
 
 const options = { config, crawlIds: ["C"], version: "test" };
 
+async function selectRows(query: Promise<unknown>): Promise<unknown[]> {
+  const rows = await query;
+  if (!Array.isArray(rows)) throw new Error("Query did not return rows");
+  return Array.from<unknown>(rows);
+}
+
 describe("scrape", () => {
   test("refuses a partially filtered crawl before touching the database", async () => {
     const { deps, calls } = fakeDeps({ crawlCompleteness: async () => completeness("partial") });
@@ -99,6 +106,27 @@ describe("scrape", () => {
     const { deps, calls } = fakeDeps({ crawlCompleteness: async () => completeness("partial") });
     await scrape({ ...options, allowPartial: true }, deps);
     expect(calls.manifest).toBe(1);
+  });
+
+  test("malformed CDX lines are skipped, counted and do not block the manifest", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* (_r2, _crawlId, onInvalid) {
+        onInvalid();
+        onInvalid();
+        yield* [];
+      },
+    });
+    const written: string[] = [];
+    const write = spyOn(console, "log").mockImplementation((line: string) => {
+      written.push(line);
+    });
+    try {
+      await scrape(options, deps);
+    } finally {
+      write.mockRestore();
+    }
+    expect(calls.manifest).toBe(1);
+    expect(written.join("")).toContain("Bad CDX    2 lines skipped");
   });
 
   test("a failed save leaves a retryable outcome and fails the run without publishing", async () => {
@@ -130,13 +158,13 @@ describe("scrape", () => {
       error_message: "R2 upload failed: write unavailable",
       is_valid_docx: true,
     });
-    expect(calls.outcomes[0].id).toStartWith("failed-");
+    expect(calls.outcomes[0]?.id).toStartWith("failed-");
   });
 
   test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "source"])(
     "a plain rerun recovers a %s failure before publishing and skips ordinary failures",
     async (failure) => {
-      const databaseUrl = process.env.TEST_DATABASE_URL as string;
+      const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
       const db = await createDb(databaseUrl);
       const sql = new SQL(databaseUrl);
       const url = `https://example.org/${crypto.randomUUID()}.docx`;
@@ -205,7 +233,7 @@ describe("scrape", () => {
   test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "database"])(
     "queued invalid captures and a broken recovery scan preserve an interrupted %s write",
     async (failure) => {
-      const databaseUrl = process.env.TEST_DATABASE_URL as string;
+      const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
       const db = await createDb(databaseUrl);
       const sql = new SQL(databaseUrl);
       const url = `https://example.org/${crypto.randomUUID()}.docx`;
@@ -260,20 +288,24 @@ describe("scrape", () => {
       try {
         await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
         expect(events).toEqual(["save", "invalid"]);
-        const [interruption] =
-          await sql`SELECT error_message FROM documents WHERE source_url = ${url}`;
-        expect(interruption.error_message).toBe(
-          failure === "save"
-            ? "R2 upload failed: write unavailable"
-            : "Recording upload failed: write unavailable",
+        const [interruption] = await selectRows(
+          sql`SELECT error_message FROM documents WHERE source_url = ${url}`,
         );
+        expect(interruption).toMatchObject({
+          error_message:
+            failure === "save"
+              ? "R2 upload failed: write unavailable"
+              : "Recording upload failed: write unavailable",
+        });
         expect(calls.manifest).toBe(0);
         await expect(scrape(options, deps)).rejects.toThrow("CDX unavailable");
         expect(calls.manifest).toBe(0);
         await scrape(options, deps);
         expect(events).toEqual(["save", "invalid", "invalid", "invalid", "invalid", "save"]);
-        const rows = await sql`SELECT id, status FROM documents WHERE source_url = ${url}`;
-        expect([...rows]).toEqual([{ id: hash, status: "uploaded" }]);
+        const rows = await selectRows(
+          sql`SELECT id, status FROM documents WHERE source_url = ${url}`,
+        );
+        expect(rows).toEqual([{ id: hash, status: "uploaded" }]);
         expect(calls.manifest).toBe(1);
       } finally {
         await sql`DELETE FROM documents WHERE source_url = ${url}`;
@@ -312,14 +344,9 @@ describe("scrape", () => {
 
   test.each([
     { StatusCode: 500 },
-    { StatusCode: 200, Payload: new TextEncoder().encode('{"results":[null]}') },
-    {
-      StatusCode: 200,
-      Payload: new TextEncoder().encode(
-        '{"results":[{"url":"https://a.example/x.docx","status":"fetch_failed","error":42}]}',
-      ),
-    },
-  ])("a failed or malformed Lambda response blocks publication (%#)", async (response) => {
+    { StatusCode: 200, Payload: new TextEncoder().encode('{"results":null}') },
+    { StatusCode: 200, Payload: new TextEncoder().encode("[]") },
+  ])("a failed Lambda or a malformed response blocks publication (%#)", async (response) => {
     const url = "https://a.example/x.docx";
     const { deps, calls } = fakeDeps({
       streamCdx: async function* () {
@@ -336,6 +363,47 @@ describe("scrape", () => {
     await expect(scrape(options, deps)).rejects.toThrow("manifest was not regenerated");
     expect(calls.manifest).toBe(0);
     expect(calls.outcomes).toMatchObject([{ source_url: url, status: "failed" }]);
+  });
+
+  const badUrl = "https://b.example/x.docx";
+  const sha = "b".repeat(64);
+  test.each([
+    null,
+    { url: badUrl, status: "fetch_failed", error: 42 },
+    { url: badUrl, status: "exists", sha256: sha, sizeBytes: -1 },
+    { url: badUrl, status: "exists", sha256: sha, sizeBytes: 1.5 },
+    { url: badUrl, status: "exists", sha256: sha, sizeBytes: 2_147_483_648 },
+    { url: badUrl, status: "invalid", sizeBytes: 2_147_483_648 },
+    { url: badUrl, status: "exists", sha256: "not-a-sha", sizeBytes: 10 },
+    { url: badUrl, status: "staged", sha256: sha, sizeBytes: 10, stagingKey: `documents/${sha}` },
+  ])("a malformed cc-fetch result fails only its own record (%#)", async (bad) => {
+    const good = "https://a.example/x.docx";
+    const payload = {
+      results: [{ url: good, status: "exists", sha256: "a".repeat(64), sizeBytes: 1024 }, bad],
+    };
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(good);
+        yield record(badUrl);
+      },
+      createSource: () =>
+        lambdaSource({
+          invoke: ccFetchInvoker(async () => ({
+            StatusCode: 200,
+            Payload: new TextEncoder().encode(JSON.stringify(payload)),
+          })),
+          staging: { promote: async () => true, drop: async () => {} },
+          invocations: 1,
+          batchSize: 2,
+        }),
+    });
+    await scrape(options, deps);
+    expect(calls.manifest).toBe(1);
+    const byUrl = new Map(calls.outcomes.map((outcome) => [outcome.source_url, outcome]));
+    expect(byUrl.get(good)).toMatchObject({ status: "uploaded" });
+    expect(byUrl.get(badUrl)).toMatchObject({ status: "failed" });
+    expect(byUrl.get(badUrl)?.error_message).toStartWith("Unexpected cc-fetch result");
+    expect(byUrl.get(badUrl)?.id).toStartWith("failed-");
   });
 
   test("a failed database write fails the run without publishing", async () => {

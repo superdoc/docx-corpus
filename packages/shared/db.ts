@@ -180,9 +180,42 @@ export interface DbClient {
   close(): Promise<void>;
 }
 
+function isRow(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function rowsOf(result: unknown): unknown[] {
+  if (!Array.isArray(result)) throw new Error("Database query did not return rows");
+  return result;
+}
+
+function hasCount(result: unknown): result is { count: number } {
+  return isRow(result) && typeof result.count === "number";
+}
+
+interface ClassificationCounts {
+  classified: number;
+  pending: number;
+  no_text: number;
+  too_short: number;
+}
+
+function isClassificationCounts(row: unknown): row is ClassificationCounts {
+  return (
+    isRow(row) &&
+    typeof row.classified === "number" &&
+    typeof row.pending === "number" &&
+    typeof row.no_text === "number" &&
+    typeof row.too_short === "number"
+  );
+}
+
 async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
-  const columns = Object.keys(doc).filter((k) => doc[k as keyof typeof doc] !== undefined);
-  const values = columns.map((k) => doc[k as keyof typeof doc]);
+  const entries: [string, unknown][] = Object.entries(doc).filter(
+    ([, value]) => value !== undefined,
+  );
+  const columns = entries.map(([column]) => column);
+  const values = entries.map(([, value]) => value);
   const placeholders = columns.map((_, i) => `$${i + 1}`).join(", ");
   const updateClauses = columns
     .filter((k) => k !== "id")
@@ -198,7 +231,7 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
        AND NOT (documents.status = 'failed'
                 AND documents.error_message IS NOT NULL
                 AND documents.error_message IN (${QUARANTINE_LIST}))`,
-    values as unknown[],
+    values,
   );
 }
 
@@ -227,7 +260,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
                  OR (status = 'duplicate' AND error_message = ${CROSS_CRAWL}))
         `;
         if (doc.status === "failed") {
-          const [takesPriority] = await tx`
+          const priorityRows: unknown = await tx`
             SELECT 1 FROM documents
             WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
               AND (status <> 'failed' OR error_message = ANY(${quarantined})
@@ -235,7 +268,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
             LIMIT 1
           `;
           // A failure never replaces or sits beside a success; drop any row under its own ID too.
-          if (takesPriority) {
+          if (rowsOf(priorityRows).length > 0) {
             await tx`DELETE FROM documents WHERE id = ${doc.id} AND status = 'failed'`;
             return;
           }
@@ -398,11 +431,12 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async markRemoved(ids: string[], reason: string) {
-      const changed = await sql`
+      const changed: unknown = await sql`
         UPDATE documents
         SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
         WHERE id = ANY(${sql.array(ids, "TEXT")}) AND status IS DISTINCT FROM 'removed'
       `;
+      if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
       return changed.count;
     },
 
@@ -459,8 +493,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     // ==================== Stats ====================
 
     async getClassificationStats(minWords = DEFAULT_MIN_WORDS) {
-      const result: { classified: number; pending: number; no_text: number; too_short: number }[] =
-        await sql.unsafe(`
+      const result: unknown = await sql.unsafe(`
         SELECT
           COUNT(*) FILTER (WHERE status = 'uploaded' AND classification_model IS NOT NULL)::int as classified,
           COUNT(*) FILTER (WHERE ${classificationPendingWhere(minWords)})::int as pending,
@@ -468,6 +501,11 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           COUNT(*) FILTER (WHERE ${classificationTooShortWhere(minWords)})::int as too_short
         FROM documents
       `);
+
+      const [counts] = rowsOf(result);
+      if (!isClassificationCounts(counts)) {
+        throw new Error("Classification stats query returned an unexpected row");
+      }
 
       const byTypeRows = await sql<{ type: string; count: number }[]>`
         SELECT document_type as type, COUNT(*)::int as count
@@ -482,10 +520,10 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       }
 
       return {
-        classified: result[0].classified,
-        pending: result[0].pending,
-        noText: result[0].no_text,
-        tooShort: result[0].too_short,
+        classified: counts.classified,
+        pending: counts.pending,
+        noText: counts.no_text,
+        tooShort: counts.too_short,
         byType,
       };
     },
@@ -498,7 +536,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           COUNT(*) FILTER (WHERE extraction_error IS NOT NULL)::int as errors
         FROM documents
       `;
-      return result[0];
+      const [stats] = result;
+      if (!stats) throw new Error("Extraction stats query returned no row");
+      return stats;
     },
 
     async getDownloadAccounts(days) {

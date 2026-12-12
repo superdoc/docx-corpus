@@ -82,7 +82,11 @@ describe("crawl completeness", () => {
     ];
     const deps: CrawlDeps = {
       ...fakeDeps({}, ["cdx-filtered/C/cdx-00000.jsonl"]),
-      fetch: () => (responses.shift() as () => Promise<Response>)(),
+      fetch: () => {
+        const respond = responses.shift();
+        if (!respond) throw new Error("Fetched the paths file more often than expected");
+        return respond();
+      },
       sleep: async (ms) => {
         delays.push(ms);
       },
@@ -164,15 +168,16 @@ describe("planCdxFilter", () => {
 describe("invokeCdxFilter", () => {
   test("keeps invoking after a failure and reports queued and failed shards", async () => {
     const paths = [0, 1, 2, 3, 4].map((n) => shardPath("C", n));
+    const failing = shardPath("C", 1);
     const result = await invokeCdxFilter("C", paths, {
       concurrency: 2,
       invoke: async ({ cdxPath }) => {
-        if (cdxPath === paths[1]) throw new Error("Rate exceeded");
+        if (cdxPath === failing) throw new Error("Rate exceeded");
       },
     });
     expect(result).toEqual({
-      queued: [paths[0], paths[2], paths[3], paths[4]],
-      failed: [{ path: paths[1], error: "Rate exceeded" }],
+      queued: [shardPath("C", 0), shardPath("C", 2), shardPath("C", 3), shardPath("C", 4)],
+      failed: [{ path: failing, error: "Rate exceeded" }],
     });
   });
 });

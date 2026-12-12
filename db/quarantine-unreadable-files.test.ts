@@ -5,12 +5,28 @@ import { SQL } from "bun";
 // Needs a database with db/schema.sql applied. Deletes every row in `documents` and
 // `document_corrections`, so never point TEST_DATABASE_URL at real data. Skips when it is unset.
 const url = process.env.TEST_DATABASE_URL;
+
+function databaseUrl(): string {
+  if (!url) throw new Error("TEST_DATABASE_URL is not set");
+  return url;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function firstRow(rows: unknown): Record<string, unknown> {
+  if (!Array.isArray(rows)) throw new Error("Expected query rows");
+  const row: unknown = rows[0];
+  if (!isRecord(row)) throw new Error("Expected at least one row");
+  return row;
+}
 const migration = await Bun.file(
   new URL("./migrations/014_quarantine_unreadable_files.sql", import.meta.url),
 ).text();
-const undo = migration
-  .split("-- Undo:\n")[1]
-  .split("\n--\n")[0]
+const [, undoBlock = ""] = migration.split("-- Undo:\n");
+const [undoLines = ""] = undoBlock.split("\n--\n");
+const undo = undoLines
   .split("\n")
   .map((line) => line.replace(/^--\s?/, ""))
   .join("\n");
@@ -20,7 +36,7 @@ const [TRUNCATED, CORRUPT, EXCESS] = QUARANTINE_MESSAGES;
 
 test("migration 014 writes and undoes exactly the messages db.ts keeps failed", () => {
   const quoted = (sql: string) => [...sql.matchAll(/'(stored file [^']*)'/g)].map((m) => m[1]);
-  expect(quoted(migration.split("BEGIN;")[1])).toEqual([...QUARANTINE_MESSAGES]);
+  expect(quoted(migration.split("BEGIN;")[1] ?? "")).toEqual([...QUARANTINE_MESSAGES]);
   expect(quoted(undo)).toEqual([...QUARANTINE_MESSAGES]);
 });
 
@@ -29,8 +45,8 @@ describe.skipIf(!url)("migration 014", () => {
   let db: DbClient;
 
   beforeEach(async () => {
-    sql ??= new SQL({ url: url as string, max: 1 });
-    db ??= await createDb(url as string);
+    sql ??= new SQL({ url: databaseUrl(), max: 1 });
+    db ??= await createDb(databaseUrl());
     await sql`DELETE FROM documents`;
     await sql`DELETE FROM document_corrections`;
     const docs: [string, string, string | null, string | null][] = [
@@ -129,7 +145,7 @@ describe.skipIf(!url)("migration 014", () => {
       crawl_id: "C2",
       status: "uploaded",
     });
-    const [row] = await sql`SELECT status, crawl_id FROM documents WHERE id = 'truncated'`;
+    const row = firstRow(await sql`SELECT status, crawl_id FROM documents WHERE id = 'truncated'`);
     expect(row).toEqual({ status: "failed", crawl_id: "C1" });
   });
 
@@ -158,7 +174,7 @@ describe.skipIf(!url)("migration 014", () => {
       crawl_id: "C2",
       status: "uploaded",
     });
-    const [row] = await sql`SELECT status, crawl_id FROM documents WHERE id = 'backfilled'`;
+    const row = firstRow(await sql`SELECT status, crawl_id FROM documents WHERE id = 'backfilled'`);
     expect(row).toEqual({ status: "uploaded", crawl_id: "C2" });
   });
 

@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { S3Client } from "@aws-sdk/client-s3";
 import { type CcFetchRecord, computeHash } from "@docx-corpus/scraper/core";
 import { awsDeps, createHandler, type Deps } from "./index";
+
+function first<T>(items: T[]): T {
+  const [item] = items;
+  if (item === undefined) throw new Error("Expected at least one item");
+  return item;
+}
 
 const DOCX = new Uint8Array([
   0x50,
@@ -38,9 +43,14 @@ const slowDown = () =>
   });
 
 function fakeDeps(overrides: Partial<Deps> = {}) {
-  const calls = {
-    gets: [] as string[],
-    puts: [] as { key: string; body: Uint8Array }[],
+  const calls: {
+    gets: string[];
+    puts: { key: string; body: Uint8Array }[];
+    sleeps: number;
+    clock: number;
+  } = {
+    gets: [],
+    puts: [],
     sleeps: 0,
     clock: 0,
   };
@@ -88,12 +98,12 @@ describe("cc-fetch", () => {
         status: "staged",
         sha256,
         sizeBytes: DOCX.length,
-        stagingKey: calls.puts[0].key,
+        stagingKey: first(calls.puts).key,
       },
     ]);
     expect(calls.gets).toEqual([`${record().warcFilename} bytes=1000-1499`]);
-    expect(calls.puts[0].key).toMatch(new RegExp(`^incoming/${sha256}/[0-9a-f-]{36}\\.docx$`));
-    expect(calls.puts[0].body).toEqual(DOCX);
+    expect(first(calls.puts).key).toMatch(new RegExp(`^incoming/${sha256}/[0-9a-f-]{36}\\.docx$`));
+    expect(first(calls.puts).body).toEqual(DOCX);
   });
 
   test("stages two captures of the same bytes under different keys and never writes documents/", async () => {
@@ -108,13 +118,13 @@ describe("cc-fetch", () => {
     const header = 'Content-Disposition: attachment; filename="a.docx"\r\n';
     const { deps } = fakeDeps({ getRange: async () => gzippedWarc(DOCX, header) });
     const { results } = await run(deps);
-    expect(results[0].contentDisposition).toBe('attachment; filename="a.docx"');
+    expect(first(results).contentDisposition).toBe('attachment; filename="a.docx"');
   });
 
   test("does not upload a document R2 already has", async () => {
     const { deps, calls } = fakeDeps({ exists: async () => true });
     const { results } = await run(deps);
-    expect(results[0]).toMatchObject({ status: "exists", sha256: await computeHash(DOCX) });
+    expect(first(results)).toMatchObject({ status: "exists", sha256: await computeHash(DOCX) });
     expect(calls.puts).toEqual([]);
   });
 
@@ -140,7 +150,7 @@ describe("cc-fetch", () => {
         return gzippedWarc(DOCX);
       },
     });
-    expect((await run(deps)).results[0].status).toBe("staged");
+    expect(first((await run(deps)).results).status).toBe("staged");
     expect(calls.sleeps).toBe(2);
   });
 
@@ -152,7 +162,7 @@ describe("cc-fetch", () => {
         throw slowDown();
       },
     });
-    expect((await run(deps)).results[0]).toEqual({
+    expect(first((await run(deps)).results)).toEqual({
       url: record().url,
       status: "fetch_failed",
       error: "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
@@ -167,7 +177,7 @@ describe("cc-fetch", () => {
 
     test("stops retrying when the next backoff would leave under 30 seconds", async () => {
       const { deps, calls } = fakeDeps({ getRange: alwaysSlowDown });
-      expect((await run(deps, [record()], 35_000)).results[0]).toEqual({
+      expect(first((await run(deps, [record()], 35_000)).results)).toEqual({
         url: record().url,
         status: "fetch_failed",
         error:
@@ -178,7 +188,7 @@ describe("cc-fetch", () => {
 
     test("fails records it has not started once that time is used up", async () => {
       const { deps, calls } = fakeDeps();
-      expect((await run(deps, [record()], 30_000)).results[0]).toEqual({
+      expect(first((await run(deps, [record()], 30_000)).results)).toEqual({
         url: record().url,
         status: "fetch_failed",
         error: "The invocation ran out of time before this record",
@@ -209,7 +219,7 @@ describe("cc-fetch", () => {
         });
       },
     });
-    expect((await run(deps)).results[0].error).toBe(
+    expect(first((await run(deps)).results).error).toBe(
       "S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.",
     );
     expect(attempts).toBe(1);
@@ -218,8 +228,8 @@ describe("cc-fetch", () => {
   test("fails a record with a bad byte range without reading S3", async () => {
     const { deps, calls } = fakeDeps();
     const { results } = await run(deps, [record({ length: 0 })]);
-    expect(results[0]).toMatchObject({ status: "fetch_failed" });
-    expect(results[0].error).toContain("Invalid WARC byte range");
+    expect(first(results)).toMatchObject({ status: "fetch_failed" });
+    expect(first(results).error).toContain("Invalid WARC byte range");
     expect(calls.gets).toEqual([]);
   });
 
@@ -229,7 +239,7 @@ describe("cc-fetch", () => {
         throw new Error("socket hang up");
       },
     });
-    expect((await run(deps)).results[0]).toMatchObject({
+    expect(first((await run(deps)).results)).toMatchObject({
       status: "storage_failed",
       error: "R2 upload failed: socket hang up",
     });
@@ -253,8 +263,12 @@ describe("cc-fetch", () => {
 });
 
 describe("awsDeps", () => {
-  function client(send: (command: { input: unknown }) => Promise<unknown>) {
-    return { send } as unknown as S3Client;
+  function client(
+    send: (command: {
+      input: unknown;
+    }) => Promise<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>,
+  ) {
+    return { send };
   }
 
   test("reads ranges from the commoncrawl bucket", async () => {

@@ -1,13 +1,13 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { SQL } from "bun";
 import { type DbDeps, psqlInvocation, runDb, runWithPsql } from "./commands/db";
 
 // Each test runs against its own scratch database, created next to TEST_DATABASE_URL's and
 // dropped afterwards. Skips when TEST_DATABASE_URL is unset.
-const url = process.env.TEST_DATABASE_URL;
+const url = process.env.TEST_DATABASE_URL ?? "";
 const repoDb = resolve(import.meta.dir, "../../db");
 
 test("psql gets the password through PGPASSWORD, not its arguments", () => {
@@ -29,7 +29,7 @@ test("psql gets the password through PGPASSWORD, not its arguments", () => {
 describe.skipIf(!url)("corpus db migrate", () => {
   const scratchName = `corpus_migrate_test_${process.pid}`;
   const scratchUrl = (() => {
-    const u = new URL(url ?? "postgres://localhost/x");
+    const u = new URL(url || "postgres://localhost/x");
     u.pathname = `/${scratchName}`;
     return u.toString();
   })();
@@ -43,7 +43,7 @@ describe.skipIf(!url)("corpus db migrate", () => {
     databaseUrl: () => scratchUrl,
     migrationsDir: dir,
     runFile: async (databaseUrl, path) => {
-      ran.push(path.split("/").at(-1) as string);
+      ran.push(basename(path));
       await runWithPsql(databaseUrl, path);
     },
     log: (line) => output.push(line),
@@ -64,7 +64,7 @@ describe.skipIf(!url)("corpus db migrate", () => {
     ).map((r) => r.tablename);
 
   beforeEach(async () => {
-    admin ??= new SQL({ url: url as string, max: 1 });
+    admin ??= new SQL({ url: url, max: 1 });
     await db?.close();
     await admin.unsafe(`DROP DATABASE IF EXISTS ${scratchName} WITH (FORCE)`);
     await admin.unsafe(`CREATE DATABASE ${scratchName}`);
@@ -193,10 +193,10 @@ ALTER TABLE a VALIDATE CONSTRAINT positive;
 RESET lock_timeout;`,
     );
     await expect(migrate(["--apply"])).rejects.toThrow("001_a.sql failed");
-    const [{ convalidated }] = await db`
+    const [constraint] = await db<{ convalidated: boolean }[]>`
       SELECT convalidated FROM pg_constraint WHERE conname = 'positive'
     `;
-    expect(convalidated).toBe(false);
+    expect(constraint?.convalidated).toBe(false);
     expect(await db`SELECT indexname FROM pg_indexes WHERE indexname = 'a_n'`).toHaveLength(1);
     expect(await recorded()).toEqual([]);
 

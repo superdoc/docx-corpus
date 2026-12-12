@@ -12,6 +12,7 @@ import {
   type R2Config,
   type Storage,
   type TakedownPlan,
+  writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
 
@@ -81,7 +82,7 @@ const defaultDeps: TakedownDeps = {
   openDb: () => createDb(loadDatabaseUrl()),
   openStorage: () => createR2Storage(requireR2()),
   publishManifest: () => publishManifest(loadDatabaseUrl(), requireR2()),
-  log: (line) => console.log(line),
+  log: (line) => writeLine(line),
 };
 
 /** The published objects that hold a stored file's bytes and extracted text. */

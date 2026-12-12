@@ -11,7 +11,28 @@ export interface CdxRecord {
   filename: string;
 }
 
-export async function* streamCdxFromR2(r2: R2Config, crawlId: string): AsyncGenerator<CdxRecord> {
+const CDX_FIELDS = ["url", "mime", "status", "digest", "length", "offset", "filename"] as const;
+
+function isCdxRecord(value: unknown): value is CdxRecord {
+  if (typeof value !== "object" || value === null) return false;
+  const fields = new Map(Object.entries(value));
+  return CDX_FIELDS.every((field) => typeof fields.get(field) === "string");
+}
+
+export function parseCdxLine(line: string): CdxRecord | null {
+  try {
+    const record: unknown = JSON.parse(line);
+    return isCdxRecord(record) ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function* streamCdxFromR2(
+  r2: R2Config,
+  crawlId: string,
+  onInvalid: () => void = () => {},
+): AsyncGenerator<CdxRecord> {
   const client = createR2Client(r2);
 
   let continuationToken: string | undefined;
@@ -38,9 +59,10 @@ export async function* streamCdxFromR2(r2: R2Config, crawlId: string): AsyncGene
       if (!text) continue;
 
       for (const line of text.split("\n")) {
-        if (line.trim()) {
-          yield JSON.parse(line) as CdxRecord;
-        }
+        if (!line.trim()) continue;
+        const record = parseCdxLine(line);
+        if (record) yield record;
+        else onInvalid();
       }
     }
 

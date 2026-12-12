@@ -1,5 +1,5 @@
 import { getCrawlIds, loadConfig, scrape } from "@docx-corpus/scraper";
-import { ConfigError } from "@docx-corpus/shared";
+import { ConfigError, writeErrorLine } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 import { version } from "../package.json";
 
@@ -98,20 +98,20 @@ export async function runScrape(args: string[]) {
   let crawlIds: string[] | undefined;
   if (spec && "count" in spec) {
     if (spec.count < 1) {
-      console.error("Error: --crawl count must be at least 1");
+      writeErrorLine("Error: --crawl count must be at least 1");
       process.exit(1);
     }
     crawlIds = await getCrawlIds(spec.count);
     if (crawlIds.length === 0) {
-      console.error("Error: No crawls available");
+      writeErrorLine("Error: No crawls available");
       process.exit(1);
     }
     if (crawlIds.length < spec.count) {
-      console.warn(`Warning: Only ${crawlIds.length} crawls available (requested ${spec.count})`);
+      writeErrorLine(`Warning: Only ${crawlIds.length} crawls available (requested ${spec.count})`);
     }
   } else if (spec) {
     if (spec.ids.length === 0) {
-      console.error("Error: --crawl requires at least one valid crawl ID");
+      writeErrorLine("Error: --crawl requires at least one valid crawl ID");
       process.exit(1);
     }
     crawlIds = spec.ids;

@@ -76,7 +76,7 @@ function ipv6Groups(ip: string): number[] {
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
   const hex = text.includes("::")
-    ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right]
+    ? [...left, ...Array.from({ length: 8 - left.length - right.length }, () => "0"), ...right]
     : left;
   return hex.map((group) => Number.parseInt(group, 16) || 0);
 }

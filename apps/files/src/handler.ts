@@ -7,6 +7,7 @@ import {
   verifyDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
 import { DOCUMENTS_PREFIX } from "@docx-corpus/shared/storage/keys";
+import { logWorkerError } from "@docx-corpus/shared/worker-log";
 import type { KeyAccess } from "./key-access";
 import { clientKind, type Meter, utcDay } from "./metering";
 
@@ -78,7 +79,7 @@ async function keysApi(request: Request, deps: HandlerDeps): Promise<Response> {
   try {
     return await deps.keysApi(request);
   } catch (error) {
-    console.error("Keys API failed:", error instanceof Error ? error.message : error);
+    logWorkerError("Keys API failed:", error instanceof Error ? error.message : error);
     return Response.json(
       { error: "Something went wrong. Try again." },
       { status: 500, headers: { "Cache-Control": "no-store" } },
@@ -100,7 +101,7 @@ async function identify(
   }
   if (!hasSignedParams(url.searchParams)) return null;
   if (!deps.signingKey) {
-    console.error("Signed URL ignored: URL_SIGNING_SECRET is not set");
+    logWorkerError("Signed URL ignored: URL_SIGNING_SECRET is not set");
     return null;
   }
   const nowSeconds = Math.floor(deps.now().getTime() / 1000);
@@ -117,7 +118,7 @@ async function lookup(
     const prefix = await find();
     return prefix ? { prefix } : unauthorized(request, INVALID_KEY_MESSAGE);
   } catch (error) {
-    console.error("Key lookup failed:", error instanceof Error ? error.message : error);
+    logWorkerError("Key lookup failed:", error instanceof Error ? error.message : error);
     return null;
   }
 }
@@ -198,7 +199,7 @@ function meterKey(downloader: { prefix: string }, deps: HandlerDeps): void {
     Promise.resolve()
       .then(() => deps.keyUsage.record(downloader.prefix, utcDay(deps.now())))
       .catch((error: unknown) => {
-        console.error("Key metering failed:", error instanceof Error ? error.message : error);
+        logWorkerError("Key metering failed:", error instanceof Error ? error.message : error);
       }),
   );
 }
@@ -215,7 +216,7 @@ async function meterAnonymous(request: Request, deps: HandlerDeps): Promise<Resp
       day: utcDay(now),
     });
   } catch (error) {
-    console.error("Metering failed:", error instanceof Error ? error.message : error);
+    logWorkerError("Metering failed:", error instanceof Error ? error.message : error);
     return null;
   }
   return count > deps.anonymousLimit ? limitReached(request, deps.anonymousLimit, now) : null;
@@ -276,7 +277,7 @@ async function bearerMatches(header: string | null, token: string | undefined): 
 export function parseRange(header: string | null): ByteRange | undefined {
   const match = header ? /^bytes=(\d*)-(\d*)$/i.exec(header.trim()) : null;
   if (!match) return undefined;
-  const [, first, last] = match;
+  const [, first = "", last = ""] = match;
   if (first === "" && last === "") return undefined;
   if (first === "") return Number(last) > 0 ? { suffix: bytePosition(last) } : undefined;
   const offset = bytePosition(first);

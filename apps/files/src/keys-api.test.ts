@@ -60,6 +60,24 @@ function setup(overrides: Partial<KeysApiDeps> = {}) {
   return { call, deps, accounts, keys, forgotten };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function jsonBody(response: Response): Promise<Record<string, unknown>> {
+  const body: unknown = await response.json();
+  if (!isRecord(body)) throw new Error(`Expected a JSON object, got ${JSON.stringify(body)}`);
+  return body;
+}
+
+async function createdKey(response: Response): Promise<{ key: string; prefix: string }> {
+  const { key, prefix } = await jsonBody(response);
+  if (typeof key !== "string" || typeof prefix !== "string") {
+    throw new Error("Expected the created key and its prefix");
+  }
+  return { key, prefix };
+}
+
 const ANSWERS = {
   company: "  Example Co ",
   building: "document_ai_or_agent",
@@ -191,16 +209,14 @@ describe("keys API", () => {
     const response = await call("POST", "/keys/api/keys");
     expect(response.status).toBe(201);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    const body = (await response.json()) as { key: string; prefix: string };
+    const body = await createdKey(response);
     const prefix = keyPrefix(body.key);
     expect(prefix).not.toBeNull();
     expect(body.prefix).toBe(`dxc_${prefix}`);
     expect(keys[0]?.hash).toBe(await hashKey(body.key));
     expect(JSON.stringify(keys)).not.toContain(body.key);
 
-    const listed = (await (await call("GET", "/keys/api/account")).json()) as {
-      keys: Record<string, unknown>[];
-    };
+    const listed = await jsonBody(await call("GET", "/keys/api/account"));
     expect(listed.keys).toEqual([
       {
         prefix: `dxc_${prefix}`,
@@ -222,9 +238,7 @@ describe("keys API", () => {
   test("revokes a key and forgets it in this isolate", async () => {
     const { call, keys, forgotten } = setup();
     await call("PUT", "/keys/api/account", ANSWERS);
-    const { prefix } = (await (await call("POST", "/keys/api/keys")).json()) as {
-      prefix: string;
-    };
+    const { prefix } = await createdKey(await call("POST", "/keys/api/keys"));
     const response = await call("DELETE", `/keys/api/keys/${prefix}`);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ revoked: prefix });
@@ -235,9 +249,7 @@ describe("keys API", () => {
   test("can't revoke someone else's key", async () => {
     const { call, deps, keys } = setup();
     await call("PUT", "/keys/api/account", ANSWERS);
-    const { prefix } = (await (await call("POST", "/keys/api/keys")).json()) as {
-      prefix: string;
-    };
+    const { prefix } = await createdKey(await call("POST", "/keys/api/keys"));
     const other = setup({ accounts: deps.accounts, authenticate: async () => "user_other" });
     expect((await other.call("DELETE", `/keys/api/keys/${prefix}`)).status).toBe(404);
     expect(keys[0]?.revokedAt).toBeNull();

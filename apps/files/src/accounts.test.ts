@@ -26,6 +26,15 @@ const ANSWERS: AccountAnswers = {
 };
 const hash = (n: number) => n.toString(16).padStart(64, "0");
 
+function databaseUrl(): string {
+  if (!url) throw new Error("TEST_DATABASE_URL is not set");
+  return url;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 describe.skipIf(!url)("download key tables", () => {
   let admin: SQL;
   let files: SQL;
@@ -34,7 +43,7 @@ describe.skipIf(!url)("download key tables", () => {
   let transaction: TransactionFn;
 
   async function connectAs(role: string): Promise<SQL> {
-    const sql = new SQL({ url: url as string, max: 1 });
+    const sql = new SQL({ url: databaseUrl(), max: 1 });
     await sql.unsafe(`SET ROLE ${role}`);
     return sql;
   }
@@ -56,7 +65,7 @@ describe.skipIf(!url)("download key tables", () => {
   }
 
   beforeAll(async () => {
-    admin = new SQL({ url: url as string, max: 1 });
+    admin = new SQL({ url: databaseUrl(), max: 1 });
     // API_ROLE exists already; the script creates FILES_ROLE.
     await admin.unsafe(`CREATE ROLE ${API_ROLE}`);
     // As if ALTER DEFAULT PRIVILEGES had given the API role more than it needs.
@@ -70,12 +79,12 @@ describe.skipIf(!url)("download key tables", () => {
     await runGrants(FILES_ROLE, API_ROLE);
     files = await connectAs(FILES_LOGIN);
     api = await connectAs(API_LOGIN);
-    query = (text, params) => files.unsafe(text, params as never[]);
+    query = (text, params) => files.unsafe(text, params);
     transaction = (statements) =>
       files.begin(async (tx) => {
         const results: Record<string, unknown>[][] = [];
         for (const { text, params } of statements) {
-          results.push(await tx.unsafe(text, params as never[]));
+          results.push(await tx.unsafe(text, params));
         }
         return results;
       });
@@ -90,6 +99,14 @@ describe.skipIf(!url)("download key tables", () => {
     }
     await admin.close();
   });
+
+  async function optInAt(): Promise<unknown> {
+    const rows: unknown = await admin`SELECT contact_opt_in_at AS at FROM download_accounts`;
+    if (!Array.isArray(rows)) throw new Error("Expected the account rows");
+    const row: unknown = rows[0];
+    if (!isRecord(row)) throw new Error("Expected an account row");
+    return row.at;
+  }
 
   beforeEach(async () => {
     await admin.unsafe("DELETE FROM download_key_usage");
@@ -106,9 +123,9 @@ describe.skipIf(!url)("download key tables", () => {
     });
     expect(first).toMatchObject({ email: "a@example.com", company: "Example Co" });
     expect(first.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
-    const [{ at }] = await admin`SELECT contact_opt_in_at AS at FROM download_accounts`;
+    const at = await optInAt();
     await store.saveAccount("user_1", "a@example.com", { ...ANSWERS, contactOptIn: true });
-    const [{ at: kept }] = await admin`SELECT contact_opt_in_at AS at FROM download_accounts`;
+    const kept = await optInAt();
     expect(kept).toEqual(at);
     const withdrawn = await store.saveAccount("user_1", "b@example.com", {
       ...ANSWERS,
@@ -124,10 +141,12 @@ describe.skipIf(!url)("download key tables", () => {
   });
 
   test("the database rejects an unknown building", async () => {
-    const store = createAccountStore(query, transaction);
     await expect(
-      store.saveAccount("user_1", "a@example.com", { ...ANSWERS, building: "x" as "other" }),
-    ).rejects.toThrow();
+      query(
+        "INSERT INTO download_accounts (clerk_user_id, email, name, company, building) VALUES ($1, $2, $3, $4, $5)",
+        ["user_1", "a@example.com", ANSWERS.name, ANSWERS.company, "x"],
+      ),
+    ).rejects.toThrow("valid_building");
   });
 
   test("creates keys for an account, up to five active ones", async () => {

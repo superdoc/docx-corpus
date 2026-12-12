@@ -1,24 +1,34 @@
 import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { CopyObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
-import { createR2Client, type R2Config } from "@docx-corpus/shared";
+import { createR2Client, isMissingObjectError, type R2Config } from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { documentKey, isStagingKeyFor } from "../core";
 import { type FetchedRecord, SourceError, type WarcSource } from "../source";
 import {
   CC_FETCH_FUNCTION,
   CC_FETCH_MAX_RECORDS,
+  type CcFetchPayload,
   type CcFetchRequest,
-  type CcFetchResponse,
   type CcFetchResult,
+  isCcFetchPayload,
+  isCcFetchResult,
 } from "./cc-fetch-protocol";
 import type { CdxRecord } from "./cdx-r2";
 
-export type InvokeCcFetch = (request: CcFetchRequest) => Promise<CcFetchResponse>;
+export type InvokeCcFetch = (request: CcFetchRequest) => Promise<CcFetchPayload>;
 
 function lambdaErrorMessage(payload: string): string {
   try {
-    const { errorMessage } = JSON.parse(payload) as { errorMessage?: string };
-    if (errorMessage) return errorMessage;
+    const parsed: unknown = JSON.parse(payload);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "errorMessage" in parsed &&
+      typeof parsed.errorMessage === "string" &&
+      parsed.errorMessage
+    ) {
+      return parsed.errorMessage;
+    }
   } catch {}
   return payload || "no error message";
 }
@@ -47,7 +57,13 @@ export function ccFetchInvoker(send: SendInvoke, functionName = CC_FETCH_FUNCTIO
       throw new Error(`${functionName} Lambda failed: ${lambdaErrorMessage(payload)}`);
     }
     if (StatusCode !== 200) throw new Error(`${functionName} Lambda returned status ${StatusCode}`);
-    return JSON.parse(payload) as CcFetchResponse;
+    const response: unknown = JSON.parse(payload);
+    if (!isCcFetchPayload(response)) {
+      throw new Error(
+        `${functionName} Lambda returned an unexpected payload: ${payload.slice(0, 200)}`,
+      );
+    }
+    return response;
   };
 }
 
@@ -71,8 +87,7 @@ export function r2Staging(send: SendR2, bucket: string): Staging {
       await send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
       return true;
     } catch (err) {
-      const { name, $metadata } = err as { name?: string; $metadata?: { httpStatusCode?: number } };
-      if (name === "NotFound" || $metadata?.httpStatusCode === 404) return false;
+      if (isMissingObjectError(err, "NotFound")) return false;
       throw err;
     }
   };
@@ -111,15 +126,19 @@ export function r2StagingFor(r2: R2Config): Staging {
   );
 }
 
+const FILE_SIZE_BYTES_INTEGER_COLUMN_MAX = 2_147_483_647;
+
 /** Maps one Lambda result to what processRecord expects; throws for a record that was not fetched. */
 export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
   const { status, sha256, sizeBytes, stagingKey, contentDisposition, error } = result;
+  const malformed = () => new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
   if (
-    (error !== undefined && typeof error !== "string") ||
-    (contentDisposition !== undefined && typeof contentDisposition !== "string") ||
-    (sizeBytes !== undefined && (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0))
+    sizeBytes !== undefined &&
+    (!Number.isInteger(sizeBytes) ||
+      sizeBytes < 0 ||
+      sizeBytes > FILE_SIZE_BYTES_INTEGER_COLUMN_MAX)
   ) {
-    throw new SourceError(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+    throw malformed();
   }
   // Older cc-fetch versions report staging failures as fetch_failed.
   if (
@@ -137,20 +156,10 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
       contentDisposition,
     };
   }
-  const valid =
-    sizeBytes !== undefined &&
-    sizeBytes > 0 &&
-    typeof sha256 === "string" &&
-    /^[0-9a-f]{64}$/.test(sha256) &&
-    (status === "exists" ||
-      (status === "staged" &&
-        typeof stagingKey === "string" &&
-        isStagingKeyFor(stagingKey, sha256)));
-  if (!valid) throw new SourceError(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+  if (!sizeBytes || sha256 === undefined || !/^[0-9a-f]{64}$/.test(sha256)) throw malformed();
   const docx = { kind: "docx" as const, sha256, sizeBytes, contentDisposition };
-  if (status === "exists" || stagingKey === undefined) {
-    return { ...docx, save: async () => false, discard: async () => {} };
-  }
+  if (status === "exists") return { ...docx, save: async () => false, discard: async () => {} };
+  if (stagingKey === undefined || !isStagingKeyFor(stagingKey, sha256)) throw malformed();
   return {
     ...docx,
     save: () => staging.promote(stagingKey, documentKey(sha256)),
@@ -202,17 +211,21 @@ export function lambdaSource({
           length: Number(record.length),
         })),
       });
-      if (!Array.isArray(results) || results.length !== items.length) {
-        throw new Error(`cc-fetch returned ${results?.length} results for ${items.length} records`);
+      if (results.length !== items.length) {
+        throw new Error(`cc-fetch returned ${results.length} results for ${items.length} records`);
       }
       items.forEach((item, i) => {
         try {
-          if (results[i]?.url !== item.record.url) {
+          const result: unknown = results[i];
+          if (!isCcFetchResult(result)) {
+            throw new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+          }
+          if (result.url !== item.record.url) {
             throw new SourceError(
-              `cc-fetch result ${i} is for ${results[i]?.url}, not ${item.record.url}`,
+              `cc-fetch result ${i} is for ${result.url}, not ${item.record.url}`,
             );
           }
-          item.resolve(toFetchedRecord(results[i], staging));
+          item.resolve(toFetchedRecord(result, staging));
         } catch (err) {
           item.reject(err);
         }

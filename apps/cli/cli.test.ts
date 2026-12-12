@@ -112,9 +112,7 @@ describe("parseFlags", () => {
   });
 
   test("reports multi-line parseArgs errors on one line", () => {
-    expect(() => parseFlags(["--crawl", "--force"], "", options)).toThrow(
-      expect.objectContaining({ message: expect.not.stringContaining("\n") }),
-    );
+    expect(() => parseFlags(["--crawl", "--force"], "", options)).toThrow(/^[^\n]*$/);
   });
 });
 

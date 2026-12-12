@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { ConfigError } from "@docx-corpus/shared";
+import { ConfigError, writeErrorLine, writeLine } from "@docx-corpus/shared";
 import { runAccounts } from "./commands/accounts";
 import { runCdxFilter } from "./commands/cdx-filter";
 import { runClassify } from "./commands/classify";
@@ -51,12 +51,12 @@ async function main() {
   const command = args[0];
 
   if (!command || command === "--help" || command === "-h") {
-    console.log(HELP);
+    writeLine(HELP);
     process.exit(0);
   }
 
   if (command === "--version" || command === "-v") {
-    console.log(VERSION);
+    writeLine(VERSION);
     process.exit(0);
   }
 
@@ -94,13 +94,13 @@ async function main() {
       await runAccounts(commandArgs);
       break;
     default:
-      console.error(`Unknown command: ${command}`);
-      console.log(HELP);
+      writeErrorLine(`Unknown command: ${command}`);
+      writeLine(HELP);
       process.exit(1);
   }
 }
 
 main().catch((err) => {
-  console.error(err instanceof ConfigError ? `Error: ${err.message}` : err);
+  writeErrorLine(err instanceof ConfigError ? `Error: ${err.message}` : Bun.inspect(err));
   process.exit(1);
 });

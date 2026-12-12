@@ -65,6 +65,10 @@ function keyJson(key: KeySummary) {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function optionalText(body: Record<string, unknown>, field: keyof typeof LIMITS): string | null {
   const value = body[field];
   if (value === undefined || value === null) return null;
@@ -79,12 +83,13 @@ function optionalText(body: Record<string, unknown>, field: keyof typeof LIMITS)
 /** Reads the body as UTF-8 and stops at `MAX_BODY_BYTES`, whatever Content-Length says. */
 async function readText(request: Request): Promise<string> {
   if (!request.body) return "";
-  const reader = request.body.getReader();
+  const reader: ReadableStreamDefaultReader<unknown> = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    if (!(value instanceof Uint8Array)) throw new Error("The request body is not a byte stream");
     size += value.byteLength;
     if (size > MAX_BODY_BYTES) {
       await reader.cancel();
@@ -112,10 +117,10 @@ async function readAnswers(request: Request): Promise<AccountAnswers> {
   } catch {
     throw new BadRequest("The request body isn't valid JSON");
   }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+  if (!isRecord(body)) {
     throw new BadRequest("The request body must be a JSON object");
   }
-  const fields = body as Record<string, unknown>;
+  const fields = body;
   const building = BUILDING_CHOICES.find((choice) => choice === fields.building);
   if (!building) {
     throw new BadRequest(`"building" must be one of ${BUILDING_CHOICES.join(", ")}`);

@@ -7,7 +7,8 @@
     "./download-keys": "./download-keys.ts",
     "./taxonomy": "./taxonomy.ts",
     "./neon": "./neon.ts",
-    "./storage/keys": "./storage/keys.ts"
+    "./storage/keys": "./storage/keys.ts",
+    "./worker-log": "./worker-log.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

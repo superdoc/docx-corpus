@@ -16,6 +16,7 @@ import {
   type R2Config,
   type Storage,
   section,
+  writeLine,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import pLimit from "p-limit";
@@ -244,7 +245,7 @@ export interface ScrapeDeps {
   >;
   createStorage: (r2: R2Config) => Storage;
   createSource: (storage: Storage, r2: R2Config, options: ScrapeOptions) => WarcSource;
-  streamCdx: (r2: R2Config, crawlId: string) => AsyncIterable<CdxRecord>;
+  streamCdx: (r2: R2Config, crawlId: string, onInvalid: () => void) => AsyncIterable<CdxRecord>;
   crawlCompleteness: (r2: R2Config, crawlId: string) => Promise<CrawlCompleteness>;
   generateManifest: typeof generateManifest;
 }
@@ -351,7 +352,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     keyValue("Processed", `${processedHashes.size} hashes`);
 
     // Aggregate stats across all crawls
-    const totalStats = { saved: 0, skipped: 0, failed: 0 };
+    const totalStats = { saved: 0, skipped: 0, failed: 0, invalidCdx: 0 };
     const streamFailures: string[] = [];
 
     // Process each crawl
@@ -368,6 +369,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         skipped: 0,
         failed: 0,
         discovered: 0,
+        invalidCdx: 0,
       };
 
       // Parallel download setup
@@ -450,7 +452,10 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       };
 
       try {
-        for await (const record of deps.streamCdx(r2, crawlId)) {
+        const onInvalidCdx = () => {
+          stats.invalidCdx++;
+        };
+        for await (const record of deps.streamCdx(r2, crawlId, onInvalidCdx)) {
           if (processingFailure) break;
           stats.discovered++;
 
@@ -527,6 +532,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       totalStats.saved += stats.saved;
       totalStats.skipped += stats.skipped;
       totalStats.failed += stats.failed;
+      totalStats.invalidCdx += stats.invalidCdx;
     }
 
     blank();
@@ -534,6 +540,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     keyValue("Saved", totalStats.saved);
     keyValue("Skipped", totalStats.skipped);
     keyValue("Failed", totalStats.failed);
+    if (totalStats.invalidCdx > 0) keyValue("Bad CDX", `${totalStats.invalidCdx} lines skipped`);
     blank();
 
     if (streamFailures.length > 0) {
@@ -552,7 +559,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     }
 
     const duration = Date.now() - startTime;
-    console.log(`Done in ${formatDuration(duration)}`);
+    writeLine(`Done in ${formatDuration(duration)}`);
   } finally {
     clearInterval(keepAlive);
     process.off("SIGINT", cleanup);

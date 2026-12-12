@@ -159,12 +159,37 @@ export const TOPIC_COPY: Record<Topic, FacetCopy> = {
   },
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function checkRows<T>(rows: unknown[], is: (value: unknown) => value is T, what: string): T[] {
+  return rows.map((row) => {
+    if (!is(row)) throw new Error(`Unexpected ${what} row: ${JSON.stringify(row)}`);
+    return row;
+  });
+}
+
+function firstNumber(rows: unknown[], column: string): number {
+  const [row] = rows;
+  const value = isRecord(row) ? row[column] : undefined;
+  if (typeof value !== "number") throw new Error(`Expected a numeric "${column}" in the first row`);
+  return value;
+}
+
 export async function getCorpusStats() {
-  const [{ total }] =
+  const totals =
     await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;
-  const [{ langs }] =
+  const languages =
     await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL AND language IS NOT NULL`;
-  return { totalClassified: total as number, languageCount: langs as number };
+  return {
+    totalClassified: firstNumber(totals, "total"),
+    languageCount: firstNumber(languages, "langs"),
+  };
 }
 
 // Types and topics are queried the same way; only the column and its labels differ.
@@ -186,11 +211,15 @@ const other = (column: FacetColumn): FacetColumn =>
 // `column` is always one of the two literals above, never user input.
 const col = (column: FacetColumn) => sql.unsafe(column);
 
+function isIdCount(value: unknown): value is { id: string; count: number } {
+  return isRecord(value) && typeof value.id === "string" && typeof value.count === "number";
+}
+
 async function countBy<C extends FacetColumn>(
   column: C,
   where?: { column: FacetColumn; value: string },
 ) {
-  const rows = (
+  const rows = checkRows(
     where
       ? await sql`
         SELECT ${col(column)} AS id, COUNT(*)::int AS count
@@ -205,8 +234,10 @@ async function countBy<C extends FacetColumn>(
         WHERE status = 'uploaded' AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
         ORDER BY count DESC
-      `
-  ) as { id: string; count: number }[];
+      `,
+    isIdCount,
+    "facet count",
+  );
   const isId = IS_ID[column];
   return rows.flatMap((r) =>
     isId(r.id) ? [{ id: r.id, label: LABELS[column][r.id], count: r.count }] : [],
@@ -233,15 +264,28 @@ export interface SampleDocument {
   confidence: number;
 }
 
+function isSampleDocument(value: unknown): value is SampleDocument {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    isStringOrNull(value.filename) &&
+    typeof value.type === "string" &&
+    typeof value.topic === "string" &&
+    isStringOrNull(value.language) &&
+    typeof value.confidence === "number"
+  );
+}
+
 async function getSamples(column: FacetColumn, value: string, limit: number) {
-  return (await sql`
+  const rows = await sql`
     SELECT id, original_filename AS filename, document_type AS type,
            document_topic AS topic, language, classification_confidence AS confidence
     FROM documents
     WHERE status = 'uploaded' AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
     ORDER BY classification_confidence DESC NULLS LAST
     LIMIT ${limit}
-  `) as SampleDocument[];
+  `;
+  return checkRows(rows, isSampleDocument, "sample document");
 }
 
 export const getSamplesByType = (typeId: DocumentType, limit = 5) =>
@@ -263,6 +307,10 @@ export interface FacetLanguageResult {
   distinct: number;
 }
 
+function isLanguageCount(value: unknown): value is { code: string; count: number } {
+  return isRecord(value) && typeof value.code === "string" && typeof value.count === "number";
+}
+
 async function getLanguagesForFacet(
   column: FacetColumn,
   value: string,
@@ -279,14 +327,14 @@ async function getLanguagesForFacet(
     `,
     sql`SELECT COUNT(DISTINCT language)::int AS n FROM documents WHERE status = 'uploaded' AND ${col(column)} = ${value} AND language IS NOT NULL`,
   ]);
-  const top = rows as { code: string; count: number }[];
+  const top = checkRows(rows, isLanguageCount, "language count");
   const denominator = top.reduce((s, r) => s + r.count, 0);
   const languages = top.map((r) => ({
     code: r.code,
     count: r.count,
     percentage: Math.round((1000 * r.count) / denominator) / 10,
   }));
-  return { languages, denominator, distinct: (distinctRow as { n: number }[])[0].n };
+  return { languages, denominator, distinct: firstNumber(distinctRow, "n") };
 }
 
 export const getLanguagesForType = (typeId: DocumentType, limit = 20) =>
@@ -302,8 +350,12 @@ export interface HistogramBin {
   pct: number;
 }
 
+function isBucketCount(value: unknown): value is { bucket: string; count: number } {
+  return isRecord(value) && typeof value.bucket === "string" && typeof value.count === "number";
+}
+
 export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
-  const rows = (await sql`
+  const result = await sql`
     SELECT
       CASE
         WHEN classification_confidence >= 0.9 THEN '0.9-1.0'
@@ -319,7 +371,8 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
     FROM documents
     WHERE status = 'uploaded' AND document_type IS NOT NULL AND classification_confidence IS NOT NULL
     GROUP BY bucket
-  `) as { bucket: string; count: number }[];
+  `;
+  const rows = checkRows(result, isBucketCount, "confidence bucket");
 
   // Order high to low for display
   const order = [
@@ -332,13 +385,12 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
     "0.3-0.4",
     "below 0.3",
   ];
-  const byBucket = Object.fromEntries(rows.map((r) => [r.bucket, r.count]));
+  const byBucket = new Map(rows.map((r) => [r.bucket, r.count]));
   const total = rows.reduce((s, r) => s + r.count, 0);
-  return order
-    .filter((b) => byBucket[b] !== undefined)
-    .map((b) => ({
-      range: b,
-      count: byBucket[b],
-      pct: Math.round((1000 * byBucket[b]) / total) / 10,
-    }));
+  return order.flatMap((b) => {
+    const count = byBucket.get(b);
+    return count === undefined
+      ? []
+      : [{ range: b, count, pct: Math.round((1000 * count) / total) / 10 }];
+  });
 }

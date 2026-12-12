@@ -27,9 +27,10 @@ function decodeLatin1(value: string): string | null {
 /** The file name a Content-Disposition header gives, preferring the RFC 5987 `filename*` form. */
 export function filenameFromContentDisposition(header: string): string | null {
   const extended = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(header);
-  if (extended) {
-    const value = extended[2].trim().replace(/^"|"$/g, "");
-    const latin1 = /^iso-8859-1$/i.test(extended[1]);
+  const [, charset, encoded] = extended ?? [];
+  if (charset !== undefined && encoded !== undefined) {
+    const value = encoded.trim().replace(/^"|"$/g, "");
+    const latin1 = /^iso-8859-1$/i.test(charset);
     const name = clean((latin1 ? decodeLatin1(value) : decode(value)) ?? undefined);
     if (name) return name;
   }

@@ -34,8 +34,26 @@ interface Call {
   params: unknown[];
 }
 
-function byLabel([a]: (string | number)[], [b]: (string | number)[]): number {
-  return String(a).localeCompare(String(b));
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error(`Expected an object, got ${JSON.stringify(value)}`);
+  return value;
+}
+
+function records(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) throw new Error(`Expected an array, got ${JSON.stringify(value)}`);
+  return value.map(record);
+}
+
+async function jsonBody(res: Response): Promise<Record<string, unknown>> {
+  return record(await res.json());
+}
+
+function byId(a: Record<string, unknown>, b: Record<string, unknown>): number {
+  return String(a.id).localeCompare(String(b.id));
 }
 
 function fakeQuery(respond: (text: string, params: unknown[]) => Row[] = () => []) {
@@ -100,9 +118,10 @@ describe("query parameter validation", () => {
       const { query, calls } = fakeQuery();
       const res = await handleRequest(request(path), deps({ query }));
       expect(res.status).toBe(400);
-      const body = (await res.json()) as { error: string; parameter: string };
+      const body = await jsonBody(res);
       expect(body.parameter).toBe(parameter);
-      expect(body.error).toContain(parameter);
+      expect(body.error).toBeString();
+      expect(String(body.error)).toContain(parameter);
       expect(calls).toHaveLength(0);
     });
   }
@@ -194,7 +213,10 @@ describe("/manifest", () => {
   test("streams every ID as an R2 URL line, paging past the driver's response limit", async () => {
     const ids = Array.from({ length: 120_001 }, (_, i) => i.toString(16).padStart(64, "0"));
     const { query, calls } = fakeQuery((_, params) => {
-      const [after, size] = params.slice(-2) as [string, number];
+      const [after, size] = params.slice(-2);
+      if (typeof after !== "string" || typeof size !== "number") {
+        throw new Error("Expected the keyset cursor and page size as the last parameters");
+      }
       return ids
         .filter((id) => id > after)
         .slice(0, size)
@@ -345,8 +367,8 @@ describe("/stats", () => {
       text.includes("document_topic AS id") ? [{ id: "general", count: 3 }] : [],
     );
     const res = await handleRequest(request("/stats"), deps({ query }));
-    const body = (await res.json()) as { topics: { percentage: number }[] };
-    expect(body.topics[0].percentage).toBe(0);
+    const [topic] = records((await jsonBody(res)).topics);
+    expect(topic?.percentage).toBe(0);
   });
 
   test("a database failure is a 500 JSON error", async () => {
@@ -363,7 +385,7 @@ describe("attribution", () => {
   for (const path of ["/stats", "/documents"]) {
     test(`${path} names its source, publisher, and license`, async () => {
       const res = await handleRequest(request(path), deps());
-      const body = (await res.json()) as { source: unknown };
+      const body = await jsonBody(res);
       expect(body.source).toEqual(SOURCE);
     });
   }
@@ -378,7 +400,7 @@ describe("attribution", () => {
     ["/documents", "POST"],
     ["/documents?page=x", "GET"],
     ["/nowhere", "GET"],
-  ]) {
+  ] as const) {
     test(`${method} ${path} links the dataset, publisher, and license`, async () => {
       const res = await handleRequest(request(path, { method }), deps());
       expect(res.headers.get("Link")).toBe(LINK);
@@ -397,7 +419,7 @@ describe("attribution", () => {
     const hit = await handleRequest(request("/stats"), deps({ query: unreachable, cache }));
     expect(hit.status).toBe(200);
     expect(hit.headers.get("Link")).toBe(LINK);
-    expect(((await hit.json()) as { source: unknown }).source).toEqual(SOURCE);
+    expect((await jsonBody(hit)).source).toEqual(SOURCE);
   });
 
   test("the manifest body stays one URL per line", async () => {
@@ -483,7 +505,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
   let query: HandlerDeps["query"];
 
   beforeAll(async () => {
-    sql = new SQL({ url: process.env.TEST_DATABASE_URL as string });
+    const url = process.env.TEST_DATABASE_URL;
+    if (!url) throw new Error("TEST_DATABASE_URL is not set");
+    sql = new SQL({ url });
     query = (text, params) => sql.unsafe(text, params);
     await sql`DELETE FROM documents`;
     await sql`DELETE FROM document_corrections`;
@@ -516,14 +540,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
   }
 
   test("/documents lists only uploaded documents", async () => {
-    const body = (await (await get("/documents")).json()) as {
-      documents: { id: string }[];
-      total: number;
-      facets: { types: { id: string; count: number }[] };
-    };
-    expect(body.documents.map((d) => d.id)).toEqual(["raw", "other"]);
+    const body = await jsonBody(await get("/documents"));
+    expect(records(body.documents).map((d) => d.id)).toEqual(["raw", "other"]);
     expect(body.total).toBe(2);
-    expect(body.facets.types.map((t) => [t.id, t.count]).sort(byLabel)).toEqual([
+    expect(
+      records(record(body.facets).types)
+        .sort(byId)
+        .map((t) => [t.id, t.count]),
+    ).toEqual([
       ["forms", 1],
       ["legal", 1],
     ]);
@@ -536,11 +560,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
       FROM generate_series(9, 1, -1) AS n
     `;
     try {
-      const ids: string[] = [];
+      const ids: unknown[] = [];
       for (let page = 1; page <= 5; page++) {
         const res = await get(`/documents?type=reports&limit=2&page=${page}`);
-        const body = (await res.json()) as { documents: { id: string }[] };
-        ids.push(...body.documents.map((d) => d.id));
+        const body = await jsonBody(res);
+        ids.push(...records(body.documents).map((d) => d.id));
       }
       expect(ids).toEqual(Array.from({ length: 9 }, (_, i) => `tie-${i + 1}`));
     } finally {
@@ -549,9 +573,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
   });
 
   test("/documents gives the SHA-256 of the bytes each download serves", async () => {
-    const body = (await (await get("/documents")).json()) as {
-      documents: { id: string; sha256: string }[];
-    };
+    const body = await jsonBody(await get("/documents"));
     expect(body.documents).toMatchObject([
       { id: "raw", sha256: "clean" },
       { id: "other", sha256: "other" },
@@ -564,31 +586,27 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
       VALUES ('no-topic', 'https://d.example/3.docx', 'C1', 'uploaded', 'forms', 'en')
     `;
     try {
-      const body = (await (await get("/documents")).json()) as {
-        total: number;
-        facets: { topics: { id: string; label: string; count: number }[] };
-      };
+      const body = await jsonBody(await get("/documents"));
       expect(body.total).toBe(3);
-      expect(body.facets.topics).toEqual([{ id: "finance", label: "Finance", count: 2 }]);
+      expect(record(body.facets).topics).toEqual([{ id: "finance", label: "Finance", count: 2 }]);
     } finally {
       await sql`DELETE FROM documents WHERE id = 'no-topic'`;
     }
   });
 
   test("/stats counts only uploaded documents", async () => {
-    const body = (await (await get("/stats")).json()) as {
-      hero: { total_documents: number; languages: number };
-      types: { id: string; count: number }[];
-      topics: { id: string; count: number }[];
-      languages: { code: string; count: number }[];
-    };
+    const body = await jsonBody(await get("/stats"));
     expect(body.hero).toMatchObject({ total_documents: 2, languages: 1 });
-    expect(body.types.map((t) => [t.id, t.count]).sort(byLabel)).toEqual([
+    expect(
+      records(body.types)
+        .sort(byId)
+        .map((t) => [t.id, t.count]),
+    ).toEqual([
       ["forms", 1],
       ["legal", 1],
     ]);
-    expect(body.topics.map((t) => [t.id, t.count])).toEqual([["finance", 2]]);
-    expect(body.languages.map((l) => [l.code, l.count])).toEqual([["en", 2]]);
+    expect(records(body.topics).map((t) => [t.id, t.count])).toEqual([["finance", 2]]);
+    expect(records(body.languages).map((l) => [l.code, l.count])).toEqual([["en", 2]]);
   });
 
   test("/manifest lists only uploaded documents", async () => {

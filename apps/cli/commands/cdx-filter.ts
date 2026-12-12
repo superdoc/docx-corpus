@@ -9,7 +9,16 @@ import {
   planCdxFilter,
   r2CrawlDeps,
 } from "@docx-corpus/scraper";
-import { blank, ConfigError, header, keyValue, loadR2Config, section } from "@docx-corpus/shared";
+import {
+  blank,
+  ConfigError,
+  header,
+  keyValue,
+  loadR2Config,
+  section,
+  writeErrorLine,
+  writeLine,
+} from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
 
 const HELP = `
@@ -66,13 +75,13 @@ export async function filterMissingShards(
   concurrency: number,
 ): Promise<string[]> {
   const { completeness, shardPaths } = await planCdxFilter(crawlId, deps);
-  console.log(`  ${crawlId}: ${describeCompleteness(completeness)}`);
+  writeLine(`  ${crawlId}: ${describeCompleteness(completeness)}`);
   if (shardPaths.length === 0) return [];
 
   const { queued, failed } = await invokeCdxFilter(crawlId, shardPaths, { invoke, concurrency });
-  console.log(`  Queued ${queued.length} Lambda invocations`);
+  writeLine(`  Queued ${queued.length} Lambda invocations`);
   for (const { path, error } of failed) {
-    console.error(`  Failed to queue ${path}: ${error}`);
+    writeErrorLine(`  Failed to queue ${path}: ${error}`);
   }
   return failed.map((f) => f.path);
 }
@@ -106,9 +115,9 @@ export async function runCdxFilter(args: string[]) {
 
   header("docx-corpus", "cdx-filter");
 
-  console.log("Fetching crawl index from Common Crawl...");
+  writeLine("Fetching crawl index from Common Crawl...");
   const allCrawlIds = await getAllCrawlIds();
-  console.log(`Found ${allCrawlIds.length} crawls available\n`);
+  writeLine(`Found ${allCrawlIds.length} crawls available\n`);
 
   let toProcess: string[];
   if (crawlId) {
@@ -140,17 +149,17 @@ export async function runCdxFilter(args: string[]) {
 
     if (unfiltered.length > 0) {
       section("Unfiltered crawls (newest first)");
-      for (const id of unfiltered.slice(0, 20)) console.log(`  ${id}`);
-      if (unfiltered.length > 20) console.log(`  ... and ${unfiltered.length - 20} more`);
+      for (const id of unfiltered.slice(0, 20)) writeLine(`  ${id}`);
+      if (unfiltered.length > 20) writeLine(`  ... and ${unfiltered.length - 20} more`);
       blank();
     }
 
     if (!filterAll && !latest) {
       if (incomplete.length > 0) {
-        console.log("To filter incomplete crawls (only missing shards are invoked):");
-        console.log("  corpus cdx-filter --latest 1       # newest incomplete");
-        console.log(`  corpus cdx-filter --all            # all ${incomplete.length} incomplete`);
-        console.log(`  corpus cdx-filter --crawl ${incomplete[0]}  # specific crawl`);
+        writeLine("To filter incomplete crawls (only missing shards are invoked):");
+        writeLine("  corpus cdx-filter --latest 1       # newest incomplete");
+        writeLine(`  corpus cdx-filter --all            # all ${incomplete.length} incomplete`);
+        writeLine(`  corpus cdx-filter --crawl ${incomplete[0]}  # specific crawl`);
       }
       return;
     }
@@ -166,9 +175,9 @@ export async function runCdxFilter(args: string[]) {
   }
 
   blank();
-  console.log(`Monitor: ${MONITOR}`);
+  writeLine(`Monitor: ${MONITOR}`);
   if (failed.length > 0) {
-    console.error(
+    writeErrorLine(
       `${failed.length} Lambda invocation(s) failed to queue. Re-run the same command to retry the missing shards.`,
     );
     process.exit(1);

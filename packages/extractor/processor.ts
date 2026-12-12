@@ -7,6 +7,8 @@ import {
   EXTRACTED_PREFIX,
   formatProgress,
   type Storage,
+  writeErrorLine,
+  writeLine,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import {
@@ -94,27 +96,27 @@ export async function processDirectory(
 
   const stats = await db.getExtractionStats();
   if (stats.extracted > 0) {
-    console.log(`Already extracted: ${stats.extracted} documents`);
+    writeLine(`Already extracted: ${stats.extracted} documents`);
   }
   if (stats.errors > 0) {
-    console.log(`Previous errors: ${stats.errors} documents`);
+    writeLine(`Previous errors: ${stats.errors} documents`);
   }
 
   let documents: { id: string }[];
   if (retryErrors) {
-    console.log(`Querying database for documents with ${retryErrors} errors...`);
+    writeLine(`Querying database for documents with ${retryErrors} errors...`);
     documents = await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS[retryErrors], limit);
   } else {
-    console.log(`Querying database for unextracted documents...`);
+    writeLine(`Querying database for unextracted documents...`);
     documents = await db.getUnextractedDocuments(limit);
   }
 
   if (documents.length === 0) {
-    console.log(`No documents to extract`);
+    writeLine(`No documents to extract`);
     return;
   }
 
-  console.log(`Found ${documents.length} documents to extract`);
+  writeLine(`Found ${documents.length} documents to extract`);
 
   const tempDir = join(tmpdir(), `docx-extract-${Date.now()}`);
   await mkdir(tempDir, { recursive: true });
@@ -127,15 +129,15 @@ export async function processDirectory(
   }
 
   const { extracted, failed, fatal } = result;
-  console.log(`Processed: ${extracted} success, ${failed} errors`);
+  writeLine(`Processed: ${extracted} success, ${failed} errors`);
 
   const unprocessed = documents.length - extracted - failed;
   if (unprocessed > 0) {
     throw new IncompleteExtractionError(unprocessed, documents.length, fatal);
   }
 
-  console.log("\nExtraction complete!");
-  console.log(`  Output: ${EXTRACTED_PREFIX}/{hash}.txt, ${EXTRACTED_PREFIX}/{hash}.json`);
+  writeLine("\nExtraction complete!");
+  writeLine(`  Output: ${EXTRACTED_PREFIX}/{hash}.txt, ${EXTRACTED_PREFIX}/{hash}.json`);
 }
 
 interface BatchResult {
@@ -302,12 +304,12 @@ async function processBatch(
 
   const record = async (doc: { id: string }, outcome: Attempt) => {
     if (outcome.kind === "abandoned") {
-      if (verbose) console.error(`  Abandoned: ${doc.id}: attempt did not stop after timing out`);
+      if (verbose) writeErrorLine(`  Abandoned: ${doc.id}: attempt did not stop after timing out`);
       return;
     }
     if (outcome.kind === "extracted") {
       extracted++;
-      if (verbose) console.log(`  Extracted: ${doc.id} (${outcome.wordCount} words)`);
+      if (verbose) writeLine(`  Extracted: ${doc.id} (${outcome.wordCount} words)`);
       return;
     }
     const saved = await within(
@@ -315,18 +317,18 @@ async function processBatch(
         () => true,
         (err) => {
           if (verbose)
-            console.error(`  Could not record error for ${doc.id}: ${errorMessage(err)}`);
+            writeErrorLine(`  Could not record error for ${doc.id}: ${errorMessage(err)}`);
           return false;
         },
       ),
       timeouts.errorWriteMs,
     );
     if (!saved) {
-      if (verbose) console.error(`  Unrecorded: ${doc.id}: ${outcome.error}`);
+      if (verbose) writeErrorLine(`  Unrecorded: ${doc.id}: ${outcome.error}`);
       return;
     }
     failed++;
-    if (verbose) console.error(`  Failed: ${doc.id}: ${outcome.error}`);
+    if (verbose) writeErrorLine(`  Failed: ${doc.id}: ${outcome.error}`);
   };
 
   /**
@@ -343,7 +345,7 @@ async function processBatch(
 
         let outcome = await attempt(doc, worker);
         if (outcome.kind === "worker-failed") {
-          if (verbose) console.error(`  Worker failed on ${doc.id}: ${outcome.error}, retrying`);
+          if (verbose) writeErrorLine(`  Worker failed on ${doc.id}: ${outcome.error}, retrying`);
           worker = await replace(worker);
           if (!worker) break;
           outcome = await attempt(doc, worker);
@@ -363,7 +365,7 @@ async function processBatch(
   const numWorkers = Math.min(workers, documents.length);
   const initial: ExtractionWorker[] = [];
 
-  console.log(`Starting ${numWorkers} persistent Python extractor(s)...`);
+  writeLine(`Starting ${numWorkers} persistent Python extractor(s)...`);
   try {
     for (let i = 0; i < numWorkers; i++) {
       initial.push(await start());
@@ -376,7 +378,7 @@ async function processBatch(
       fatal: `Could not start the Python extractor: ${errorMessage(err)}`,
     };
   }
-  console.log(`${numWorkers} extractor(s) ready, processing documents...`);
+  writeLine(`${numWorkers} extractor(s) ready, processing documents...`);
 
   const progressInterval = !verbose ? setInterval(updateProgress, 100) : null;
   try {
@@ -385,7 +387,7 @@ async function processBatch(
     if (progressInterval) {
       clearInterval(progressInterval);
       updateProgress();
-      console.log();
+      writeLine();
     }
   }
 

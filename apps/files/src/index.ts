@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { importSigningKey } from "@docx-corpus/shared/download-keys";
 import { routeLocalNeon } from "@docx-corpus/shared/neon";
+import { logWorkerError } from "@docx-corpus/shared/worker-log";
 import { neon, neonConfig } from "@neondatabase/serverless";
 import {
   createAccountStore,
@@ -91,7 +92,7 @@ export class KeyCounter extends DurableObject<Env> {
       await writeKeyUsage(database(this.env.FILES_DATABASE_URL), usage);
       this.store.markFlushed(usage, new Date());
     } catch (error) {
-      console.error("Writing key usage failed:", error instanceof Error ? error.message : error);
+      logWorkerError("Writing key usage failed:", error instanceof Error ? error.message : error);
       await this.ctx.storage.setAlarm(Date.now() + FLUSH_INTERVAL_MS);
     }
   }

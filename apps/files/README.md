@@ -62,6 +62,6 @@ bun run typecheck
 bun run dev:files   # From the repo root: wrangler dev on localhost:8788 with the development profile's keys
 ```
 
-`wrangler dev` passes a Worker the environment variables named in `[secrets] required` in [`wrangler.toml`](wrangler.toml), and ignores them while a `.dev.vars` file exists, so don't make one. See Development in the [root README](../../README.md#development).
+`wrangler dev` passes a Worker the environment variables named in `[secrets] required` in [`wrangler.toml`](wrangler.toml), and ignores them while a `.dev.vars` file exists, so don't make one. See [CONTRIBUTING.md](../../CONTRIBUTING.md#run-the-site-and-workers-locally).
 
 Put a file in the local bucket with `bunx wrangler r2 object put docx-corpus/documents/<id>.docx --file <path> --local`.

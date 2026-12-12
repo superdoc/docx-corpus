@@ -74,6 +74,24 @@ def fetch_documents_text_parallel(
     return {doc_id: texts.get(doc_id, "") for doc_id in doc_ids}
 
 
+# Classifiers share the lock that serving takes exclusively. Discover the
+# rows in a separate statement so a wait sees newly committed corrections.
+# A label can retire a clean copy outside the batch, so lock those copies too.
+LOCK_LABEL_ROWS = """
+    SELECT pg_advisory_xact_lock_shared(hashtextextended('docx-corpus:serving', 0));
+    WITH batch AS (SELECT unnest(%s::text[]) AS id)
+    SELECT id FROM documents
+    WHERE status = 'uploaded' AND id IN (
+        SELECT id FROM batch
+        UNION
+        SELECT corrected_id FROM document_corrections
+        JOIN batch ON raw_id = batch.id
+        WHERE status = 'corrected'
+    )
+    ORDER BY id FOR NO KEY UPDATE
+"""
+
+
 def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
     """
     Save classification labels to the database.
@@ -86,6 +104,7 @@ def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
         with conn.cursor() as cur:
             for i in range(0, len(labels), batch_size):
                 batch = labels[i : i + batch_size]
+                cur.execute(LOCK_LABEL_ROWS, ([label["id"] for label in batch],))
                 for label in batch:
                     cur.execute(
                         """
@@ -95,7 +114,7 @@ def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
                             classification_confidence = %s,
                             classification_model = %s,
                             classified_at = NOW()
-                        WHERE id = %s
+                        WHERE id = %s AND status = 'uploaded'
                         """,
                         (
                             label["document_type"],
@@ -105,7 +124,7 @@ def save_labels_to_db(labels: list[dict], batch_size: int = 500) -> int:
                             label["id"],
                         ),
                     )
-                    total += 1
+                    total += cur.rowcount
                 conn.commit()
     finally:
         conn.close()

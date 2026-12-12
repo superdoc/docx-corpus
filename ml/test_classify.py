@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -152,7 +154,9 @@ class RunLocalTests(unittest.TestCase):
                 mock.patch.object(classify, "get_unclassified_documents", return_value=docs),
                 mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
                 mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
-                mock.patch.object(classify, "save_labels_to_db") as save,
+                mock.patch.object(
+                    classify, "save_labels_to_db", side_effect=lambda rows, **_: len(rows)
+                ) as save,
                 contextlib.redirect_stdout(io.StringIO()) as out,
                 contextlib.redirect_stderr(io.StringIO()),
             ):
@@ -243,12 +247,13 @@ class TextBaseUrlTests(unittest.TestCase):
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class SaveLabelsTests(unittest.TestCase):
     IDS = ("test-classify-labeled", "test-classify-untouched")
+    COPY = "test-classify-clean"
 
     def setUp(self):
         self.conn = psycopg2.connect(TEST_DATABASE_URL)
         self.conn.autocommit = True
+        self.clear_fixtures()
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
             for doc_id in self.IDS:
                 cur.execute(
                     "INSERT INTO documents (id, source_url, crawl_id, status, word_count)"
@@ -256,10 +261,73 @@ class SaveLabelsTests(unittest.TestCase):
                     (doc_id, f"https://example.com/{doc_id}.docx"),
                 )
 
-    def tearDown(self):
+    def clear_fixtures(self):
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
+            cur.execute("DELETE FROM document_corrections WHERE raw_id IN %s", (self.IDS,))
+            cur.execute("DELETE FROM documents WHERE id IN %s", ((*self.IDS, self.COPY),))
+
+    def tearDown(self):
+        self.clear_fixtures()
         self.conn.close()
+
+    def test_batch_locks_shared_clean_copy_even_if_serving_commits_while_it_waits(self):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as batch,
+            batch.cursor() as reader,
+            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as serving,
+            serving.cursor() as writer,
+        ):
+            writer.execute(
+                "INSERT INTO documents (id, source_url, crawl_id, status, document_type)"
+                " VALUES (%s, 'https://example.org/c.docx', 'CC-MAIN-TEST', 'uploaded', 'legal')",
+                (self.COPY,),
+            )
+            writer.execute(
+                "INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)"
+                " VALUES (%s, %s, 'corrected', NOW()), (%s, %s, 'corrected', NULL)",
+                (self.IDS[0], self.COPY, self.IDS[1], self.COPY),
+            )
+            # Wait until the batch is blocked so it cannot discover the copy by chance.
+            batch_pid = batch.get_backend_pid()
+            locking = pool.submit(
+                reader.execute, common.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),)
+            )
+            deadline = time.monotonic() + 2
+            while True:
+                writer.execute(
+                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
+                    (batch_pid,),
+                )
+                if writer.fetchone() == (True,):
+                    break
+                if time.monotonic() > deadline:
+                    self.fail("Classification did not wait for serving")
+                time.sleep(0.005)
+            serving.commit()
+            locking.result()
+            self.assertEqual(reader.fetchall(), [(self.COPY,), (self.IDS[0],), (self.IDS[1],)])
+
+    def test_skips_a_copy_retired_while_inference_ran(self):
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE documents SET status = 'duplicate' WHERE id = %s", (self.IDS[0],))
+        labels = [
+            {
+                "id": doc_id,
+                "document_type": "legal",
+                "document_topic": "finance",
+                "confidence": 0.8,
+                "model": "xlm-roberta-base-v2",
+            }
+            for doc_id in self.IDS
+        ]
+        with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
+            self.assertEqual(common.save_labels_to_db(labels), 1)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT document_type FROM documents WHERE id IN %s ORDER BY id", (self.IDS,)
+            )
+            self.assertEqual(cur.fetchall(), [(None,), ("legal",)])
 
     def test_labeling_a_document_records_when(self):
         label = {

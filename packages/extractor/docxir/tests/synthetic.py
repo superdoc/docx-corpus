@@ -508,8 +508,13 @@ def _sections():
 
 @case(
     "notes",
-    "footnote and endnote text present",
-    [{"contains": "Footnotetext"}, {"contains": "Endnotetext"}, {"contains": "Bodywithnote"}],
+    "footnote and endnote text present; a note whose only reference was deleted is left out",
+    [
+        {"contains": "Footnotetext"},
+        {"contains": "Endnotetext"},
+        {"contains": "Bodywithnote"},
+        {"absent": "Deletednotetext"},
+    ],
 )
 def _notes():
     sep = (
@@ -521,6 +526,9 @@ def _notes():
         sep
         + '<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>'
         + r(" Footnotetext")
+        + "</w:p></w:footnote>"
+        + '<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r>'
+        + r(" Deletednotetext")
         + "</w:p></w:footnote>",
     )
     en = story(
@@ -542,7 +550,9 @@ def _notes():
         + '<w:commentRangeStart w:id="0"/>'
         + r(" commented")
         + '<w:commentRangeEnd w:id="0"/>'
-        + '<w:r><w:commentReference w:id="0"/></w:r>',
+        + '<w:r><w:commentReference w:id="0"/></w:r>'
+        + '<w:del w:id="9" w:author="Tester" w:date="2024-01-01T00:00:00Z">'
+        + '<w:r><w:footnoteReference w:id="2"/></w:r></w:del>',
     )
     parts = {"word/footnotes.xml": fn, "word/endnotes.xml": en, "word/comments.xml": cm}
     rels = [

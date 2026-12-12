@@ -863,16 +863,13 @@ class Compiler:
             if n.get(f"{WN}type") in ("separator", "continuationSeparator", "continuationNotice"):
                 continue
             nid = n.get(f"{WN}id")
-            blocks = self.blocks(n, Story(kind))
             num = self.note_numbers[kind].get(nid)
+            if num is None:
+                continue
+            blocks = self.blocks(n, Story(kind))
             out.append({"id": nid, "n": num, "blocks": blocks})
             self.stats.c[kind + "s"] += 1
-        out.sort(
-            key=lambda x: (
-                x["n"] is None or x["n"] == "*",
-                x["n"] if isinstance(x["n"], int) else 0,
-            )
-        )
+        out.sort(key=lambda x: (x["n"] == "*", x["n"] if isinstance(x["n"], int) else 0))
         return out
 
     def comments(self):

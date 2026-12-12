@@ -1,5 +1,5 @@
 case: notes
-footnote and endnote text present
+footnote and endnote text present; a note whose only reference was deleted is left out
 
 == faithful
 Bodywithnote[1] and endnote[e1] commented
@@ -17,6 +17,7 @@ Bodywithnote[^1] and endnote[^e1] commented
 {
  "altchunks": {},
  "comments": 1,
+ "del": 1,
  "endnotes": 1,
  "fields": {},
  "footnotes": 1,

@@ -2,6 +2,8 @@
 
 ## Checks
 
+The checks and the pre-commit hook need Bun, Node `^22.22.1 || >=24.11.0`, and Git 2.32 or later.
+
 ```bash
 bun run lint           # format, lint and type checks; `bun run lint --fix` fixes what it can
 bun run typecheck

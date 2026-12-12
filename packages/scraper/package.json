@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
-    "./core": "./core.ts"
+    "./core": "./core.ts",
+    "./test-zip": "./test-zip.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

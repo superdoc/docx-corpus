@@ -9,6 +9,7 @@ import { createRateLimiter } from "../rate-limiter";
 import { processRecord, type ScrapeDeps, scrape } from "../scraper";
 import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { docxBytes } from "../test-zip";
 
 const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
 const config: Config = {
@@ -496,13 +497,7 @@ describe("scrape", () => {
 });
 
 describe("processRecord filenames", () => {
-  const DOCX = new Uint8Array([
-    0x50,
-    0x4b,
-    0x03,
-    0x04,
-    ...new TextEncoder().encode("[Content_Types].xml word/document.xml ".repeat(4)),
-  ]);
+  const DOCX = docxBytes();
   const word = "https://www.legislation.gov.au/F2020L01234/latest/word";
 
   async function filenameFor(url: string, fetch: FetchWarcRecord) {

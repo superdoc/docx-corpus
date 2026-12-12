@@ -17,7 +17,14 @@ export {
   warcRange,
 } from "./commoncrawl/warc-record";
 export { backoffDelay, sleep } from "./retry";
-export { computeHash, type DocxCheck, inspectDocx, validateDocx } from "./validation";
+export {
+  COMMON_CRAWL_TRUNCATION_BYTES,
+  computeHash,
+  type DocxCheck,
+  INVALID_DOCX,
+  inspectDocx,
+  validateDocx,
+} from "./validation";
 
 export const documentKey = (sha256: string) => `${DOCUMENTS_PREFIX}/${sha256}.docx`;
 

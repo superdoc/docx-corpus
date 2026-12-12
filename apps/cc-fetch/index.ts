@@ -110,6 +110,7 @@ async function fetchRecord(
   const { url } = record;
   let content: Uint8Array;
   let contentDisposition: string | undefined;
+  let truncated: string | undefined;
   try {
     if (deps.now() >= deadline)
       throw new Error("The invocation ran out of time before this record");
@@ -118,12 +119,12 @@ async function fetchRecord(
     }
     const range = warcRange(record.offset, record.length);
     const body = await getWithRetry(record.warcFilename, range, deps, deadline);
-    ({ content, contentDisposition } = parseWarcRecord(decodeWarcBytes(body)));
+    ({ content, contentDisposition, truncated } = parseWarcRecord(decodeWarcBytes(body)));
   } catch (err) {
     return { url, status: "fetch_failed", error: errorText(err) };
   }
 
-  const check = await inspectDocx(content);
+  const check = await inspectDocx(content, { warcTruncated: truncated });
   if (!check.valid) {
     return {
       url,

@@ -152,6 +152,16 @@ describe("parseWarcRecord", () => {
     expect(result.contentLength).toBe(0);
   });
 
+  test("returns the WARC-Truncated reason when Common Crawl cut the record short", () => {
+    const record = warcRecord("HTTP/1.1 200 OK\r\n\r\n", "partial");
+    const marked = bytes(
+      "WARC/1.0\r\nWARC-Truncated: length\r\n",
+      record.subarray("WARC/1.0\r\n".length),
+    );
+    expect(parseWarcRecord(marked).truncated).toBe("length");
+    expect(parseWarcRecord(record).truncated).toBeUndefined();
+  });
+
   test("throws when WARC header separator missing", () => {
     expect(() => parseWarcRecord(bytes("WARC/1.0\r\nWARC-Type: response\r\n"))).toThrow(
       "Invalid WARC record: no WARC header separator found",

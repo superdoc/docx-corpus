@@ -82,6 +82,10 @@ class SyntheticCaseTests(unittest.TestCase):
                     )
                     self.fail("".join(diff))
 
+    def test_a_hidden_run_counts_no_picture_on_its_paragraph(self):
+        ir = compile_bytes(synthetic.CASES["hidden_textbox"]["build"]())
+        self.assertEqual([b for b in ir["body"] if b.get("img")], [])
+
     def test_no_recording_is_left_without_a_case(self):
         recorded = {p.stem for p in EXPECT.glob("*.txt")}
         self.assertEqual(recorded - set(synthetic.CASES), set())

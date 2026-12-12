@@ -615,7 +615,7 @@ class Compiler:
                 para.notes.append([kind, nid])
                 para.pieces.append(f"[{'' if kind == 'footnote' else 'e'}{num}]")
             elif tag in (f"{WN}drawing", f"{WN}pict", f"{WN}object", f"{MC}AlternateContent"):
-                self.graphic(ch, story, para)
+                self.graphic(ch, story, para, hidden)
             elif tag == f"{WN}ruby":
                 base = ch.find(f"{WN}rubyBase")
                 if base is not None:
@@ -662,7 +662,7 @@ class Compiler:
         if f.kind in ("FORMTEXT", "FORMCHECKBOX", "FORMDROPDOWN"):
             self.stats.c["form_fields"] += 1
 
-    def graphic(self, el, story, para):
+    def graphic(self, el, story, para, hidden=False):
         nimg = sum(1 for _ in el.iter(f"{A}blip", f"{V}imagedata"))
         for d in el.iter(f"{WP}docPr"):
             alt = (d.get("descr") or d.get("title") or "").strip()
@@ -670,14 +670,15 @@ class Compiler:
                 self.image_alts.append(alt[:200])
         if nimg:
             self.stats.c["images"] += nimg
-            para.images += nimg
+            if not hidden:
+                para.images += nimg
         if any(True for _ in el.iter(C_CHART)):
             self.stats.c["charts"] += 1
         if any(True for _ in el.iter(DGM_REL)):
             self.stats.c["smartart"] += 1
         if el.tag == f"{WN}object":
             self.stats.c["ole_objects"] += 1
-        if story.suppressed():
+        if story.suppressed() or hidden:
             return
         for tb in self._textboxes(el):
             self.stats.c["textboxes"] += 1

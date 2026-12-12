@@ -457,6 +457,43 @@ def _textbox():
     return write_docx(doc(anchor + p("Afterbox") + vml + p("Endtext")))
 
 
+HIDDEN_PICTURE = (
+    '<w:drawing><wp:inline><wp:extent cx="1" cy="1"/><wp:docPr id="2" name="Picture 2"/>'
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+    '<a:blip r:embed="rIdMissing"/></a:graphicData></a:graphic></wp:inline></w:drawing>'
+)
+
+
+@case(
+    "hidden_textbox",
+    "policy: a text box or picture in a hidden run is not visible in Word, so it is dropped",
+    [
+        {"contains": "Beforehiddenbox"},
+        {"absent": "Charstyleboxtext"},
+        {"absent": "Directboxtext"},
+        {"contains": "Afterhiddenbox"},
+    ],
+    kind="policy",
+)
+def _hidden_textbox():
+    hidden_styles = STYLES.replace(
+        "</w:styles>",
+        '<w:style w:type="character" w:styleId="HiddenChar"><w:name w:val="Hidden Char"/>'
+        "<w:rPr><w:vanish/></w:rPr></w:style></w:styles>",
+    )
+    char_style = textbox_run("Charstyleboxtext").replace(
+        "<w:r>", '<w:r><w:rPr><w:rStyle w:val="HiddenChar"/></w:rPr>', 1
+    )
+    direct = textbox_run("Directboxtext").replace("<w:r>", "<w:r><w:rPr><w:vanish/></w:rPr>", 1)
+    picture = f"<w:r><w:rPr><w:vanish/></w:rPr>{HIDDEN_PICTURE}</w:r>"
+    body = (
+        p("", runs=r("Beforehiddenbox ") + char_style)
+        + p("", runs=direct + picture)
+        + p("Afterhiddenbox")
+    )
+    return write_docx(doc(body), {"word/styles.xml": hidden_styles})
+
+
 @case(
     "sections_headers",
     "two sections, first-page/default/even headers and footers",

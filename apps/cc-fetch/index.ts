@@ -70,8 +70,9 @@ function awsError(err: unknown): AwsError {
 }
 
 function errorText(err: unknown): string {
-  const { name, message } = awsError(err);
-  return name && name !== "Error" ? `${name}: ${message}` : String(message ?? err);
+  const { name, message, httpStatusCode } = awsError(err);
+  const label = name === "Unknown" && httpStatusCode === 403 ? "Forbidden" : name;
+  return label && label !== "Error" ? `${label}: ${message}` : String(message ?? err);
 }
 
 function isRetryable(err: unknown): boolean {

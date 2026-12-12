@@ -25,6 +25,7 @@ import { type CdxRecord, streamCdxFromR2 } from "./commoncrawl/cdx-r2";
 import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./commoncrawl/crawls";
 import { getLatestCrawlId } from "./commoncrawl/index";
 import type { Config } from "./config";
+import { isAuthError, r2AuthError } from "./fatal-errors";
 import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
 import { type FetchedRecord, httpsSource, SourceError, type WarcSource } from "./source";
@@ -61,6 +62,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       onError,
     });
   } catch (err) {
+    if (err instanceof ConfigError) throw err;
     await db.recordOutcome({
       id: err instanceof SourceError ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
       source_url: record.url,
@@ -193,6 +195,9 @@ async function recordDocx(
       uploaded_at: new Date().toISOString(),
     });
   } catch (err) {
+    if (failure === "R2 upload failed" && isAuthError(err)) {
+      throw r2AuthError(err, `the upload of ${hash}`);
+    }
     await db.recordOutcome({
       id: `${INTERRUPTED_PREFIX}${scopedId}`,
       source_url: record.url,
@@ -318,6 +323,8 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     if (verbose) keyValue("Verbose", "enabled");
     if (allowPartial) keyValue("Partial", "allowed");
     blank();
+
+    await source.preflight?.();
 
     for (const crawlId of resolvedCrawlIds) {
       const completeness = await deps.crawlCompleteness(r2, crawlId);
@@ -474,6 +481,10 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
               crawlUrls.add(record.url);
               updateProgress();
             } catch (err) {
+              if (err instanceof ConfigError) {
+                processingFailure ??= err;
+                return;
+              }
               stats.failed++;
               clearLines(prevLineCount);
               const message = `Error processing ${record.url}: ${err instanceof Error ? err.message : String(err)}`;

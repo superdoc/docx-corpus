@@ -264,6 +264,21 @@ describe("cc-fetch", () => {
     });
   });
 
+  test("names a 403 from R2's HeadObject, which has no body, Forbidden", async () => {
+    const { deps } = fakeDeps({
+      exists: async () => {
+        throw Object.assign(new Error("UnknownError"), {
+          name: "Unknown",
+          $metadata: { httpStatusCode: 403 },
+        });
+      },
+    });
+    expect(first((await run(deps)).results)).toMatchObject({
+      status: "storage_failed",
+      error: "R2 upload failed: Forbidden: UnknownError",
+    });
+  });
+
   test("answers in request order and refuses batches over 50 records", async () => {
     const { deps } = fakeDeps();
     const urls = ["https://a.example/1", "https://a.example/2", "https://a.example/3"];

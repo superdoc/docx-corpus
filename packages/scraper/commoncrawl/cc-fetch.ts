@@ -1,8 +1,14 @@
 import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { CopyObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
-import { createR2Client, isMissingObjectError, type R2Config } from "@docx-corpus/shared";
+import {
+  ConfigError,
+  createR2Client,
+  isMissingObjectError,
+  type R2Config,
+} from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { documentKey, isStagingKeyFor } from "../core";
+import { isAuthError, lambdaAuthError, lambdaConfigError, r2AuthError } from "../fatal-errors";
 import { type FetchedRecord, SourceError, type WarcSource } from "../source";
 import {
   CC_FETCH_FUNCTION,
@@ -44,25 +50,34 @@ export function lambdaSender(region: string): SendInvoke {
 
 export function ccFetchInvoker(send: SendInvoke, functionName = CC_FETCH_FUNCTION): InvokeCcFetch {
   return async (request) => {
-    const { StatusCode, FunctionError, Payload } = await send(
-      new InvokeCommand({
-        FunctionName: functionName,
-        InvocationType: InvocationType.RequestResponse,
-        Payload: JSON.stringify(request),
-      }),
-    );
+    let response: Awaited<ReturnType<SendInvoke>>;
+    try {
+      response = await send(
+        new InvokeCommand({
+          FunctionName: functionName,
+          InvocationType: InvocationType.RequestResponse,
+          Payload: JSON.stringify(request),
+        }),
+      );
+    } catch (err) {
+      if (isAuthError(err)) throw lambdaAuthError(err, functionName);
+      throw err;
+    }
+    const { StatusCode, FunctionError, Payload } = response;
     const payload = Payload ? new TextDecoder().decode(Payload) : "";
     if (FunctionError) {
-      throw new Error(`${functionName} Lambda failed: ${lambdaErrorMessage(payload)}`);
+      const message = lambdaErrorMessage(payload);
+      if (/^[A-Z0-9_]+ is not set$/.test(message)) throw lambdaConfigError(message, functionName);
+      throw new Error(`${functionName} Lambda failed: ${message}`);
     }
     if (StatusCode !== 200) throw new Error(`${functionName} Lambda returned status ${StatusCode}`);
-    const response: unknown = JSON.parse(payload);
-    if (!isCcFetchPayload(response)) {
+    const parsed: unknown = JSON.parse(payload);
+    if (!isCcFetchPayload(parsed)) {
       throw new Error(
         `${functionName} Lambda returned an unexpected payload: ${payload.slice(0, 200)}`,
       );
     }
-    return response;
+    return parsed;
   };
 }
 
@@ -137,6 +152,9 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
     status === "storage_failed" ||
     (status === "fetch_failed" && error?.startsWith("R2 upload failed:"))
   ) {
+    if (error !== undefined && isAuthError(error)) {
+      throw r2AuthError(error, `the ${CC_FETCH_FUNCTION} Lambda's upload to incoming/`);
+    }
     throw new SourceError(error ?? "R2 upload failed");
   }
   if (status === "fetch_failed") throw new Error(`WARC fetch via Lambda failed: ${error}`);
@@ -184,8 +202,17 @@ export function lambdaSource({
   let batch: Pending[] = [];
   let batchCrawlId = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let fatal: ConfigError | undefined;
+
+  const stopOn = (err: unknown) => {
+    if (err instanceof ConfigError) fatal ??= err;
+  };
 
   async function run(crawlId: string, items: Pending[]) {
+    if (fatal) {
+      for (const item of items) item.reject(fatal);
+      return;
+    }
     try {
       const { results } = await invoke({
         crawlId,
@@ -212,13 +239,16 @@ export function lambdaSource({
           }
           item.resolve(toFetchedRecord(result, staging));
         } catch (err) {
+          stopOn(err);
           item.reject(err);
         }
       });
     } catch (err) {
-      const failure = new SourceError(err instanceof Error ? err.message : String(err), {
-        cause: err,
-      });
+      stopOn(err);
+      const failure =
+        err instanceof ConfigError
+          ? err
+          : new SourceError(err instanceof Error ? err.message : String(err), { cause: err });
       for (const item of items) item.reject(failure);
     }
   }
@@ -234,8 +264,20 @@ export function lambdaSource({
 
   return {
     concurrency: invocations * batchSize,
+    async preflight() {
+      try {
+        await invoke({ crawlId: "preflight", records: [] });
+      } catch (err) {
+        stopOn(err);
+        throw err;
+      }
+    },
     fetch(record, { crawlId }) {
       return new Promise((resolve, reject) => {
+        if (fatal) {
+          reject(fatal);
+          return;
+        }
         if (batch.length > 0 && crawlId !== batchCrawlId) flush();
         batchCrawlId = crawlId;
         batch.push({ record, resolve, reject });

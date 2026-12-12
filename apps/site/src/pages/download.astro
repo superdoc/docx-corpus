@@ -55,7 +55,7 @@ print(ds[0])
 
   <section id="manifest" class="prose">
     <div class="section-label">Manifest + R2</div>
-    <p>Files live on Cloudflare R2 at <code>docxcorp.us/documents/&#123;id&#125;.docx</code>. Without a key, each IP address can download 100 files per UTC day; after that, downloads return 429 until 00:00 UTC. For more, <a href={routes.keys()}>sign in for a free key</a>. The <code>id</code> is the document's stable identifier: the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their <code>id</code> and URL but now serve different bytes, so check a download against the <code>sha256</code> field from the API or HuggingFace dataset, not against the <code>id</code>. The manifest endpoint returns a newline-delimited list of those URLs, filtered by type/topic/language/confidence. Pipe it into <code>wget</code> or <code>curl</code> for bulk transfer.</p>
+    <p>Files live on Cloudflare R2 at <code>docxcorp.us/documents/&#123;id&#125;.docx</code>. Without a key, each client can make 100 download requests per UTC day, where a client is an IPv4 address or an IPv6 /64. Every <code>GET</code> counts, including failed and partial (range) requests; after that, requests return 429 until 00:00 UTC. For more, <a href={routes.keys()}>sign in for a free key</a>. The <code>id</code> is the document's stable identifier: the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their <code>id</code> and URL but now serve different bytes, so check a download against the <code>sha256</code> field from the API or HuggingFace dataset, not against the <code>id</code>. The manifest endpoint returns a newline-delimited list of those URLs, filtered by type/topic/language/confidence. Pipe it into <code>wget</code> or <code>curl</code> for bulk transfer.</p>
     <pre><span class="c"># Your free key from docxcorp.us/keys</span>
 export DOCXCORPUS_KEY=dxc_...
 
@@ -83,7 +83,7 @@ text = requests.get(f<span class="c">"https://docxcorp.us/extracted/&#123;doc_id
 
   <section class="prose">
     <div class="section-label">Rate limits</div>
-    <p>Metadata, the API and the HuggingFace Parquet are open. Downloading .docx files without a key is limited to 100 files per IP address per UTC day; over the limit, a download returns 429 with a <code>Retry-After</code> header. A <a href={routes.keys()}>free key</a> lifts the limit, and tells SuperDoc who uses the corpus. For full-corpus pulls, prefer the HuggingFace Parquet for metadata. For scheduled pipelines that fetch heavily, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> first so we can plan capacity.</p>
+    <p>Metadata, the API and the HuggingFace Parquet are open. Without a key, .docx downloads are limited to 100 <code>GET</code> requests per client per UTC day, where a client is an IPv4 address or an IPv6 /64, and failed or partial requests count too. Over the limit, a request returns 429 with a <code>Retry-After</code> header. A <a href={routes.keys()}>free key</a> lifts the limit, and tells SuperDoc who uses the corpus. For full-corpus pulls, prefer the HuggingFace Parquet for metadata. For scheduled pipelines that fetch heavily, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> first so we can plan capacity.</p>
     <p>For interactive browsing (clicking through types/topics/filters in your browser), use the <a href={routes.home()}>homepage explorer</a>, which is backed by the same data.</p>
   </section>
 

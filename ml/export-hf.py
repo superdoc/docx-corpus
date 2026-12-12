@@ -108,7 +108,7 @@ Most files scraped before 2026-05-14 ended with 4 stray bytes after the ZIP data
 
 ## Download Files
 
-Each row includes a `url` column pointing to the `.docx` file on our CDN. Without a key, file downloads are limited to 100 per IP address per UTC day, and further downloads return 429 until 00:00 UTC. For more, get a free key at https://docxcorp.us/keys and send it as `Authorization: Bearer $$DOCXCORPUS_KEY`:
+Each row includes a `url` column pointing to the `.docx` file on our CDN. Without a key, file downloads are limited to 100 GET requests per client per UTC day, where a client is an IPv4 address or an IPv6 /64. Failed and partial (range) requests count too, and further requests return 429 until 00:00 UTC. For more, get a free key at https://docxcorp.us/keys and send it as `Authorization: Bearer $$DOCXCORPUS_KEY`:
 
 ```python
 import hashlib

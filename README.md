@@ -34,7 +34,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
-Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Downloading `.docx` files without a key is limited to 100 files per IP address per UTC day, after which downloads return 429. A [free key](https://docxcorp.us/keys) lifts the limit: send it as `Authorization: Bearer $DOCXCORPUS_KEY`, or fetch the manifest with it, which signs each URL for 7 days so `wget -i` needs no header.
+Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, each client can make 100 `.docx` download requests per UTC day, where a client is an IPv4 address or an IPv6 /64. Every `GET` counts, including failed and partial (range) requests, and requests past the limit return 429 until 00:00 UTC. A [free key](https://docxcorp.us/keys) lifts the limit: send it as `Authorization: Bearer $DOCXCORPUS_KEY`, or fetch the manifest with it, which signs each URL for 7 days so `wget -i` needs no header.
 
 ## Pipeline
 

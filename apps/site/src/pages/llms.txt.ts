@@ -26,7 +26,7 @@ License: dataset metadata is ODC-BY 1.0 (https://opendatacommons.org/licenses/by
 
 ## Downloading files
 
-Metadata, the API (https://api.docxcorp.us) and the Hugging Face dataset are open. Downloading .docx files from https://docxcorp.us/documents/{id}.docx without a key is limited to 100 files per IP address per UTC day; over the limit, downloads return 429 with a Retry-After header. For more, the user can get a free key at ${absoluteUrl(routes.keys())} after signing in. Read the key from the DOCXCORPUS_KEY environment variable rather than writing it into code:
+Metadata, the API (https://api.docxcorp.us) and the Hugging Face dataset are open. Downloading .docx files from https://docxcorp.us/documents/{id}.docx without a key is limited to 100 GET requests per client per UTC day, where a client is an IPv4 address or an IPv6 /64. Failed and partial (range) requests count too; over the limit, requests return 429 with a Retry-After header. For more, the user can get a free key at ${absoluteUrl(routes.keys())} after signing in. Read the key from the DOCXCORPUS_KEY environment variable rather than writing it into code:
 
 - One file: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -O https://docxcorp.us/documents/{id}.docx\`
 - Bulk: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt\`, then \`wget --content-disposition -i manifest.txt\`. Each URL in a manifest fetched with a key is signed, needs no header, and stops working after 7 days.

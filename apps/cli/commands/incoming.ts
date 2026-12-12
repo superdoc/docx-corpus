@@ -27,9 +27,11 @@ The cc-fetch Lambda stages each new document under incoming/ until the
 scrape copies it to documents/ and deletes the staged copy. A scrape
 that is killed, or that times out while stopping, can leave staged files
 behind. They are never served. This lists the ones older than
---older-than hours, and deletes them with --delete. A scrape keeps a
-staged file for at most a few minutes, so the age keeps running scrapes
-safe.
+--older-than hours, and deletes them with --delete. A running scrape
+moves a staged file to documents/ minutes after the Lambda writes it,
+unless a database or R2 call stalls. If --delete removes a file that a
+stalled scrape still needs, that record fails as interrupted and the
+scrape stops with an error; rerunning it fetches the record again.
 
 Options
   --older-than <hours>  Minimum age of a staged file, at least ${MIN_ORPHAN_AGE_HOURS} (default: 24)

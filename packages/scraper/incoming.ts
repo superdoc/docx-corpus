@@ -77,7 +77,7 @@ export async function findOrphanedStagedObjects(
 ): Promise<StagedObject[]> {
   if (!(olderThanHours >= MIN_ORPHAN_AGE_HOURS)) {
     throw new RangeError(
-      `olderThanHours must be at least ${MIN_ORPHAN_AGE_HOURS}, so a running scrape keeps its staged files`,
+      `olderThanHours must be at least ${MIN_ORPHAN_AGE_HOURS}, older than a healthy scrape keeps a staged file`,
     );
   }
   const cutoff = now.getTime() - olderThanHours * 3_600_000;

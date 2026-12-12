@@ -12,8 +12,8 @@ decimalFullWidth list labels use full-width digits, which markdown does not read
 == b_digest/1
 Profile: 2 words, 2 list items
 Text:
-１. Fullwidthfirst
-１２. Fullwidthsecond
+- １. Fullwidthfirst
+- １２. Fullwidthsecond
 
 == stats
 {

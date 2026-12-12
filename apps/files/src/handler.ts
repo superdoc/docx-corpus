@@ -147,12 +147,16 @@ export function parseRange(header: string | null): ByteRange | undefined {
   if (!match) return undefined;
   const [, first, last] = match;
   if (first === "" && last === "") return undefined;
-  if (first === "") return Number(last) > 0 ? { suffix: Number(last) } : undefined;
-  const offset = Number(first);
+  if (first === "") return Number(last) > 0 ? { suffix: bytePosition(last) } : undefined;
+  const offset = bytePosition(first);
   if (last === "") return { offset };
-  const end = Number(last);
+  const end = bytePosition(last);
   if (end < offset) return undefined;
-  return { offset, length: end - offset + 1 };
+  return { offset, length: Math.min(end - offset + 1, Number.MAX_SAFE_INTEGER) };
+}
+
+function bytePosition(digits: string): number {
+  return Math.min(Number(digits), Number.MAX_SAFE_INTEGER);
 }
 
 function resolveRange(range: ByteRange, size: number): { start: number; end: number } | null {

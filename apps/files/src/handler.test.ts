@@ -254,6 +254,27 @@ describe("range requests", () => {
     expect(response.body).toBeNull();
   });
 
+  const HUGE = "9".repeat(400);
+  for (const [header, status, contentRange] of [
+    [`bytes=-${HUGE}`, 206, `bytes 0-999/${BYTES.length}`],
+    [`bytes=0-${HUGE}`, 206, `bytes 0-999/${BYTES.length}`],
+    [`bytes=990-${HUGE}`, 206, `bytes 990-999/${BYTES.length}`],
+    [`bytes=${HUGE}-`, 416, `bytes */${BYTES.length}`],
+    [`bytes=${HUGE}-${HUGE}`, 416, `bytes */${BYTES.length}`],
+  ] as const) {
+    test(`${header.replaceAll(HUGE, "<400 nines>")} reads R2 with safe integers`, async () => {
+      const { bucket, calls } = fakeBucket();
+      const response = await handleRequest(
+        request(URL_PATH, { headers: { Range: header } }),
+        deps({ bucket }),
+      );
+      expect(response.status).toBe(status);
+      expect(response.headers.get("content-range")).toBe(contentRange);
+      const range = calls[0]?.range ?? {};
+      expect(Object.values(range).every(Number.isSafeInteger)).toBe(true);
+    });
+  }
+
   for (const header of ["bytes=abc", "bytes=10-5", "bytes=0-1,5-6", "items=0-1", "bytes=-0"]) {
     test(`ignores ${header} and returns the whole file`, async () => {
       const response = await ranged(header);

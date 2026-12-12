@@ -116,6 +116,22 @@ class SafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(PackageError, "not a zip"):
             compile_bytes(b"plain text, not a package")
 
+    def test_a_corrupt_lzma_part_is_a_package_error(self):
+        name = "word/document.xml"
+        source = synthetic.write_docx(synthetic.doc(synthetic.p("Body")))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(buf, "w") as dst:
+            for info in src.infolist():
+                method = zipfile.ZIP_LZMA if info.filename == name else zipfile.ZIP_DEFLATED
+                dst.writestr(info.filename, src.read(info.filename), method)
+        docx = bytearray(buf.getvalue())
+        with zipfile.ZipFile(io.BytesIO(bytes(docx))) as z:
+            info = z.getinfo(name)
+        data_start = info.header_offset + 30 + len(name) + len(info.extra)
+        docx[data_start + 9 : data_start + info.compress_size] = b"\xff" * (info.compress_size - 9)
+        with self.assertRaisesRegex(PackageError, "cannot inflate"):
+            compile_bytes(bytes(docx))
+
     def test_a_highly_compressed_large_part_is_refused(self):
         docx = with_part(
             synthetic.write_docx(synthetic.doc(synthetic.p("Body"))),

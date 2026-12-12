@@ -7,6 +7,7 @@ never touches the network. Strict OOXML namespaces are rewritten to their Transi
 equivalents before parsing, so the compiler sees one vocabulary.
 """
 
+import lzma
 import os
 import posixpath
 import re
@@ -150,6 +151,7 @@ class Package:
         except (
             zipfile.BadZipFile,
             zlib.error,
+            lzma.LZMAError,
             OSError,
             EOFError,
             NotImplementedError,

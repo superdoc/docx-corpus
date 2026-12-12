@@ -2,6 +2,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ConfigError,
   type DbClient,
   DOCUMENTS_PREFIX,
   EXTRACTED_PREFIX,
@@ -12,9 +13,11 @@ import {
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import {
+  DOCUMENT_TIME_LIMIT_SECONDS,
   type ExtractionWorker,
   MALFORMED_RESPONSE,
   pythonWorkerFactory,
+  timeoutMessage,
   WORKER_CRASHED,
   WORKER_NOT_INITIALIZED,
   WorkerError,
@@ -24,6 +27,7 @@ import {
 export type ExtractDb = Pick<
   DbClient,
   | "getExtractionStats"
+  | "hasExtractorColumn"
   | "getUnextractedDocuments"
   | "getDocumentsWithExtractionErrors"
   | "updateExtraction"
@@ -44,11 +48,12 @@ const DEFAULT_TIMEOUTS: Timeouts = {
   errorWriteMs: 5_000,
 };
 
-const timeoutMessage = (ms: number) => `Document processing timed out after ${ms / 1000}s`;
-
 export const RETRYABLE_ERRORS = {
   worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE],
-  timeout: [timeoutMessage(DEFAULT_TIMEOUTS.documentMs)],
+  timeout: [
+    timeoutMessage(DOCUMENT_TIME_LIMIT_SECONDS),
+    timeoutMessage(DEFAULT_TIMEOUTS.documentMs / 1000),
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RetryKind = keyof typeof RETRYABLE_ERRORS;
@@ -80,6 +85,12 @@ export async function processDirectory(
   verbose: boolean = false,
 ): Promise<void> {
   const { db, limit, retryErrors } = config;
+
+  if (!(await db.hasExtractorColumn())) {
+    throw new ConfigError(
+      "documents has no extractor column. Run `corpus db migrate --apply` to apply migration 017, then extract again.",
+    );
+  }
 
   const stats = await db.getExtractionStats();
   if (stats.extracted > 0) {
@@ -253,6 +264,7 @@ async function processBatch(
         image_count: result.imageCount,
         language: result.language || "unknown",
         language_confidence: result.languageConfidence || 0,
+        extractor: result.extractor,
         extracted_at: new Date().toISOString(),
       });
       return result.wordCount;
@@ -279,7 +291,7 @@ async function processBatch(
     const late = await within(work, timeouts.settleMs);
     if (!late) return { kind: "abandoned" };
     if (late.kind === "extracted") return { ...late, workerStopped: true };
-    return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs) };
+    return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs / 1000) };
   };
 
   const record = async (doc: { id: string }, outcome: Attempt) => {

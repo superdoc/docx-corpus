@@ -42,12 +42,15 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
       .slice(0, limit)
       .map(([id]) => ({ id }));
 
+  const extractions: Parameters<ExtractDb["updateExtraction"]>[0][] = [];
   const db: ExtractDb = {
+    hasExtractorColumn: async () => true,
     getExtractionStats: async () => ({ extracted: 0, pending: 0, errors: 0 }),
     getUnextractedDocuments: async (limit) => pick((r) => !r.extracted && !r.error, limit),
     getDocumentsWithExtractionErrors: async (errs, limit) =>
       pick((r) => !r.extracted && r.error !== null && errs.includes(r.error), limit),
     updateExtraction: async (data) => {
+      extractions.push(data);
       rows.set(data.id, { extracted: true, error: null });
     },
     updateExtractionError: async (id, error) => {
@@ -69,7 +72,7 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
   const outputs = (id: string) =>
     [`extracted/${id}.txt`, `extracted/${id}.json`].filter((key) => files.has(key));
 
-  return { db, storage, rows, outputs };
+  return { db, storage, rows, outputs, extractions };
 }
 
 function run(
@@ -89,6 +92,7 @@ const ok: ExtractionResponse = {
   language: "en",
   languageConfidence: 1,
   extraction: {},
+  extractor: "fake/1",
 };
 
 let scratch: string;
@@ -107,6 +111,37 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const spy of quiet) spy.mockRestore();
   await rm(scratch, { recursive: true, force: true });
+});
+
+describe("extraction", () => {
+  test("the text, the JSON and the extractor that wrote them are recorded", async () => {
+    const c = corpus({ a: "ok" });
+
+    await run(c, { startWorker: fakePython });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+    expect(
+      c.extractions.map(({ id, word_count, extractor }) => ({ id, word_count, extractor })),
+    ).toEqual([{ id: "a", word_count: 3, extractor: "fake/1" }]);
+  });
+});
+
+describe("schema", () => {
+  test("a database without migration 017 stops the run before any document or worker", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.hasExtractorColumn = async () => false;
+    let starts = 0;
+    const startWorker = () => {
+      starts++;
+      return fakePython();
+    };
+
+    await expect(run(c, { startWorker })).rejects.toThrow("corpus db migrate --apply");
+
+    expect(starts).toBe(0);
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+    expect(c.outputs("a")).toEqual([]);
+  });
 });
 
 describe("worker crashes", () => {
@@ -216,7 +251,7 @@ describe("malformed responses", () => {
     },
   );
 
-  test("a document error from Docling is recorded without retrying", async () => {
+  test("a document error from the extractor is recorded without retrying", async () => {
     const c = corpus({ a: "fail", b: "ok" });
     let starts = 0;
     const startWorker = () => {
@@ -226,7 +261,7 @@ describe("malformed responses", () => {
 
     await run(c, { startWorker });
 
-    expect(c.rows.get("a")).toEqual({ extracted: false, error: "Docling failed" });
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: "Unreadable document: not a zip" });
     expect(starts).toBe(1);
   });
 });
@@ -331,6 +366,7 @@ describe("--retry-errors", () => {
     uninitialized: WORKER_NOT_INITIALIZED,
     malformed: MALFORMED_RESPONSE,
     timedOut: "Document processing timed out after 30s",
+    overTimeLimit: "Document processing timed out after 20s",
     docling: "Input document x.docx is not valid.",
   };
 
@@ -341,6 +377,7 @@ describe("--retry-errors", () => {
         uninitialized: "ok",
         malformed: "ok",
         timedOut: "ok",
+        overTimeLimit: "ok",
         docling: "ok",
         new: "ok",
       },
@@ -354,8 +391,9 @@ describe("--retry-errors", () => {
     expect(c.rows.get("docling")?.error).toBe(errors.docling);
   });
 
-  test("timeout selects only timed-out documents", () => {
-    expect(RETRYABLE_ERRORS.timeout).toEqual([errors.timedOut]);
+  test("timeout selects documents over the extractor's time limit or the worker's timeout", () => {
+    expect(RETRYABLE_ERRORS.timeout).toEqual([errors.overTimeLimit, errors.timedOut]);
     expect(RETRYABLE_ERRORS.worker).not.toContain(errors.timedOut);
+    expect(RETRYABLE_ERRORS.worker).not.toContain(errors.overTimeLimit);
   });
 });

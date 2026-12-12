@@ -1,10 +1,15 @@
 import { dirname, join } from "node:path";
 
 const PYTHON_DIR = join(dirname(import.meta.path), "python");
+export const DOCUMENT_TIME_LIMIT_SECONDS = 20;
 const PYTHON_COMMAND = [
   join(PYTHON_DIR, ".venv", "bin", "python"),
   join(PYTHON_DIR, "extract_server.py"),
+  String(DOCUMENT_TIME_LIMIT_SECONDS),
 ];
+
+export const timeoutMessage = (seconds: number) =>
+  `Document processing timed out after ${seconds}s`;
 
 export const WORKER_CRASHED = "Python process closed unexpectedly";
 export const WORKER_NOT_INITIALIZED = "Extractor not initialized";
@@ -25,6 +30,7 @@ export type ExtractionResponse =
       language: string;
       languageConfidence: number;
       extraction: Record<string, unknown>;
+      extractor: string;
     }
   | { success: false; error: string };
 
@@ -64,6 +70,7 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
     language,
     languageConfidence,
     extraction,
+    extractor,
   } = value;
   if (
     value.success === true &&
@@ -74,7 +81,8 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
     typeof imageCount === "number" &&
     typeof language === "string" &&
     typeof languageConfidence === "number" &&
-    isRecord(extraction)
+    isRecord(extraction) &&
+    typeof extractor === "string"
   ) {
     return {
       success: true,
@@ -86,6 +94,7 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
       language,
       languageConfidence,
       extraction,
+      extractor,
     };
   }
   throw new WorkerError(MALFORMED_RESPONSE, { cause: line.slice(0, 200) });

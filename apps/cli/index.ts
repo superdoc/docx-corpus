@@ -23,7 +23,7 @@ Usage
 Commands
   cdx-filter  Filter Common Crawl indexes for .docx URLs (Lambda)
   scrape      Download .docx files from Common Crawl
-  extract     Extract text from DOCX files using Docling
+  extract     Extract text from DOCX files with docxir
   classify    Classify documents by type and topic (ML)
   crawls      List available CDX-filtered crawls from R2
   incoming    Delete staged files a stopped scrape left in incoming/

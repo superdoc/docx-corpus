@@ -23,11 +23,11 @@ COPY apps/site/package.json ./apps/site/
 RUN python3 -c "import json; p=json.load(open('package.json')); p.pop('devDependencies',None); json.dump(p,open('package.json','w'),indent=2)"
 RUN bun install --ignore-scripts --no-frozen-lockfile
 
-# Install Python dependencies (extractor)
+# Install Python dependencies (extractor). docxir is a path dependency of the
+# extractor's project, so its source has to be there first.
+COPY packages/extractor/docxir/ ./packages/extractor/docxir/
 COPY packages/extractor/python/pyproject.toml packages/extractor/python/uv.lock ./packages/extractor/python/
-RUN cd packages/extractor/python && uv venv && \
-    uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --no-cache && \
-    uv pip install -e . --no-cache
+RUN cd packages/extractor/python && uv sync --locked --no-cache
 
 # Install Python dependencies (classification and export). `corpus classify`
 # and `corpus export` run their scripts with `uv run` in this project, which

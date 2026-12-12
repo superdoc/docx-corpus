@@ -7,3 +7,5 @@ corpus/
 packages/extractor/python/.venv
 ml/.venv
 scripts/classification/.venv
+packages/extractor/docxir/.venv
+**/__pycache__

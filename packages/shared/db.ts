@@ -41,6 +41,7 @@ interface DocumentRecord {
   language: string | null;
   language_confidence: number | null;
   extraction_error: string | null;
+  extractor: string | null;
 
   document_type: string | null;
   document_topic: string | null;
@@ -60,6 +61,7 @@ interface ExtractionData {
   image_count: number;
   language: string;
   language_confidence: number;
+  extractor: string;
   extracted_at?: string;
 }
 
@@ -146,6 +148,7 @@ export interface DbClient {
     byType: Record<string, number>;
   }>;
   getExtractionStats(): Promise<{ extracted: number; pending: number; errors: number }>;
+  hasExtractorColumn(): Promise<boolean>;
 
   getDownloadAccounts(days: number): Promise<DownloadAccount[]>;
 
@@ -413,6 +416,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           image_count = ${data.image_count},
           language = ${data.language},
           language_confidence = ${data.language_confidence},
+          extractor = ${data.extractor},
           extraction_error = NULL
         WHERE id = ${data.id}
       `;
@@ -496,6 +500,17 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       const [stats] = result;
       if (!stats) throw new Error("Extraction stats query returned no row");
       return stats;
+    },
+
+    async hasExtractorColumn() {
+      const [row] = await sql<{ present: boolean }[]>`
+        SELECT EXISTS (
+          SELECT FROM pg_attribute
+          WHERE attrelid = to_regclass('documents') AND attname = 'extractor' AND NOT attisdropped
+        ) AS present
+      `;
+      if (!row) throw new Error("Extractor column query returned no row");
+      return row.present;
     },
 
     async getDownloadAccounts(days) {

@@ -100,6 +100,7 @@ jobs:
           cache-dependency-glob: |
             ml/uv.lock
             packages/extractor/docxir/uv.lock
+            packages/extractor/python/uv.lock
 
       - run: uv sync --locked
 
@@ -132,3 +133,6 @@ jobs:
 
       - name: Test (docxir)
         run: uv run --project packages/extractor/docxir --locked python -I packages/extractor/docxir/tests/test_docxir.py
+
+      - name: Test (extract server)
+        run: uv run --project packages/extractor/python --locked python -I packages/extractor/python/test_extract_server.py

@@ -1,0 +1,89 @@
+{
+ "success": true,
+ "text": "Bodywithnote[1] and endnote[e1] commented\n[1] Footnotetext\n[e1] Endnotetext\n",
+ "wordCount": 8,
+ "charCount": 76,
+ "tableCount": 0,
+ "imageCount": 0,
+ "language": "en",
+ "languageConfidence": 0.2993,
+ "extraction": {
+  "schema_name": "DoclingDocument",
+  "version": "1.9.0",
+  "name": "notes",
+  "origin": {
+   "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "binary_hash": 14603395061743838769,
+   "filename": "notes.docx"
+  },
+  "furniture": {
+   "self_ref": "#/furniture",
+   "children": [],
+   "content_layer": "furniture",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "body": {
+   "self_ref": "#/body",
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    },
+    {
+     "$ref": "#/texts/1"
+    },
+    {
+     "$ref": "#/texts/2"
+    }
+   ],
+   "content_layer": "body",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+   {
+    "self_ref": "#/texts/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Bodywithnote[1] and endnote[e1] commented",
+    "text": "Bodywithnote[1] and endnote[e1] commented"
+   },
+   {
+    "self_ref": "#/texts/1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "footnote",
+    "prov": [],
+    "orig": "Footnotetext",
+    "text": "Footnotetext"
+   },
+   {
+    "self_ref": "#/texts/2",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "footnote",
+    "prov": [],
+    "orig": "Endnotetext",
+    "text": "Endnotetext"
+   }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+ },
+ "extractor": "docxir/1.0.0"
+}

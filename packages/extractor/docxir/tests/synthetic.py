@@ -99,6 +99,11 @@ def story(root, inner, ns=NS):
     return f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:{root} {ns}>{inner}</w:{root}>'
 
 
+def entry(z, name, data):
+    """Writes a zip entry with a fixed timestamp, so the same case always has the same bytes."""
+    z.writestr(zipfile.ZipInfo(name, date_time=(2024, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
+
+
 def write_docx(
     document, parts=None, rels=None, overrides=None, defaults=None, strict=False, main_override=True
 ):
@@ -152,12 +157,12 @@ def write_docx(
     doc_rels.append("</Relationships>")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", "\n".join(ct))
-        z.writestr("_rels/.rels", pkg_rels)
-        z.writestr("word/document.xml", document)
-        z.writestr("word/_rels/document.xml.rels", "\n".join(doc_rels))
+        entry(z, "[Content_Types].xml", "\n".join(ct))
+        entry(z, "_rels/.rels", pkg_rels)
+        entry(z, "word/document.xml", document)
+        entry(z, "word/_rels/document.xml.rels", "\n".join(doc_rels))
         for k, v in parts.items():
-            z.writestr(k, v)
+            entry(z, k, v)
     return buf.getvalue()
 
 

@@ -16,7 +16,7 @@ import {
 import { parseFlags, positiveInt } from "../flags";
 
 const HELP = `
-corpus extract - Extract text from DOCX files using Docling
+corpus extract - Extract text from DOCX files with docxir
 
 Usage
   corpus extract [options]
@@ -38,7 +38,8 @@ Options
                           of this kind, instead of pending documents:
                             worker   the Python worker crashed, was not running,
                                      or sent a malformed response
-                            timeout  extraction took longer than 30s
+                            timeout  docxir took longer than 20s, or the worker
+                                     did not answer within 30s
   --verbose, -v           Show detailed progress
   --help, -h              Show this help
 
@@ -97,6 +98,8 @@ export async function runExtract(args: string[]) {
     failed = true;
     if (err instanceof IncompleteExtractionError) {
       writeErrorLine(`Extraction incomplete: ${err.message}`);
+    } else if (err instanceof ConfigError) {
+      writeErrorLine(`Error: ${err.message}`);
     } else {
       writeErrorLine(`Fatal error: ${Bun.inspect(err)}`);
     }

@@ -82,7 +82,6 @@ class Styles:
     def __init__(self, root):
         self.by_id = {}
         self.default_para = None
-        self.default_bold = False
         self.default_size = 20
         self.default_lang = None
         self._cache = {}
@@ -92,7 +91,6 @@ class Styles:
         if dd is not None:
             rpr = dd.find(f"{WN}rPrDefault/{WN}rPr")
             if rpr is not None:
-                self.default_bold = bool(on(rpr.find(f"{WN}b")))
                 self.default_size = ival(rpr.find(f"{WN}sz"), 20)
             lang = dd.find(f"{WN}rPrDefault/{WN}rPr/{WN}lang")
             self.default_lang = (

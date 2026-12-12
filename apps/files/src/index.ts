@@ -6,6 +6,7 @@ import {
   createKeyDirectory,
   type KeyDirectory,
   type QueryFn,
+  type TransactionFn,
   writeKeyUsage,
 } from "./accounts";
 import { createClerkAuth } from "./clerk";
@@ -97,6 +98,12 @@ function database(url: string): QueryFn {
   return (text, params) => sql.query(text, params);
 }
 
+function transactions(url: string): TransactionFn {
+  const sql = neon(url);
+  return (statements) =>
+    sql.transaction(statements.map(({ text, params }) => sql.query(text, params)));
+}
+
 const unavailable: KeyDirectory = {
   prefixForHash: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
   isActive: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
@@ -155,7 +162,10 @@ export default {
             return clerk.lookupUser(userId);
           },
           accounts: env.FILES_DATABASE_URL
-            ? createAccountStore(database(env.FILES_DATABASE_URL))
+            ? createAccountStore(
+                database(env.FILES_DATABASE_URL),
+                transactions(env.FILES_DATABASE_URL),
+              )
             : undefined,
           keyAccess: keys,
         });

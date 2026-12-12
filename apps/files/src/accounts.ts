@@ -1,4 +1,7 @@
 export type QueryFn = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
+export type TransactionFn = (
+  statements: { text: string; params: unknown[] }[],
+) => Promise<Record<string, unknown>[][]>;
 
 export const BUILDING_CHOICES = [
   "editor_or_renderer",
@@ -84,7 +87,7 @@ function toKey(row: Record<string, unknown>): KeySummary {
   };
 }
 
-export function createAccountStore(query: QueryFn): AccountStore {
+export function createAccountStore(query: QueryFn, transaction: TransactionFn): AccountStore {
   return {
     async account(userId) {
       const [row] = await query(
@@ -130,20 +133,26 @@ export function createAccountStore(query: QueryFn): AccountStore {
     },
 
     async createKey(userId, prefix, keyHash) {
-      const [row] = await query(
-        `INSERT INTO download_keys (prefix, key_hash, clerk_user_id)
-         SELECT $1, $2, $3
-         WHERE EXISTS (SELECT 1 FROM download_accounts WHERE clerk_user_id = $3)
-           AND (SELECT COUNT(*) FROM download_keys
-                WHERE clerk_user_id = $3 AND revoked_at IS NULL) < $4
-         RETURNING ${KEY_COLUMNS}`,
-        [prefix, keyHash, userId, MAX_ACTIVE_KEYS],
-      );
-      if (row) return { ok: true, key: toKey(row) };
-      const [account] = await query("SELECT 1 FROM download_accounts WHERE clerk_user_id = $1", [
-        userId,
+      // Locking the account row first makes concurrent creates wait, and the count then
+      // runs with a new snapshot that sees the keys they added.
+      const [account = [], inserted = []] = await transaction([
+        {
+          text: "SELECT 1 FROM download_accounts WHERE clerk_user_id = $1 FOR NO KEY UPDATE",
+          params: [userId],
+        },
+        {
+          text: `INSERT INTO download_keys (prefix, key_hash, clerk_user_id)
+                 SELECT $1, $2, $3
+                 WHERE EXISTS (SELECT 1 FROM download_accounts WHERE clerk_user_id = $3)
+                   AND (SELECT COUNT(*) FROM download_keys
+                        WHERE clerk_user_id = $3 AND revoked_at IS NULL) < $4
+                 RETURNING ${KEY_COLUMNS}`,
+          params: [prefix, keyHash, userId, MAX_ACTIVE_KEYS],
+        },
       ]);
-      return { ok: false, reason: account ? "too_many_keys" : "no_account" };
+      const [row] = inserted;
+      if (row) return { ok: true, key: toKey(row) };
+      return { ok: false, reason: account.length > 0 ? "too_many_keys" : "no_account" };
     },
 
     async revokeKey(userId, prefix) {

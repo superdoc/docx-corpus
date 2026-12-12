@@ -2,9 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { SQL } from "bun";
 import {
   type AccountAnswers,
+  type CreateKeyResult,
   createAccountStore,
   createKeyDirectory,
   type QueryFn,
+  type TransactionFn,
   writeKeyUsage,
 } from "./accounts";
 
@@ -27,6 +29,7 @@ describe.skipIf(!url)("download key tables", () => {
   let files: SQL;
   let api: SQL;
   let query: QueryFn;
+  let transaction: TransactionFn;
 
   async function connectAs(role: string): Promise<SQL> {
     const sql = new SQL({ url: url as string, max: 1 });
@@ -62,6 +65,14 @@ describe.skipIf(!url)("download key tables", () => {
     files = await connectAs(FILES_ROLE);
     api = await connectAs(API_ROLE);
     query = (text, params) => files.unsafe(text, params as never[]);
+    transaction = (statements) =>
+      files.begin(async (tx) => {
+        const results: Record<string, unknown>[][] = [];
+        for (const { text, params } of statements) {
+          results.push(await tx.unsafe(text, params as never[]));
+        }
+        return results;
+      });
   });
 
   afterAll(async () => {
@@ -81,7 +92,7 @@ describe.skipIf(!url)("download key tables", () => {
   });
 
   test("saves and updates an account; the opt-in keeps its first time until withdrawn", async () => {
-    const store = createAccountStore(query);
+    const store = createAccountStore(query, transaction);
     expect(await store.account("user_1")).toBeNull();
     const first = await store.saveAccount("user_1", "a@example.com", {
       ...ANSWERS,
@@ -107,14 +118,14 @@ describe.skipIf(!url)("download key tables", () => {
   });
 
   test("the database rejects an unknown building", async () => {
-    const store = createAccountStore(query);
+    const store = createAccountStore(query, transaction);
     await expect(
       store.saveAccount("user_1", "a@example.com", { ...ANSWERS, building: "x" as "other" }),
     ).rejects.toThrow();
   });
 
   test("creates keys for an account, up to five active ones", async () => {
-    const store = createAccountStore(query);
+    const store = createAccountStore(query, transaction);
     expect(await store.createKey("user_1", "000000000001", hash(1))).toEqual({
       ok: false,
       reason: "no_account",
@@ -136,8 +147,24 @@ describe.skipIf(!url)("download key tables", () => {
     expect(keys.at(-1)?.revokedAt).toMatch(/Z$/);
   });
 
+  test("waits for a create that holds the account, then counts the key it added", async () => {
+    const store = createAccountStore(query, transaction);
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    for (let i = 1; i <= 4; i++) await store.createKey("user_1", `00000000000${i}`, hash(i));
+    let waiting: Promise<CreateKeyResult> | undefined;
+    await admin.begin(async (tx) => {
+      await tx`SELECT 1 FROM download_accounts WHERE clerk_user_id = 'user_1' FOR NO KEY UPDATE`;
+      await tx`INSERT INTO download_keys (prefix, key_hash, clerk_user_id)
+               VALUES ('000000000005', ${hash(5)}, 'user_1')`;
+      waiting = store.createKey("user_1", "000000000006", hash(6));
+      await Bun.sleep(200);
+    });
+    expect(await waiting).toEqual({ ok: false, reason: "too_many_keys" });
+    expect(await store.keys("user_1")).toHaveLength(5);
+  });
+
   test("revokes only the owner's key, and the directory stops finding it", async () => {
-    const store = createAccountStore(query);
+    const store = createAccountStore(query, transaction);
     const directory = createKeyDirectory(query);
     await store.saveAccount("user_1", "a@example.com", ANSWERS);
     await store.createKey("user_1", "00000000000a", hash(10));
@@ -151,7 +178,7 @@ describe.skipIf(!url)("download key tables", () => {
   });
 
   test("writes daily totals idempotently, skips unknown keys and moves last_used_on forward", async () => {
-    const store = createAccountStore(query);
+    const store = createAccountStore(query, transaction);
     await store.saveAccount("user_1", "a@example.com", ANSWERS);
     await store.createKey("user_1", "00000000000a", hash(10));
     await store.createKey("user_1", "00000000000b", hash(11));

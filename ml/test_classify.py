@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -245,12 +247,13 @@ class TextBaseUrlTests(unittest.TestCase):
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class SaveLabelsTests(unittest.TestCase):
     IDS = ("test-classify-labeled", "test-classify-untouched")
+    COPY = "test-classify-clean"
 
     def setUp(self):
         self.conn = psycopg2.connect(TEST_DATABASE_URL)
         self.conn.autocommit = True
+        self.clear_fixtures()
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
             for doc_id in self.IDS:
                 cur.execute(
                     "INSERT INTO documents (id, source_url, crawl_id, status, word_count)"
@@ -258,30 +261,52 @@ class SaveLabelsTests(unittest.TestCase):
                     (doc_id, f"https://example.com/{doc_id}.docx"),
                 )
 
-    def tearDown(self):
+    def clear_fixtures(self):
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
+            cur.execute("DELETE FROM document_corrections WHERE raw_id IN %s", (self.IDS,))
+            cur.execute("DELETE FROM documents WHERE id IN %s", ((*self.IDS, self.COPY),))
+
+    def tearDown(self):
+        self.clear_fixtures()
         self.conn.close()
 
-    def test_batch_locks_shared_clean_copy_before_both_raw_rows(self):
-        # The second correction can start serving while the first label retires the copy.
-        copy = "test-classify-clean"
+    def test_batch_locks_shared_clean_copy_even_if_serving_commits_while_it_waits(self):
         with (
-            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as conn,
-            conn.cursor() as cur,
+            ThreadPoolExecutor(max_workers=1) as pool,
+            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as batch,
+            batch.cursor() as reader,
+            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as serving,
+            serving.cursor() as writer,
         ):
-            cur.execute(
+            writer.execute(
                 "INSERT INTO documents (id, source_url, crawl_id, status, document_type)"
                 " VALUES (%s, 'https://example.org/c.docx', 'CC-MAIN-TEST', 'uploaded', 'legal')",
-                (copy,),
+                (self.COPY,),
             )
-            cur.execute(
+            writer.execute(
                 "INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)"
                 " VALUES (%s, %s, 'corrected', NOW()), (%s, %s, 'corrected', NULL)",
-                (self.IDS[0], copy, self.IDS[1], copy),
+                (self.IDS[0], self.COPY, self.IDS[1], self.COPY),
             )
-            cur.execute(common.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),))
-            self.assertEqual(cur.fetchall(), [(copy,), (self.IDS[0],), (self.IDS[1],)])
+            # Wait until the batch is blocked so it cannot discover the copy by chance.
+            batch_pid = batch.get_backend_pid()
+            locking = pool.submit(
+                reader.execute, common.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),)
+            )
+            deadline = time.monotonic() + 2
+            while True:
+                writer.execute(
+                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
+                    (batch_pid,),
+                )
+                if writer.fetchone() == (True,):
+                    break
+                if time.monotonic() > deadline:
+                    self.fail("Classification did not wait for serving")
+                time.sleep(0.005)
+            serving.commit()
+            locking.result()
+            self.assertEqual(reader.fetchall(), [(self.COPY,), (self.IDS[0],), (self.IDS[1],)])
 
     def test_skips_a_copy_retired_while_inference_ran(self):
         with self.conn.cursor() as cur:

@@ -74,9 +74,11 @@ def fetch_documents_text_parallel(
     return {doc_id: texts.get(doc_id, "") for doc_id in doc_ids}
 
 
-# A label can retire a clean copy outside the batch. Lock those copies with
-# the raw rows in serving order, even if serving starts while we wait.
+# Classifiers share the lock that serving takes exclusively. Discover the
+# rows in a separate statement so a wait sees newly committed corrections.
+# A label can retire a clean copy outside the batch, so lock those copies too.
 LOCK_LABEL_ROWS = """
+    SELECT pg_advisory_xact_lock_shared(hashtextextended('docx-corpus:serving', 0));
     WITH batch AS (SELECT unnest(%s::text[]) AS id)
     SELECT id FROM documents
     WHERE status = 'uploaded' AND id IN (

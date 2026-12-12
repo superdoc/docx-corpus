@@ -122,6 +122,9 @@ CREATE OR REPLACE FUNCTION check_corrected_copy()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_TABLE_NAME = 'document_corrections' THEN
+    -- Keep the correction set stable while classifiers discover and lock
+    -- their rows. Classifiers share this lock with one another.
+    PERFORM pg_advisory_xact_lock(hashtextextended('docx-corpus:serving', 0));
     -- Take both rows in the same order as a classification batch.
     PERFORM 1 FROM documents WHERE id IN (NEW.raw_id, NEW.corrected_id)
     ORDER BY id FOR NO KEY UPDATE;

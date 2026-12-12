@@ -61,7 +61,7 @@ export async function validateDocx(data: Uint8Array): Promise<ValidationResult> 
   if (archiveEnd > data.length) return invalid(INVALID_DOCX.truncated);
   if (archiveEnd < data.length) return invalid(INVALID_DOCX.excessBytes);
 
-  let entries: { entries: ZipEntry[]; shift: number };
+  let entries: { entries: ZipEntry[]; shift: number; start: number };
   try {
     entries = readCentralDirectory(data, view, end);
   } catch (err) {
@@ -75,8 +75,11 @@ export async function validateDocx(data: Uint8Array): Promise<ValidationResult> 
     return invalid(INVALID_DOCX.noDocument);
   }
 
-  for (const entry of entries.entries) {
-    if (!(await entryIsIntact(data, view, entry, entries.shift))) {
+  const ordered = [...entries.entries].sort((a, b) => a.localOffset - b.localOffset);
+  for (const [i, entry] of ordered.entries()) {
+    const next = ordered.at(i + 1);
+    const limit = next === undefined ? entries.start : next.localOffset + entries.shift;
+    if (!(await entryIsIntact(data, view, entry, entries.shift, limit))) {
       return invalid(`${INVALID_DOCX.integrity} (${entry.name})`);
     }
   }
@@ -105,7 +108,7 @@ function readCentralDirectory(
   data: Uint8Array,
   view: DataView,
   end: number,
-): { entries: ZipEntry[]; shift: number } {
+): { entries: ZipEntry[]; shift: number; start: number } {
   let directoryEnd = end;
   let size = view.getUint32(end + 12, true);
   let offset = view.getUint32(end + 16, true);
@@ -149,7 +152,7 @@ function readCentralDirectory(
     at += 46 + nameLength + extraLength + commentLength;
   }
   if (at !== directoryEnd) throw new ZipError("central directory overruns its end");
-  return { entries, shift };
+  return { entries, shift, start };
 }
 
 function applyZip64Extra(view: DataView, start: number, length: number, entry: ZipEntry) {
@@ -181,6 +184,7 @@ async function entryIsIntact(
   view: DataView,
   entry: ZipEntry,
   shift: number,
+  limit: number,
 ): Promise<boolean> {
   const header = entry.localOffset + shift;
   if (header + 30 > data.length || view.getUint32(header, true) !== LOCAL_HEADER) return false;
@@ -188,7 +192,7 @@ async function entryIsIntact(
   const extraLength = view.getUint16(header + 28, true);
   const dataStart = header + 30 + nameLength + extraLength;
   const dataEnd = dataStart + entry.compressedSize;
-  if (dataEnd > data.length) return false;
+  if (dataEnd > limit) return false;
   const localName = new TextDecoder("utf-8", { fatal: false }).decode(
     data.subarray(header + 30, header + 30 + nameLength),
   );

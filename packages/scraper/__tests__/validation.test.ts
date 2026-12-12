@@ -191,6 +191,35 @@ describe("validateDocx", () => {
     expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
   });
 
+  test("rejects two directory entries that share one local header", async () => {
+    const zip = docxBytes();
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const central = indexOf(zip, "word/document.xml", indexOf(zip, "word/document.xml") + 1) - 46;
+    const record = zip.subarray(central, central + 46 + "word/document.xml".length);
+    const end = zip.length - 22;
+    const out = new Uint8Array([...zip.subarray(0, end), ...record, ...zip.subarray(end)]);
+    const ov = new DataView(out.buffer);
+    ov.setUint16(out.length - 22 + 8, view.getUint16(end + 8, true) + 1, true);
+    ov.setUint16(out.length - 22 + 10, view.getUint16(end + 10, true) + 1, true);
+    ov.setUint32(out.length - 22 + 12, view.getUint32(end + 12, true) + record.length, true);
+    expect((await validateDocx(out)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
+  });
+
+  test("rejects an entry whose data holds another entry's local header", async () => {
+    const inner = buildZip([{ name: "b.bin", data: "Hello", method: 0 }]);
+    const innerLocal = inner.subarray(0, 30 + "b.bin".length + "Hello".length);
+    const zip = buildZip([
+      ...docxEntries(),
+      { name: "a.bin", data: innerLocal, method: 0 },
+      { name: "b.bin", data: "Hello", method: 0 },
+    ]);
+    const quoted = indexOf(zip, "b.bin") - 30;
+    const real = indexOf(zip, "b.bin", quoted + 31);
+    const central = indexOf(zip, "b.bin", real + 1) - 46;
+    new DataView(zip.buffer, zip.byteOffset, zip.byteLength).setUint32(central + 42, quoted, true);
+    expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (a.bin)`);
+  });
+
   test("rejects a central directory that points past its own end", async () => {
     const zip = docxBytes();
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);

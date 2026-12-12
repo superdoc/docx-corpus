@@ -416,8 +416,9 @@ body.wide .site-footer {
 
 /* Prose measure utility. Apply to a section/div that holds paragraphs, lists,
    or other reading content. Constrains line length to ~640px (~70-80ch) for
-   readable rhythm, while the surrounding page shell stays 960px so tables,
-   grids, code blocks, and data surfaces can use the full shell width. */
+   readable rhythm. The page shell is also 640px by default, so this matters on
+   body.wide pages, whose 960px shell lets tables, grids, code blocks, and data
+   surfaces use the full width. */
 .prose {
   max-width: 640px;
 }

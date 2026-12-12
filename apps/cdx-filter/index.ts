@@ -2,6 +2,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
 import { createGunzip } from "zlib";
+import { logLambda } from "./lambda-log";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -85,7 +86,7 @@ export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
   const { cdxPath, crawlId } = event;
   const filename = cdxPath.split("/").pop()?.replace(".gz", "") || "unknown";
 
-  process.stdout.write(`Processing: ${cdxPath}\n`);
+  logLambda(`Processing: ${cdxPath}`);
 
   // Fetch from Common Crawl S3 (authenticated, no rate limits)
   const response = await ccClient.send(
@@ -112,9 +113,8 @@ export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
     .split("\n")
     .filter((l) => l.trim()).length;
 
-  process.stdout.write(`Found ${count} docx records\n`);
-  if (splitter.invalid > 0)
-    process.stdout.write(`Skipped ${splitter.invalid} malformed CDX lines\n`);
+  logLambda(`Found ${count} docx records`);
+  if (splitter.invalid > 0) logLambda(`Skipped ${splitter.invalid} malformed CDX lines`);
 
   await r2Client.send(
     new PutObjectCommand({
@@ -125,7 +125,7 @@ export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
     }),
   );
 
-  process.stdout.write(`Uploaded to: ${outputKey}\n`);
+  logLambda(`Uploaded to: ${outputKey}`);
 
   return {
     statusCode: 200,

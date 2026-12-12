@@ -20,6 +20,7 @@ import {
   warcRange,
 } from "@docx-corpus/scraper/core";
 import pLimit from "p-limit";
+import { logLambda } from "./lambda-log";
 
 const COMMONCRAWL_BUCKET = "commoncrawl";
 const MAX_RETRIES = 5;
@@ -169,9 +170,7 @@ export function createHandler(deps: Deps) {
 
     const counts: Record<string, number> = {};
     for (const { status } of results) counts[status] = (counts[status] ?? 0) + 1;
-    process.stdout.write(
-      `${JSON.stringify({ crawlId: event.crawlId, records: records.length, ...counts })}\n`,
-    );
+    logLambda(JSON.stringify({ crawlId: event.crawlId, records: records.length, ...counts }));
     return { results };
   };
 }

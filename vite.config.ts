@@ -18,7 +18,10 @@ export default defineConfig({
       "typescript/switch-exhaustiveness-check": "error",
     },
     overrides: [
-      { files: ["packages/shared/worker-log.ts"], rules: { "no-console": "off" } },
+      {
+        files: ["packages/shared/worker-log.ts", "apps/*/lambda-log.ts"],
+        rules: { "no-console": "off" },
+      },
       {
         files: ["**/*.test.ts", "**/__tests__/**"],
         rules: { "typescript/await-thenable": "off", "typescript/unbound-method": "off" },

@@ -3,7 +3,6 @@
 import re
 
 WS = re.compile(r"[ \t\u00a0\u2000-\u200b\u3000]+")
-NOTE_MARK = re.compile(r"\[(e?\d+)\]")
 TOC_PAGE = re.compile(r"\t\s*\d+\s*$")
 MD_LEAD = re.compile(r"^(\s*)(?:([#>*+\-])|(\d+)([.)]\s))")
 
@@ -12,16 +11,32 @@ def squash(s):
     return WS.sub(" ", s.replace("\n", " ")).strip()
 
 
-def para_text(b, labels=True, markers=True):
+def marked_text(b, markers: bool | str = True):
+    """The paragraph text with its generated note markers kept as [1], written as markdown
+    footnote references when markers is "md", or removed when markers is False."""
     t = b["text"]
-    if not markers and b.get("notes"):
-        t = NOTE_MARK.sub("", t)
+    spans = b.get("marks")
+    if not spans or markers is True:
+        return t
+    out = []
+    pos = 0
+    for s, e in spans:
+        out.append(t[pos:s])
+        if markers == "md":
+            out.append("[^" + t[s + 1 : e - 1] + "]")
+        pos = e
+    out.append(t[pos:])
+    return "".join(out)
+
+
+def para_text(b, labels=True, markers: bool | str = True):
+    t = marked_text(b, markers)
     if labels and b.get("list") and b["list"].get("label"):
         t = b["list"]["label"] + " " + t
     return t
 
 
-def cell_text(cell, sep=" ", labels=True, markers=True):
+def cell_text(cell, sep=" ", labels=True, markers: bool | str = True):
     parts = []
     for b in cell["blocks"]:
         if b["t"] == "p":
@@ -146,14 +161,12 @@ def md_escape_lead(s):
 
 
 def md_cell(c):
-    s = cell_text(c, "<br>")
+    s = cell_text(c, "<br>", markers="md")
     return s.replace("\n", "<br>").replace("|", "\\|").strip()
 
 
 def md_para(b, compact=False):
-    text = b["text"]
-    if b.get("notes"):
-        text = NOTE_MARK.sub(r"[^\1]", text)
+    text = marked_text(b, "md")
     if b.get("toc") and compact:
         text = TOC_PAGE.sub("", text)
     text = text.replace("\t", " ").strip() if compact else text.replace("\t", "    ").rstrip()

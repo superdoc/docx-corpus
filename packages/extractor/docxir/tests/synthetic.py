@@ -557,8 +557,11 @@ def _sections():
 
 @case(
     "notes",
-    "footnote and endnote text present; a note whose only reference was deleted is left out",
+    "footnote and endnote text present; a note whose only reference was deleted is left out; "
+    "a literal bracketed number beside a note reference stays as written",
     [
+        {"contains": "Citesee [2] here"},
+        {"contains": "Cellnotetext"},
         {"contains": "Footnotetext"},
         {"contains": "Endnotetext"},
         {"contains": "Bodywithnote"},
@@ -578,6 +581,15 @@ def _notes():
         + "</w:p></w:footnote>"
         + '<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r>'
         + r(" Deletednotetext")
+        + "</w:p></w:footnote>"
+        + '<w:footnote w:id="3"><w:p><w:r><w:footnoteRef/></w:r>'
+        + r(" Citenotetext")
+        + "</w:p></w:footnote>"
+        + '<w:footnote w:id="4"><w:p><w:r><w:footnoteRef/></w:r>'
+        + r(" Cellnotetext")
+        + "</w:p></w:footnote>"
+        + '<w:footnote w:id="5"><w:p><w:r><w:footnoteRef/></w:r>'
+        + r(" Mergednotetext")
         + "</w:p></w:footnote>",
     )
     en = story(
@@ -602,7 +614,18 @@ def _notes():
         + '<w:r><w:commentReference w:id="0"/></w:r>'
         + '<w:del w:id="9" w:author="Tester" w:date="2024-01-01T00:00:00Z">'
         + '<w:r><w:footnoteReference w:id="2"/></w:r></w:del>',
+    ) + p("", runs=r("Citesee [2] here") + '<w:r><w:footnoteReference w:id="3"/></w:r>')
+    body += tbl(
+        [tr([tc(p("", runs=r("Cellnote") + '<w:r><w:footnoteReference w:id="4"/></w:r>'))])], 1
     )
+    deleted_mark = (
+        '<w:rPr><w:del w:id="8" w:author="Tester" w:date="2024-01-01T00:00:00Z"/></w:rPr>'
+    )
+    body += p(
+        "",
+        extra_ppr=deleted_mark,
+        runs=r("Mergedfirst") + '<w:r><w:footnoteReference w:id="5"/></w:r>',
+    ) + p("Mergedsecond")
     parts = {"word/footnotes.xml": fn, "word/endnotes.xml": en, "word/comments.xml": cm}
     rels = [
         ("rIdFn", "footnotes", "footnotes.xml", False),

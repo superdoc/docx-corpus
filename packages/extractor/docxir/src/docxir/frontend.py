@@ -157,6 +157,7 @@ class Para:
         "pieces",
         "boxes",
         "notes",
+        "marks",
         "bold_chars",
         "chars",
         "max_sz",
@@ -171,6 +172,7 @@ class Para:
         self.pieces = []
         self.boxes = []
         self.notes = []
+        self.marks = []
         self.bold_chars = 0
         self.chars = 0
         self.max_sz = 0
@@ -272,6 +274,19 @@ class Compiler:
         kept = []
         pending: dict[str, Any] | None = None
         texts = []
+        length = 0
+        notes = []
+        marks = []
+
+        def finish(b):
+            b["text"] = "".join(texts)
+            b.pop("notes", None)
+            b.pop("marks", None)
+            if notes:
+                b["notes"] = list(notes)
+            if marks:
+                b["marks"] = list(marks)
+
         for b in out[start:]:
             is_p = b.get("t") == "p"
             joined = False
@@ -281,21 +296,27 @@ class Compiler:
                         if k in pending and k not in b:
                             b[k] = pending[k]
                     texts.append(b["text"])
+                    notes.extend(b.get("notes", []))
+                    marks.extend([s + length, e + length] for s, e in b.get("marks", []))
+                    length += len(b["text"])
                     joined = True
                 else:
-                    pending["text"] = "".join(texts)
+                    finish(pending)
                     kept.append(pending)
                 pending = None
             if is_p and not joined:
                 texts = [b["text"]]
+                length = len(b["text"])
+                notes = list(b.get("notes", []))
+                marks = list(b.get("marks", []))
             if is_p and b.pop("_delmark", False):
                 pending = b
                 continue
             if joined:
-                b["text"] = "".join(texts)
+                finish(b)
             kept.append(b)
         if pending is not None:
-            pending["text"] = "".join(texts)
+            finish(pending)
             kept.append(pending)
         out[start:] = kept
 
@@ -440,6 +461,8 @@ class Compiler:
             block["sdt"] = sdt["kind"] + (":" + sdt["tag"] if sdt["tag"] else "")
         if para.notes:
             block["notes"] = para.notes
+        if para.marks:
+            block["marks"] = mark_spans(para.pieces, para.marks)
         if para.chars and para.bold_chars >= para.chars:
             block["bold"] = True
         if para.max_sz:
@@ -615,6 +638,7 @@ class Compiler:
                 num = self.note_counter[kind]
                 self.note_numbers[kind][nid] = num
                 para.notes.append([kind, nid])
+                para.marks.append(len(para.pieces))
                 para.pieces.append(f"[{'' if kind == 'footnote' else 'e'}{num}]")
             elif tag in (f"{WN}drawing", f"{WN}pict", f"{WN}object", f"{MC}AlternateContent"):
                 self.graphic(ch, story, para, hidden)
@@ -975,6 +999,17 @@ HTML_BLOCKS = HTML_HEADINGS | {
     "ul",
 }
 HTML_SKIP = {"head", "script", "style"}
+
+
+def mark_spans(pieces, indices):
+    spans = []
+    at = set(indices)
+    pos = 0
+    for i, piece in enumerate(pieces):
+        if i in at:
+            spans.append([pos, pos + len(piece)])
+        pos += len(piece)
+    return spans
 
 
 def html_blocks(data):

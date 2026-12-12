@@ -11,7 +11,7 @@ bun test
 bun run check:python   # ruff, pyright and the Python tests; needs uv
 ```
 
-The database tests in `bun test` and `bun run check:python` run only when `TEST_DATABASE_URL` is set. The TypeScript ones delete every row in `documents` and `document_corrections`, so point it at a separate database:
+The database tests in `bun test` and `bun run check:python` run only when `TEST_DATABASE_URL` is set. The TypeScript ones delete every row in `documents` and `document_corrections`, so they refuse a URL that is not on localhost and has no "test" in its database name. Point it at a separate database:
 
 ```bash
 docker exec docx-corpus-postgres-1 createdb -U postgres docx_corpus_test 2>/dev/null || true

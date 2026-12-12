@@ -10,6 +10,7 @@ import {
 } from "@docx-corpus/shared/download-keys";
 import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const SITE = "https://docxcorp.us";
 
@@ -504,12 +505,12 @@ describe("caching", () => {
   });
 });
 
-describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
+describe.skipIf(!testDatabaseUrl())("published documents", () => {
   let sql: SQL;
   let query: HandlerDeps["query"];
 
   beforeAll(async () => {
-    const url = process.env.TEST_DATABASE_URL;
+    const url = testDatabaseUrl();
     if (!url) throw new Error("TEST_DATABASE_URL is not set");
     sql = new SQL({ url });
     query = (text, params) => sql.unsafe(text, params);

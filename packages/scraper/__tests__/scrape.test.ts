@@ -8,6 +8,7 @@ import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { processRecord, type ScrapeDeps, scrape } from "../scraper";
 import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
 const config: Config = {
@@ -161,10 +162,10 @@ describe("scrape", () => {
     expect(calls.outcomes[0]?.id).toStartWith("failed-");
   });
 
-  test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "source"])(
+  test.skipIf(!testDatabaseUrl()).each(["save", "source"])(
     "a plain rerun recovers a %s failure before publishing and skips ordinary failures",
     async (failure) => {
-      const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
+      const databaseUrl = testDatabaseUrl() ?? "";
       const db = await createDb(databaseUrl);
       const sql = new SQL(databaseUrl);
       const url = `https://example.org/${crypto.randomUUID()}.docx`;
@@ -230,10 +231,10 @@ describe("scrape", () => {
     },
   );
 
-  test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "database"])(
+  test.skipIf(!testDatabaseUrl()).each(["save", "database"])(
     "queued invalid captures and a broken recovery scan preserve an interrupted %s write",
     async (failure) => {
-      const databaseUrl = process.env.TEST_DATABASE_URL ?? "";
+      const databaseUrl = testDatabaseUrl() ?? "";
       const db = await createDb(databaseUrl);
       const sql = new SQL(databaseUrl);
       const url = `https://example.org/${crypto.randomUUID()}.docx`;

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 import { generateManifest, publishManifest } from "../manifest";
+import { testDatabaseUrl } from "../test-database";
 
-const url = process.env.TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl() ?? "";
 
 describe.skipIf(!url)("publishManifest", () => {
   let sql: SQL;

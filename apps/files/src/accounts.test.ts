@@ -9,8 +9,9 @@ import {
   type TransactionFn,
   writeKeyUsage,
 } from "./accounts";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl();
 const FILES_ROLE = `files_test_${process.pid}`;
 const API_ROLE = `api_test_${process.pid}`;
 const FILES_LOGIN = `${FILES_ROLE}_a`;

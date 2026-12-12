@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
+import { testDatabaseUrl } from "../packages/shared/test-database";
 
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl();
 
 function databaseUrl(): string {
   if (!url) throw new Error("TEST_DATABASE_URL is not set");

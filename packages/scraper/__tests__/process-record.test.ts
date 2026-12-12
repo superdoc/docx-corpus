@@ -8,8 +8,9 @@ import { createRateLimiter } from "../rate-limiter";
 import { type ProcessContext, processRecord } from "../scraper";
 import { type FetchWarcRecord, httpsSource, type WarcSource } from "../source";
 import { computeHash } from "../validation";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
-const url = process.env.TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl() ?? "";
 
 const config: Config = {
   crawl: { id: "", concurrency: 1, rateLimitRps: 1, maxRps: 1, minRps: 1, timeoutMs: 1000 },

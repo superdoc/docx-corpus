@@ -8,6 +8,7 @@ import {
 } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const URL_A = "https://a.example/1.docx";
 const URL_B = "https://b.example/1.docx";
@@ -158,7 +159,7 @@ describe("corpus takedown", () => {
   });
 });
 
-const url = process.env.TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl() ?? "";
 
 describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
   let db: DbClient;

@@ -111,7 +111,7 @@ def _profile(ir):
         v = s.get(key, 0)
         if v:
             items.append(f"{v} {label}")
-    if s.get("ins", 0) + s.get("del", 0):
+    if any(s.get(k, 0) for k in ("ins", "del", "move_to", "move_from")):
         items.append("tracked changes")
     if s.get("sections", 1) > 1:
         items.append(f"{s['sections']} sections")

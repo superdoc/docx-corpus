@@ -133,6 +133,16 @@ class CatalogRecordTests(unittest.TestCase):
                 ir = compile_bytes(synthetic.write_docx(body, props))
                 self.assertEqual(f"{pages} pages" in view_digest(ir), shown)
 
+    def test_moved_text_alone_counts_as_tracked_changes(self):
+        a = 'w:author="Tester" w:date="2024-01-01T00:00:00Z"'
+        move_from = f'<w:moveFrom w:id="1" {a}>' + synthetic.r("Movedword") + "</w:moveFrom>"
+        move_to = f'<w:moveTo w:id="2" {a}>' + synthetic.r("Movedword") + "</w:moveTo>"
+        body = synthetic.p("", runs=move_from + synthetic.r(" stays")) + synthetic.p(
+            "", runs=synthetic.r("Destination ") + move_to
+        )
+        ir = compile_bytes(synthetic.write_docx(synthetic.doc(body)))
+        self.assertIn("tracked changes", view_digest(ir))
+
 
 def zip_bytes(entries, compression=zipfile.ZIP_DEFLATED):
     buf = io.BytesIO()

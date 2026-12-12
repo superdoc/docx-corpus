@@ -233,13 +233,15 @@ describe("keys API", () => {
   });
 
   test("can't revoke someone else's key", async () => {
-    const { call } = setup();
+    const { call, deps, keys } = setup();
     await call("PUT", "/keys/api/account", ANSWERS);
     const { prefix } = (await (await call("POST", "/keys/api/keys")).json()) as {
       prefix: string;
     };
-    const other = setup({ authenticate: async () => "user_other" });
+    const other = setup({ accounts: deps.accounts, authenticate: async () => "user_other" });
     expect((await other.call("DELETE", `/keys/api/keys/${prefix}`)).status).toBe(404);
+    expect(keys[0]?.revokedAt).toBeNull();
+    expect(other.forgotten).toEqual([]);
   });
 
   test("answers 405 and 404 for other methods and paths", async () => {

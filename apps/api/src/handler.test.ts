@@ -411,6 +411,25 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
     ]);
   });
 
+  test("/documents breaks confidence ties by id across pages", async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, classification_confidence)
+      SELECT 'tie-' || n, 'https://example.org/' || n || '.docx', 'ties', 'uploaded', 'reports', 0.9
+      FROM generate_series(9, 1, -1) AS n
+    `;
+    try {
+      const ids: string[] = [];
+      for (let page = 1; page <= 5; page++) {
+        const res = await get(`/documents?type=reports&limit=2&page=${page}`);
+        const body = (await res.json()) as { documents: { id: string }[] };
+        ids.push(...body.documents.map((d) => d.id));
+      }
+      expect(ids).toEqual(Array.from({ length: 9 }, (_, i) => `tie-${i + 1}`));
+    } finally {
+      await sql`DELETE FROM documents WHERE crawl_id = 'ties'`;
+    }
+  });
+
   test("/documents gives the SHA-256 of the bytes each download serves", async () => {
     const body = (await (await get("/documents")).json()) as {
       documents: { id: string; sha256: string }[];

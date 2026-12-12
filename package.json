@@ -15,7 +15,7 @@
     "dev:site": "secretspec run --profile development -- bun run --cwd apps/site dev",
     "dev:api": "secretspec run --profile development -- bun run --cwd apps/api dev",
     "dev:files": "secretspec run --profile development -- bun run --cwd apps/files dev",
-    "lint": "vp check && sh scripts/check-suppressions.sh",
+    "lint": "sh scripts/check-suppressions.sh && vp check",
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun test",
     "build": "bun run --cwd apps/cli build",

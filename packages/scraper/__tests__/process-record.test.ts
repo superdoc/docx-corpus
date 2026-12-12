@@ -117,6 +117,22 @@ describe.skipIf(!url)("processRecord outcomes", () => {
 
   const urlHash = (source: string) => new Bun.CryptoHasher("md5").update(source).digest("hex");
 
+  test("a URL is a permanent failure only when every failure of it is invalid content", async () => {
+    await run(URL_A, "C1", returns(INVALID));
+    await run(URL_A, "C2", returns(INVALID));
+    await run(URL_B, "C1", returns(INVALID));
+    await run(URL_B, "C2", fails);
+    await run(URL_C, "C1", fails);
+    expect(await db.getPermanentlyFailedUrlHashes()).toEqual(new Set([urlHash(URL_A)]));
+  });
+
+  test("a download error after invalid content makes the URL retryable again", async () => {
+    await run(URL_A, "C1", returns(INVALID));
+    await run(URL_A, "C1", fails);
+    await run(URL_A, "C2", returns(INVALID));
+    expect(await db.getPermanentlyFailedUrlHashes()).toEqual(new Set());
+  });
+
   test("a later crawl records cross-crawl duplicates only for settled URLs", async () => {
     await run(URL_A, "C1", fails);
     await run(URL_B, "C1", returns(DOCX));

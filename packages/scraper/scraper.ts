@@ -70,6 +70,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       original_filename: originalFilename(record.url),
       status: "failed",
       error_message: err instanceof Error ? err.message : String(err),
+      is_valid_docx: null,
     });
     if (err instanceof SourceError) throw err;
     stats.failed++;
@@ -235,6 +236,7 @@ export interface ScrapeDeps {
       | "getDocument"
       | "findRemoved"
       | "getProcessedUrlHashes"
+      | "getPermanentlyFailedUrlHashes"
       | "getUrlsForCrawl"
       | "upsertDuplicateBatch"
     >
@@ -319,7 +321,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     keyValue("Fetch", options.lambda ? `cc-fetch Lambda (${options.lambda.region})` : "HTTPS");
     keyValue("Workers", source.concurrency);
     if (force) keyValue("Force", "re-process all URLs");
-    if (retryFailed) keyValue("Retry", "re-download failed URLs");
+    if (retryFailed) keyValue("Retry", "re-download URLs that failed for a retryable reason");
     if (verbose) keyValue("Verbose", "enabled");
     if (allowPartial) keyValue("Partial", "allowed");
     blank();
@@ -346,8 +348,17 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       ? new Set<string>()
       : await db.getProcessedUrlHashes({ excludeFailed: retryFailed });
     keyValue("Processed", `${processedHashes.size} hashes`);
+    const permanentFailures = new Set<string>();
+    if (retryFailed && !force) {
+      for (const hash of await db.getPermanentlyFailedUrlHashes()) {
+        if (processedHashes.has(hash)) continue;
+        permanentFailures.add(hash);
+        processedHashes.add(hash);
+      }
+      keyValue("Permanent", `${permanentFailures.size} failed URLs will not be retried`);
+    }
 
-    const totalStats = { saved: 0, skipped: 0, failed: 0, invalidCdx: 0 };
+    const totalStats = { saved: 0, skipped: 0, failed: 0, invalidCdx: 0, permanent: 0 };
     const streamFailures: string[] = [];
 
     for (const crawlId of resolvedCrawlIds) {
@@ -362,6 +373,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         failed: 0,
         discovered: 0,
         invalidCdx: 0,
+        permanent: 0,
       };
 
       const downloadLimit = pLimit(source.concurrency);
@@ -445,9 +457,11 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           if (processingFailure) break;
           stats.discovered++;
 
-          if (!force && processedHashes.has(md5Url(record.url))) {
+          const urlHash = md5Url(record.url);
+          if (!force && processedHashes.has(urlHash)) {
             stats.skipped++;
-            if (!crawlUrls.has(record.url)) {
+            if (permanentFailures.has(urlHash)) stats.permanent++;
+            else if (!crawlUrls.has(record.url)) {
               pendingDups.push({
                 id: `dup-${urlCrawlHash(record.url, crawlId)}`,
                 sourceUrl: record.url,
@@ -519,6 +533,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       totalStats.skipped += stats.skipped;
       totalStats.failed += stats.failed;
       totalStats.invalidCdx += stats.invalidCdx;
+      totalStats.permanent += stats.permanent;
     }
 
     blank();
@@ -526,6 +541,12 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     keyValue("Saved", totalStats.saved);
     keyValue("Skipped", totalStats.skipped);
     keyValue("Failed", totalStats.failed);
+    if (retryFailed && !force) {
+      keyValue(
+        "Not retried",
+        `${totalStats.permanent} permanent failures (not a docx, truncated or corrupt)`,
+      );
+    }
     if (totalStats.invalidCdx > 0) keyValue("Bad CDX", `${totalStats.invalidCdx} lines skipped`);
     blank();
 

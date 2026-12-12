@@ -37,15 +37,15 @@ const completeness = (status: CrawlCompleteness["status"]): CrawlCompleteness =>
   missing: status === "partial" ? ["cdx-00001"] : [],
 });
 
-function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } = {}) {
+function fakeDeps(
+  overrides: Partial<ScrapeDeps> & { processedUrls?: string[]; permanentUrls?: string[] } = {},
+) {
   const outcomes: Parameters<DbClient["recordOutcome"]>[0][] = [];
   const duplicates: string[] = [];
   const calls = { createDb: 0, manifest: 0, duplicates, outcomes };
-  const processed = new Set(
-    (overrides.processedUrls ?? []).map((url) =>
-      new Bun.CryptoHasher("md5").update(url).digest("hex"),
-    ),
-  );
+  const md5 = (url: string) => new Bun.CryptoHasher("md5").update(url).digest("hex");
+  const processed = new Set((overrides.processedUrls ?? []).map(md5));
+  const permanent = new Set((overrides.permanentUrls ?? []).map(md5));
   const deps: ScrapeDeps = {
     createDb: async () => {
       calls.createDb++;
@@ -55,7 +55,8 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
         },
         getDocument: async () => null,
         findRemoved: async () => null,
-        getProcessedUrlHashes: async () => processed,
+        getProcessedUrlHashes: async () => new Set(processed),
+        getPermanentlyFailedUrlHashes: async () => permanent,
         getUrlsForCrawl: async () => new Set(),
         upsertDuplicateBatch: async (batch) => {
           calls.duplicates.push(...batch.map((d) => d.sourceUrl));
@@ -510,6 +511,40 @@ describe("scrape", () => {
     expect(crawls).toEqual(["C1"]);
     expect(calls.outcomes).toMatchObject([{ crawl_id: "C1", error_message: "too small" }]);
     expect(calls.manifest).toBe(0);
+  });
+
+  test("--retry-failed fetches retryable failures again, skips permanent ones, and says how many", async () => {
+    const retryable = "https://a.example/throttled.docx";
+    const permanent = "https://a.example/not-a-docx.docx";
+    const fetched: string[] = [];
+    const { deps, calls } = fakeDeps({
+      permanentUrls: [permanent],
+      streamCdx: async function* () {
+        yield record(permanent);
+        yield record(retryable);
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async ({ url }) => {
+          fetched.push(url);
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    const written: string[] = [];
+    const write = spyOn(console, "log").mockImplementation((line: string) => {
+      written.push(line);
+    });
+    try {
+      await scrape({ ...options, retryFailed: true }, deps);
+    } finally {
+      write.mockRestore();
+    }
+    expect(fetched).toEqual([retryable]);
+    expect(calls.duplicates).toEqual([]);
+    const output = written.join("\n");
+    expect(output).toContain("Permanent  1 failed URLs will not be retried");
+    expect(output).toContain("Not retried 1 permanent failures (not a docx, truncated or corrupt)");
   });
 
   test("a CDX stream error fails the run, keeps processed results, and skips the manifest", async () => {

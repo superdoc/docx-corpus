@@ -120,6 +120,7 @@ export interface DbClient {
     url: string,
   ): Promise<(Pick<DocumentRecord, "id" | "removal_reason"> & { match: "content" | "url" }) | null>;
   getProcessedUrlHashes(opts?: { excludeFailed?: boolean }): Promise<Set<string>>;
+  getPermanentlyFailedUrlHashes(): Promise<Set<string>>;
   upsertDuplicateBatch(
     records: { id: string; sourceUrl: string; crawlId: string; filename: string }[],
   ): Promise<void>;
@@ -282,6 +283,16 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       const rows = await sql.unsafe<{ h: string }[]>(
         `SELECT md5(source_url) AS h FROM documents WHERE ${processed}`,
       );
+      return new Set(rows.map((r) => r.h));
+    },
+
+    async getPermanentlyFailedUrlHashes() {
+      const rows = await sql<{ h: string }[]>`
+        SELECT md5(source_url) AS h FROM documents
+        WHERE status = 'failed'
+        GROUP BY source_url
+        HAVING bool_and(is_valid_docx IS FALSE)
+      `;
       return new Set(rows.map((r) => r.h));
     },
 

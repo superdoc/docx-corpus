@@ -27,7 +27,7 @@ Options
                     <id>        Single crawl ID
                     <id>,<id>   Comma-separated list
   --force, -f       Re-process all URLs from scratch
-  --retry-failed    Re-download only previously failed URLs
+  --retry-failed    Also re-download URLs whose download failed
   --allow-partial   Scrape crawls that are missing filtered CDX shards
   --fetch <how>     Where WARC records come from (default: https)
                       https    data.commoncrawl.org, rate limited
@@ -49,7 +49,9 @@ run stops before fetching any record. If R2 refuses its keys, the run stops
 with an error without marking the refused records failed; other records in
 flight can still be marked failed for their own errors.
 Rerun the same command to retry interrupted uploads and Lambda requests.
-Use --retry-failed to also retry ordinary download and validation failures.
+Use --retry-failed to also retry ordinary download failures, such as
+network errors, throttling and Lambda errors. A URL whose every capture was
+not a docx, or was truncated or corrupt, is never retried.
 
 Environment Variables
   CRAWL_ID             Common Crawl index ID (e.g., CC-MAIN-2025-51)

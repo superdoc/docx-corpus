@@ -16,6 +16,11 @@ export interface Sql {
   ): { toArray(): Record<string, ArrayBuffer | SqlBinding>[] };
 }
 
+export function textColumn(value: unknown): string {
+  if (typeof value !== "string") throw new Error(`Expected a text column, got ${typeof value}`);
+  return value;
+}
+
 const CLOSE_DELAY_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -66,7 +71,7 @@ export class UsageStore {
       .exec("SELECT DISTINCT day FROM client_downloads WHERE day < ?", today)
       .toArray();
     for (const { day } of open) {
-      const usage = this.measure(String(day));
+      const usage = this.measure(textColumn(day));
       this.sql.exec(
         "INSERT OR IGNORE INTO closed_days (day, clients, downloads) VALUES (?, ?, ?)",
         usage.day,
@@ -96,23 +101,26 @@ export class UsageStore {
       .exec("SELECT day, clients, downloads FROM closed_days ORDER BY day")
       .toArray();
     const open = this.sql.exec("SELECT DISTINCT day FROM client_downloads ORDER BY day").toArray();
-    const closedDays = new Set(closed.map(({ day }) => String(day)));
+    const closedDays = new Set(closed.map(({ day }) => textColumn(day)));
     const result: DayUsage[] = closed.map((row) => ({
-      day: String(row.day),
+      day: textColumn(row.day),
       clients: Number(row.clients),
       downloads: Number(row.downloads),
       limits: this.sql
-        .exec("SELECT threshold, clients, excess FROM closed_limits WHERE day = ?", String(row.day))
+        .exec(
+          "SELECT threshold, clients, excess FROM closed_limits WHERE day = ?",
+          textColumn(row.day),
+        )
         .toArray()
         .map((limit) => ({
           limit: Number(limit.threshold),
           clients: Number(limit.clients),
           excess: Number(limit.excess),
         })),
-      kinds: this.kinds(String(row.day)),
+      kinds: this.kinds(textColumn(row.day)),
     }));
     for (const { day } of open) {
-      if (!closedDays.has(String(day))) result.push(this.measure(String(day)));
+      if (!closedDays.has(textColumn(day))) result.push(this.measure(textColumn(day)));
     }
     return result;
   }

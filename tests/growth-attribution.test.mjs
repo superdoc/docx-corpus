@@ -54,13 +54,13 @@ function surface() {
     },
   };
   const dispatch = () => {
-    for (const callback of [...(listeners.get("click") ?? [])]) callback(click);
+    for (const callback of Array.from(listeners.get("click") ?? [])) callback(click);
   };
   const listenerCount = () =>
     [...listeners.values()].reduce((count, callbacks) => count + callbacks.size, 0);
   return { calls, listeners, win, doc, click, anchor, navigation, dispatch, listenerCount };
 }
-test("classifies exact destinations and excludes malformed/credentialed/unrelated URLs", () => {
+await test("classifies exact destinations and excludes malformed/credentialed/unrelated URLs", () => {
   assert.equal(
     classifyDestination(
       "https://docs.superdoc.dev/getting-started/quickstart?secret=x",
@@ -77,7 +77,7 @@ test("classifies exact destinations and excludes malformed/credentialed/unrelate
   ])
     assert.equal(classifyDestination(href, "https://ooxml.dev"), null);
 });
-test("payload excludes arbitrary keys and only accepts bounded enums", () => {
+await test("payload excludes arbitrary keys and only accepts bounded enums", () => {
   const value = ctaPayload({
     sourceProject: "ooxml_dev",
     measurementId: "G-SYNTHETIC",
@@ -111,7 +111,7 @@ test("payload excludes arbitrary keys and only accepts bounded enums", () => {
     null,
   );
 });
-test("respects opt-out, DNT, GPC and private/non-production surfaces", () => {
+await test("respects opt-out, DNT, GPC and private/non-production surfaces", () => {
   for (const mutate of [
     (w) => {
       w.superdocAnalyticsOptOut = true;
@@ -137,7 +137,7 @@ test("respects opt-out, DNT, GPC and private/non-production surfaces", () => {
     assert.equal(analyticsAllowed(win, "ooxml_dev"), false);
   }
 });
-test("single listener preserves navigation and never emits raw link/query data", () => {
+await test("single listener preserves navigation and never emits raw link/query data", () => {
   const s = surface();
   const stop = installGrowthAttribution({
     ...s,
@@ -167,7 +167,7 @@ test("single listener preserves navigation and never emits raw link/query data",
   s.doc.removeEventListener("click", otherListener);
   assert.equal(s.listenerCount(), 0);
 });
-test("event context replaces inherited page URL, title and referrer with constants", () => {
+await test("event context replaces inherited page URL, title and referrer with constants", () => {
   const s = surface();
   s.win.location.href = "https://ooxml.dev/private-file?email=private@example.com#secret";
   s.doc.title = "Private document title";
@@ -185,14 +185,14 @@ test("event context replaces inherited page URL, title and referrer with constan
   assert.equal(s.calls[0].page_referrer, "");
   assert.doesNotMatch(JSON.stringify(s.calls), /private|Private|secret|customer\.example/);
 });
-test("client-side router prevention does not hide CTA intent", () => {
+await test("client-side router prevention does not hide CTA intent", () => {
   const s = surface();
   installGrowthAttribution({ ...s, sourceProject: "ooxml_dev", measurementId: "G-SYNTHETIC" });
   s.click.defaultPrevented = true;
   s.dispatch();
   assert.equal(s.calls.length, 1);
 });
-test("provider errors and privacy changes after installation never break a click", () => {
+await test("provider errors and privacy changes after installation never break a click", () => {
   const s = surface();
   installGrowthAttribution({ ...s, sourceProject: "ooxml_dev", measurementId: "G-SYNTHETIC" });
   s.win.gtag = () => {
@@ -205,7 +205,7 @@ test("provider errors and privacy changes after installation never break a click
   assert.equal(s.calls.length, 0);
 });
 
-test("either modern or legacy DNT opt-out suppresses the added event", () => {
+await test("either modern or legacy DNT opt-out suppresses the added event", () => {
   for (const [modern, legacy] of [
     ["", "1"],
     ["0", "yes"],
@@ -220,7 +220,7 @@ test("either modern or legacy DNT opt-out suppresses the added event", () => {
     assert.equal(s.calls.length, 0);
   }
 });
-test("inherited project names are rejected at each analytics boundary", () => {
+await test("inherited project names are rejected at each analytics boundary", () => {
   for (const sourceProject of ["constructor", "__proto__", "toString"]) {
     const s = surface();
     assert.equal(analyticsAllowed(s.win, sourceProject), false);
@@ -239,7 +239,7 @@ test("inherited project names are rejected at each analytics boundary", () => {
     assert.equal(s.listenerCount(), 0);
   }
 });
-test("only explicit quickstart paths count as quickstart, including the current editor route", () => {
+await test("only explicit quickstart paths count as quickstart, including the current editor route", () => {
   for (const path of ["/editor/quickstart", "/editor/quickstart/", "/getting-started/quickstart"])
     assert.equal(
       classifyDestination("https://docs.superdoc.dev" + path + "?private=x", "https://ooxml.dev"),
@@ -255,7 +255,7 @@ test("only explicit quickstart paths count as quickstart, including the current 
       "docs",
     );
 });
-test("a docs install does not turn ordinary in-docs navigation into referral traffic", () => {
+await test("a docs install does not turn ordinary in-docs navigation into referral traffic", () => {
   for (const href of [
     "https://docs.superdoc.dev/editor/comments",
     "https://docs.superdoc.dev/editor/quickstart",

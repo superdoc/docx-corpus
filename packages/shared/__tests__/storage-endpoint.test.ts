@@ -97,7 +97,7 @@ describe("createR2Storage with an endpoint", () => {
         `GET ${host}/corpus/extracted/missing.txt`,
       ]);
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 });

@@ -301,7 +301,7 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
         return handleSignedManifest(authorization, deps, filters, isHead);
       }
       if (isHead) return new Response(null, { status: 200, headers: manifestHeaders(filters) });
-      return handleManifest(deps.query, filters, (id) => `${R2_BASE}${id}.docx\n`);
+      return handleManifest(deps.query, filters, async (id) => `${R2_BASE}${id}.docx\n`);
     }
     default:
       return json({ error: "Not found" }, 404);
@@ -525,7 +525,7 @@ function manifestHeaders(filters: Filters, cacheControl = CACHE_CONTROL): Header
   };
 }
 
-function plainText(body: string, status: number, headers: HeadersInit = {}): Response {
+function plainText(body: string, status: number, headers: Record<string, string> = {}): Response {
   return new Response(body, {
     status,
     headers: {
@@ -572,7 +572,7 @@ async function handleSignedManifest(
 async function handleManifest(
   query: QueryFn,
   filters: Filters,
-  line: (id: string) => string | Promise<string>,
+  line: (id: string) => Promise<string>,
   headers = manifestHeaders(filters),
 ): Promise<Response> {
   const { where, params, paramIndex } = buildFilters(filters);

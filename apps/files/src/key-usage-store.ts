@@ -1,5 +1,5 @@
 import type { KeyDayUsage } from "./accounts";
-import type { Sql } from "./usage-store";
+import { type Sql, textColumn } from "./usage-store";
 
 export const FLUSH_INTERVAL_MS = 5 * 60 * 1000;
 const KEEP_DAYS = 2;
@@ -36,8 +36,8 @@ export class KeyUsageStore {
       )
       .toArray()
       .map((row) => ({
-        prefix: String(row.prefix),
-        day: String(row.day),
+        prefix: textColumn(row.prefix),
+        day: textColumn(row.day),
         downloads: Number(row.downloads),
       }));
   }

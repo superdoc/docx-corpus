@@ -1,0 +1,48 @@
+case: headings_lists
+heading levels (built-in, localized styleId, outlineLvl style) and list labels
+
+== faithful
+Doctitle
+Headone
+Intro paragraph text.
+Headtwolocal
+Clauseoutline
+1. Itemone
+2. Itemtwo
+2.1. Subitem
+• Bulleta
+• Bulletb
+Article I Articleone
+Article II Articletwo
+
+== markdown
+# Doctitle
+
+# Headone
+
+Intro paragraph text.
+
+## Headtwolocal
+
+### Clauseoutline
+
+1. Itemone
+2. Itemtwo
+  - 2.1. Subitem
+- Bulleta
+- Bulletb
+- Article I Articleone
+- Article II Articletwo
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "headings": 4,
+ "inferred_headings": 0,
+ "list_items": 7,
+ "paragraphs": 12,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

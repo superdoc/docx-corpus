@@ -1,0 +1,20 @@
+case: hidden_text
+policy: run with w:vanish is not visible in Word, so it is dropped
+
+== faithful
+Visibletext
+
+== markdown
+Visibletext
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "hidden_chars": 10,
+ "inferred_headings": 0,
+ "paragraphs": 1,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

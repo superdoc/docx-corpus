@@ -1,0 +1,19 @@
+case: glossary
+glossary (building blocks) text is not document content
+
+== faithful
+Maintext
+
+== markdown
+Maintext
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 1,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

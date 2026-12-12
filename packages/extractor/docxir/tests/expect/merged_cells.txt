@@ -1,0 +1,35 @@
+case: merged_cells
+gridSpan and vMerge: merged text appears once, in row order
+
+== faithful
+Intro
+Spanhead		Cellc1
+Vmerged	Cellb2	Cellc2
+	Cellb3	Cellc3
+Outro
+
+== markdown
+Intro
+
+| Spanhead |  | Cellc1 |
+|---|---|---|
+| Vmerged | Cellb2 | Cellc2 |
+|  | Cellb3 | Cellc3 |
+
+Outro
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "merged_h": 1,
+ "merged_v": 1,
+ "paragraphs": 10,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1,
+ "table_cells": 8,
+ "table_rows": 3,
+ "tables": 1
+}

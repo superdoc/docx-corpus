@@ -1,0 +1,27 @@
+case: altchunk_html
+altChunk HTML part imported inline
+
+== faithful
+Beforechunk
+Altchunktext from html
+Afterchunk
+
+== markdown
+Beforechunk
+
+Altchunktext from html
+
+Afterchunk
+
+== stats
+{
+ "altchunks": {
+  "html": 1
+ },
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

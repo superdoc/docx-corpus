@@ -1,0 +1,193 @@
+"""
+stdlib unittest tests for docxir: every synthetic edge case passes its checks, the targets each
+case produces match the recordings in tests/expect/, and hostile packages fail safely.
+
+Run from packages/extractor/docxir with:
+  uv run --locked python -I tests/test_docxir.py
+
+Set UPDATE_EXPECT=1 to rewrite the recordings, then read the diff before committing it.
+"""
+
+import difflib
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from docxir import PackageError, compile_docx, faithful, markdown, package
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import synthetic  # noqa: E402
+
+EXPECT = HERE / "expect"
+UPDATE = os.environ.get("UPDATE_EXPECT") == "1"
+
+
+def compile_bytes(data, **kwargs):
+    return compile_docx(io.BytesIO(data), **kwargs)
+
+
+def recording(name, case, ir):
+    stats = json.dumps(ir["stats"], ensure_ascii=False, sort_keys=True, indent=1)
+    return (
+        f"case: {name}\n{case['desc']}\n\n"
+        f"== faithful\n{faithful(ir)}\n"
+        f"== markdown\n{markdown(ir)}\n"
+        f"== stats\n{stats}\n"
+    )
+
+
+class SyntheticCaseTests(unittest.TestCase):
+    def test_every_case_passes_its_checks_in_markdown(self):
+        for name, case in synthetic.CASES.items():
+            with self.subTest(name):
+                md = markdown(compile_bytes(case["build"]()))
+                ok, results = synthetic.evaluate(case, md)
+                self.assertTrue(ok, f"{results}\n{md}")
+
+    def test_text_cases_pass_their_checks_in_faithful_text(self):
+        for name, case in synthetic.CASES.items():
+            if case["kind"] != "text":
+                continue
+            with self.subTest(name):
+                text = faithful(compile_bytes(case["build"]()))
+                ok, results = synthetic.evaluate(case, text)
+                self.assertTrue(ok, f"{results}\n{text}")
+
+    def test_targets_match_the_recordings(self):
+        EXPECT.mkdir(exist_ok=True)
+        for name, case in synthetic.CASES.items():
+            with self.subTest(name):
+                actual = recording(name, case, compile_bytes(case["build"]()))
+                path = EXPECT / f"{name}.txt"
+                if UPDATE:
+                    path.write_text(actual, encoding="utf-8")
+                    continue
+                self.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
+                expected = path.read_text(encoding="utf-8")
+                if actual != expected:
+                    diff = difflib.unified_diff(
+                        expected.splitlines(keepends=True),
+                        actual.splitlines(keepends=True),
+                        f"expect/{name}.txt",
+                        "actual",
+                    )
+                    self.fail("".join(diff))
+
+    def test_no_recording_is_left_without_a_case(self):
+        recorded = {p.stem for p in EXPECT.glob("*.txt")}
+        self.assertEqual(recorded - set(synthetic.CASES), set())
+
+
+def zip_bytes(entries, compression=zipfile.ZIP_DEFLATED):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def with_part(docx, name, data):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(docx)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for info in src.infolist():
+            content = data if info.filename == name else src.read(info.filename)
+            dst.writestr(info.filename, content, zipfile.ZIP_DEFLATED)
+    return buf.getvalue()
+
+
+def body_document(body, doctype=""):
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?>\n{doctype}'
+        f"<w:document {synthetic.NS}><w:body>{body}<w:sectPr/></w:body></w:document>"
+    )
+
+
+class SafetyTests(unittest.TestCase):
+    def test_a_file_that_is_not_a_zip_is_a_package_error(self):
+        with self.assertRaisesRegex(PackageError, "not a zip"):
+            compile_bytes(b"plain text, not a package")
+
+    def test_a_highly_compressed_large_part_is_refused(self):
+        docx = with_part(
+            synthetic.write_docx(synthetic.doc(synthetic.p("Body"))),
+            "word/document.xml",
+            body_document(synthetic.p("Body")) + " " * (20 * 1024 * 1024),
+        )
+        with self.assertRaisesRegex(PackageError, "compression ratio too high"):
+            compile_bytes(docx)
+
+    def test_reading_more_than_the_inflate_budget_is_refused(self):
+        docx = synthetic.write_docx(synthetic.doc(synthetic.p("Body")))
+        with mock.patch.object(package, "MAX_INFLATED_BYTES", 1000):
+            with self.assertRaisesRegex(PackageError, "inflates to more than the limit"):
+                compile_bytes(docx)
+
+    def test_a_part_larger_than_the_part_limit_is_refused(self):
+        docx = synthetic.write_docx(synthetic.doc(synthetic.p("Body")))
+        with mock.patch.object(package, "MAX_PART_BYTES", 200):
+            with self.assertRaisesRegex(PackageError, "part too large"):
+                compile_bytes(docx)
+
+    def test_a_file_larger_than_the_file_limit_is_refused(self):
+        docx = synthetic.write_docx(synthetic.doc(synthetic.p("Body")))
+        with mock.patch.object(package, "MAX_FILE_BYTES", len(docx) - 1):
+            with self.assertRaisesRegex(PackageError, "file too large"):
+                compile_bytes(docx)
+
+    def test_a_package_with_too_many_entries_is_refused(self):
+        docx = zip_bytes({f"junk/{i}.xml": "" for i in range(11)})
+        with mock.patch.object(package, "MAX_ENTRIES", 10):
+            with self.assertRaisesRegex(PackageError, "too many zip entries"):
+                compile_bytes(docx)
+
+    def test_external_entities_are_not_resolved(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as secret:
+            secret.write("Secretfilecontent")
+        try:
+            uri = Path(secret.name).as_uri()
+            doctype = f'<!DOCTYPE w:document [<!ENTITY xxe SYSTEM "{uri}">]>'
+            docx = with_part(
+                synthetic.write_docx(synthetic.doc(synthetic.p("Body"))),
+                "word/document.xml",
+                body_document(synthetic.p("Visible &xxe; end"), doctype),
+            )
+            text = faithful(compile_bytes(docx))
+        finally:
+            os.unlink(secret.name)
+        self.assertNotIn("Secretfilecontent", text)
+        self.assertIn("Visible", text)
+
+    def test_nested_internal_entities_do_not_expand(self):
+        entities = '<!ENTITY a "aaaaaaaaaa">' + "".join(
+            f'<!ENTITY {chr(98 + i)} "{("&" + chr(97 + i) + ";") * 10}">' for i in range(8)
+        )
+        docx = with_part(
+            synthetic.write_docx(synthetic.doc(synthetic.p("Body"))),
+            "word/document.xml",
+            body_document(synthetic.p("Laugh &i; end"), f"<!DOCTYPE w:document [{entities}]>"),
+        )
+        started = time.monotonic()
+        text = faithful(compile_bytes(docx))
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertLess(len(text), 1000)
+
+    def test_a_document_over_its_time_limit_is_a_package_error(self):
+        docx = synthetic.write_docx(synthetic.doc(synthetic.p("Body") * 50))
+        with self.assertRaisesRegex(PackageError, "took longer than"):
+            compile_bytes(docx, time_limit=-1)
+
+    def test_a_document_within_its_time_limit_compiles(self):
+        docx = synthetic.write_docx(synthetic.doc(synthetic.p("Body")))
+        self.assertEqual(faithful(compile_bytes(docx, time_limit=30)), "Body\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

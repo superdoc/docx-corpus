@@ -39,7 +39,7 @@ bun run corpus status
 
 ## Takedown requests
 
-If you own a document and want it removed, email [help@docxcorp.us](mailto:help@docxcorp.us) with its hash or URL and proof of ownership. Requests are processed within 7 days.
+To have a document removed, email [help@docxcorp.us](mailto:help@docxcorp.us) with its `id` or source URL. We delete the file and its extracted text, stop collecting it, and drop its row from the next version of the Hugging Face dataset.
 
 ## License
 

@@ -803,7 +803,8 @@ def _altchunk_section():
 
 @case(
     "full_width_list",
-    "decimalFullWidth list labels use full-width digits",
+    "decimalFullWidth list labels use full-width digits, which markdown does not read as "
+    "ordered-list markers, so they stay in a bullet item",
     [{"contains": "１. Fullwidthfirst"}, {"contains": "１２. Fullwidthsecond"}],
 )
 def _full_width_list():

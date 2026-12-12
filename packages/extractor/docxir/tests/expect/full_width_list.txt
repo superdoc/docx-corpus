@@ -1,13 +1,13 @@
 case: full_width_list
-decimalFullWidth list labels use full-width digits
+decimalFullWidth list labels use full-width digits, which markdown does not read as ordered-list markers, so they stay in a bullet item
 
 == faithful
 １. Fullwidthfirst
 １２. Fullwidthsecond
 
 == markdown
-１. Fullwidthfirst
-１２. Fullwidthsecond
+- １. Fullwidthfirst
+- １２. Fullwidthsecond
 
 == stats
 {

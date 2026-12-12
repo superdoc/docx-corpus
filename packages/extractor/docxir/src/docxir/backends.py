@@ -170,7 +170,7 @@ def md_para(b, compact=False):
         label = lst.get("label") or ""
         if lst.get("fmt") == "bullet":
             return f"{ind}- {squash(text)}"
-        if re.fullmatch(r"\d+[.)]", label):
+        if re.fullmatch(r"[0-9]+[.)]", label):
             return f"{ind}{label} {squash(text)}"
         return f"{ind}- {label} {squash(text)}".replace("-  ", "- ")
     if b.get("ih"):

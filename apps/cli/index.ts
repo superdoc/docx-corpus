@@ -8,6 +8,7 @@ import { runCrawls } from "./commands/crawls";
 import { runDb } from "./commands/db";
 import { runExport } from "./commands/export";
 import { runExtract } from "./commands/extract";
+import { runIncoming } from "./commands/incoming";
 import { runScrape } from "./commands/scrape";
 import { runStatus } from "./commands/status";
 import { runTakedown } from "./commands/takedown";
@@ -25,6 +26,7 @@ Commands
   extract     Extract text from DOCX files using Docling
   classify    Classify documents by type and topic (ML)
   crawls      List available CDX-filtered crawls from R2
+  incoming    Delete staged files a stopped scrape left in incoming/
   export      Export corpus metadata to HuggingFace
   status      Show corpus statistics
   takedown    Remove documents on request
@@ -77,6 +79,9 @@ async function main() {
       break;
     case "crawls":
       await runCrawls(commandArgs);
+      break;
+    case "incoming":
+      await runIncoming(commandArgs);
       break;
     case "export":
       await runExport(commandArgs);

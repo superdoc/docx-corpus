@@ -6,7 +6,7 @@ import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
-import { processRecord, type ScrapeDeps, scrape } from "../scraper";
+import { processRecord, type ScrapeDeps, ScrapeInterrupted, scrape } from "../scraper";
 import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { docxBytes } from "../test-zip";
@@ -545,6 +545,69 @@ describe("scrape", () => {
     const output = written.join("\n");
     expect(output).toContain("Permanent  1 failed URLs will not be retried");
     expect(output).toContain("Not retried 1 permanent failures (not a docx, truncated or corrupt)");
+  });
+
+  describe("on a stop signal", () => {
+    const urls = ["a", "b", "c", "d", "e", "f"].map((x) => `https://${x}.example/x.docx`);
+
+    test("finishes and records the records in flight, starts no new ones, and skips the manifest", async () => {
+      let stop = () => {};
+      const started: string[] = [];
+      const scanned: string[] = [];
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          for (const url of urls) {
+            scanned.push(url);
+            yield record(url);
+          }
+        },
+        createSource: () => ({
+          concurrency: 2,
+          fetch: async ({ url }) => {
+            started.push(url);
+            if (started.length === 2) stop();
+            await Bun.sleep(5);
+            return { kind: "invalid", sizeBytes: 1, error: "too small" };
+          },
+        }),
+      });
+      const err = await scrape(options, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Records in flight finished and were recorded");
+      expect(started).toEqual(urls.slice(0, 2));
+      expect(calls.outcomes.map((o) => o.source_url)).toEqual(urls.slice(0, 2));
+      expect(scanned.length).toBeLessThan(urls.length);
+      expect(calls.manifest).toBe(0);
+    });
+
+    test("gives up on records still in flight after the timeout and says how to clean up", async () => {
+      let stop = () => {};
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          yield record(urls[0] ?? "");
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: () => {
+            stop();
+            return new Promise(() => {});
+          },
+        }),
+      });
+      const err = await scrape({ ...options, stopTimeoutMs: 20 }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("with 1 records still in flight");
+      expect(String(err)).toContain("`corpus incoming`");
+      expect(calls.manifest).toBe(0);
+    });
   });
 
   test("a CDX stream error fails the run, keeps processed results, and skips the manifest", async () => {

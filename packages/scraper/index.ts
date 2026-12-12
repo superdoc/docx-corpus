@@ -16,4 +16,12 @@ export {
 } from "./commoncrawl/crawls";
 export { getAllCrawlIds, getCrawlIds } from "./commoncrawl/index";
 export { loadConfig } from "./config";
-export { scrape } from "./scraper";
+export {
+  deleteStagedObjects,
+  findOrphanedStagedObjects,
+  type IncomingBucket,
+  MIN_ORPHAN_AGE_HOURS,
+  r2IncomingBucketFor,
+  type StagedObject,
+} from "./incoming";
+export { ScrapeInterrupted, scrape } from "./scraper";

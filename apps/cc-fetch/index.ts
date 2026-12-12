@@ -120,7 +120,7 @@ async function fetchRecord(
     }
     await deps.put(staged, content);
   } catch (err) {
-    return { url, status: "fetch_failed", error: `R2 upload failed: ${errorText(err)}` };
+    return { url, status: "storage_failed", error: `R2 upload failed: ${errorText(err)}` };
   }
   return { url, status: "staged", sha256, sizeBytes, stagingKey: staged, contentDisposition };
 }

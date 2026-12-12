@@ -3,7 +3,7 @@ import { CopyObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { documentKey, isStagingKeyFor } from "../core";
-import type { FetchedRecord, WarcSource } from "../source";
+import { type FetchedRecord, SourceError, type WarcSource } from "../source";
 import {
   CC_FETCH_FUNCTION,
   CC_FETCH_MAX_RECORDS,
@@ -114,6 +114,20 @@ export function r2StagingFor(r2: R2Config): Staging {
 /** Maps one Lambda result to what processRecord expects; throws for a record that was not fetched. */
 export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
   const { status, sha256, sizeBytes, stagingKey, contentDisposition, error } = result;
+  if (
+    (error !== undefined && typeof error !== "string") ||
+    (contentDisposition !== undefined && typeof contentDisposition !== "string") ||
+    (sizeBytes !== undefined && (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0))
+  ) {
+    throw new SourceError(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+  }
+  // Older cc-fetch versions report staging failures as fetch_failed.
+  if (
+    status === "storage_failed" ||
+    (status === "fetch_failed" && error?.startsWith("R2 upload failed:"))
+  ) {
+    throw new SourceError(error ?? "R2 upload failed");
+  }
   if (status === "fetch_failed") throw new Error(`WARC fetch via Lambda failed: ${error}`);
   if (status === "invalid") {
     return {
@@ -124,12 +138,16 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
     };
   }
   const valid =
-    sha256 !== undefined &&
+    sizeBytes !== undefined &&
+    sizeBytes > 0 &&
+    typeof sha256 === "string" &&
     /^[0-9a-f]{64}$/.test(sha256) &&
     (status === "exists" ||
-      (status === "staged" && stagingKey !== undefined && isStagingKeyFor(stagingKey, sha256)));
-  if (!valid) throw new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
-  const docx = { kind: "docx" as const, sha256, sizeBytes: sizeBytes ?? 0, contentDisposition };
+      (status === "staged" &&
+        typeof stagingKey === "string" &&
+        isStagingKeyFor(stagingKey, sha256)));
+  if (!valid) throw new SourceError(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+  const docx = { kind: "docx" as const, sha256, sizeBytes, contentDisposition };
   if (status === "exists" || stagingKey === undefined) {
     return { ...docx, save: async () => false, discard: async () => {} };
   }
@@ -184,14 +202,14 @@ export function lambdaSource({
           length: Number(record.length),
         })),
       });
-      if (results?.length !== items.length) {
+      if (!Array.isArray(results) || results.length !== items.length) {
         throw new Error(`cc-fetch returned ${results?.length} results for ${items.length} records`);
       }
       items.forEach((item, i) => {
         try {
-          if (results[i].url !== item.record.url) {
-            throw new Error(
-              `cc-fetch result ${i} is for ${results[i].url}, not ${item.record.url}`,
+          if (results[i]?.url !== item.record.url) {
+            throw new SourceError(
+              `cc-fetch result ${i} is for ${results[i]?.url}, not ${item.record.url}`,
             );
           }
           item.resolve(toFetchedRecord(results[i], staging));
@@ -200,7 +218,10 @@ export function lambdaSource({
         }
       });
     } catch (err) {
-      for (const item of items) item.reject(err);
+      const failure = new SourceError(err instanceof Error ? err.message : String(err), {
+        cause: err,
+      });
+      for (const item of items) item.reject(failure);
     }
   }
 

@@ -42,8 +42,10 @@ Options
 
 Each crawl must be completely filtered (see 'corpus crawls'). A crawl
 missing CDX shards is refused unless --allow-partial is passed. The run
-exits non-zero, without regenerating the manifest, if reading a crawl's
-filtered CDX records from R2 fails partway.
+exits non-zero and leaves the manifest unchanged if reading the index,
+invoking the Lambda, storing a document or recording its outcome fails.
+Rerun the same command to retry interrupted uploads and Lambda requests.
+Use --retry-failed to also retry ordinary download and validation failures.
 
 Environment Variables
   CRAWL_ID             Common Crawl index ID (e.g., CC-MAIN-2025-51)

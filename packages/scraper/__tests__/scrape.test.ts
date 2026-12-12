@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { createDb, type DbClient } from "@docx-corpus/shared";
+import { SQL } from "bun";
+import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { processRecord, type ScrapeDeps, scrape } from "../scraper";
-import { type FetchWarcRecord, httpsSource } from "../source";
+import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
 
 const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
 const config: Config = {
@@ -33,7 +36,8 @@ const completeness = (status: CrawlCompleteness["status"]): CrawlCompleteness =>
 });
 
 function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } = {}) {
-  const calls = { createDb: 0, manifest: 0, duplicates: [] as string[] };
+  const outcomes: Parameters<DbClient["recordOutcome"]>[0][] = [];
+  const calls = { createDb: 0, manifest: 0, duplicates: [] as string[], outcomes };
   const processed = new Set(
     (overrides.processedUrls ?? []).map((url) =>
       new Bun.CryptoHasher("md5").update(url).digest("hex"),
@@ -43,7 +47,9 @@ function fakeDeps(overrides: Partial<ScrapeDeps> & { processedUrls?: string[] } 
     createDb: async () => {
       calls.createDb++;
       return {
-        recordOutcome: async () => {},
+        recordOutcome: async (doc) => {
+          outcomes.push(doc);
+        },
         getDocument: async () => null,
         findRemoved: async () => null,
         getProcessedUrlHashes: async () => processed,
@@ -93,6 +99,317 @@ describe("scrape", () => {
     const { deps, calls } = fakeDeps({ crawlCompleteness: async () => completeness("partial") });
     await scrape({ ...options, allowPartial: true }, deps);
     expect(calls.manifest).toBe(1);
+  });
+
+  test("a failed save leaves a retryable outcome and fails the run without publishing", async () => {
+    const url = "https://a.example/x.docx";
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => ({
+          kind: "docx",
+          sha256: "a".repeat(64),
+          sizeBytes: 1024,
+          save: async () => {
+            throw new Error("write unavailable");
+          },
+          discard: async () => {},
+        }),
+      }),
+    });
+    await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
+    expect(calls.manifest).toBe(0);
+    expect(calls.outcomes).toHaveLength(1);
+    expect(calls.outcomes[0]).toMatchObject({
+      status: "failed",
+      source_url: url,
+      crawl_id: "C",
+      error_message: "R2 upload failed: write unavailable",
+      is_valid_docx: true,
+    });
+    expect(calls.outcomes[0].id).toStartWith("failed-");
+  });
+
+  test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "source"])(
+    "a plain rerun recovers a %s failure before publishing and skips ordinary failures",
+    async (failure) => {
+      const databaseUrl = process.env.TEST_DATABASE_URL as string;
+      const db = await createDb(databaseUrl);
+      const sql = new SQL(databaseUrl);
+      const url = `https://example.org/${crypto.randomUUID()}.docx`;
+      const hash = new Bun.CryptoHasher("sha256").update(url).digest("hex");
+      const events: string[] = [];
+      let recovered = false;
+      const { deps } = fakeDeps({
+        createDb: async () => db,
+        streamCdx: async function* () {
+          yield record(`${url}/404`);
+          yield record(`${url}/invalid`);
+          yield record(url);
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async (item) => {
+            if (item.url !== url) {
+              events.push("ordinary");
+              if (item.url.endsWith("/404")) throw new Error("404");
+              return { kind: "invalid", sizeBytes: 1, error: "too small" };
+            }
+            events.push("fetch");
+            if (!recovered && failure === "source") throw new SourceError("Lambda unavailable");
+            return {
+              kind: "docx",
+              sha256: hash,
+              sizeBytes: 1024,
+              save: async () => {
+                if (!recovered) throw new Error("write unavailable");
+                events.push("saved");
+                return true;
+              },
+              discard: async () => {},
+            };
+          },
+        }),
+        generateManifest: async () => {
+          events.push("published");
+          return null;
+        },
+      });
+      try {
+        const retryFailed = failure === "source";
+        if (retryFailed) {
+          await db.recordOutcome({
+            id: `failed-${hash}`,
+            source_url: url,
+            crawl_id: "earlier",
+            status: "failed",
+            error_message: "404",
+          });
+        }
+        await expect(scrape({ ...options, retryFailed }, deps)).rejects.toThrow("unavailable");
+        recovered = true;
+        await scrape(options, deps);
+        expect(events).toEqual(["ordinary", "ordinary", "fetch", "fetch", "saved", "published"]);
+        expect(await db.getDocument(hash)).toMatchObject({ source_url: url });
+      } finally {
+        await sql`DELETE FROM documents WHERE source_url LIKE ${`${url}%`}`;
+        await sql.close();
+        await db.close();
+      }
+    },
+  );
+
+  test.skipIf(!process.env.TEST_DATABASE_URL).each(["save", "database"])(
+    "queued invalid captures and a broken recovery scan preserve an interrupted %s write",
+    async (failure) => {
+      const databaseUrl = process.env.TEST_DATABASE_URL as string;
+      const db = await createDb(databaseUrl);
+      const sql = new SQL(databaseUrl);
+      const url = `https://example.org/${crypto.randomUUID()}.docx`;
+      const hash = new Bun.CryptoHasher("sha256").update(url).digest("hex");
+      const events: string[] = [];
+      let attempt = 0;
+      const { deps, calls } = fakeDeps({
+        createDb: async () => ({
+          ...db,
+          async recordOutcome(doc) {
+            if (failure === "database" && attempt === 1 && doc.status === "uploaded") {
+              throw new Error("write unavailable");
+            }
+            await db.recordOutcome(doc);
+          },
+        }),
+        streamCdx: async function* () {
+          const invalid = { ...record(url), offset: "1" };
+          if (++attempt === 2) {
+            yield invalid;
+            throw new Error("CDX unavailable");
+          }
+          if (attempt === 3) {
+            // Fill the queue so one invalid capture finishes before the valid one is read.
+            yield invalid;
+            yield invalid;
+          }
+          yield record(url);
+          if (attempt === 1) yield invalid;
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async (item) => {
+            if (item.offset === "1") {
+              events.push("invalid");
+              return { kind: "invalid", sizeBytes: 1, error: "too small" };
+            }
+            return {
+              kind: "docx",
+              sha256: hash,
+              sizeBytes: 1024,
+              save: async () => {
+                events.push("save");
+                if (failure === "save" && attempt === 1) throw new Error("write unavailable");
+                return true;
+              },
+              discard: async () => {},
+            };
+          },
+        }),
+      });
+      try {
+        await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
+        expect(events).toEqual(["save", "invalid"]);
+        const [interruption] =
+          await sql`SELECT error_message FROM documents WHERE source_url = ${url}`;
+        expect(interruption.error_message).toBe(
+          failure === "save"
+            ? "R2 upload failed: write unavailable"
+            : "Recording upload failed: write unavailable",
+        );
+        expect(calls.manifest).toBe(0);
+        await expect(scrape(options, deps)).rejects.toThrow("CDX unavailable");
+        expect(calls.manifest).toBe(0);
+        await scrape(options, deps);
+        expect(events).toEqual(["save", "invalid", "invalid", "invalid", "invalid", "save"]);
+        const rows = await sql`SELECT id, status FROM documents WHERE source_url = ${url}`;
+        expect([...rows]).toEqual([{ id: hash, status: "uploaded" }]);
+        expect(calls.manifest).toBe(1);
+      } finally {
+        await sql`DELETE FROM documents WHERE source_url = ${url}`;
+        await sql.close();
+        await db.close();
+      }
+    },
+  );
+
+  test("a queued ordinary failure stays out of the way if recording the interruption fails", async () => {
+    const url = "https://example.org/interrupted.docx";
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+        yield { ...record(url), offset: "1" };
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async ({ offset }) => {
+          if (offset === "0") throw new SourceError("Lambda unavailable");
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    const db = await deps.createDb(config.database.url);
+    const recordOutcome = db.recordOutcome;
+    db.recordOutcome = async (doc) => {
+      if (doc.error_message === "Lambda unavailable") throw new Error("database unavailable");
+      await recordOutcome(doc);
+    };
+    deps.createDb = async () => db;
+    await expect(scrape(options, deps)).rejects.toThrow("database unavailable");
+    expect(calls.outcomes).toEqual([]);
+    expect(calls.manifest).toBe(0);
+  });
+
+  test.each([
+    { StatusCode: 500 },
+    { StatusCode: 200, Payload: new TextEncoder().encode('{"results":[null]}') },
+    {
+      StatusCode: 200,
+      Payload: new TextEncoder().encode(
+        '{"results":[{"url":"https://a.example/x.docx","status":"fetch_failed","error":42}]}',
+      ),
+    },
+  ])("a failed or malformed Lambda response blocks publication (%#)", async (response) => {
+    const url = "https://a.example/x.docx";
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(url);
+      },
+      createSource: () =>
+        lambdaSource({
+          invoke: ccFetchInvoker(async () => response),
+          staging: { promote: async () => true, drop: async () => {} },
+          invocations: 1,
+          batchSize: 1,
+        }),
+    });
+    await expect(scrape(options, deps)).rejects.toThrow("manifest was not regenerated");
+    expect(calls.manifest).toBe(0);
+    expect(calls.outcomes).toMatchObject([{ source_url: url, status: "failed" }]);
+  });
+
+  test("a failed database write fails the run without publishing", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record("https://a.example/x.docx");
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => ({ kind: "invalid", sizeBytes: 1, error: "too small" }),
+      }),
+    });
+    const db = await deps.createDb(config.database.url);
+    db.recordOutcome = async () => {
+      throw new Error("connection refused");
+    };
+    deps.createDb = async () => db;
+    await expect(scrape(options, deps)).rejects.toThrow("connection refused");
+    expect(calls.manifest).toBe(0);
+  });
+
+  test("ordinary WARC and validation failures still let the run publish", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record("https://a.example/x.docx");
+        yield record("https://a.example/y.docx");
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async ({ url }) => {
+          if (url.endsWith("x.docx")) throw new Error("WARC unavailable");
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    await scrape(options, deps);
+    expect(calls.outcomes.map((doc) => doc.error_message)).toEqual([
+      "WARC unavailable",
+      "too small",
+    ]);
+    expect(calls.manifest).toBe(1);
+  });
+
+  test("a full duplicate batch failure drains queued work and stops before the next crawl", async () => {
+    const crawls: string[] = [];
+    const processedUrls = Array.from({ length: 100 }, (_, i) => `https://example.org/${i}.docx`);
+    const pending = Promise.withResolvers<void>();
+    const { deps, calls } = fakeDeps({
+      processedUrls,
+      streamCdx: async function* (_, crawlId) {
+        crawls.push(crawlId);
+        yield record("https://example.org/pending.docx");
+        for (const url of processedUrls) yield record(url);
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => {
+          await pending.promise;
+          return { kind: "invalid", sizeBytes: 1, error: "too small" };
+        },
+      }),
+    });
+    const db = await deps.createDb(config.database.url);
+    db.upsertDuplicateBatch = async () => {
+      pending.resolve();
+      throw new Error("batch unavailable");
+    };
+    deps.createDb = async () => db;
+    await expect(scrape({ ...options, crawlIds: ["C1", "C2"] }, deps)).rejects.toThrow(
+      "Recording duplicates for C1 failed: batch unavailable",
+    );
+    expect(crawls).toEqual(["C1"]);
+    expect(calls.outcomes).toMatchObject([{ crawl_id: "C1", error_message: "too small" }]);
+    expect(calls.manifest).toBe(0);
   });
 
   test("a CDX stream error fails the run, keeps processed results, and skips the manifest", async () => {

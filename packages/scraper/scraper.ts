@@ -10,6 +10,7 @@ import {
   formatProgress,
   generateManifest,
   header,
+  INTERRUPTED_PREFIX,
   keyValue,
   logError,
   type R2Config,
@@ -25,7 +26,7 @@ import { getLatestCrawlId } from "./commoncrawl/index";
 import type { Config } from "./config";
 import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
-import { type FetchedRecord, httpsSource, type WarcSource } from "./source";
+import { type FetchedRecord, httpsSource, SourceError, type WarcSource } from "./source";
 
 function md5Url(url: string): string {
   return new Bun.CryptoHasher("md5").update(url).digest("hex");
@@ -60,24 +61,22 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       onError,
     });
   } catch (err) {
-    stats.failed++;
     await db.recordOutcome({
-      id: `failed-${scopedId}`,
+      id: err instanceof SourceError ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
       original_filename: originalFilename(record.url),
       status: "failed",
       error_message: err instanceof Error ? err.message : String(err),
     });
+    if (err instanceof SourceError) throw err;
+    stats.failed++;
     return;
   }
 
-  // Mark URL as processed so duplicate CDX entries are skipped
-  processedHashes.add(md5Url(record.url));
   const filename = originalFilename(record.url, fetched.contentDisposition);
 
   if (fetched.kind === "invalid") {
-    stats.failed++;
     await db.recordOutcome({
       id: `failed-${scopedId}`,
       source_url: record.url,
@@ -88,6 +87,8 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       error_message: fetched.error,
       is_valid_docx: false,
     });
+    stats.failed++;
+    // Another capture of this URL can still contain a valid document.
     return;
   }
 
@@ -97,6 +98,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     await fetched.discard().catch(() => {});
     throw err;
   }
+  processedHashes.add(md5Url(record.url));
 }
 
 /** Runs `fn` once every earlier call with the same key has settled. */
@@ -116,6 +118,21 @@ function keyedQueue() {
   };
 }
 
+// Block queued ordinary failures even if writing the interruption itself fails.
+function captureOutcomes(db: ProcessContext["db"]): ProcessContext["db"] {
+  const interrupted = new Set<string>();
+  return {
+    ...db,
+    async recordOutcome(doc) {
+      if (doc.status === "failed") {
+        if (doc.id.startsWith(INTERRUPTED_PREFIX)) interrupted.add(doc.source_url);
+        else if (interrupted.has(doc.source_url)) return;
+      }
+      await db.recordOutcome(doc);
+    },
+  };
+}
+
 // Captures of the same bytes take turns, so the first is recorded under the hash and the others
 // see it and become duplicates instead of replacing its source URL.
 const oneAtATime = keyedQueue();
@@ -132,7 +149,6 @@ async function recordDocx(
   // A document taken down stays down, whichever URL serves its bytes and whatever its URL serves now
   const removed = await db.findRemoved(hash, record.url);
   if (removed) {
-    stats.skipped++;
     await fetched.discard();
     await db.recordOutcome({
       id: `removed-${scopedId}`,
@@ -147,13 +163,13 @@ async function recordDocx(
       removed_at: new Date().toISOString(),
       removal_reason: removed.removal_reason,
     });
+    stats.skipped++;
     return;
   }
 
   // Same content under another URL, or the corrected bytes of an earlier document
   const existing = await db.getDocument(hash);
   if (existing && (existing.id !== hash || existing.source_url !== record.url)) {
-    stats.skipped++;
     await fetched.discard();
     await db.recordOutcome({
       id: `dup-${scopedId}`,
@@ -163,29 +179,41 @@ async function recordDocx(
       status: "duplicate",
       error_message: `duplicate content of ${existing.id}`,
     });
+    stats.skipped++;
     return;
   }
 
-  const isNew = await fetched.save();
-
-  if (isNew) {
-    stats.saved++;
-  } else {
-    stats.skipped++;
+  let isNew: boolean;
+  let failure = "R2 upload failed";
+  try {
+    isNew = await fetched.save();
+    failure = "Recording upload failed";
+    await db.recordOutcome({
+      id: hash,
+      source_url: record.url,
+      crawl_id: crawlId,
+      original_filename: filename,
+      file_size_bytes: fetched.sizeBytes,
+      status: "uploaded",
+      is_valid_docx: true,
+      downloaded_at: new Date().toISOString(),
+      uploaded_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    await db.recordOutcome({
+      id: `${INTERRUPTED_PREFIX}${scopedId}`,
+      source_url: record.url,
+      crawl_id: crawlId,
+      original_filename: filename,
+      file_size_bytes: fetched.sizeBytes,
+      status: "failed",
+      error_message: `${failure}: ${err instanceof Error ? err.message : String(err)}`,
+      is_valid_docx: true,
+    });
+    throw err;
   }
-
-  // Update database
-  await db.recordOutcome({
-    id: hash,
-    source_url: record.url,
-    crawl_id: crawlId,
-    original_filename: filename,
-    file_size_bytes: fetched.sizeBytes,
-    status: "uploaded",
-    is_valid_docx: true,
-    downloaded_at: new Date().toISOString(),
-    uploaded_at: new Date().toISOString(),
-  });
+  if (isNew) stats.saved++;
+  else stats.skipped++;
 }
 
 export interface ScrapeOptions {
@@ -248,7 +276,7 @@ function incompleteCrawlMessage({ crawlId, status, expected, missing }: CrawlCom
   );
 }
 
-/** Rejects, after flushing what it processed, when a crawl's CDX stream fails; the manifest is then left as it was. */
+/** A CDX read or persistence error leaves the published manifest as it was. */
 export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultDeps) {
   const { config, verbose, force, retryFailed, allowPartial, crawlIds, version } = options;
   const startTime = Date.now();
@@ -398,7 +426,9 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       section(`Processing ${crawlId}`);
       updateProgress();
 
+      const outcomes = captureOutcomes(db);
       const tasks: Set<Promise<void>> = new Set();
+      let processingFailure: Error | undefined;
 
       // Batch cross-crawl dup inserts to avoid per-record DB round trips
       type DupRecord = { id: string; sourceUrl: string; crawlId: string; filename: string };
@@ -408,11 +438,20 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       const flushDups = async () => {
         if (pendingDups.length === 0) return;
         const batch = pendingDups.splice(0);
-        await db.upsertDuplicateBatch(batch);
+        try {
+          await db.upsertDuplicateBatch(batch);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          processingFailure ??= new Error(
+            `Recording duplicates for ${crawlId} failed: ${message}. The manifest was not regenerated.`,
+            { cause: err },
+          );
+        }
       };
 
       try {
         for await (const record of deps.streamCdx(r2, crawlId)) {
+          if (processingFailure) break;
           stats.discovered++;
 
           // Fast skip: URL already processed (outside downloadLimit for instant throughput)
@@ -429,6 +468,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
               crawlUrls.add(record.url);
               if (pendingDups.length >= DUP_BATCH_SIZE) {
                 await flushDups();
+                if (processingFailure) break;
               }
             }
             updateProgress();
@@ -440,7 +480,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           const task = downloadLimit(async () => {
             try {
               await processRecord(record, {
-                db,
+                db: outcomes,
                 source,
                 config,
                 crawlId,
@@ -454,9 +494,11 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
             } catch (err) {
               stats.failed++;
               clearLines(prevLineCount);
-              logError(
-                `Error processing ${record.url}: ${err instanceof Error ? err.message : String(err)}`,
-              );
+              const message = `Error processing ${record.url}: ${err instanceof Error ? err.message : String(err)}`;
+              processingFailure ??= new Error(`${message}. The manifest was not regenerated.`, {
+                cause: err,
+              });
+              logError(message);
               prevLineCount = 0;
             }
           }).finally(() => tasks.delete(task));
@@ -476,9 +518,10 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       }
 
       // Flush remaining cross-crawl dup records
-      await flushDups();
       await Promise.all(tasks);
+      await flushDups();
       clearLines(prevLineCount);
+      if (processingFailure) throw processingFailure;
 
       // Accumulate totals
       totalStats.saved += stats.saved;

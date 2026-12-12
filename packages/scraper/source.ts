@@ -25,6 +25,9 @@ export type FetchedRecord =
       discard(): Promise<void>;
     };
 
+/** A source infrastructure failure that must fail the run after the URL is recorded. */
+export class SourceError extends Error {}
+
 /** Where the scraper gets WARC records from. `fetch` throws when a record cannot be fetched. */
 export interface WarcSource {
   /** How many records the scraper keeps in flight. */

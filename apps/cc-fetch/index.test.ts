@@ -230,7 +230,7 @@ describe("cc-fetch", () => {
       },
     });
     expect((await run(deps)).results[0]).toMatchObject({
-      status: "fetch_failed",
+      status: "storage_failed",
       error: "R2 upload failed: socket hang up",
     });
   });

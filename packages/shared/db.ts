@@ -11,6 +11,9 @@ export const QUARANTINE_MESSAGES = [
 
 const QUARANTINE_LIST = QUARANTINE_MESSAGES.map((m) => `'${m.replaceAll("'", "''")}'`).join(", ");
 
+// Infrastructure failures interrupt a scrape and must resume even without --retry-failed.
+export const INTERRUPTED_PREFIX = "failed-infra-";
+
 // A cross-crawl skip only records that the URL was seen. It cannot establish that
 // the URL was fetched successfully, even if older runs marked it as a duplicate.
 const CROSS_CRAWL = "cross-crawl duplicate";
@@ -109,7 +112,7 @@ const CLASSIFICATION_NO_TEXT_WHERE = `${UNCLASSIFIED_TEXT_WHERE} AND COALESCE(wo
 
 export interface DbClient {
   // Scraping
-  // A capture replaces earlier retryable failures and cross-crawl skips for its URL and crawl.
+  // A settled capture replaces earlier failures and cross-crawl skips for its URL and crawl.
   recordOutcome(doc: Partial<DocumentRecord> & OutcomeKey): Promise<void>;
   // The document whose URL serves bytes hashing to `sha256`: a raw document already serving its correction before an exact match.
   getDocument(sha256: string): Promise<Pick<DocumentRecord, "id" | "source_url"> | null>;
@@ -193,22 +196,27 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         // A stored file found unreadable (migration 014) is a settled outcome, like a success:
         // it is never replaced, and a failure never sits beside it.
         const quarantined = sql.array([...QUARANTINE_MESSAGES], "TEXT");
+        // A recovery scan may stop after an invalid capture but before the valid
+        // one. Only a settled outcome can clear a pending interruption.
+        const interrupted = `${INTERRUPTED_PREFIX}%`;
         await tx`
           DELETE FROM documents
           WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
             AND id <> ${doc.id}
+            AND (${doc.status} <> 'failed' OR id NOT LIKE ${interrupted})
             AND ((status = 'failed' AND (error_message IS NULL OR error_message <> ALL(${quarantined})))
                  OR (status = 'duplicate' AND error_message = ${CROSS_CRAWL}))
         `;
         if (doc.status === "failed") {
-          const [settled] = await tx`
+          const [takesPriority] = await tx`
             SELECT 1 FROM documents
             WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-              AND (status <> 'failed' OR error_message = ANY(${quarantined}))
+              AND (status <> 'failed' OR error_message = ANY(${quarantined})
+                   OR (id LIKE ${interrupted} AND id <> ${doc.id}))
             LIMIT 1
           `;
           // A failure never replaces or sits beside a success; drop any row under its own ID too.
-          if (settled) {
+          if (takesPriority) {
             await tx`DELETE FROM documents WHERE id = ${doc.id} AND status = 'failed'`;
             return;
           }
@@ -253,8 +261,14 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getProcessedUrlHashes(opts?: { excludeFailed?: boolean }) {
+      // A previous crawl's ordinary failure cannot hide a later interrupted upload.
+      const processed = opts?.excludeFailed
+        ? SETTLED_CAPTURE
+        : `${SETTLED_CAPTURE} OR (status = 'failed' AND source_url NOT IN (
+            SELECT source_url FROM documents WHERE status = 'failed' AND id LIKE '${INTERRUPTED_PREFIX}%'
+          ))`;
       const rows = await sql.unsafe<{ h: string }[]>(
-        `SELECT md5(source_url) AS h FROM documents ${opts?.excludeFailed ? `WHERE ${SETTLED_CAPTURE}` : ""}`,
+        `SELECT md5(source_url) AS h FROM documents WHERE ${processed}`,
       );
       return new Set(rows.map((r) => r.h));
     },

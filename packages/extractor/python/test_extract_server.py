@@ -78,6 +78,26 @@ def cell_images():
     return t.write_docx(t.doc(t.tbl(rows, 2) + image + t.p("Aftertable")))
 
 
+def textbox_images():
+    """An image in a text box, anchored in the body and again in a table cell."""
+    t = synthetic
+    image = t.p(
+        "",
+        runs="<w:r><w:drawing><wp:inline><a:graphic><a:graphicData>"
+        '<a:blip r:embed="rIdImage"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>',
+    )
+    box = t.p(
+        "",
+        runs=t.r("Anchor ")
+        + '<w:r><w:pict><v:shape id="tb1" type="#_x0000_t202"><v:textbox><w:txbxContent>'
+        + image
+        + t.p("Boxcaption")
+        + "</w:txbxContent></v:textbox></v:shape></w:pict></w:r>",
+    )
+    rows = [t.tr([t.tc(box), t.tc("Othercell")])]
+    return t.write_docx(t.doc(box + t.tbl(rows, 2) + t.p("Aftertable")))
+
+
 def section_altchunk():
     """An HTML altChunk between two paragraphs of the second section."""
     t = synthetic
@@ -122,6 +142,7 @@ class ExtractServerTests(unittest.TestCase):
         builds["long_report"] = synthetic.long_report
         builds["legacy_merges"] = legacy_merges
         builds["cell_images"] = cell_images
+        builds["textbox_images"] = textbox_images
         builds["section_altchunk"] = section_altchunk
         builds["empty"] = empty
         paths = []

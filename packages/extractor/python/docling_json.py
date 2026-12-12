@@ -4,8 +4,9 @@ Body paragraphs become text, title, section_header, list_item and formula items,
 order, with text boxes after the paragraph that anchors them. Tables keep merged cells once,
 with their spans. Headers and footers go in the furniture layer as page_header and page_footer
 items, and footnotes and endnotes follow the body as footnote items. Images become pictures
-without image data; those inside a table, nested tables included, follow the table. Nested tables
-appear as bracketed text in their cell.
+without image data; those inside a table, nested tables included, follow the table, and those
+inside a text box go with the paragraph that anchors it, which docxir already counts them in.
+Nested tables appear as bracketed text in their cell.
 """
 
 from typing import Any
@@ -74,8 +75,6 @@ def cell_images(blocks: list[dict[str, Any]]) -> int:
             total += b.get("img", 0)
         elif b["t"] == "table":
             total += sum(cell_images(c["blocks"]) for row in b["rows"] for c in row["cells"])
-        elif b["t"] == "textbox":
-            total += cell_images(b["blocks"])
     return total
 
 
@@ -89,6 +88,7 @@ class Builder:
         parent: NodeItem | None,
         layer: ContentLayer,
         label: DocItemLabel = DocItemLabel.TEXT,
+        pictures: bool = True,
     ) -> None:
         current_list: NodeItem | None = None
         current_num = None
@@ -101,12 +101,12 @@ class Builder:
             current_num = num
             if kind == "table":
                 self.doc.add_table(data=table_data(b), parent=parent, content_layer=layer)
-                for _ in range(cell_images([b])):
+                for _ in range(cell_images([b]) if pictures else 0):
                     self.doc.add_picture(parent=parent, content_layer=layer)
             elif kind == "textbox":
-                self.blocks(b["blocks"], parent, layer, label)
+                self.blocks(b["blocks"], parent, layer, label, pictures=False)
             elif kind == "p":
-                current_list = self.paragraph(b, parent, layer, label, current_list)
+                current_list = self.paragraph(b, parent, layer, label, current_list, pictures)
 
     def paragraph(
         self,
@@ -115,8 +115,9 @@ class Builder:
         layer: ContentLayer,
         label: DocItemLabel,
         current_list: NodeItem | None,
+        pictures: bool,
     ) -> NodeItem | None:
-        for _ in range(b.get("img", 0)):
+        for _ in range(b.get("img", 0) if pictures else 0):
             self.doc.add_picture(parent=parent, content_layer=layer)
         text = b["text"].strip()
         if not text:

@@ -1,18 +1,33 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 
-// Needs a database with db/schema.sql applied. Deletes every row in `documents` and
-// `document_corrections`, so never point TEST_DATABASE_URL at real data. Skips when it is unset.
+// Exercise the original cleanup and the upgrade in a scratch schema.
 const url = process.env.TEST_DATABASE_URL;
 const migration = await Bun.file(
   new URL("./migrations/010_mark_corrected_copies_duplicate.sql", import.meta.url),
 ).text();
 
-describe.skipIf(!url)("migration 010", () => {
+const automate = await Bun.file(
+  new URL("./migrations/015_reconcile_corrected_copies.sql", import.meta.url),
+).text();
+
+describe.skipIf(!url)("corrected copies", () => {
   let sql: SQL;
 
+  const schema = `corrected_copies_${process.pid}`;
+  beforeAll(async () => {
+    sql = new SQL({ url: url as string, max: 1 });
+    await sql.unsafe(`CREATE SCHEMA ${schema}`);
+    await sql.unsafe(`SET search_path TO ${schema}`);
+    await sql.unsafe(await Bun.file(new URL("./schema.sql", import.meta.url)).text());
+  });
+
   beforeEach(async () => {
-    sql ??= new SQL({ url: url as string, max: 1 });
+    // Seed the pre-015 state so triggers cannot hide a broken backfill.
+    await sql`DROP TRIGGER IF EXISTS reconcile_after_classification ON documents`;
+    await sql`DROP TRIGGER IF EXISTS reconcile_after_serving ON document_corrections`;
+    await sql`DROP FUNCTION IF EXISTS check_corrected_copy()`;
+    await sql`DROP FUNCTION IF EXISTS reconcile_corrected_copy(text)`;
     await sql`DELETE FROM documents`;
     await sql`DELETE FROM document_corrections`;
     await sql`
@@ -46,7 +61,8 @@ describe.skipIf(!url)("migration 010", () => {
   });
 
   afterAll(async () => {
-    await sql?.close();
+    await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await sql.close();
   });
 
   async function outcomes() {
@@ -96,5 +112,29 @@ describe.skipIf(!url)("migration 010", () => {
       "clean-5 duplicate",
       "clean-6 duplicate",
     ]);
+  });
+
+  test("015 catches up existing copies and reconciles later changes automatically", async () => {
+    await sql.unsafe(automate);
+    expect(await outcomes()).toEqual(expected);
+    await sql`UPDATE documents SET document_type = 'legal' WHERE id IN ('raw-5', 'clean-5')`;
+    expect(await outcomes()).toContain("clean-5 uploaded");
+    await sql`UPDATE document_corrections SET served_at = NOW() WHERE raw_id = 'raw-5'`;
+    expect(await outcomes()).toContain("clean-5 duplicate duplicate content of raw-5");
+    await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-6'`;
+    expect(await outcomes()).toContain("clean-6 duplicate duplicate content of raw-6");
+    const reconciled = await outcomes();
+    await sql.unsafe(automate);
+    expect(await outcomes()).toEqual(reconciled);
+  });
+
+  test("inserting served corrections picks the lowest uploaded raw ID", async () => {
+    await sql.unsafe(automate);
+    await sql`DELETE FROM document_corrections WHERE raw_id IN ('raw-3', 'raw-5')`;
+    await sql`
+      INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)
+      VALUES ('raw-5', 'clean-3', 'corrected', NOW()), ('raw-3', 'clean-3', 'corrected', NOW())
+    `;
+    expect(await outcomes()).toContain("clean-3 duplicate duplicate content of raw-3");
   });
 });

@@ -1,0 +1,68 @@
+-- Install the triggers before catching up on copies that became eligible
+-- since migration 010. Release the DDL locks before scanning for copies.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+-- Keep the published raw ID and retire the separate clean copy only when
+-- that leaves a classified document in the catalog if there was one before.
+CREATE OR REPLACE FUNCTION reconcile_corrected_copy(copy_id text)
+RETURNS void LANGUAGE sql STRICT AS $$
+  UPDATE documents AS copy
+  SET status = 'duplicate', error_message = 'duplicate content of ' || kept.raw_id
+  FROM (
+    SELECT c.raw_id, raw.document_type
+    FROM document_corrections c
+    JOIN documents raw ON raw.id = c.raw_id AND raw.status = 'uploaded'
+    WHERE c.corrected_id = copy_id AND c.status = 'corrected' AND c.served_at IS NOT NULL
+    ORDER BY c.raw_id
+    LIMIT 1
+  ) AS kept
+  WHERE copy.id = copy_id AND copy.id <> kept.raw_id
+    AND copy.status = 'uploaded'
+    AND (kept.document_type IS NOT NULL OR copy.document_type IS NULL);
+$$;
+
+CREATE OR REPLACE FUNCTION check_corrected_copy()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'document_corrections' THEN
+    -- Serialize with classification of this raw row so the second writer
+    -- sees both changes even when the transactions overlap.
+    PERFORM 1 FROM documents WHERE id = NEW.raw_id FOR NO KEY UPDATE;
+    PERFORM reconcile_corrected_copy(NEW.corrected_id);
+  ELSE
+    PERFORM reconcile_corrected_copy(corrected_id)
+    FROM document_corrections
+    WHERE raw_id = NEW.id AND status = 'corrected' AND served_at IS NOT NULL;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER reconcile_after_serving
+AFTER INSERT OR UPDATE OF served_at, status, corrected_id ON document_corrections
+FOR EACH ROW WHEN (NEW.status = 'corrected' AND NEW.served_at IS NOT NULL)
+EXECUTE FUNCTION check_corrected_copy();
+
+CREATE OR REPLACE TRIGGER reconcile_after_classification
+AFTER UPDATE OF document_type ON documents
+FOR EACH ROW WHEN (NEW.status = 'uploaded' AND NEW.document_type IS NOT NULL)
+EXECUTE FUNCTION check_corrected_copy();
+
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+DO $$
+BEGIN
+  PERFORM reconcile_corrected_copy(id)
+  FROM documents
+  WHERE status = 'uploaded' AND id IN (
+    SELECT corrected_id FROM document_corrections
+    WHERE status = 'corrected' AND served_at IS NOT NULL
+  );
+END;
+$$;
+
+COMMIT;

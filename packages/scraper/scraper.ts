@@ -70,6 +70,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       original_filename: originalFilename(record.url),
       status: "failed",
       error_message: err instanceof Error ? err.message : String(err),
+      is_valid_docx: null,
     });
     if (err instanceof SourceError) throw err;
     stats.failed++;

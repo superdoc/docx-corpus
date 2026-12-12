@@ -126,6 +126,13 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     expect(await db.getPermanentlyFailedUrlHashes()).toEqual(new Set([urlHash(URL_A)]));
   });
 
+  test("a download error after invalid content makes the URL retryable again", async () => {
+    await run(URL_A, "C1", returns(INVALID));
+    await run(URL_A, "C1", fails);
+    await run(URL_A, "C2", returns(INVALID));
+    expect(await db.getPermanentlyFailedUrlHashes()).toEqual(new Set());
+  });
+
   test("a later crawl records cross-crawl duplicates only for settled URLs", async () => {
     await run(URL_A, "C1", fails);
     await run(URL_B, "C1", returns(DOCX));

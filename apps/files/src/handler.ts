@@ -226,7 +226,7 @@ export function limitMessage(limit: number, url: string): string {
 
 A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:
   export DOCXCORPUS_KEY=<your key>
-  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -O ${url}
+  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO ${url}
 
 For wget -i, download a signed manifest with the key; its URLs work for 7 days without the header:
   curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest" -o manifest.txt

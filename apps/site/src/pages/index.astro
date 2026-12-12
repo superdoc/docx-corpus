@@ -951,7 +951,7 @@ const structuredData = {
 wget --content-disposition -i manifest.txt -P ./corpus/
 
 # Or with curl
-xargs -n 1 curl -O &lt; manifest.txt
+xargs -n 1 curl -fO &lt; manifest.txt
 
 # Or fetch a signed manifest via the API with your key
 curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&amp;lang=en&amp;min_confidence=0.8" -o manifest.txt</code></pre>

@@ -107,7 +107,7 @@ const BUILDING = [
     <div class="section-label">Use your key</div>
     <p>Send the key as a Bearer token. Keep it in an environment variable, not in code.</p>
     <pre><span class="c"># One file</span>
-curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> -O https://docxcorp.us/documents/&#123;id&#125;.docx
+curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> -fO https://docxcorp.us/documents/&#123;id&#125;.docx
 
 <span class="c"># Python</span>
 requests.get(url, headers=&#123;<span class="c">"Authorization"</span>: f<span class="c">"Bearer &#123;os.environ['DOCXCORPUS_KEY']&#125;"</span>&#125;)</pre>

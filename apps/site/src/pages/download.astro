@@ -67,7 +67,7 @@ xargs -n 1 -P 4 -a manifest.txt wget -q --content-disposition -P ./corpus/
 
 <span class="c"># Full classified set ({totalClassified.toLocaleString()} URLs, ~{manifestMB} MB text file)</span>
 curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest"</span> -o all.txt</pre>
-    <p>With a key, each manifest URL carries <code>exp</code>, <code>kid</code> and <code>sig</code> parameters: it downloads without the header, counts toward your key, and stops working after 7 days. Without a key, the manifest lists plain URLs, which count toward the anonymous limit. To fetch single files with the key, send it as a header: <code>curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -O &lt;url&gt;</code>.</p>
+    <p>With a key, each manifest URL carries <code>exp</code>, <code>kid</code> and <code>sig</code> parameters: it downloads without the header, counts toward your key, and stops working after 7 days. Without a key, the manifest lists plain URLs, which count toward the anonymous limit. To fetch single files with the key, send it as a header: <code>curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO &lt;url&gt;</code>.</p>
     <p>Manifest filter params: <code>type</code>, <code>topic</code>, <code>lang</code> (ISO 639-1), <code>min_confidence</code> (0.0 to 1.0). Capped at 2M URLs per response.</p>
     <p>If you already have the HuggingFace dataset and just want files for a subset you've filtered in Python, skip the manifest and use the <code>url</code> column directly.</p>
   </section>

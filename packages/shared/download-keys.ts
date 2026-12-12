@@ -114,7 +114,7 @@ export const INVALID_KEY_MESSAGE = `This docx-corpus key is invalid or has been 
 
 Get a new free key at ${KEYS_PAGE_URL}, then send it with each request:
   export DOCXCORPUS_KEY=<your key>
-  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -O <file URL>
+  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO <file URL>
 `;
 
 export const EXPIRED_LINK_MESSAGE = `This signed docx-corpus link has expired or is invalid. Links in a signed manifest work for 7 days.

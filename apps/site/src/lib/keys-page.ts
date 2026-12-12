@@ -240,6 +240,7 @@ async function start(): Promise<void> {
     } catch (error) {
       show('keys');
       message('keys-error', describe(error));
+      element<HTMLButtonElement>('create-key').disabled = false;
     }
     showNewKey(created.key);
   }

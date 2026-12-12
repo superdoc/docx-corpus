@@ -201,11 +201,13 @@ def view_digest(ir, limit=VIEW_CHARS):
     leads = []
     body = ir["body"]
     if src in ("h", "ih"):
-        key = "h" if src == "h" else None
+        styled_only = src == "h"
         for i, b in enumerate(body):
             if len(leads) >= 5:
                 break
-            if b.get("t") != "p" or not (b.get("h") if key else (b.get("ih") or b.get("h"))):
+            if b.get("t") != "p" or not (
+                b.get("h") if styled_only else (b.get("ih") or b.get("h"))
+            ):
                 continue
             for nb in body[i + 1 : i + 6]:
                 if nb.get("t") == "p" and (nb.get("h") or nb.get("ih")):
@@ -224,7 +226,7 @@ def view_digest(ir, limit=VIEW_CHARS):
     tables = [b for b in body if b.get("t") == "table"]
     if tables:
         tl = []
-        seen_t = {}
+        seen_t = set()
         for tb in tables:
             if len(tl) >= 4:
                 break
@@ -239,7 +241,7 @@ def view_digest(ir, limit=VIEW_CHARS):
             line = cut(" | ".join(cells), 120)
             if line in seen_t:
                 continue
-            seen_t[line] = 1
+            seen_t.add(line)
             tl.append(f"- {len(rows)}x{tb.get('cols', 0)}: " + line)
         secs["tables"] = f"Tables ({len(tables)}):\n" + "\n".join(tl)
     paras = _body_paras(ir)

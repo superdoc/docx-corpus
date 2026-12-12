@@ -90,7 +90,13 @@ export function parseFetchFlags(flags: {
   return { region: flags.region ?? "us-east-1", invocations: invocations ?? 10 };
 }
 
-export async function runScrape(args: string[]) {
+export async function runScrape(
+  args: string[],
+  {
+    run = scrape,
+    exit = (code) => process.exit(code),
+  }: { run?: typeof scrape; exit?: (code: number) => never } = {},
+) {
   const flags = parseFlags(args, HELP, {
     crawl: { type: "string" },
     verbose: { type: "boolean", short: "v" },
@@ -128,7 +134,7 @@ export async function runScrape(args: string[]) {
   }
 
   try {
-    await scrape({
+    await run({
       config,
       verbose: flags.verbose,
       force: flags.force,
@@ -141,8 +147,8 @@ export async function runScrape(args: string[]) {
   } catch (err) {
     if (!(err instanceof ScrapeInterrupted)) throw err;
     writeErrorLine(err.message);
-    process.exit(130);
+    exit(130);
   }
 
-  process.exit(0);
+  exit(0);
 }

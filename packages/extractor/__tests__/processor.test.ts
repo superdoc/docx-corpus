@@ -29,7 +29,6 @@ interface Row {
   error: string | null;
 }
 
-/** Documents keyed by ID; each one's stored content tells the fake server how to behave. */
 function corpus(docs: Record<string, string>, errors: Record<string, string> = {}) {
   const rows = new Map<string, Row>(
     Object.keys(docs).map((id) => [id, { extracted: false, error: errors[id] ?? null }]),

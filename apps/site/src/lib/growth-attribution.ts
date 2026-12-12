@@ -1,4 +1,59 @@
-// Growth contract v1: aggregate first-party CTA signals, never document/user content.
+export interface GrowthLocation {
+  hostname: string;
+  origin: string;
+  pathname: string;
+}
+
+export interface GrowthNavigator {
+  globalPrivacyControl?: boolean;
+  doNotTrack?: string | null;
+}
+
+export type CtaPayload = Readonly<Record<string, string>>;
+
+export interface GrowthWindow {
+  location: GrowthLocation;
+  navigator: GrowthNavigator;
+  doNotTrack?: string | null;
+  superdocAnalyticsOptOut?: boolean;
+  gtag?: (command: "event", eventName: string, params: CtaPayload) => void;
+}
+
+export interface GrowthElement {
+  closest(selectors: string): GrowthElement | null;
+  getAttribute(qualifiedName: string): string | null;
+}
+
+export interface GrowthClick {
+  button: number;
+  target: { closest?(selectors: string): GrowthElement | null } | null;
+}
+
+export type GrowthClickListener = (event: GrowthClick) => void;
+
+export interface GrowthDocument {
+  addEventListener(
+    type: "click",
+    listener: GrowthClickListener,
+    options?: { passive?: boolean; capture?: boolean },
+  ): void;
+  removeEventListener(type: "click", listener: GrowthClickListener, capture?: boolean): void;
+}
+
+export interface CtaInput {
+  sourceProject: string;
+  measurementId: string;
+  destination: string;
+  placement: string;
+}
+
+export interface InstallInput {
+  sourceProject: string;
+  measurementId: string;
+  win?: GrowthWindow;
+  doc?: GrowthDocument;
+}
+
 const PROJECTS = new Map([
   ["homepage", ["superdoc.dev", "www.superdoc.dev"]],
   ["ooxml_dev", ["ooxml.dev", "www.ooxml.dev"]],
@@ -7,13 +62,9 @@ const PROJECTS = new Map([
   ["docs", ["docs.superdoc.dev"]],
 ]);
 const PLACEMENTS = new Set(["header", "footer", "hero", "content", "pricing"]);
-const INSTALLED = new WeakMap();
+const INSTALLED = new WeakMap<GrowthDocument, GrowthClickListener>();
 
-/**
- * @param {import("./growth-attribution.mjs").GrowthWindow | undefined} win
- * @param {string} sourceProject
- */
-export function analyticsAllowed(win, sourceProject) {
+export function analyticsAllowed(win: GrowthWindow | undefined, sourceProject: string): boolean {
   return Boolean(
     PROJECTS.get(sourceProject)?.includes(win?.location?.hostname ?? "") &&
     typeof win?.gtag === "function" &&
@@ -26,14 +77,8 @@ export function analyticsAllowed(win, sourceProject) {
   );
 }
 
-// Classify locally. Observed URLs, queries, fragments, referrers, anchor text
-// and document IDs are never copied into this event.
-/**
- * @param {string} href
- * @param {string} origin
- */
-export function classifyDestination(href, origin) {
-  let url;
+export function classifyDestination(href: string, origin: string): string | null {
+  let url: URL;
   try {
     url = new URL(href, origin);
   } catch {
@@ -56,8 +101,12 @@ export function classifyDestination(href, origin) {
   return null;
 }
 
-/** @param {import("./growth-attribution.mjs").CtaInput} input */
-export function ctaPayload({ sourceProject, measurementId, destination, placement }) {
+export function ctaPayload({
+  sourceProject,
+  measurementId,
+  destination,
+  placement,
+}: CtaInput): CtaPayload | null {
   const hosts = PROJECTS.get(sourceProject);
   if (
     !hosts ||
@@ -74,21 +123,18 @@ export function ctaPayload({ sourceProject, measurementId, destination, placemen
     source_project: sourceProject,
     destination,
     placement,
-    // gtag otherwise inherits location, title and referrer from the page.
-    // These event-scoped constants do not change the site's existing tag config.
     page_location: `https://${canonicalHost}/`,
     page_title: `SuperDoc / ${sourceProject}`,
     page_referrer: "",
   });
 }
 
-/** @param {Partial<import("./growth-attribution.mjs").InstallInput>} [input] */
 export function installGrowthAttribution({
   sourceProject,
   measurementId,
   win = globalThis.window,
   doc = globalThis.document,
-} = {}) {
+}: Partial<InstallInput> = {}): () => void {
   if (
     !win ||
     !doc ||
@@ -99,8 +145,7 @@ export function installGrowthAttribution({
   )
     return () => {};
   if (INSTALLED.has(doc)) return () => {};
-  /** @type {import("./growth-attribution.mjs").GrowthClickListener} */
-  const click = (event) => {
+  const click: GrowthClickListener = (event) => {
     try {
       if (!analyticsAllowed(win, sourceProject) || event.button > 0) return;
       const anchor = event.target?.closest?.("a[href]");
@@ -109,7 +154,6 @@ export function installGrowthAttribution({
       if (href === null) return;
       const destination = classifyDestination(href, win.location.origin);
       if (!destination) return;
-      // Only external referrals or a specific conversion CTA, never ordinary home navigation.
       if (sourceProject === "homepage" && destination === "superdoc_home") return;
       if (sourceProject === "docs" && ["docs", "quickstart"].includes(destination)) return;
       const explicit = anchor
@@ -125,9 +169,7 @@ export function installGrowthAttribution({
               : "content";
       const payload = ctaPayload({ sourceProject, measurementId, destination, placement });
       if (payload) win.gtag?.("event", "superdoc_cta_clicked", payload);
-    } catch {
-      /* Analytics must never interrupt navigation or the developer tool. */
-    }
+    } catch {}
   };
   doc.addEventListener("click", click, { passive: true, capture: true });
   INSTALLED.set(doc, click);

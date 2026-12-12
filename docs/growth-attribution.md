@@ -20,7 +20,7 @@ for the inherited page-context defaults these event-scoped constants replace.
 
 ## Reviewer validation
 
-Run `node --test tests/growth-attribution.test.mjs` and the project's web build.
+Run `node --test tests/growth-attribution.test.ts` and the project's web build.
 In a production-like browser journey, open GA4 DebugView with your own browser
 Debug setting, follow an existing SuperDoc CTA, and verify exactly one event with
 only the fields above and the correct site's measurement ID. No page_view should

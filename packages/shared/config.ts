@@ -2,7 +2,6 @@ import { createLocalStorage } from "./storage/local";
 import { createR2Storage } from "./storage/r2";
 import type { R2Config, Storage } from "./storage/types";
 
-/** A missing or invalid setting; the CLI prints its message without a stack trace. */
 export class ConfigError extends Error {}
 
 export function loadDatabaseUrl(): string {
@@ -11,10 +10,6 @@ export function loadDatabaseUrl(): string {
   return url;
 }
 
-/**
- * R2 credentials from the environment, or null unless both keys and either the account ID or
- * R2_ENDPOINT are set. R2_ENDPOINT points at another S3-compatible store, such as a local one.
- */
 export function loadR2Config(): R2Config | null {
   const {
     CLOUDFLARE_ACCOUNT_ID,
@@ -34,12 +29,10 @@ export function loadR2Config(): R2Config | null {
   };
 }
 
-/** The bucket, and the endpoint when R2_ENDPOINT replaces R2, for the command's Storage line. */
 export function describeR2(r2: R2Config): string {
   return `R2 (${r2.endpoint ? `${r2.bucket} at ${r2.endpoint}` : r2.bucket})`;
 }
 
-/** R2 when its credentials are set, otherwise files under STORAGE_PATH. */
 export function loadStorage(): { storage: Storage; location: string } {
   const r2 = loadR2Config();
   if (r2) return { storage: createR2Storage(r2), location: describeR2(r2) };

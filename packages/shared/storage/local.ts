@@ -2,10 +2,6 @@ import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Storage } from "./types";
 
-/**
- * Create a local filesystem storage adapter.
- * Keys are relative paths within basePath (e.g., "documents/abc123.docx").
- */
 export function createLocalStorage(basePath: string): Storage {
   return {
     async read(key: string): Promise<Uint8Array | null> {
@@ -16,7 +12,6 @@ export function createLocalStorage(basePath: string): Storage {
 
     async write(key: string, content: Uint8Array | string): Promise<void> {
       const filePath = join(basePath, key);
-      // Ensure parent directory exists
       await mkdir(dirname(filePath), { recursive: true });
       await Bun.write(filePath, content);
     },

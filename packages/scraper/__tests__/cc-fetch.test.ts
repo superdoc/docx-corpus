@@ -68,7 +68,6 @@ describe("ccFetchInvoker", () => {
 const STAGED = `incoming/${SHA}/00000000-0000-0000-0000-000000000001.docx`;
 const STAGED_2 = `incoming/${SHA}/00000000-0000-0000-0000-000000000002.docx`;
 
-/** An in-memory bucket behind a Staging, logging every copy and delete. */
 function fakeBucket(keys: string[] = []) {
   const objects = new Set(keys);
   const log: string[] = [];

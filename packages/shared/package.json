@@ -8,7 +8,8 @@
     "./taxonomy": "./taxonomy.ts",
     "./neon": "./neon.ts",
     "./storage/keys": "./storage/keys.ts",
-    "./worker-log": "./worker-log.ts"
+    "./worker-log": "./worker-log.ts",
+    "./test-database": "./test-database.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -31,13 +31,9 @@ export type ExtractDb = Pick<
 >;
 
 export interface Timeouts {
-  /** Budget for one document: download, extraction, and writes. */
   documentMs: number;
-  /** How long a timed-out attempt may take to stop before its document is left untouched. */
   settleMs: number;
-  /** Budget for starting a worker. */
   startMs: number;
-  /** Budget for recording a document's error. */
   errorWriteMs: number;
 }
 
@@ -50,12 +46,6 @@ const DEFAULT_TIMEOUTS: Timeouts = {
 
 const timeoutMessage = (ms: number) => `Document processing timed out after ${ms / 1000}s`;
 
-/**
- * Recorded extraction errors that say nothing about the document, by the `--retry-errors` kind
- * that re-runs them. "worker" errors come from a crashed or desynced worker. Timeouts are their
- * own kind: some came from overloaded or stalled runs, but most are documents that take too long,
- * so re-running them is a deliberate choice rather than part of routine recovery.
- */
 export const RETRYABLE_ERRORS = {
   worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE],
   timeout: [timeoutMessage(DEFAULT_TIMEOUTS.documentMs)],
@@ -66,16 +56,13 @@ export type RetryKind = keyof typeof RETRYABLE_ERRORS;
 export interface ExtractConfig {
   db: ExtractDb;
   storage: Storage;
-  /** Documents to process; all pending when unset. */
   limit?: number;
   workers: number;
-  /** Re-run documents whose recorded error is of this kind instead of pending documents. */
   retryErrors?: RetryKind;
   startWorker?: WorkerFactory;
   timeouts?: Partial<Timeouts>;
 }
 
-/** The run ended with documents neither extracted nor marked failed. */
 export class IncompleteExtractionError extends Error {
   override name = "IncompleteExtractionError";
 
@@ -143,7 +130,6 @@ export async function processDirectory(
 interface BatchResult {
   extracted: number;
   failed: number;
-  /** Why the run stopped early, when it did. */
   fatal?: string;
 }
 
@@ -158,7 +144,6 @@ class AttemptAbandoned extends Error {}
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** Resolves to the promise's value, or undefined when it has not settled within ms. */
 async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<undefined>((resolve) => {
@@ -211,7 +196,6 @@ async function processBatch(
     prevLineCount = writeMultiLineProgress(lines, prevLineCount);
   };
 
-  /** Starts a worker within the start budget; past it, startup is cancelled and a late worker stopped. */
   const start = async (): Promise<ExtractionWorker> => {
     const cancel = new AbortController();
     const starting = startWorker(cancel.signal);
@@ -277,10 +261,6 @@ async function processBatch(
     }
   };
 
-  /**
-   * Runs one attempt within the document budget. A timed-out attempt is cancelled and its worker
-   * stopped; it is reported only after it settles, so it cannot write after its error is recorded.
-   */
   const attempt = async (doc: { id: string }, worker: ExtractionWorker): Promise<Attempt> => {
     const controller = new AbortController();
     const work: Promise<Attempt> = processDocument(doc, worker, controller.signal).then(
@@ -331,11 +311,6 @@ async function processBatch(
     if (verbose) writeErrorLine(`  Failed: ${doc.id}: ${outcome.error}`);
   };
 
-  /**
-   * Takes documents until the queue is empty or the run is stopping. A worker failure retries the
-   * document once on a fresh worker; a document that also fails its fresh worker is recorded as
-   * the cause. When no fresh worker can start, the run stops and the document is left untouched.
-   */
   const runSlot = async (initial: ExtractionWorker): Promise<void> => {
     let worker: ExtractionWorker | undefined = initial;
     try {

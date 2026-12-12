@@ -21,10 +21,6 @@ export interface CdxFilterInvocation {
   failed: { path: string; error: string }[];
 }
 
-/**
- * Queue one async (Event) cdx-filter Lambda invocation per CDX shard path, in parallel batches.
- * A failed invocation does not stop the rest; it is reported in `failed`.
- */
 export async function invokeCdxFilter(
   crawlId: string,
   shardPaths: string[],

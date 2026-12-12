@@ -1,13 +1,3 @@
-/**
- * Download keys and signed document URLs, shared by the files Worker (apps/files), which
- * issues keys and verifies both, and the API Worker (apps/api), which signs manifests.
- *
- * A key is `dxc_<prefix>_<secret>`: a 12-hex-digit prefix that identifies it and 48 hex
- * digits of secret. Only its SHA-256 is stored. A signed URL carries the prefix as `kid`,
- * an expiry as `exp` (Unix seconds) and `sig`, a truncated HMAC-SHA256 of the document
- * path, expiry and prefix under a secret the two Workers share.
- */
-
 export const KEY_PATTERN = /^dxc_([0-9a-f]{12})_[0-9a-f]{48}$/;
 export const PREFIX_PATTERN = /^[0-9a-f]{12}$/;
 export const SIGNED_URL_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -46,7 +36,6 @@ export async function hashKey(key: string): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(key))));
 }
 
-/** The token from an `Authorization: Bearer <token>` header, or null for any other header. */
 export function bearerToken(header: string | null): string | null {
   const match = header ? /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(header) : null;
   return match?.[1] ?? null;
@@ -81,7 +70,6 @@ export type SignedUrlCheck =
   | { ok: true; kid: string }
   | { ok: false; reason: "invalid" | "expired" };
 
-/** Checks `exp`, `kid` and `sig` on a document URL. Doesn't check whether the key is revoked. */
 export async function verifyDocumentQuery(
   key: CryptoKey,
   id: string,

@@ -44,17 +44,12 @@ const FILTERED_PREFIX = "cdx-filtered/";
 const cdxPathsUrl = (crawlId: string) =>
   `https://data.commoncrawl.org/crawl-data/${crawlId}/cc-index.paths.gz`;
 
-// cc-index.paths.gz also lists cluster.idx and metadata.yaml, which are not CDX shards.
 const CDX_SHARD_PATH = /(?:^|\/)(cdx-\d+)\.gz$/;
 const FILTERED_SHARD_KEY = /^cdx-filtered\/[^/]+\/(cdx-\d+)\.jsonl$/;
 
 const PATHS_MAX_RETRIES = 5;
 const PATHS_MAX_BACKOFF_MS = 30_000;
 
-/**
- * Fetches a URL's body, retrying network errors, failed body reads, 429 and 5xx; returns the
- * final status, with no body, once retries run out or on any other error status.
- */
 async function fetchBodyWithRetry(
   url: string,
   deps: Pick<CrawlDeps, "fetch" | "sleep">,
@@ -75,7 +70,6 @@ async function fetchBodyWithRetry(
   }
 }
 
-/** The S3 keys of a crawl's CDX shards, e.g. "cc-index/collections/<id>/indexes/cdx-00000.gz". */
 export async function fetchCdxShardPaths(
   crawlId: string,
   deps: Pick<CrawlDeps, "fetch" | "sleep">,
@@ -98,7 +92,6 @@ export type CrawlStatus = "complete" | "partial" | "unfiltered";
 export interface CrawlCompleteness {
   crawlId: string;
   status: CrawlStatus;
-  /** Shard names, e.g. "cdx-00000". */
   expected: string[];
   present: string[];
   missing: string[];
@@ -124,7 +117,6 @@ function computeCompleteness(
 
 export interface CdxFilterPlan {
   completeness: CrawlCompleteness;
-  /** CDX shard paths still to filter: every shard of an unfiltered crawl, the missing ones of a partial crawl. */
   shardPaths: string[];
 }
 
@@ -142,7 +134,6 @@ export async function planCdxFilter(crawlId: string, deps: CrawlDeps): Promise<C
   return { completeness, shardPaths: shardPaths.filter((p) => missing.has(shardName(p))) };
 }
 
-/** Compares a crawl's filtered shards in R2 against the shards Common Crawl lists for it. */
 export async function getCrawlCompleteness(
   crawlId: string,
   deps: CrawlDeps,
@@ -157,10 +148,6 @@ export interface FilteredCrawl {
   completeness: CrawlCompleteness;
 }
 
-/**
- * List every crawl with at least one filtered shard in R2, with its completeness.
- * Returns crawls sorted newest-first.
- */
 export async function listFilteredCrawls(deps: CrawlDeps): Promise<FilteredCrawl[]> {
   const byCrawl = new Map<string, R2Object[]>();
   for (const obj of await deps.listObjects(FILTERED_PREFIX)) {

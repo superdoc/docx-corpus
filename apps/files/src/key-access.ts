@@ -10,10 +10,6 @@ interface Entry<V> {
   loadedAt: number;
 }
 
-/**
- * Remembers lookups for `ttlMs`. When a lookup fails, it serves the last value it had,
- * for up to `staleMs`, and rethrows if it had none.
- */
 export class LookupCache<V> {
   private readonly entries = new Map<string, Entry<V>>();
   private readonly pending = new Map<string, Promise<V>>();
@@ -53,7 +49,6 @@ export class LookupCache<V> {
     return loading;
   }
 
-  /** Forgets the value, and keeps a lookup already under way from caching or serving it. */
   delete(key: string): void {
     this.entries.delete(key);
     this.pending.delete(key);

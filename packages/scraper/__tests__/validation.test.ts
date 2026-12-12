@@ -2,9 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { computeHash, validateDocx } from "../validation";
 
 describe("validateDocx", () => {
-  // Helper to create minimal valid DOCX-like data
   function createValidDocxBytes(): Uint8Array {
-    // ZIP magic bytes + enough content to pass validation (>100 bytes)
     const zipMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
     const content = new TextEncoder().encode(
       "[Content_Types].xml word/document.xml padding to make it over one hundred bytes of total size which is the minimum",
@@ -30,7 +28,6 @@ describe("validateDocx", () => {
   });
 
   test("rejects file with wrong magic bytes", () => {
-    // Not a ZIP file
     const data = new Uint8Array(150);
     data.set(new TextEncoder().encode("NOT_A_ZIP_FILE"), 0);
     const result = validateDocx(data);
@@ -67,7 +64,6 @@ describe("validateDocx", () => {
   });
 
   test("accepts word/document without .xml suffix", () => {
-    // The code checks for "word/document" as fallback
     const zipMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
     const content = new TextEncoder().encode(
       "[Content_Types].xml word/document padding to make this long enough over one hundred bytes for size validation",
@@ -85,7 +81,6 @@ describe("validateDocx", () => {
     const textPart = new TextEncoder().encode("[Content_Types].xml word/document.xml");
     const data = new Uint8Array(150);
     data.set(zipMagic, 0);
-    // Insert some null bytes
     data.set(new Uint8Array([0, 0, 0]), zipMagic.length);
     data.set(textPart, zipMagic.length + 3);
 
@@ -113,7 +108,6 @@ describe("computeHash", () => {
   test("handles empty data", async () => {
     const data = new Uint8Array(0);
     const hash = await computeHash(data);
-    // SHA-256 of empty string is known
     expect(hash).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   });
 });

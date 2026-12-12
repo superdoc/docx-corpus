@@ -32,7 +32,6 @@ export async function runStatus(args: string[]) {
   const db = await createDb(loadDatabaseUrl());
 
   try {
-    // Scraping stats
     const scrapingStats = await db.getStats();
     section("Scraping");
     let total = 0;
@@ -42,7 +41,6 @@ export async function runStatus(args: string[]) {
     }
     keyValue("total", total);
 
-    // Extraction stats
     const extractionStats = await db.getExtractionStats();
     blank();
     section("Extraction");

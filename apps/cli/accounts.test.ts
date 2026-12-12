@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient, type DownloadAccount } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { runAccounts } from "./commands/accounts";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const ACCOUNT: DownloadAccount = {
   created_on: "2026-12-11",
@@ -79,8 +80,7 @@ describe("corpus accounts", () => {
   });
 });
 
-// Deletes every row in the download key tables, so never point TEST_DATABASE_URL at real data.
-const url = process.env.TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl() ?? "";
 
 describe.skipIf(!url)("getDownloadAccounts", () => {
   let db: DbClient;

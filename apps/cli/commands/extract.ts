@@ -106,7 +106,6 @@ export async function runExtract(args: string[]) {
   if (failed) process.exit(1);
 }
 
-/** The `--retry-errors` kind, or undefined when the flag is absent. */
 export function retryKind(value: string | undefined): RetryKind | undefined {
   if (value === undefined) return undefined;
   if (isRetryKind(value)) return value;

@@ -17,12 +17,10 @@ const R2_ACCESS_KEY_ID = requiredEnv("R2_ACCESS_KEY_ID");
 const R2_SECRET_ACCESS_KEY = requiredEnv("R2_SECRET_ACCESS_KEY");
 const R2_BUCKET_NAME = requiredEnv("R2_BUCKET_NAME");
 
-// Common Crawl S3 - uses Lambda's IAM role credentials (authenticated access)
 const ccClient = new S3Client({
   region: "us-east-1",
 });
 
-// R2 client
 const r2Client = new S3Client({
   region: "auto",
   endpoint: `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
@@ -88,7 +86,6 @@ export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
 
   logLambda(`Processing: ${cdxPath}`);
 
-  // Fetch from Common Crawl S3 (authenticated, no rate limits)
   const response = await ccClient.send(
     new GetObjectCommand({
       Bucket: "commoncrawl",

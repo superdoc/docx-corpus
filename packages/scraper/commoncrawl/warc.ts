@@ -24,9 +24,6 @@ class HttpError extends Error {
   }
 }
 
-/**
- * Download and extract content from a WARC record with retry logic
- */
 export async function fetchWarcRecord(
   record: CdxRecord,
   options: FetchOptions = {},
@@ -58,7 +55,6 @@ export async function fetchWarcRecord(
 
       clearTimeout(timeoutId);
 
-      // 403 = IP blocked for 24h, fail fast (unrecoverable)
       if (response.status === 403) {
         throw new HttpError(
           403,
@@ -66,7 +62,6 @@ export async function fetchWarcRecord(
         );
       }
 
-      // Handle rate limiting errors with retry
       if (response.status === 503 || response.status === 429) {
         rateLimiter?.reportError(response.status);
         const statusText = response.status === 429 ? "Too Many Requests" : "Service Unavailable";
@@ -96,12 +91,10 @@ export async function fetchWarcRecord(
     } catch (err) {
       clearTimeout(timeoutId);
 
-      // Don't retry on non-retryable errors
       if (err instanceof HttpError && err.status !== 503 && err.status !== 429) {
         throw err;
       }
 
-      // Retry on network errors or timeout
       if (attempt < maxRetries) {
         await sleep(backoffDelay(attempt, maxBackoffMs));
         continue;

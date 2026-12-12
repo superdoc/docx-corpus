@@ -5,15 +5,20 @@ import {
   classifyDestination,
   ctaPayload,
   installGrowthAttribution,
-} from "../apps/site/src/lib/growth-attribution.mjs";
-/** @import { GrowthClickListener, GrowthDocument, GrowthWindow } from "../apps/site/src/lib/growth-attribution.mjs" */
+  type GrowthClickListener,
+  type GrowthDocument,
+  type GrowthWindow,
+} from "../apps/site/src/lib/growth-attribution.ts";
+
+interface FakeWindow extends GrowthWindow {
+  location: GrowthWindow["location"] & { href: string; assign(): void; replace(): void };
+}
+
 function surface() {
-  /** @type {unknown[][]} */
-  const calls = [];
-  /** @type {Map<string, Set<GrowthClickListener>>} */
-  const listeners = new Map();
+  const calls: unknown[][] = [];
+  const listeners = new Map<string, Set<GrowthClickListener>>();
   const navigation = { prevented: 0, stopped: 0, assigned: 0, replaced: 0 };
-  const win = {
+  const win: FakeWindow = {
     location: {
       hostname: "ooxml.dev",
       origin: "https://ooxml.dev",
@@ -27,9 +32,11 @@ function surface() {
       },
     },
     navigator: {},
-    gtag: (...args) => calls.push(args),
+    gtag: (...args: unknown[]) => calls.push(args),
   };
-  const doc = /** @satisfies {GrowthDocument} */ ({
+  const doc: GrowthDocument & { title: string; referrer: string } = {
+    title: "",
+    referrer: "",
     addEventListener(name, fn) {
       const callbacks = listeners.get(name) ?? new Set();
       callbacks.add(fn);
@@ -40,7 +47,7 @@ function surface() {
       callbacks?.delete(fn);
       if (!callbacks?.size) listeners.delete(name);
     },
-  });
+  };
   const anchor = {
     getAttribute: () => "https://superdoc.dev/?utm_source=ooxml.dev&email=private@example.com",
     closest: () => null,
@@ -82,14 +89,16 @@ await test("classifies exact destinations and excludes malformed/credentialed/un
     assert.equal(classifyDestination(href, "https://ooxml.dev"), null);
 });
 await test("payload excludes arbitrary keys and only accepts bounded enums", () => {
-  const value = ctaPayload({
+  const input = {
     sourceProject: "ooxml_dev",
     measurementId: "G-SYNTHETIC",
     destination: "superdoc_home",
     placement: "footer",
     email: "private@example.com",
     url: "secret",
-  });
+  };
+  const value = ctaPayload(input);
+  assert.ok(value);
   assert.deepEqual(
     Object.keys(value).sort(),
     [
@@ -182,11 +191,11 @@ await test("event context replaces inherited page URL, title and referrer with c
   };
   s.doc.title = inherited.page_title;
   s.doc.referrer = inherited.page_referrer;
-  /** @type {Record<string, string>[]} */
-  const events = [];
-  s.win.gtag = /** @satisfies {NonNullable<GrowthWindow["gtag"]>} */ (
-    (_command, _name, payload) => events.push({ ...inherited, ...payload })
-  );
+  const events: Record<string, string>[] = [];
+  const gtag: NonNullable<GrowthWindow["gtag"]> = (_command, _name, payload) => {
+    events.push({ ...inherited, ...payload });
+  };
+  s.win.gtag = gtag;
   installGrowthAttribution({ ...s, sourceProject: "ooxml_dev", measurementId: "G-SYNTHETIC" });
   s.dispatch();
   assert.equal(events[0]?.page_location, "https://ooxml.dev/");

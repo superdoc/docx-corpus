@@ -10,6 +10,7 @@ import {
 } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { classifyScriptArgs, parseClassifyFlags } from "./commands/classify";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const clauses = (predicate: string) =>
   predicate
@@ -71,9 +72,7 @@ describe("corpus classify flags", () => {
   });
 });
 
-// These tests delete every row in `documents`, so never point TEST_DATABASE_URL at real data.
-// They skip when it is unset.
-const url = process.env.TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl() ?? "";
 
 describe.skipIf(!url)("getClassificationStats", () => {
   let db: DbClient;

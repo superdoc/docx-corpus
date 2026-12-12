@@ -1,4 +1,3 @@
-// Speaks extract_server.py's stdin/stdout protocol. Each input file's content picks the behavior.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const out = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);

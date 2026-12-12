@@ -80,7 +80,6 @@ function optionalText(body: Record<string, unknown>, field: keyof typeof LIMITS)
   return text || null;
 }
 
-/** Reads the body as UTF-8 and stops at `MAX_BODY_BYTES`, whatever Content-Length says. */
 async function readText(request: Request): Promise<string> {
   if (!request.body) return "";
   const reader: ReadableStreamDefaultReader<unknown> = request.body.getReader();

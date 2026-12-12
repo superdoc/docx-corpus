@@ -51,8 +51,6 @@ const structuredData = {
   structuredData={structuredData}
 >
   <style is:inline>
-    /* Header */
-    /* Hero */
     .hero {
       padding: 64px 0 48px;
       border-bottom: 1px solid #f0f0f0;
@@ -123,7 +121,6 @@ const structuredData = {
       letter-spacing: 0.02em;
     }
 
-    /* About */
     .about-dataset {
       padding: 32px 0 24px;
       border-bottom: 1px solid #f0f0f0;
@@ -195,7 +192,6 @@ const structuredData = {
       }
     }
 
-    /* Taxonomy grid */
     .taxonomy {
       padding: 24px 0;
       border-bottom: 1px solid #f0f0f0;
@@ -263,7 +259,6 @@ const structuredData = {
       border-radius: 2px;
     }
 
-    /* Language strip */
     .lang-section {
       padding: 0 0 24px;
       border-bottom: 1px solid #f0f0f0;
@@ -333,7 +328,6 @@ const structuredData = {
       flex-shrink: 0;
     }
 
-    /* Explore table */
     .explore-section {
       padding-bottom: 64px;
     }
@@ -458,7 +452,6 @@ const structuredData = {
       cursor: wait;
     }
 
-    /* Table */
     .dtable {
       width: 100%;
       border-collapse: collapse;
@@ -550,7 +543,6 @@ const structuredData = {
       color: #dc2626;
     }
 
-    /* Skeleton loading */
     @keyframes shimmer {
       0% {
         background-position: -400px 0;
@@ -592,14 +584,12 @@ const structuredData = {
       width: 100%;
     }
 
-    /* Loading state */
     .loading-row td {
       text-align: center;
       color: var(--muted);
       padding: 24px 0;
     }
 
-    /* Pagination */
     .pagination {
       display: flex;
       align-items: center;
@@ -652,8 +642,6 @@ const structuredData = {
       border-color: var(--coral);
     }
 
-    /* Footer */
-    /* Preview modal */
     .preview-overlay {
       position: fixed;
       inset: 0;
@@ -838,7 +826,6 @@ const structuredData = {
     }
   </style>
 
-    <!-- Hero -->
     <div class="hero">
       <div class="hero-kicker">Open Research Dataset</div>
       <h1>The largest open DOCX dataset and document corpus.</h1>
@@ -864,7 +851,6 @@ const structuredData = {
       </div>
     </div>
 
-    <!-- About -->
     <section class="about-dataset">
       <div class="section-label">About the dataset</div>
       <div class="about-prose">
@@ -904,26 +890,22 @@ const structuredData = {
       </div>
     </section>
 
-    <!-- Document Types -->
     <div class="taxonomy">
       <div class="section-label">Document Types</div>
       <div class="taxonomy-grid" id="types-grid"></div>
     </div>
 
-    <!-- Topics -->
     <div class="taxonomy">
       <div class="section-label">Topics</div>
       <div class="taxonomy-grid" id="topics-grid"></div>
     </div>
 
-    <!-- Languages -->
     <div class="lang-section">
       <div class="section-label">Languages</div>
       <div class="lang-row" id="lang-row"></div>
       <div class="lang-legend" id="lang-legend"></div>
     </div>
 
-    <!-- Explore -->
     <div class="explore-section" id="explore">
       <div class="explore-header">
         <div class="section-label" style="margin-bottom:0">Browse Documents</div>
@@ -993,7 +975,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 
   <script is:inline>
     (function () {
-      // ---------- state (seed from URL params) ----------
       const _params = new URLSearchParams(window.location.search);
       let filters = {
         type: _params.get('type') || '',
@@ -1004,14 +985,11 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
       let currentPage = 1;
       const PAGE_SIZE = 25;
 
-      // ---------- config ----------
       const API = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://api.docxcorp.us';
 
-      // ---------- color palettes ----------
       const CORAL_SHADES = ['#F97B6D', '#E55546', '#C13D2E', '#923226', '#67241C'];
       const GRAY_SHADES = ['#4B5563', '#434b57', '#3b424c', '#333a41', '#2b3137'];
 
-      // ---------- helpers ----------
       function $(id) { return document.getElementById(id); }
       function fmt(n) { return n.toLocaleString(); }
       function truncHash(id) { return id.slice(0, 8) + '...' + id.slice(-4); }
@@ -1031,7 +1009,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       }
 
-      // ---------- lazy-load SuperDoc ----------
       let superdocLoaded = false;
       let superdocLoading = null;
 
@@ -1055,7 +1032,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         return superdocLoading;
       }
 
-      // ---------- preview ----------
       let currentSuperdoc = null;
       let previewToken = 0;
 
@@ -1083,7 +1059,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         $('preview-overlay').classList.add('open');
         document.body.style.overflow = 'hidden';
 
-        // Destroy previous instance
         if (currentSuperdoc) {
           try { currentSuperdoc.destroy(); } catch { }
           currentSuperdoc = null;
@@ -1136,7 +1111,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         $('preview-container').innerHTML = '';
       }
 
-      // ---------- render ----------
       function renderRow(doc) {
         const name = doc.filename || 'unknown.docx';
         const conf = doc.confidence;
@@ -1251,7 +1225,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         btn.disabled = false;
       }
 
-      // ---------- API calls ----------
       async function fetchStats() {
         try {
           const res = await fetch(`${API}/stats`);
@@ -1289,7 +1262,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         }
       }
 
-      // ---------- grid renderers ----------
       function renderTypesGrid(types) {
         const maxCount = types[0]?.count || 1;
         $('types-grid').innerHTML = types.map(t =>
@@ -1336,7 +1308,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         const topLangs = languages.slice(0, 10);
         const otherPct = languages.slice(10).reduce((s, l) => s + l.percentage, 0);
 
-        // Bar: top 10 + "other" segment
         let langHtml = '';
         topLangs.forEach((l, i) => {
           const color = i < 5 ? CORAL_SHADES[i] : GRAY_SHADES[i - 5];
@@ -1347,7 +1318,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
           langHtml += `<div class="lang-bar" style="flex:${otherPct};background:#d0d0d0;color:#4B5563;font-size:0.6rem">+${languages.length - 10}</div>`;
         }
 
-        // Legend: ALL languages, clickable
         let legendHtml = '';
         languages.forEach((l, i) => {
           const color = i < 5 ? CORAL_SHADES[i] : i < 10 ? GRAY_SHADES[i - 5] : '#d0d0d0';
@@ -1358,7 +1328,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         $('lang-row').innerHTML = langHtml;
         $('lang-legend').innerHTML = legendHtml;
 
-        // Click handlers for both bars and legend items
         document.querySelectorAll('[data-lang]').forEach(el => {
           el.addEventListener('click', function () {
             filters.lang = filters.lang === this.dataset.lang ? '' : this.dataset.lang;
@@ -1370,7 +1339,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         });
       }
 
-      // ---------- render stats ----------
       function renderStats(stats) {
         const h = stats.hero;
         $('stat-docs').textContent = fmt(h.total_documents);
@@ -1394,12 +1362,10 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         $('lang-legend').innerHTML = '';
       }
 
-      // ---------- init ----------
       async function init() {
         renderSkeletons();
         renderLoading();
 
-        // Load stats and first page of documents in parallel
         const [stats] = await Promise.all([fetchStats(), fetchDocuments()]);
 
         if (stats) renderStats(stats);
@@ -1415,7 +1381,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 
         $('manifest-btn').addEventListener('click', downloadManifest);
 
-        // Scroll to explore section if URL has filters or #explore/#download hash
         const hasFilters = filters.type || filters.topic || filters.lang || filters.minConf > 0;
         const hash = window.location.hash;
         if (hasFilters || hash === '#explore' || hash === '#download') {
@@ -1423,7 +1388,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
           if (target) target.scrollIntoView({ behavior: 'smooth' });
         }
 
-        // Preview modal controls
         $('preview-close').addEventListener('click', closePreview);
         $('preview-overlay').addEventListener('click', function (e) {
           if (e.target === this) closePreview();

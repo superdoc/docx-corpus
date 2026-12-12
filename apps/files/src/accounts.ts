@@ -143,8 +143,6 @@ export function createAccountStore(query: QueryFn, transaction: TransactionFn): 
     },
 
     async createKey(userId, prefix, keyHash) {
-      // Locking the account row first makes concurrent creates wait, and the count then
-      // runs with a new snapshot that sees the keys they added.
       const [account = [], inserted = []] = await transaction([
         {
           text: "SELECT 1 FROM download_accounts WHERE clerk_user_id = $1 FOR NO KEY UPDATE",
@@ -196,10 +194,6 @@ export function createKeyDirectory(query: QueryFn): KeyDirectory {
   };
 }
 
-/**
- * Writes each key's running total for a day; a total never goes down, so a retry is safe.
- * Totals for a key that is no longer in download_keys are dropped, so they can't block the rest.
- */
 export async function writeKeyUsage(query: QueryFn, usage: KeyDayUsage[]): Promise<void> {
   if (usage.length === 0) return;
   const params: unknown[] = [];

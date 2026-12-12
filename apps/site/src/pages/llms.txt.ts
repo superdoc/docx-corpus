@@ -2,9 +2,6 @@ import type { APIRoute } from "astro";
 import { absoluteUrl, routes } from "../lib/routes";
 import { getTypeFacets, getTopicFacets, getCorpusStats } from "../lib/data";
 
-// Generated llms.txt for AI assistants per https://llmstxt.org
-// Built at deploy time from live counts so AI consumers see current numbers.
-
 export const GET: APIRoute = async () => {
   const [types, topics, stats] = await Promise.all([
     getTypeFacets(),

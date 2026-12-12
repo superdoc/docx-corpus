@@ -42,7 +42,6 @@ export function lambdaSender(region: string): SendInvoke {
   return (command) => lambda.send(command);
 }
 
-/** Invokes the cc-fetch Lambda synchronously; throws when the invocation or the function fails. */
 export function ccFetchInvoker(send: SendInvoke, functionName = CC_FETCH_FUNCTION): InvokeCcFetch {
   return async (request) => {
     const { StatusCode, FunctionError, Payload } = await send(
@@ -67,12 +66,7 @@ export function ccFetchInvoker(send: SendInvoke, functionName = CC_FETCH_FUNCTIO
   };
 }
 
-/** Moves documents the Lambda staged under incoming/. Nothing here deletes from documents/. */
 export interface Staging {
-  /**
-   * Copies a staged object to its final key unless the key already exists, then deletes the staged
-   * object. Resolves true if this call copied it.
-   */
   promote(stagingKey: string, key: string): Promise<boolean>;
   drop(stagingKey: string): Promise<void>;
 }
@@ -128,7 +122,6 @@ export function r2StagingFor(r2: R2Config): Staging {
 
 const FILE_SIZE_BYTES_INTEGER_COLUMN_MAX = 2_147_483_647;
 
-/** Maps one Lambda result to what processRecord expects; throws for a record that was not fetched. */
 export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
   const { status, sha256, sizeBytes, stagingKey, contentDisposition, error } = result;
   const malformed = () => new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
@@ -140,7 +133,6 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
   ) {
     throw malformed();
   }
-  // Older cc-fetch versions report staging failures as fetch_failed.
   if (
     status === "storage_failed" ||
     (status === "fetch_failed" && error?.startsWith("R2 upload failed:"))
@@ -176,18 +168,11 @@ interface Pending {
 export interface LambdaSourceOptions {
   invoke: InvokeCcFetch;
   staging: Staging;
-  /** Lambda invocations in flight at once. */
   invocations: number;
   batchSize?: number;
-  /** How long a partial batch waits for more records before it is sent. */
   lingerMs?: number;
 }
 
-/**
- * Fetches records through the cc-fetch Lambda, which reads them from Common Crawl's S3 bucket and
- * stages new documents under incoming/ in R2: `save` promotes the staged copy to documents/, and
- * `discard` deletes only the staged copy.
- */
 export function lambdaSource({
   invoke,
   staging,

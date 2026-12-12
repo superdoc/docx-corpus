@@ -10,7 +10,6 @@ export const WORKER_CRASHED = "Python process closed unexpectedly";
 export const WORKER_NOT_INITIALIZED = "Extractor not initialized";
 export const MALFORMED_RESPONSE = "Malformed response from Python extractor";
 
-/** The extraction worker failed, not the document; the worker must be replaced. */
 export class WorkerError extends Error {
   override name = "WorkerError";
 }
@@ -30,12 +29,10 @@ export type ExtractionResponse =
   | { success: false; error: string };
 
 export interface ExtractionWorker {
-  /** Extracts one file. Throws WorkerError when the worker itself fails. */
   extract(filePath: string): Promise<ExtractionResponse>;
   stop(): Promise<void>;
 }
 
-/** Starts a worker. Aborting the signal cancels a worker that is still starting. */
 export type WorkerFactory = (signal?: AbortSignal) => Promise<ExtractionWorker>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -53,7 +50,6 @@ function parseLine(line: string): Record<string, unknown> {
   return value;
 }
 
-/** Validates one stdout line from extract_server.py. */
 export function parseExtractionResponse(line: string): ExtractionResponse {
   const value = parseLine(line);
   if (value.success === false && typeof value.error === "string") {
@@ -109,7 +105,6 @@ async function* readLines(stream: ReadableStream<Uint8Array>): AsyncGenerator<st
   }
 }
 
-/** A long-lived extract_server.py process speaking JSON lines over stdin/stdout. */
 class PythonWorker implements ExtractionWorker {
   private readonly lines: AsyncGenerator<string>;
 
@@ -168,15 +163,12 @@ class PythonWorker implements ExtractionWorker {
   async stop(): Promise<void> {
     try {
       await this.proc.stdin.end();
-    } catch {
-      // The pipe is already closed when the process has exited.
-    }
+    } catch {}
     this.proc.kill("SIGKILL");
     await this.proc.exited;
   }
 }
 
-/** Starts extract_server.py workers; tests pass a different command that speaks the same protocol. */
 export function pythonWorkerFactory(command: string[] = PYTHON_COMMAND): WorkerFactory {
   return (signal) => PythonWorker.start(command, signal);
 }

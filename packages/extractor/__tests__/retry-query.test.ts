@@ -2,10 +2,9 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { RETRYABLE_ERRORS } from "../processor";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
-// Needs a database with db/schema.sql applied. Deletes every row in `documents`, so never point
-// TEST_DATABASE_URL at real data. Skips when it is unset.
-const url = process.env.TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl() ?? "";
 
 describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
   let db: DbClient;

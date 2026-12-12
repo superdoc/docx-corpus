@@ -41,7 +41,7 @@ describe("findPattern", () => {
   });
 
   test("finds CRLF CRLF pattern", () => {
-    const data = new Uint8Array([65, 13, 10, 13, 10, 66]); // A\r\n\r\nB
+    const data = new Uint8Array([65, 13, 10, 13, 10, 66]);
     expect(findPattern(data, [13, 10, 13, 10])).toBe(1);
   });
 
@@ -96,7 +96,6 @@ function bytes(...parts: (string | Uint8Array)[]): Uint8Array {
   return result;
 }
 
-// A WARC response record whose WARC Content-Length covers exactly the HTTP headers and body.
 function warcRecord(
   httpHeader: string | Uint8Array,
   body: string | Uint8Array,
@@ -167,8 +166,6 @@ describe("parseWarcRecord", () => {
   });
 
   test("respects HTTP Content-Length and excludes WARC record terminator", () => {
-    // WARC records end with \r\n\r\n after the content block. The body is exactly
-    // HTTP Content-Length bytes; anything after is record structure.
     const data = warcRecord("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", "hello", true);
     expect(text(parseWarcRecord(data).content)).toBe("hello");
   });
@@ -179,8 +176,6 @@ describe("parseWarcRecord", () => {
   });
 
   test("WARC Content-Length alone excludes record terminator (no HTTP Content-Length)", () => {
-    // Responses without HTTP Content-Length (e.g. chunked Transfer-Encoding)
-    // must still avoid pulling the WARC \r\n\r\n separator into the body.
     const data = warcRecord("HTTP/1.1 200 OK\r\n\r\n", "no-http-clen", true);
     expect(text(parseWarcRecord(data).content)).toBe("no-http-clen");
   });

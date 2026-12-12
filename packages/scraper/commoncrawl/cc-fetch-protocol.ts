@@ -13,10 +13,6 @@ export interface CcFetchRequest {
   records: CcFetchRecord[];
 }
 
-/**
- * `staged`: a valid docx not yet in `documents/`, uploaded to `stagingKey` for the CLI to promote
- * or drop. `exists`: a valid docx already in `documents/`; nothing was uploaded.
- */
 export const CC_FETCH_STATUSES = [
   "staged",
   "exists",
@@ -27,7 +23,6 @@ export const CC_FETCH_STATUSES = [
 
 export type CcFetchStatus = (typeof CC_FETCH_STATUSES)[number];
 
-/** One result per request record, in request order. */
 export interface CcFetchResult {
   url: string;
   status: CcFetchStatus;

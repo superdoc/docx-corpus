@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { SQL } from "bun";
+import { testDatabaseUrl } from "../packages/shared/test-database";
 
-// Loads db/schema.sql into a scratch Postgres schema, snapshots its catalog, applies every
-// migration, and expects the same snapshot: schema.sql must already contain what each one does.
-// Leaves the rest of the database alone. Skips when TEST_DATABASE_URL is unset.
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl();
 const dbDir = new URL("./", import.meta.url);
 const read = (path: string) => Bun.file(new URL(path, dbDir)).text();
 const migrations = readdirSync(new URL("migrations/", dbDir))

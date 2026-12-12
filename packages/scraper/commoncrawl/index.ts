@@ -8,9 +8,6 @@ function isCrawl(value: unknown): value is { id: string } {
   );
 }
 
-/**
- * Fetch all crawl IDs from Common Crawl's index API, newest first.
- */
 export async function getAllCrawlIds(): Promise<string[]> {
   const res = await fetch(COLLINFO_URL);
   if (!res.ok) {

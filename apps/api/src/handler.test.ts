@@ -10,6 +10,7 @@ import {
 } from "@docx-corpus/shared/download-keys";
 import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const SITE = "https://docxcorp.us";
 
@@ -441,7 +442,7 @@ describe("caching", () => {
     });
   }
 
-  test("/documents pages are not cacheable", async () => {
+  test("/documents pages are not cacheable, so pages never mix catalog snapshots", async () => {
     const res = await handleRequest(request("/documents?page=2"), deps());
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBeNull();
@@ -472,8 +473,14 @@ describe("caching", () => {
     expect(await second.json()).toEqual(await first.json());
   });
 
-  for (const path of ["/documents?type=legal", "/manifest?type=legal"]) {
-    test(`${path} bypasses the response cache`, async () => {
+  for (const { path, reason } of [
+    { path: "/documents?type=legal", reason: "so its pages come from one catalog snapshot" },
+    {
+      path: "/manifest?type=legal",
+      reason: "so a cache write never buffers the stream for a slow client",
+    },
+  ]) {
+    test(`${path} bypasses the response cache ${reason}`, async () => {
       const { query, calls } = fakeQuery();
       const { cache, entries, settle } = fakeCache();
 
@@ -498,14 +505,12 @@ describe("caching", () => {
   });
 });
 
-// Runs the handler's SQL against a database with db/schema.sql applied. Deletes every row in
-// `documents` and `document_corrections`, so never point TEST_DATABASE_URL at real data.
-describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
+describe.skipIf(!testDatabaseUrl())("published documents", () => {
   let sql: SQL;
   let query: HandlerDeps["query"];
 
   beforeAll(async () => {
-    const url = process.env.TEST_DATABASE_URL;
+    const url = testDatabaseUrl();
     if (!url) throw new Error("TEST_DATABASE_URL is not set");
     sql = new SQL({ url });
     query = (text, params) => sql.unsafe(text, params);

@@ -168,7 +168,7 @@ const MAX_PAGE = 100_000;
 const MAX_LIMIT = 100;
 const R2_BASE = "https://docxcorp.us/documents/";
 const MANIFEST_MAX_URLS = 2_000_000;
-const MANIFEST_PAGE_SIZE = 50_000;
+const IDS_PER_QUERY_UNDER_NEON_64MB_RESPONSE_CAP = 50_000;
 
 const SOURCE = {
   name: "docx-corpus",
@@ -186,8 +186,6 @@ const LINK = [
   `<${SOURCE.publisher_url}>; rel="author"; title="${SOURCE.publisher}"`,
   `<${SOURCE.license_url}>; rel="license"`,
 ].join(", ");
-
-// ---------- query parameters ----------
 
 class InvalidParameter extends Error {
   constructor(
@@ -268,8 +266,6 @@ function parsePagination(params: URLSearchParams): Pagination {
     limit: parseInteger(params, "limit", 25, MAX_LIMIT),
   };
 }
-
-// ---------- responses ----------
 
 function allowedOrigin(requestOrigin: string | null, configured: string): string {
   return requestOrigin && isLocalOrigin(requestOrigin) ? requestOrigin : configured || "*";
@@ -358,14 +354,12 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
     case "/stats":
       if (isHead) return json(null, 200, true);
       return cached(request, deps, () => handleStats(deps.query));
-    // Uncached: independently cached pages could mix catalog snapshots and repeat or skip rows.
     case "/documents": {
       const filters = parseFilters(url.searchParams);
       const pagination = parsePagination(url.searchParams);
       if (isHead) return json(null, 200);
       return handleDocuments(deps.query, filters, pagination);
     }
-    // Bypasses the Cache API: a cache write can outrun a slow client and buffer the stream in memory.
     case "/manifest": {
       const filters = parseFilters(url.searchParams);
       const authorization = request.headers.get("Authorization");
@@ -373,14 +367,16 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
         return handleSignedManifest(authorization, deps, filters, isHead);
       }
       if (isHead) return new Response(null, { status: 200, headers: manifestHeaders(filters) });
-      return handleManifest(deps.query, filters, async (id) => `${R2_BASE}${id}.docx\n`);
+      return streamManifestInKeysetPages(
+        deps.query,
+        filters,
+        async (id) => `${R2_BASE}${id}.docx\n`,
+      );
     }
     default:
       return json({ error: "Not found" }, 404);
   }
 }
-
-// ---------- /stats ----------
 
 async function handleStats(query: QueryFn): Promise<Response> {
   const [heroRows, typeRows, topicRows, langRows] = await Promise.all([
@@ -462,15 +458,12 @@ async function handleStats(query: QueryFn): Promise<Response> {
   );
 }
 
-// ---------- shared filter builder ----------
-
 const FILTER_COLUMNS = [
   ["type", "document_type"],
   ["topic", "document_topic"],
   ["lang", "language"],
 ] as const;
 
-// `exclude` drops one dimension so its facet counts stay visible for every option.
 function buildFilters(
   filters: Filters,
   exclude?: (typeof FILTER_COLUMNS)[number][0],
@@ -493,9 +486,6 @@ function buildFilters(
   return { where: conditions.join(" AND "), params, paramIndex: params.length + 1 };
 }
 
-// ---------- /documents ----------
-
-// documents/{id}.docx serves the corrected bytes once a correction has been served in place.
 const SERVED_SHA256 = `COALESCE((
   SELECT c.corrected_id FROM document_corrections c
   WHERE c.raw_id = documents.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
@@ -583,8 +573,6 @@ async function handleDocuments(
   );
 }
 
-// ---------- /manifest ----------
-
 function manifestFilename(filters: Filters): string {
   const parts = ["docx-corpus"];
   if (filters.type) parts.push(filters.type);
@@ -613,7 +601,6 @@ function plainText(body: string, status: number, headers: Record<string, string>
   });
 }
 
-// With a valid key, every URL is signed for SIGNED_URL_TTL_SECONDS and names the key.
 async function handleSignedManifest(
   authorization: string,
   deps: HandlerDeps,
@@ -637,7 +624,7 @@ async function handleSignedManifest(
   const signingKey = await deps.signingKey;
   const kid = checkRow(row, isPrefixRow, "download key").prefix;
   const exp = Math.floor((deps.now?.() ?? new Date()).getTime() / 1000) + SIGNED_URL_TTL_SECONDS;
-  return handleManifest(
+  return streamManifestInKeysetPages(
     deps.query,
     filters,
     async (id) => `${R2_BASE}${id}.docx?${await signDocumentQuery(signingKey, id, exp, kid)}\n`,
@@ -645,8 +632,7 @@ async function handleSignedManifest(
   );
 }
 
-// Neon's HTTP driver caps a response at 64 MB, so IDs are read in keyset pages and streamed.
-async function handleManifest(
+async function streamManifestInKeysetPages(
   query: QueryFn,
   filters: Filters,
   line: (id: string) => Promise<string>,
@@ -660,7 +646,7 @@ async function handleManifest(
 
   const encoder = new TextEncoder();
   let emitted = 0;
-  let requested = Math.min(MANIFEST_PAGE_SIZE, MANIFEST_MAX_URLS);
+  let requested = Math.min(IDS_PER_QUERY_UNDER_NEON_64MB_RESPONSE_CAP, MANIFEST_MAX_URLS);
   let rows = await fetchPage("", requested);
 
   const body = new ReadableStream<Uint8Array>({
@@ -677,7 +663,7 @@ async function handleManifest(
         rows = [];
         return;
       }
-      requested = Math.min(MANIFEST_PAGE_SIZE, remaining);
+      requested = Math.min(IDS_PER_QUERY_UNDER_NEON_64MB_RESPONSE_CAP, remaining);
       const last = rows.at(-1);
       if (last === undefined) throw new Error("Manifest page is unexpectedly empty");
       rows = await fetchPage(last.id, requested);

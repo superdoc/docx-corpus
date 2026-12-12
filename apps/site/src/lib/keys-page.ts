@@ -104,7 +104,6 @@ function show(state: State): void {
   for (const name of STATES) element(`keys-${name}`).hidden = name !== state;
 }
 
-/** Moves focus into whichever state is showing, so keyboard users don't start over at the top. */
 function focusShownState(): void {
   const shown = STATES.map((name) => element(`keys-${name}`)).find((node) => !node.hidden);
   shown

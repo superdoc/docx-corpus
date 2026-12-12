@@ -76,7 +76,6 @@ export function parseClassifyFlags(args: string[]) {
 
 type ClassifyOptions = ReturnType<typeof parseClassifyFlags>;
 
-/** The arguments ml/classify.py gets for these options. */
 export function classifyScriptArgs(o: ClassifyOptions): string[] {
   return [
     "--models-dir",

@@ -1,7 +1,3 @@
-/**
- * Adaptive token bucket rate limiter for parallel requests.
- * Automatically adjusts RPS based on success/error rates.
- */
 export interface RateLimiter {
   acquire(): Promise<void>;
   reportSuccess(): void;
@@ -14,9 +10,9 @@ export interface RateLimiterConfig {
   initialRps: number;
   minRps: number;
   maxRps: number;
-  backoffFactor?: number; // Multiply RPS by this on error (default: 0.8)
-  recoveryFactor?: number; // Multiply RPS by this on success streak (default: 1.05)
-  successStreakThreshold?: number; // Successes before recovery (default: 100)
+  backoffFactor?: number;
+  recoveryFactor?: number;
+  successStreakThreshold?: number;
 }
 
 export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
@@ -51,7 +47,6 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
       return;
     }
 
-    // Wait for next token
     const waitMs = ((1 - tokens) / currentRps) * 1000;
     await new Promise((r) => setTimeout(r, waitMs));
     tokens = 0;
@@ -61,7 +56,6 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     successCount++;
     successStreak++;
 
-    // Gradually increase RPS after sustained success
     if (successStreak >= successStreakThreshold && currentRps < maxRps) {
       currentRps = Math.min(maxRps, currentRps * recoveryFactor);
       successStreak = 0;
@@ -72,7 +66,6 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     errorCount++;
     successStreak = 0;
 
-    // Back off on rate limiting errors (503, 429) and IP blocks (403)
     if (status === 503 || status === 429 || status === 403) {
       currentRps = Math.max(minRps, currentRps * backoffFactor);
     }

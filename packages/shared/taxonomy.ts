@@ -1,4 +1,3 @@
-// IDs must match ml/taxonomy.json; __tests__/taxonomy.test.ts checks that they do.
 export const DOCUMENT_TYPES = [
   "legal",
   "forms",

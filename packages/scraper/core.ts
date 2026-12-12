@@ -1,4 +1,3 @@
-/** WARC and docx helpers that the cc-fetch Lambda bundles for Node, so nothing here may use Bun APIs. */
 import { DOCUMENTS_PREFIX } from "@docx-corpus/shared/storage/keys";
 
 export {
@@ -22,7 +21,6 @@ export { computeHash, type DocxCheck, inspectDocx, validateDocx } from "./valida
 
 export const documentKey = (sha256: string) => `${DOCUMENTS_PREFIX}/${sha256}.docx`;
 
-/** Each staged copy gets its own key, so concurrent captures of the same bytes never share one. */
 export const stagingKey = (sha256: string, id: string) => `incoming/${sha256}/${id}.docx`;
 
 export const isStagingKeyFor = (key: string, sha256: string) =>

@@ -30,10 +30,6 @@ export interface TopicFacet {
   count: number;
 }
 
-// Per-facet descriptive copy. `description` is what's in this slice;
-// `useCases` is what researchers do with it. Both feed the "What's in this slice"
-// section on /types/[type] and /topics/[topic] - matters for SEO entity coverage
-// and for user trust before download.
 export interface FacetCopy {
   description: string;
   useCases: string;
@@ -192,7 +188,6 @@ export async function getCorpusStats() {
   };
 }
 
-// Types and topics are queried the same way; only the column and its labels differ.
 interface FacetIds {
   document_type: DocumentType;
   document_topic: Topic;
@@ -208,7 +203,6 @@ const IS_ID: { [C in FacetColumn]: (value: unknown) => value is FacetIds[C] } = 
 };
 const other = (column: FacetColumn): FacetColumn =>
   column === "document_type" ? "document_topic" : "document_type";
-// `column` is always one of the two literals above, never user input.
 const col = (column: FacetColumn) => sql.unsafe(column);
 
 function isIdCount(value: unknown): value is { id: string; count: number } {
@@ -247,14 +241,11 @@ async function countBy<C extends FacetColumn>(
 export const getTypeFacets = (): Promise<TypeFacet[]> => countBy("document_type");
 export const getTopicFacets = (): Promise<TopicFacet[]> => countBy("document_topic");
 
-// Topic breakdown within a single type (and vice versa).
 export const getTopicsForType = (typeId: DocumentType): Promise<TopicFacet[]> =>
   countBy("document_topic", { column: "document_type", value: typeId });
 export const getTypesForTopic = (topicId: Topic): Promise<TypeFacet[]> =>
   countBy("document_type", { column: "document_topic", value: topicId });
 
-// Sample documents for a single type/topic facet. Ordered by confidence
-// DESC so the most confidently labeled rows surface first.
 export interface SampleDocument {
   id: string;
   filename: string | null;
@@ -293,9 +284,6 @@ export const getSamplesByType = (typeId: DocumentType, limit = 5) =>
 export const getSamplesByTopic = (topicId: Topic, limit = 5) =>
   getSamples("document_topic", topicId, limit);
 
-// Per-facet language breakdown with API-style percentages (denominator =
-// sum of the top-N languages for the facet, matching what the API returns
-// in /documents.facets.languages). The caller can show the denominator.
 export interface FacetLanguage {
   code: string;
   count: number;
@@ -342,12 +330,10 @@ export const getLanguagesForType = (typeId: DocumentType, limit = 20) =>
 export const getLanguagesForTopic = (topicId: Topic, limit = 20) =>
   getLanguagesForFacet("document_topic", topicId, limit);
 
-// Confidence histogram: 8 ranges from below-0.3 to 0.9-1.0.
-// Counts are computed against the full classified set.
 export interface HistogramBin {
   range: string;
   count: number;
-  pct: number;
+  percent: number;
 }
 
 function isBucketCount(value: unknown): value is { bucket: string; count: number } {
@@ -374,7 +360,6 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
   `;
   const rows = checkRows(result, isBucketCount, "confidence bucket");
 
-  // Order high to low for display
   const order = [
     "0.9-1.0",
     "0.8-0.9",
@@ -391,6 +376,6 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
     const count = byBucket.get(b);
     return count === undefined
       ? []
-      : [{ range: b, count, pct: Math.round((1000 * count) / total) / 10 }];
+      : [{ range: b, count, percent: Math.round((1000 * count) / total) / 10 }];
   });
 }

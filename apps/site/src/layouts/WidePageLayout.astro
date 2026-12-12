@@ -30,7 +30,6 @@ const {
 
 const canonical = absoluteUrl(canonicalPath);
 const ogImageUrl = absoluteUrl('/og-image.png');
-// Escape `</` in JSON-LD so structured data cannot close the script tag early.
 const structuredDataJson = structuredData && JSON.stringify(structuredData).replace(/<\//g, '<\\/');
 ---
 
@@ -73,7 +72,7 @@ const structuredDataJson = structuredData && JSON.stringify(structuredData).repl
   </head>
   <body class="wide">
     <script>
-      import { installGrowthAttribution } from '../lib/growth-attribution.mjs';
+      import { installGrowthAttribution } from '../lib/growth-attribution';
       installGrowthAttribution({ sourceProject: 'docx_corpus', measurementId: 'G-C9QG5MXVL5' });
     </script>
     <Header active={active} />

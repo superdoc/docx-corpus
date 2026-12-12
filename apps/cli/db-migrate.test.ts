@@ -4,10 +4,9 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { SQL } from "bun";
 import { type DbDeps, psqlInvocation, runDb, runWithPsql } from "./commands/db";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
-// Each test runs against its own scratch database, created next to TEST_DATABASE_URL's and
-// dropped afterwards. Skips when TEST_DATABASE_URL is unset.
-const url = process.env.TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl() ?? "";
 const repoDb = resolve(import.meta.dir, "../../db");
 
 test("psql gets the password through PGPASSWORD, not its arguments", () => {

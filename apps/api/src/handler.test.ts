@@ -34,6 +34,10 @@ interface Call {
   params: unknown[];
 }
 
+function byLabel([a]: (string | number)[], [b]: (string | number)[]): number {
+  return String(a).localeCompare(String(b));
+}
+
 function fakeQuery(respond: (text: string, params: unknown[]) => Row[] = () => []) {
   const calls: Call[] = [];
   const query = async (text: string, params: unknown[] = []) => {
@@ -519,7 +523,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
     };
     expect(body.documents.map((d) => d.id)).toEqual(["raw", "other"]);
     expect(body.total).toBe(2);
-    expect(body.facets.types.map((t) => [t.id, t.count]).sort()).toEqual([
+    expect(body.facets.types.map((t) => [t.id, t.count]).sort(byLabel)).toEqual([
       ["forms", 1],
       ["legal", 1],
     ]);
@@ -579,7 +583,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("published documents", () => {
       languages: { code: string; count: number }[];
     };
     expect(body.hero).toMatchObject({ total_documents: 2, languages: 1 });
-    expect(body.types.map((t) => [t.id, t.count]).sort()).toEqual([
+    expect(body.types.map((t) => [t.id, t.count]).sort(byLabel)).toEqual([
       ["forms", 1],
       ["legal", 1],
     ]);

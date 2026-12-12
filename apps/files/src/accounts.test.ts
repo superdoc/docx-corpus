@@ -309,20 +309,23 @@ describe.skipIf(!url)("download key tables", () => {
   test.each([
     [API_LOGIN, "SELECT (email) ON download_accounts", "SELECT download_accounts.email"],
     [FILES_LOGIN, "SELECT ON documents", "SELECT documents.id"],
-  ])("the grants fail when %s can SET ROLE to, but not inherit, a role with %s", async (login, grant, error) => {
-    const extra = `extra_test_${process.pid}`;
-    await admin.unsafe(`CREATE ROLE ${extra}`);
-    await admin.unsafe(`GRANT ${grant} TO ${extra}`);
-    await admin.unsafe(`GRANT ${extra} TO ${login} WITH INHERIT FALSE`);
-    try {
-      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
-        `role ${login} can ${error} through role ${extra}`,
-      );
-    } finally {
-      await admin.unsafe(`DROP OWNED BY ${extra}`);
-      await admin.unsafe(`DROP ROLE ${extra}`);
-    }
-  });
+  ])(
+    "the grants fail when %s can SET ROLE to, but not inherit, a role with %s",
+    async (login, grant, error) => {
+      const extra = `extra_test_${process.pid}`;
+      await admin.unsafe(`CREATE ROLE ${extra}`);
+      await admin.unsafe(`GRANT ${grant} TO ${extra}`);
+      await admin.unsafe(`GRANT ${extra} TO ${login} WITH INHERIT FALSE`);
+      try {
+        await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(
+          `role ${login} can ${error} through role ${extra}`,
+        );
+      } finally {
+        await admin.unsafe(`DROP OWNED BY ${extra}`);
+        await admin.unsafe(`DROP ROLE ${extra}`);
+      }
+    },
+  );
 
   test.each([
     [API_LOGIN, "pg_read_all_data"],

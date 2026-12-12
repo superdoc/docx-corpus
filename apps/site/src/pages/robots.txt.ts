@@ -1,5 +1,5 @@
-import type { APIRoute } from 'astro';
-import { absoluteUrl } from '../lib/routes';
+import type { APIRoute } from "astro";
+import { absoluteUrl } from "../lib/routes";
 
 // /documents/ and /extracted/ are intentionally NOT disallowed.
 // X-Robots-Tag: noindex is applied to those paths via a Cloudflare Response
@@ -11,7 +11,7 @@ export const GET: APIRoute = async () => {
 
 User-agent: *
 Allow: /
-Sitemap: ${absoluteUrl('/sitemap.xml')}
+Sitemap: ${absoluteUrl("/sitemap.xml")}
 
 # AI-friendly content available at /llms.txt
 # See https://llmstxt.org for the specification
@@ -34,6 +34,6 @@ Disallow: /
 `;
 
   return new Response(body, {
-    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 };

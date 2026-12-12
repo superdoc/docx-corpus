@@ -168,7 +168,7 @@ export default {
               })
             : undefined;
         return handleKeysApi(apiRequest, {
-          authenticate: clerk?.authenticate,
+          authenticate: clerk && ((authRequest) => clerk.authenticate(authRequest)),
           lookupUser: (userId) => {
             if (!clerk) throw new Error("Clerk is not configured");
             return clerk.lookupUser(userId);

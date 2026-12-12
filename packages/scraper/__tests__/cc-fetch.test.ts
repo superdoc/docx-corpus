@@ -216,30 +216,30 @@ describe("lambdaSource", () => {
     );
   });
 
-  test.each([
-    "staged",
-    "exists",
-  ] as const)("rejects %s results with missing or zero bytes", async (status) => {
-    for (const sizeBytes of [undefined, 0]) {
-      const source = lambdaSource({
-        invoke: async ({ records }) => ({
-          results: records.map(({ url }) => ({
-            url,
-            status,
-            sha256: SHA,
-            sizeBytes,
-            stagingKey: STAGED,
-          })),
-        }),
-        staging,
-        invocations: 1,
-        batchSize: 1,
-      });
-      await expect(source.fetch(record("https://a.example/x.docx"), fetchOptions)).rejects.toThrow(
-        "Unexpected cc-fetch result",
-      );
-    }
-  });
+  test.each(["staged", "exists"] as const)(
+    "rejects %s results with missing or zero bytes",
+    async (status) => {
+      for (const sizeBytes of [undefined, 0]) {
+        const source = lambdaSource({
+          invoke: async ({ records }) => ({
+            results: records.map(({ url }) => ({
+              url,
+              status,
+              sha256: SHA,
+              sizeBytes,
+              stagingKey: STAGED,
+            })),
+          }),
+          staging,
+          invocations: 1,
+          batchSize: 1,
+        });
+        await expect(
+          source.fetch(record("https://a.example/x.docx"), fetchOptions),
+        ).rejects.toThrow("Unexpected cc-fetch result");
+      }
+    },
+  );
 
   test("rejects a staging key outside incoming/{sha256}/", async () => {
     const source = lambdaSource({
@@ -380,17 +380,19 @@ describe("processRecord with cc-fetch results", () => {
     ]);
   });
 
-  test.each([
-    "storage_failed",
-    "fetch_failed",
-  ] as const)("a Lambda staging failure (%s) records the failed URL and rejects", async (status) => {
-    const outcomes: Outcome[] = [];
-    const error = "R2 upload failed: socket hang up";
-    await expect(
-      run(WORD, { status, error }, fakeBucket().staging, {}, (doc) => outcomes.push(doc)),
-    ).rejects.toThrow(error);
-    expect(outcomes).toMatchObject([{ source_url: WORD, status: "failed", error_message: error }]);
-  });
+  test.each(["storage_failed", "fetch_failed"] as const)(
+    "a Lambda staging failure (%s) records the failed URL and rejects",
+    async (status) => {
+      const outcomes: Outcome[] = [];
+      const error = "R2 upload failed: socket hang up";
+      await expect(
+        run(WORD, { status, error }, fakeBucket().staging, {}, (doc) => outcomes.push(doc)),
+      ).rejects.toThrow(error);
+      expect(outcomes).toMatchObject([
+        { source_url: WORD, status: "failed", error_message: error },
+      ]);
+    },
+  );
 
   test("a failed promotion records the failure and cleans up the staged copy", async () => {
     const bucket = fakeBucket([STAGED]);

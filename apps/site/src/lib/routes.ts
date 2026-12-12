@@ -1,15 +1,15 @@
-export const SITE = 'https://docxcorp.us';
+export const SITE = "https://docxcorp.us";
 
 export const routes = {
-  home: () => '/',
-  dataset: () => '/dataset',
-  classification: () => '/classification',
-  quality: () => '/quality',
-  download: () => '/download',
-  keys: () => '/keys',
-  typesIndex: () => '/types',
+  home: () => "/",
+  dataset: () => "/dataset",
+  classification: () => "/classification",
+  quality: () => "/quality",
+  download: () => "/download",
+  keys: () => "/keys",
+  typesIndex: () => "/types",
   type: (id: string) => `/types/${id}`,
-  topicsIndex: () => '/topics',
+  topicsIndex: () => "/topics",
   topic: (id: string) => `/topics/${id}`,
 } as const;
 

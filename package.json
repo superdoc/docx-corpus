@@ -15,19 +15,21 @@
     "dev:site": "secretspec run --profile development -- bun run --cwd apps/site dev",
     "dev:api": "secretspec run --profile development -- bun run --cwd apps/api dev",
     "dev:files": "secretspec run --profile development -- bun run --cwd apps/files dev",
-    "lint": "biome check",
+    "lint": "vp check",
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun test",
     "build": "bun run --cwd apps/cli build",
     "setup:extractor": "bun run --cwd packages/extractor setup",
-    "prepare": "lefthook install",
+    "prepare": "vp config",
     "test:growth": "node --test tests/growth-attribution.test.mjs",
     "check:python": "uv run --project ml --locked ruff check && uv run --project ml --locked ruff format --check && uv run --project ml --locked pyright && uv run --project ml --locked python -I ml/test_label_records.py && uv run --project ml --locked python -I ml/test_export_hf.py && uv run --project ml --locked python -I ml/test_classify.py && python3 -I scripts/test_fix_trailing_warc_bytes.py"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.6",
     "@types/bun": "1.3.10",
-    "lefthook": "^1.11.13",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "vite-plus": "1.10.0"
+  },
+  "engines": {
+    "node": "^22.22.1 || >=24.11.0"
   }
 }

@@ -29,7 +29,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "22"
 
       - uses: oven-sh/setup-bun@v2
 
@@ -38,7 +38,7 @@ jobs:
       - name: Growth attribution privacy tests
         run: bun run test:growth
 
-      - name: Lint
+      - name: Lint and format
         run: bun run lint
 
       - name: Type check

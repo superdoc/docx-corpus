@@ -66,24 +66,34 @@ const ACCOUNT_COLUMNS = `email, name, company, building, building_note,
 const KEY_COLUMNS = `prefix, ${ISO("created_at")} AS created_at,
   last_used_on::text AS last_used_on, ${ISO("revoked_at")} AS revoked_at`;
 
+function text(row: Record<string, unknown>, column: string): string {
+  const value = row[column];
+  if (typeof value !== "string") throw new Error(`Expected "${column}" to be text`);
+  return value;
+}
+
+function nullableText(row: Record<string, unknown>, column: string): string | null {
+  return row[column] === null ? null : text(row, column);
+}
+
 function toAccount(row: Record<string, unknown>): Account {
   return {
-    email: String(row.email),
-    name: row.name === null ? null : String(row.name),
-    company: row.company === null ? null : String(row.company),
+    email: text(row, "email"),
+    name: nullableText(row, "name"),
+    company: nullableText(row, "company"),
     building: BUILDING_CHOICES.find((choice) => choice === row.building) ?? "other",
-    buildingNote: row.building_note === null ? null : String(row.building_note),
+    buildingNote: nullableText(row, "building_note"),
     contactOptIn: row.contact_opt_in === true,
-    createdAt: String(row.created_at),
+    createdAt: text(row, "created_at"),
   };
 }
 
 function toKey(row: Record<string, unknown>): KeySummary {
   return {
-    prefix: String(row.prefix),
-    createdAt: String(row.created_at),
-    lastUsedOn: row.last_used_on === null ? null : String(row.last_used_on),
-    revokedAt: row.revoked_at === null ? null : String(row.revoked_at),
+    prefix: text(row, "prefix"),
+    createdAt: text(row, "created_at"),
+    lastUsedOn: nullableText(row, "last_used_on"),
+    revokedAt: nullableText(row, "revoked_at"),
   };
 }
 
@@ -162,7 +172,7 @@ export function createAccountStore(query: QueryFn, transaction: TransactionFn): 
          RETURNING key_hash`,
         [prefix, userId],
       );
-      return row ? { keyHash: String(row.key_hash) } : null;
+      return row ? { keyHash: text(row, "key_hash") } : null;
     },
   };
 }
@@ -174,7 +184,7 @@ export function createKeyDirectory(query: QueryFn): KeyDirectory {
         "SELECT prefix FROM download_keys WHERE key_hash = $1 AND revoked_at IS NULL",
         [keyHash],
       );
-      return row ? String(row.prefix) : null;
+      return row ? text(row, "prefix") : null;
     },
     async isActive(prefix) {
       const [row] = await query(

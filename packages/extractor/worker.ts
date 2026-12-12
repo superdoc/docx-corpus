@@ -157,7 +157,7 @@ class PythonWorker implements ExtractionWorker {
       throw new WorkerError(WORKER_CRASHED);
     }
     try {
-      this.proc.stdin.write(`${filePath}\n`);
+      await this.proc.stdin.write(`${filePath}\n`);
       await this.proc.stdin.flush();
     } catch (err) {
       throw new WorkerError(WORKER_CRASHED, { cause: err });

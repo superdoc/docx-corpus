@@ -113,7 +113,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     throw new ConfigError("takedown needs at least one --id or --url");
   }
   if (!reason) throw new ConfigError("takedown needs a --reason");
-  if ([...reason].length > MAX_REASON_LENGTH) {
+  if (Array.from(reason).length > MAX_REASON_LENGTH) {
     throw new ConfigError(`--reason must be at most ${MAX_REASON_LENGTH} characters`);
   }
 

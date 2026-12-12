@@ -7,6 +7,8 @@ Linkresult
 Field: Formvalue
 Ifresult
 Simpleresult
+☒ Checkedbox
+☐ Emptybox
 
 == markdown
 Dear Mergeresult
@@ -19,19 +21,24 @@ Ifresult
 
 Simpleresult
 
+☒ Checkedbox
+
+☐ Emptybox
+
 == stats
 {
  "altchunks": {},
  "fields": {
   "DATE": 1,
+  "FORMCHECKBOX": 2,
   "FORMTEXT": 1,
   "HYPERLINK": 1,
   "IF": 1,
   "MERGEFIELD": 2
  },
- "form_fields": 1,
+ "form_fields": 3,
  "inferred_headings": 0,
- "paragraphs": 5,
+ "paragraphs": 7,
  "sdt_tags": {},
  "sdt_types": {},
  "sections": 1

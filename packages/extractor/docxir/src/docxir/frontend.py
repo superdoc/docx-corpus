@@ -642,16 +642,15 @@ class Compiler:
             if not story.fields:
                 return
             f = story.fields.pop()
-            if f.phase == "instr":
-                self._close_instr(f)
-                if f.kind == "FORMCHECKBOX" and f.ff is not None and not story.suppressed():
-                    cb = f.ff.find(f"{WN}checkBox")
-                    checked = False
-                    if cb is not None:
-                        c = cb.find(f"{WN}checked")
-                        d = cb.find(f"{WN}default")
-                        checked = bool(on(c)) if c is not None else bool(ival(d, 0))
-                    para.pieces.append("☒" if checked else "☐")
+            self._close_instr(f)
+            if f.kind == "FORMCHECKBOX" and f.ff is not None and not story.suppressed():
+                cb = f.ff.find(f"{WN}checkBox")
+                checked = False
+                if cb is not None:
+                    c = cb.find(f"{WN}checked")
+                    d = cb.find(f"{WN}default")
+                    checked = bool(on(c)) if c is not None else bool(ival(d, 0))
+                para.pieces.append("☒" if checked else "☐")
 
     def _close_instr(self, f):
         if f.phase != "instr":

@@ -344,6 +344,9 @@ def fld(instr, result, ffdata=""):
         {"absent": "FORMTEXT"},
         {"absent": "Truebranch"},
         {"absent": "Nestedcode"},
+        {"contains": "☒ Checkedbox"},
+        {"contains": "☐ Emptybox"},
+        {"absent": "FORMCHECKBOX"},
     ],
 )
 def _fields():
@@ -366,7 +369,16 @@ def _fields():
         + r("Simpleresult")
         + "</w:fldSimple>",
     )
-    return write_docx(doc(merge + link + form + nested + simple))
+    checked = '<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="1"/></w:checkBox></w:ffData>'
+    empty = '<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="0"/></w:checkBox></w:ffData>'
+    boxes = p("", runs=fld(" FORMCHECKBOX ", "", checked) + r(" Checkedbox")) + p(
+        "",
+        runs=f'<w:r><w:fldChar w:fldCharType="begin">{empty}</w:fldChar></w:r>'
+        + '<w:r><w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r>'
+        + '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+        + r(" Emptybox"),
+    )
+    return write_docx(doc(merge + link + form + nested + simple + boxes))
 
 
 @case(

@@ -43,6 +43,9 @@ Each crawl must be completely filtered (see 'corpus crawls'). A crawl
 missing CDX shards is refused unless --allow-partial is passed. The run
 exits non-zero and leaves the manifest unchanged if reading the index,
 invoking the Lambda, storing a document or recording its outcome fails.
+With --fetch lambda it invokes the Lambda once with no records before
+scanning. If AWS refuses the credentials or cannot find the function, or R2
+refuses its keys, the run stops with an error and marks no records failed.
 Rerun the same command to retry interrupted uploads and Lambda requests.
 Use --retry-failed to also retry ordinary download and validation failures.
 

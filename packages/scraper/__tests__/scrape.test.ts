@@ -355,7 +355,10 @@ describe("scrape", () => {
       },
       createSource: () =>
         lambdaSource({
-          invoke: ccFetchInvoker(async () => response),
+          invoke: async (request) =>
+            request.records.length === 0
+              ? { results: [] }
+              : ccFetchInvoker(async () => response)(request),
           staging: { promote: async () => true, drop: async () => {} },
           invocations: 1,
           batchSize: 1,

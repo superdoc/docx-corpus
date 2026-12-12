@@ -26,6 +26,7 @@ export class SourceError extends Error {}
 
 export interface WarcSource {
   concurrency: number;
+  preflight?(): Promise<void>;
   fetch(record: CdxRecord, options: SourceFetchOptions): Promise<FetchedRecord>;
 }
 

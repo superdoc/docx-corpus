@@ -366,39 +366,44 @@ describe("scrape", () => {
     expect(calls.outcomes).toMatchObject([{ source_url: url, status: "failed" }]);
   });
 
-  test.each([null, { url: "https://b.example/x.docx", status: "fetch_failed", error: 42 }])(
-    "a malformed cc-fetch result fails only its own record (%#)",
-    async (bad) => {
-      const good = "https://a.example/x.docx";
-      const badUrl = "https://b.example/x.docx";
-      const payload = {
-        results: [{ url: good, status: "exists", sha256: "a".repeat(64), sizeBytes: 1024 }, bad],
-      };
-      const { deps, calls } = fakeDeps({
-        streamCdx: async function* () {
-          yield record(good);
-          yield record(badUrl);
-        },
-        createSource: () =>
-          lambdaSource({
-            invoke: ccFetchInvoker(async () => ({
-              StatusCode: 200,
-              Payload: new TextEncoder().encode(JSON.stringify(payload)),
-            })),
-            staging: { promote: async () => true, drop: async () => {} },
-            invocations: 1,
-            batchSize: 2,
-          }),
-      });
-      await scrape(options, deps);
-      expect(calls.manifest).toBe(1);
-      const byUrl = new Map(calls.outcomes.map((outcome) => [outcome.source_url, outcome]));
-      expect(byUrl.get(good)).toMatchObject({ status: "uploaded" });
-      expect(byUrl.get(badUrl)).toMatchObject({ status: "failed" });
-      expect(byUrl.get(badUrl)?.error_message).toStartWith("Unexpected cc-fetch result");
-      expect(byUrl.get(badUrl)?.id).toStartWith("failed-");
-    },
-  );
+  const badUrl = "https://b.example/x.docx";
+  const sha = "b".repeat(64);
+  test.each([
+    null,
+    { url: badUrl, status: "fetch_failed", error: 42 },
+    { url: badUrl, status: "exists", sha256: sha, sizeBytes: -1 },
+    { url: badUrl, status: "exists", sha256: sha, sizeBytes: 1.5 },
+    { url: badUrl, status: "exists", sha256: "not-a-sha", sizeBytes: 10 },
+    { url: badUrl, status: "staged", sha256: sha, sizeBytes: 10, stagingKey: `documents/${sha}` },
+  ])("a malformed cc-fetch result fails only its own record (%#)", async (bad) => {
+    const good = "https://a.example/x.docx";
+    const payload = {
+      results: [{ url: good, status: "exists", sha256: "a".repeat(64), sizeBytes: 1024 }, bad],
+    };
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record(good);
+        yield record(badUrl);
+      },
+      createSource: () =>
+        lambdaSource({
+          invoke: ccFetchInvoker(async () => ({
+            StatusCode: 200,
+            Payload: new TextEncoder().encode(JSON.stringify(payload)),
+          })),
+          staging: { promote: async () => true, drop: async () => {} },
+          invocations: 1,
+          batchSize: 2,
+        }),
+    });
+    await scrape(options, deps);
+    expect(calls.manifest).toBe(1);
+    const byUrl = new Map(calls.outcomes.map((outcome) => [outcome.source_url, outcome]));
+    expect(byUrl.get(good)).toMatchObject({ status: "uploaded" });
+    expect(byUrl.get(badUrl)).toMatchObject({ status: "failed" });
+    expect(byUrl.get(badUrl)?.error_message).toStartWith("Unexpected cc-fetch result");
+    expect(byUrl.get(badUrl)?.id).toStartWith("failed-");
+  });
 
   test("a failed database write fails the run without publishing", async () => {
     const { deps, calls } = fakeDeps({

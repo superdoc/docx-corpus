@@ -129,12 +129,9 @@ export function r2StagingFor(r2: R2Config): Staging {
 /** Maps one Lambda result to what processRecord expects; throws for a record that was not fetched. */
 export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
   const { status, sha256, sizeBytes, stagingKey, contentDisposition, error } = result;
-  if (
-    (error !== undefined && typeof error !== "string") ||
-    (contentDisposition !== undefined && typeof contentDisposition !== "string") ||
-    (sizeBytes !== undefined && (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0))
-  ) {
-    throw new SourceError(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+  const malformed = () => new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+  if (sizeBytes !== undefined && (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0)) {
+    throw malformed();
   }
   // Older cc-fetch versions report staging failures as fetch_failed.
   if (
@@ -152,20 +149,10 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
       contentDisposition,
     };
   }
-  const valid =
-    sizeBytes !== undefined &&
-    sizeBytes > 0 &&
-    typeof sha256 === "string" &&
-    /^[0-9a-f]{64}$/.test(sha256) &&
-    (status === "exists" ||
-      (status === "staged" &&
-        typeof stagingKey === "string" &&
-        isStagingKeyFor(stagingKey, sha256)));
-  if (!valid) throw new SourceError(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+  if (!sizeBytes || sha256 === undefined || !/^[0-9a-f]{64}$/.test(sha256)) throw malformed();
   const docx = { kind: "docx" as const, sha256, sizeBytes, contentDisposition };
-  if (status === "exists" || stagingKey === undefined) {
-    return { ...docx, save: async () => false, discard: async () => {} };
-  }
+  if (status === "exists") return { ...docx, save: async () => false, discard: async () => {} };
+  if (stagingKey === undefined || !isStagingKeyFor(stagingKey, sha256)) throw malformed();
   return {
     ...docx,
     save: () => staging.promote(stagingKey, documentKey(sha256)),

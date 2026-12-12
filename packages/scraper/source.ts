@@ -40,7 +40,7 @@ export function httpsSource(
       await options.rateLimiter?.acquire();
       const result = await fetchRecord(record, options);
       const { contentDisposition } = result;
-      const check = await inspectDocx(result.content);
+      const check = await inspectDocx(result.content, { warcTruncated: result.truncated });
       if (!check.valid) {
         return {
           kind: "invalid",

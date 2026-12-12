@@ -3,14 +3,9 @@ import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { RateLimiter } from "../rate-limiter";
 import { type FetchWarcRecord, httpsSource } from "../source";
 import { computeHash } from "../validation";
+import { docxBytes } from "../test-zip";
 
-const DOCX = new Uint8Array([
-  0x50,
-  0x4b,
-  0x03,
-  0x04,
-  ...new TextEncoder().encode("[Content_Types].xml word/document.xml ".repeat(4)),
-]);
+const DOCX = docxBytes();
 
 const record: CdxRecord = {
   url: "https://example.com/a.docx",
@@ -99,6 +94,26 @@ describe("httpsSource", () => {
       error: "File too small to be valid docx",
       contentDisposition: undefined,
     });
+  });
+
+  test("never stores a record Common Crawl marked truncated", async () => {
+    const writes: string[] = [];
+    const source = httpsSource(
+      {
+        writeIfNotExists: async (key) => {
+          writes.push(key);
+          return true;
+        },
+      },
+      1,
+      async () => ({ content: DOCX, contentLength: DOCX.length, truncated: "length" }),
+    );
+
+    expect(await source.fetch(record, { crawlId: "C" })).toMatchObject({
+      kind: "invalid",
+      error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
+    });
+    expect(writes).toEqual([]);
   });
 
   test("rethrows a fetch failure unchanged", async () => {

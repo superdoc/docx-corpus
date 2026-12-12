@@ -4,6 +4,7 @@ export interface WarcResult {
   content: Uint8Array;
   contentLength: number;
   contentDisposition?: string;
+  truncated?: string;
 }
 
 export function warcRange(offset: number | string, length: number | string): string {
@@ -37,12 +38,14 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
 
   const warcHeaderText = decoder.decode(data.slice(0, doubleCrlf));
   let warcContentLength: number | null = null;
+  let truncated: string | undefined;
   for (const line of warcHeaderText.split("\r\n")) {
     const digits = line.match(/^Content-Length:\s*(\d+)/i)?.[1];
-    if (digits !== undefined) {
+    if (digits !== undefined && warcContentLength === null) {
       warcContentLength = parseInt(digits, 10);
-      break;
     }
+    const reason = line.match(/^WARC-Truncated:\s*(.*?)\s*$/i)?.[1];
+    if (reason !== undefined && truncated === undefined) truncated = reason || "unspecified";
   }
 
   const httpStart = doubleCrlf + 4;
@@ -88,6 +91,7 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
     content,
     contentLength: content.length,
     ...(contentDisposition ? { contentDisposition } : {}),
+    ...(truncated === undefined ? {} : { truncated }),
   };
 }
 

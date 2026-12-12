@@ -1,113 +1,193 @@
 import { describe, expect, test } from "bun:test";
-import { computeHash, validateDocx } from "../validation";
+import { buildZip, CONTENT_TYPES, docxBytes, docxEntries, documentXml } from "../test-zip";
+import {
+  COMMON_CRAWL_TRUNCATION_BYTES,
+  computeHash,
+  INVALID_DOCX,
+  inspectDocx,
+  validateDocx,
+} from "../validation";
+
+const encoder = new TextEncoder();
+
+function indexOf(data: Uint8Array, text: string, from = 0): number {
+  const needle = encoder.encode(text);
+  outer: for (let i = from; i <= data.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (data[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  throw new Error(`${text} not found`);
+}
+
+function withZip64Records(zip: Uint8Array): Uint8Array {
+  const end = zip.length - 22;
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const entries = view.getUint16(end + 10, true);
+  const size = view.getUint32(end + 12, true);
+  const offset = view.getUint32(end + 16, true);
+
+  const record = new DataView(new ArrayBuffer(56));
+  record.setUint32(0, 0x06064b50, true);
+  record.setBigUint64(4, 44n, true);
+  record.setUint16(12, 45, true);
+  record.setUint16(14, 45, true);
+  record.setBigUint64(24, BigInt(entries), true);
+  record.setBigUint64(32, BigInt(entries), true);
+  record.setBigUint64(40, BigInt(size), true);
+  record.setBigUint64(48, BigInt(offset), true);
+
+  const locator = new DataView(new ArrayBuffer(20));
+  locator.setUint32(0, 0x07064b50, true);
+  locator.setBigUint64(8, BigInt(end), true);
+  locator.setUint32(16, 1, true);
+
+  const eocd = new DataView(new ArrayBuffer(22));
+  eocd.setUint32(0, 0x06054b50, true);
+  eocd.setUint16(8, 0xffff, true);
+  eocd.setUint16(10, 0xffff, true);
+  eocd.setUint32(12, 0xffffffff, true);
+  eocd.setUint32(16, 0xffffffff, true);
+
+  return new Uint8Array([
+    ...zip.subarray(0, end),
+    ...new Uint8Array(record.buffer),
+    ...new Uint8Array(locator.buffer),
+    ...new Uint8Array(eocd.buffer),
+  ]);
+}
 
 describe("validateDocx", () => {
-  function createValidDocxBytes(): Uint8Array {
-    const zipMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-    const content = new TextEncoder().encode(
-      "[Content_Types].xml word/document.xml padding to make it over one hundred bytes of total size which is the minimum",
-    );
-    const result = new Uint8Array(zipMagic.length + content.length);
-    result.set(zipMagic, 0);
-    result.set(content, zipMagic.length);
-    return result;
-  }
-
-  test("accepts valid DOCX with required markers", () => {
-    const data = createValidDocxBytes();
-    const result = validateDocx(data);
-    expect(result.isValid).toBe(true);
-    expect(result.error).toBeUndefined();
+  test("accepts a complete docx", async () => {
+    expect(await validateDocx(docxBytes())).toEqual({ isValid: true });
   });
 
-  test("rejects file smaller than 100 bytes", () => {
-    const data = new Uint8Array(50);
-    const result = validateDocx(data);
-    expect(result.isValid).toBe(false);
-    expect(result.error).toContain("too small");
+  test("accepts stored entries and an archive comment", async () => {
+    const entries = docxEntries().map((entry) => ({ ...entry, method: 0 as const }));
+    expect(await validateDocx(buildZip(entries, "made by a test"))).toEqual({ isValid: true });
   });
 
-  test("rejects file with wrong magic bytes", () => {
+  test("accepts a main document part with another name in word/", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "word/document2.xml", data: documentXml() },
+    ]);
+    expect(await validateDocx(zip)).toEqual({ isValid: true });
+  });
+
+  test("accepts a zip64 end of central directory", async () => {
+    expect(await validateDocx(withZip64Records(docxBytes()))).toEqual({ isValid: true });
+  });
+
+  test("rejects a file smaller than 100 bytes", async () => {
+    expect(await validateDocx(new Uint8Array(50))).toEqual({
+      isValid: false,
+      error: INVALID_DOCX.tooSmall,
+    });
+  });
+
+  test("rejects a file that does not start with a zip header", async () => {
     const data = new Uint8Array(150);
-    data.set(new TextEncoder().encode("NOT_A_ZIP_FILE"), 0);
-    const result = validateDocx(data);
-    expect(result.isValid).toBe(false);
-    expect(result.error).toContain("wrong magic bytes");
+    data.set(encoder.encode("NOT_A_ZIP_FILE"), 0);
+    expect((await validateDocx(data)).error).toBe(INVALID_DOCX.notZip);
   });
 
-  test("rejects ZIP missing [Content_Types].xml", () => {
-    const zipMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-    const content = new TextEncoder().encode(
-      "word/document.xml but no content types marker here padding for size",
+  test("rejects a truncated file whose text still names every part", async () => {
+    const zip = docxBytes("x".repeat(500));
+    const cut = zip.subarray(0, zip.length - 30);
+    expect(new TextDecoder().decode(cut)).toContain("[Content_Types].xml");
+    expect(new TextDecoder().decode(cut)).toContain("word/document.xml");
+    expect(await validateDocx(cut)).toEqual({ isValid: false, error: INVALID_DOCX.truncated });
+  });
+
+  test("names Common Crawl's 5 MiB limit when a file that size has no end of central directory", async () => {
+    const data = new Uint8Array(COMMON_CRAWL_TRUNCATION_BYTES);
+    data.set(docxBytes().subarray(0, 200), 0);
+    expect((await validateDocx(data)).error).toBe(INVALID_DOCX.truncatedAtCap);
+    expect((await validateDocx(data.subarray(0, data.length - 1))).error).toBe(
+      INVALID_DOCX.truncated,
     );
-    const data = new Uint8Array(zipMagic.length + content.length + 50);
-    data.set(zipMagic, 0);
-    data.set(content, zipMagic.length);
-
-    const result = validateDocx(data);
-    expect(result.isValid).toBe(false);
-    expect(result.error).toContain("[Content_Types].xml");
   });
 
-  test("rejects ZIP missing word/document.xml", () => {
-    const zipMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-    const content = new TextEncoder().encode(
-      "[Content_Types].xml but no document marker here padding to exceed size limit and make it over one hundred bytes total",
-    );
-    const data = new Uint8Array(zipMagic.length + content.length);
-    data.set(zipMagic, 0);
-    data.set(content, zipMagic.length);
-
-    const result = validateDocx(data);
-    expect(result.isValid).toBe(false);
-    expect(result.error).toContain("word/document");
+  test("rejects bytes after the end of the archive", async () => {
+    const zip = docxBytes();
+    const padded = new Uint8Array([...zip, 13, 10, 13, 10]);
+    expect((await validateDocx(padded)).error).toBe(INVALID_DOCX.excessBytes);
   });
 
-  test("accepts word/document without .xml suffix", () => {
-    const zipMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-    const content = new TextEncoder().encode(
-      "[Content_Types].xml word/document padding to make this long enough over one hundred bytes for size validation",
-    );
-    const data = new Uint8Array(zipMagic.length + content.length);
-    data.set(zipMagic, 0);
-    data.set(content, zipMagic.length);
-
-    const result = validateDocx(data);
-    expect(result.isValid).toBe(true);
+  test("rejects an entry whose bytes fail the CRC check", async () => {
+    const entries = docxEntries("Hello").map((entry) => ({ ...entry, method: 0 as const }));
+    const zip = buildZip(entries);
+    zip.set(encoder.encode("Jello"), indexOf(zip, "Hello"));
+    expect(await validateDocx(zip)).toEqual({
+      isValid: false,
+      error: `${INVALID_DOCX.integrity} (word/document.xml)`,
+    });
   });
 
-  test("handles binary data with embedded null bytes", () => {
-    const zipMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-    const textPart = new TextEncoder().encode("[Content_Types].xml word/document.xml");
-    const data = new Uint8Array(150);
-    data.set(zipMagic, 0);
-    data.set(new Uint8Array([0, 0, 0]), zipMagic.length);
-    data.set(textPart, zipMagic.length + 3);
+  test("rejects a deflated entry that does not inflate to its recorded size", async () => {
+    const zip = docxBytes();
+    const central = indexOf(zip, "word/document.xml", indexOf(zip, "word/document.xml") + 1) - 46;
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    view.setUint32(central + 24, view.getUint32(central + 24, true) + 1, true);
+    expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
+  });
 
-    const result = validateDocx(data);
-    expect(result.isValid).toBe(true);
+  test("rejects a central directory that points past its own end", async () => {
+    const zip = docxBytes();
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    view.setUint32(zip.length - 22 + 12, zip.length, true);
+    expect((await validateDocx(zip)).error).toBe(INVALID_DOCX.badCentralDirectory);
+  });
+
+  test("rejects a zip without [Content_Types].xml", async () => {
+    const zip = buildZip([{ name: "word/document.xml", data: documentXml("x".repeat(100)) }]);
+    expect((await validateDocx(zip)).error).toBe(INVALID_DOCX.noContentTypes);
+  });
+
+  test("rejects an Office file with no Word document part", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "xl/workbook.xml", data: "<workbook/>" },
+    ]);
+    expect((await validateDocx(zip)).error).toBe(INVALID_DOCX.noDocument);
+  });
+});
+
+describe("inspectDocx", () => {
+  test("rejects a record Common Crawl marked truncated, even when the zip reads", async () => {
+    const check = await inspectDocx(docxBytes(), { warcTruncated: "length" });
+    expect(check).toEqual({
+      valid: false,
+      sizeBytes: docxBytes().length,
+      error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
+    });
+  });
+
+  test("hashes a valid docx", async () => {
+    const data = docxBytes();
+    expect(await inspectDocx(data)).toEqual({
+      valid: true,
+      sha256: await computeHash(data),
+      sizeBytes: data.length,
+    });
   });
 });
 
 describe("computeHash", () => {
   test("produces consistent hash for same input", async () => {
-    const data = new TextEncoder().encode("test data");
-    const hash1 = await computeHash(data);
-    const hash2 = await computeHash(data);
-    expect(hash1).toBe(hash2);
+    const data = encoder.encode("test data");
+    expect(await computeHash(data)).toBe(await computeHash(data));
   });
 
   test("produces different hash for different input", async () => {
-    const data1 = new TextEncoder().encode("test data 1");
-    const data2 = new TextEncoder().encode("test data 2");
-    const hash1 = await computeHash(data1);
-    const hash2 = await computeHash(data2);
-    expect(hash1).not.toBe(hash2);
+    expect(await computeHash(encoder.encode("test data 1"))).not.toBe(
+      await computeHash(encoder.encode("test data 2")),
+    );
   });
 
   test("handles empty data", async () => {
-    const data = new Uint8Array(0);
-    const hash = await computeHash(data);
-    expect(hash).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(await computeHash(new Uint8Array(0))).toBe(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
   });
 });

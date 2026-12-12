@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type CcFetchRecord, computeHash } from "@docx-corpus/scraper/core";
 import { awsDeps, createHandler, type Deps } from "./index";
+import { docxBytes } from "@docx-corpus/scraper/test-zip";
 
 function first<T>(items: T[]): T {
   const [item] = items;
@@ -8,15 +9,9 @@ function first<T>(items: T[]): T {
   return item;
 }
 
-const DOCX = new Uint8Array([
-  0x50,
-  0x4b,
-  0x03,
-  0x04,
-  ...new TextEncoder().encode("[Content_Types].xml word/document.xml ".repeat(4)),
-]);
+const DOCX = docxBytes();
 
-function gzippedWarc(body: Uint8Array, httpHeaders = "") {
+function gzippedWarc(body: Uint8Array, httpHeaders = "", warcHeaders = "") {
   const http = new Uint8Array([
     ...new TextEncoder().encode(
       `HTTP/1.1 200 OK\r\n${httpHeaders}Content-Length: ${body.length}\r\n\r\n`,
@@ -25,7 +20,7 @@ function gzippedWarc(body: Uint8Array, httpHeaders = "") {
   ]);
   const warc = new Uint8Array([
     ...new TextEncoder().encode(
-      `WARC/1.0\r\nWARC-Type: response\r\nContent-Length: ${http.length}\r\n\r\n`,
+      `WARC/1.0\r\nWARC-Type: response\r\n${warcHeaders}Content-Length: ${http.length}\r\n\r\n`,
     ),
     ...http,
     13,
@@ -139,6 +134,31 @@ describe("cc-fetch", () => {
         error: "File too small to be valid docx",
       },
     ]);
+    expect(calls.puts).toEqual([]);
+  });
+
+  test("reports a docx cut off before its central directory as invalid and uploads nothing", async () => {
+    const cut = DOCX.subarray(0, DOCX.length - 10);
+    const { deps, calls } = fakeDeps({ getRange: async () => gzippedWarc(cut) });
+    expect((await run(deps)).results).toEqual([
+      {
+        url: record().url,
+        status: "invalid",
+        sizeBytes: cut.length,
+        error: "File is truncated: no end of central directory",
+      },
+    ]);
+    expect(calls.puts).toEqual([]);
+  });
+
+  test("reports a record Common Crawl marked truncated as invalid and uploads nothing", async () => {
+    const { deps, calls } = fakeDeps({
+      getRange: async () => gzippedWarc(DOCX, "", "WARC-Truncated: length\r\n"),
+    });
+    expect(first((await run(deps)).results)).toMatchObject({
+      status: "invalid",
+      error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
+    });
     expect(calls.puts).toEqual([]);
   });
 

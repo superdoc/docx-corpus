@@ -9,6 +9,7 @@ import { type ProcessContext, processRecord } from "../scraper";
 import { type FetchWarcRecord, httpsSource, type WarcSource } from "../source";
 import { computeHash } from "../validation";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { docxBytes } from "../test-zip";
 
 const url = testDatabaseUrl() ?? "";
 
@@ -31,17 +32,11 @@ const storage: Storage = {
 };
 
 const INVALID = new TextEncoder().encode("not a docx file ".repeat(10));
-const DOCX = new Uint8Array([
-  0x50,
-  0x4b,
-  0x03,
-  0x04,
-  ...new TextEncoder().encode("[Content_Types].xml word/document.xml ".repeat(4)),
-]);
+const DOCX = docxBytes();
 const URL_A = "https://a.example/x.docx";
 const URL_B = "https://b.example/x.docx";
 const URL_C = "https://c.example/x.docx";
-const EDITED_DOCX = new Uint8Array([...DOCX, ...new TextEncoder().encode("edited")]);
+const EDITED_DOCX = docxBytes("edited");
 
 const returns = (content: Uint8Array) => async (): Promise<WarcResult> => ({
   content,

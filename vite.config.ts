@@ -4,8 +4,11 @@ export default defineConfig({
   staged: { "*": "vp check --fix" },
   fmt: { ignorePatterns: ["**/*.md", "**/*.toml", "ml/**"] },
   lint: {
+    jsPlugins: ["./scripts/no-comments.js"],
+    ignorePatterns: ["db/migrations/**"],
     options: { typeAware: true, typeCheck: true, denyWarnings: true },
     rules: {
+      "comments/no-comments": "error",
       "no-console": "error",
       "typescript/consistent-type-assertions": ["error", { assertionStyle: "never" }],
       "typescript/no-explicit-any": "error",

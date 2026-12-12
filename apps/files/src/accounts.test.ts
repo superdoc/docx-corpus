@@ -262,16 +262,31 @@ describe.skipIf(!url)("download key tables", () => {
     }
   });
 
-  test("the grants fail when the API role can write through another role", async () => {
+  test.each([
+    ["INSERT ON documents"],
+    ["UPDATE (status) ON documents"],
+  ])("the grants fail when the API role can write through another role (%s)", async (grant) => {
     const writer = `writer_test_${process.pid}`;
     await admin.unsafe(`CREATE ROLE ${writer}`);
-    await admin.unsafe(`GRANT INSERT ON documents TO ${writer}`);
+    await admin.unsafe(`GRANT ${grant} TO ${writer}`);
     await admin.unsafe(`GRANT ${writer} TO ${API_ROLE}`);
     try {
       await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(/can still write documents/);
     } finally {
       await admin.unsafe(`DROP OWNED BY ${writer}`);
       await admin.unsafe(`DROP ROLE ${writer}`);
+    }
+  });
+
+  test.each([
+    ["pg_read_all_data", /can still read download_accounts\.email/],
+    ["pg_write_all_data", /can still write/],
+  ])("the grants fail when an API login member is also in %s", async (role, error) => {
+    await admin.unsafe(`GRANT ${role} TO ${API_LOGIN}`);
+    try {
+      await expect(runGrants(FILES_ROLE, API_ROLE)).rejects.toThrow(error);
+    } finally {
+      await admin.unsafe(`REVOKE ${role} FROM ${API_LOGIN}`);
     }
   });
 

@@ -22,9 +22,10 @@
 -- It first takes back whatever the roles had on every table, such as SELECT
 -- from ALTER DEFAULT PRIVILEGES, and whatever PUBLIC had on the download key
 -- tables. It fails if either role can log in, if a login member doesn't inherit
--- its group's privileges, if api_role can write a table or create one, or if
--- api_role can read emails through a role it belongs to (pg_read_all_data, a
--- read-only group).
+-- its group's privileges, or if api_role or one of its login members can write
+-- a table or a column of one, create a table, or read emails through a role it
+-- belongs to (pg_read_all_data, a read-only group, or Neon's neon_superuser,
+-- which roles made in the Neon Console or API join).
 
 BEGIN;
 
@@ -64,6 +65,7 @@ DECLARE
   files_role text := current_setting('worker_roles.files_role');
   group_role text;
   member text;
+  reader text;
   writable text;
 BEGIN
   FOREACH group_role IN ARRAY ARRAY[api_role, files_role] LOOP
@@ -84,22 +86,33 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  SELECT c.relname INTO writable
-  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-    AND has_table_privilege(api_role, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
-  ORDER BY c.relname LIMIT 1;
-  IF writable IS NOT NULL THEN
-    RAISE EXCEPTION 'api_role % can still write % through another role or PUBLIC', api_role, writable;
-  END IF;
-  IF has_schema_privilege(api_role, 'public', 'CREATE') THEN
-    RAISE EXCEPTION 'api_role % can create tables in schema public through another role or PUBLIC',
-      api_role;
-  END IF;
-  IF has_column_privilege(api_role, 'download_accounts', 'email', 'SELECT') THEN
-    RAISE EXCEPTION 'api_role % can still read download_accounts.email through another role',
-      api_role;
-  END IF;
+  -- The Workers connect as api_role's login members, which may belong to other roles too.
+  FOR reader IN
+    SELECT api_role
+    UNION ALL
+    SELECT m.rolname FROM pg_auth_members a
+    JOIN pg_roles g ON g.oid = a.roleid
+    JOIN pg_roles m ON m.oid = a.member
+    WHERE g.rolname = api_role AND m.rolcanlogin AND NOT a.admin_option
+  LOOP
+    SELECT c.relname INTO writable
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+      AND (has_table_privilege(reader, c.oid, 'DELETE, TRUNCATE')
+           OR has_any_column_privilege(reader, c.oid, 'INSERT, UPDATE'))
+    ORDER BY c.relname LIMIT 1;
+    IF writable IS NOT NULL THEN
+      RAISE EXCEPTION 'role % can still write % through another role or PUBLIC', reader, writable;
+    END IF;
+    IF has_schema_privilege(reader, 'public', 'CREATE') THEN
+      RAISE EXCEPTION 'role % can create tables in schema public through another role or PUBLIC',
+        reader;
+    END IF;
+    IF has_column_privilege(reader, 'download_accounts', 'email', 'SELECT') THEN
+      RAISE EXCEPTION 'role % can still read download_accounts.email through another role',
+        reader;
+    END IF;
+  END LOOP;
 END
 $$;
 

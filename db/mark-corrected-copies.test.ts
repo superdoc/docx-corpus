@@ -128,6 +128,38 @@ describe.skipIf(!url)("corrected copies", () => {
     expect(await outcomes()).toEqual(reconciled);
   });
 
+  test("serving sees a raw classification committed while the correction waits", async () => {
+    await sql.unsafe(automate);
+    await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'clean-5'`;
+    const serving = new SQL({ url: url as string, max: 1 });
+    try {
+      await serving.unsafe(`SET search_path TO ${schema}`);
+      const [writer] = await serving`SELECT pg_backend_pid() AS pid`;
+      const { correction } = await sql.begin(async (tx) => {
+        await tx`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-5'`;
+        const correction = serving`
+          UPDATE document_corrections SET served_at = NOW() WHERE raw_id = 'raw-5'
+        `.execute();
+
+        // Wait for the serving transaction to reach the row lock before committing.
+        const deadline = Date.now() + 2000;
+        while (true) {
+          const [row] = await tx`
+            SELECT pg_backend_pid() = ANY(pg_blocking_pids(${writer.pid})) AS blocked
+          `;
+          if (row.blocked) break;
+          if (Date.now() >= deadline) throw new Error("Serving never waited for classification");
+          await Bun.sleep(5);
+        }
+        return { correction };
+      });
+      await correction;
+      expect(await outcomes()).toContain("clean-5 duplicate duplicate content of raw-5");
+    } finally {
+      await serving.close();
+    }
+  });
+
   test("inserting served corrections picks the lowest uploaded raw ID", async () => {
     await sql.unsafe(automate);
     await sql`DELETE FROM document_corrections WHERE raw_id IN ('raw-3', 'raw-5')`;

@@ -2,8 +2,9 @@ name = "docx-corpus-site"
 compatibility_date = "2026-12-01"
 workers_dev = false
 
-# docxcorp.us/* routes here. documents/*, extracted/*, manifest.txt* and data/*
-# have Worker-less routes, so the docx-corpus bucket's custom domain serves them.
+# docxcorp.us/* routes here. documents/* routes to docx-corpus-files (apps/files).
+# extracted/*, manifest.txt* and data/* have Worker-less routes, so the
+# docx-corpus bucket's custom domain serves them.
 [assets]
 directory = "./dist"
 html_handling = "drop-trailing-slash"

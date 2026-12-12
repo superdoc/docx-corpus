@@ -67,6 +67,10 @@ jobs:
         working-directory: apps/site
         run: bunx wrangler deploy --dry-run
 
+      - name: Check files Worker config
+        working-directory: apps/files
+        run: bunx wrangler deploy --dry-run
+
   python:
     runs-on: ubuntu-latest
 

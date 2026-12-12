@@ -1,0 +1,15 @@
+{
+  "name": "docx-corpus-files",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260307.1",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.71.0"
+  }
+}

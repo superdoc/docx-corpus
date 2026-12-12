@@ -4,6 +4,7 @@
     "includes": [
       "apps/api/src/**",
       "apps/cc-fetch/*.ts",
+      "apps/files/src/**",
       "apps/cdx-filter/*.ts",
       "apps/cli/**/*.ts",
       "packages/**/*.ts"

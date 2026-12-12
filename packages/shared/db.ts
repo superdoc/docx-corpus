@@ -76,6 +76,21 @@ export interface TakedownPlan {
   fileIds: string[];
 }
 
+/** A signed-up downloader from docxcorp.us/keys, with their answers and key usage. */
+export interface DownloadAccount {
+  created_on: string;
+  email: string;
+  name: string | null;
+  company: string | null;
+  building: string;
+  building_note: string | null;
+  contact_opt_in_on: string | null;
+  active_keys: number;
+  downloads_recent: number;
+  downloads_total: number;
+  last_used_on: string | null;
+}
+
 interface OutcomeKey {
   id: string;
   source_url: string;
@@ -157,6 +172,10 @@ export interface DbClient {
     byType: Record<string, number>;
   }>;
   getExtractionStats(): Promise<{ extracted: number; pending: number; errors: number }>;
+
+  // Download keys
+  /** Accounts, newest first, with downloads in the last `days` UTC days (today included) and in total. */
+  getDownloadAccounts(days: number): Promise<DownloadAccount[]>;
 
   close(): Promise<void>;
 }
@@ -480,6 +499,34 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         FROM documents
       `;
       return result[0];
+    },
+
+    async getDownloadAccounts(days) {
+      return sql<DownloadAccount[]>`
+        SELECT
+          (a.created_at AT TIME ZONE 'UTC')::date::text AS created_on, a.email, a.name, a.company, a.building,
+          a.building_note, (a.contact_opt_in_at AT TIME ZONE 'UTC')::date::text AS contact_opt_in_on,
+          COALESCE(k.active_keys, 0)::int AS active_keys,
+          COALESCE(u.recent, 0)::int AS downloads_recent,
+          COALESCE(u.total, 0)::int AS downloads_total,
+          k.last_used_on::text AS last_used_on
+        FROM download_accounts a
+        LEFT JOIN (
+          SELECT clerk_user_id, COUNT(*) FILTER (WHERE revoked_at IS NULL) AS active_keys,
+                 MAX(last_used_on) AS last_used_on
+          FROM download_keys GROUP BY clerk_user_id
+        ) k ON k.clerk_user_id = a.clerk_user_id
+        LEFT JOIN (
+          SELECT k.clerk_user_id,
+                 SUM(u.downloads) FILTER (
+                   WHERE u.day > (NOW() AT TIME ZONE 'UTC')::date - ${days}::int
+                 ) AS recent,
+                 SUM(u.downloads) AS total
+          FROM download_key_usage u JOIN download_keys k ON k.prefix = u.key_prefix
+          GROUP BY k.clerk_user_id
+        ) u ON u.clerk_user_id = a.clerk_user_id
+        ORDER BY a.created_at DESC
+      `;
     },
 
     async close() {

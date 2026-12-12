@@ -7,6 +7,11 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json"
   },
+  "dependencies": {
+    "@clerk/backend": "^3.38.0",
+    "@docx-corpus/shared": "workspace:*",
+    "@neondatabase/serverless": "^1.2.2"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260307.1",
     "typescript": "^6.0.3",

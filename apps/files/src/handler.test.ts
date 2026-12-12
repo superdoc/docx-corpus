@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  EXPIRED_LINK_MESSAGE,
+  generateKey,
+  INVALID_KEY_MESSAGE,
+  importSigningKey,
+  SIGNED_URL_TTL_SECONDS,
+  signDocumentQuery,
+} from "@docx-corpus/shared/download-keys";
+import {
   type ByteRange,
   type DocumentBucket,
   type HandlerDeps,
@@ -106,6 +114,9 @@ function deps(overrides: Partial<HandlerDeps> = {}): HandlerDeps {
   return {
     bucket: fakeBucket().bucket,
     meter: fakeMeter().meter,
+    keys: { prefixForKey: async () => null, isActive: async () => false },
+    keyUsage: { record: async () => {} },
+    keysApi: async () => new Response("keys api", { status: 418 }),
     now: () => new Date("2026-12-11T12:00:00Z"),
     waitUntil: () => {},
     ...overrides,
@@ -622,5 +633,200 @@ describe("usage report", () => {
       headers: { Authorization: `Bearer ${TOKEN}` },
     });
     expect(response.status).toBe(405);
+  });
+});
+
+describe("downloads with a key", () => {
+  const IP = "203.0.113.7";
+  const KEY = generateKey();
+  const NOW = new Date("2026-12-11T12:00:00Z");
+  const NOW_SECONDS = NOW.getTime() / 1000;
+  const SIGNING = importSigningKey("signing-secret");
+
+  function keyed(active: Set<string> = new Set([KEY.prefix])) {
+    const recorded: { prefix: string; day: string }[] = [];
+    const looked: string[] = [];
+    const { meter, recorded: anonymous } = fakeMeter();
+    const pending: Promise<unknown>[] = [];
+    const overrides: Partial<HandlerDeps> = {
+      meter,
+      keys: {
+        async prefixForKey(key) {
+          looked.push(key);
+          return key === KEY.key && active.has(KEY.prefix) ? KEY.prefix : null;
+        },
+        isActive: async (prefix) => active.has(prefix),
+      },
+      keyUsage: {
+        async record(prefix, day) {
+          recorded.push({ prefix, day });
+        },
+      },
+      signingKey: SIGNING,
+      now: () => NOW,
+      waitUntil: (promise) => pending.push(promise),
+    };
+    async function get(path: string, init: RequestInit = {}, extra: Partial<HandlerDeps> = {}) {
+      const headers = new Headers(init.headers);
+      headers.set("CF-Connecting-IP", IP);
+      const response = await handleRequest(
+        request(path, { ...init, headers }),
+        deps({ ...overrides, ...extra }),
+      );
+      await Promise.all(pending);
+      return response;
+    }
+    return { get, recorded, anonymous, looked };
+  }
+
+  async function signedPath(exp = NOW_SECONDS + SIGNED_URL_TTL_SECONDS, kid = KEY.prefix) {
+    return `${URL_PATH}?${await signDocumentQuery(await SIGNING, ID, exp, kid)}`;
+  }
+
+  const bearer = (key: string) => ({ headers: { Authorization: `Bearer ${key}` } });
+
+  test("a valid key gets the file and counts against the key, not the anonymous meter", async () => {
+    const { get, recorded, anonymous } = keyed();
+    const response = await get(URL_PATH, bearer(KEY.key));
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+    expect(recorded).toEqual([{ prefix: KEY.prefix, day: "2026-12-11" }]);
+    expect(anonymous).toEqual([]);
+  });
+
+  test("a keyed HEAD, 304 or resumed range isn't counted", async () => {
+    const { get, recorded } = keyed();
+    await get(URL_PATH, { method: "HEAD", ...bearer(KEY.key) });
+    await get(URL_PATH, { headers: { ...bearer(KEY.key).headers, "If-None-Match": ETAG } });
+    await get(URL_PATH, { headers: { ...bearer(KEY.key).headers, Range: "bytes=500-" } });
+    expect(recorded).toEqual([]);
+  });
+
+  test("each keyed download is counted once", async () => {
+    const { get, recorded } = keyed();
+    for (let i = 0; i < 3; i++) await get(URL_PATH, bearer(KEY.key));
+    expect(recorded).toHaveLength(3);
+  });
+
+  test("a revoked key is 401 with how to get a new one", async () => {
+    const { get, recorded, anonymous } = keyed(new Set());
+    const response = await get(URL_PATH, bearer(KEY.key));
+    expect(response.status).toBe(401);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("www-authenticate")).toBe('Bearer realm="docxcorp.us"');
+    expect(await response.text()).toBe(INVALID_KEY_MESSAGE);
+    expect(recorded).toEqual([]);
+    expect(anonymous).toEqual([]);
+  });
+
+  for (const authorization of ["Bearer dxc_nope", "Bearer ", "bearer x y", `Bearer ${KEY.key}x`]) {
+    test(`a malformed key is 401 without a lookup: ${authorization}`, async () => {
+      const { get, looked } = keyed();
+      const response = await get(URL_PATH, { headers: { Authorization: authorization } });
+      expect(response.status).toBe(401);
+      expect(await response.text()).toContain("https://docxcorp.us/keys");
+      expect(looked).toEqual([]);
+    });
+  }
+
+  test("a 401 says nothing about whether the document exists", async () => {
+    const { get } = keyed(new Set());
+    const response = await get(`/documents/${"b".repeat(64)}.docx`, bearer(KEY.key));
+    expect(response.status).toBe(401);
+  });
+
+  test("other Authorization schemes download anonymously", async () => {
+    const { get, recorded, anonymous } = keyed();
+    const response = await get(URL_PATH, { headers: { Authorization: "Basic dXNlcjpwYXNz" } });
+    expect(response.status).toBe(200);
+    expect(recorded).toEqual([]);
+    expect(anonymous).toHaveLength(1);
+  });
+
+  test("when the key lookup fails, the download is served and metered anonymously", async () => {
+    const { get, recorded, anonymous } = keyed();
+    const response = await get(URL_PATH, bearer(KEY.key), {
+      keys: {
+        prefixForKey: () => Promise.reject(new Error("database unavailable")),
+        isActive: () => Promise.reject(new Error("database unavailable")),
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(recorded).toEqual([]);
+    expect(anonymous).toHaveLength(1);
+  });
+
+  test("a failed key count still serves the file", async () => {
+    const { get } = keyed();
+    const response = await get(URL_PATH, bearer(KEY.key), {
+      keyUsage: { record: () => Promise.reject(new Error("object unavailable")) },
+    });
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+  });
+
+  test("a valid signed URL gets the file and counts against its key", async () => {
+    const { get, recorded, anonymous } = keyed();
+    const response = await get(await signedPath());
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+    expect(recorded).toEqual([{ prefix: KEY.prefix, day: "2026-12-11" }]);
+    expect(anonymous).toEqual([]);
+  });
+
+  test("an expired signed URL is 401 with how to get a fresh manifest", async () => {
+    const { get, recorded } = keyed();
+    const response = await get(await signedPath(NOW_SECONDS - 1));
+    expect(response.status).toBe(401);
+    expect(await response.text()).toBe(EXPIRED_LINK_MESSAGE);
+    expect(recorded).toEqual([]);
+  });
+
+  test("a tampered signed URL is 401", async () => {
+    const { get } = keyed();
+    const valid = await signedPath();
+    const tampered = [
+      valid.replace(/exp=\d+/, `exp=${NOW_SECONDS + 60}`),
+      valid.replace(/sig=[^&]+/, "sig=AAAAAAAAAAAAAAAAAAAAAA"),
+      valid.replace(ID, "b".repeat(64)),
+      valid.replace(/&sig=[^&]+/, ""),
+    ];
+    for (const path of tampered) {
+      const response = await get(path);
+      expect(response.status).toBe(401);
+      expect(await response.text()).toBe(EXPIRED_LINK_MESSAGE);
+    }
+  });
+
+  test("a signed URL for a revoked key is 401", async () => {
+    const { get } = keyed(new Set());
+    const response = await get(await signedPath());
+    expect(response.status).toBe(401);
+    expect(await response.text()).toBe(INVALID_KEY_MESSAGE);
+  });
+
+  test("without a signing secret, signed parameters are ignored", async () => {
+    const { get, recorded, anonymous } = keyed();
+    const response = await get(await signedPath(), {}, { signingKey: undefined });
+    expect(response.status).toBe(200);
+    expect(recorded).toEqual([]);
+    expect(anonymous).toHaveLength(1);
+  });
+});
+
+describe("keys API route", () => {
+  test("hands /keys/api/* to the keys API", async () => {
+    const response = await handleRequest(request("/keys/api/account", { method: "PUT" }), deps());
+    expect(response.status).toBe(418);
+  });
+
+  test("turns a keys API failure into a 500 without details", async () => {
+    const response = await handleRequest(
+      request("/keys/api/account"),
+      deps({ keysApi: () => Promise.reject(new Error("connection string postgres://secret")) }),
+    );
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("secret");
   });
 });

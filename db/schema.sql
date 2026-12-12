@@ -183,3 +183,46 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     sha256 TEXT NOT NULL,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Free download keys (docxcorp.us/keys). The files Worker (apps/files) writes
+-- these as the role in db/download-key-grants.sql; the API reads only
+-- download_keys' prefix, key_hash and revoked_at to sign manifests.
+CREATE TABLE IF NOT EXISTS download_accounts (
+    clerk_user_id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,                               -- from Clerk, not from the form
+    name TEXT,
+    company TEXT,
+    building TEXT NOT NULL,                            -- "What are you building?"
+    building_note TEXT,
+    contact_opt_in_at TIMESTAMP WITH TIME ZONE,        -- when they agreed SuperDoc may contact them; NULL if not
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    CONSTRAINT valid_building CHECK (building IN (
+      'editor_or_renderer', 'document_ai_or_agent', 'research_or_ml', 'internal_tooling', 'other'
+    )),
+    CONSTRAINT short_account_fields CHECK (
+      char_length(email) <= 320 AND char_length(name) <= 200
+      AND char_length(company) <= 200 AND char_length(building_note) <= 500
+    )
+);
+
+CREATE TABLE IF NOT EXISTS download_keys (
+    prefix TEXT PRIMARY KEY,                           -- shown as dxc_<prefix>; the kid in signed URLs
+    key_hash TEXT NOT NULL UNIQUE,                     -- SHA-256 of the whole key; the key itself is never stored
+    clerk_user_id TEXT NOT NULL REFERENCES download_accounts(clerk_user_id),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    last_used_on DATE,
+    revoked_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT valid_prefix CHECK (prefix ~ '^[0-9a-f]{12}$'),
+    CONSTRAINT valid_key_hash CHECK (key_hash ~ '^[0-9a-f]{64}$')
+);
+
+CREATE INDEX IF NOT EXISTS idx_download_keys_user ON download_keys(clerk_user_id);
+
+-- Downloads per key per UTC day, written in batches by the files Worker.
+CREATE TABLE IF NOT EXISTS download_key_usage (
+    key_prefix TEXT NOT NULL REFERENCES download_keys(prefix),
+    day DATE NOT NULL,
+    downloads INTEGER NOT NULL CHECK (downloads >= 0),
+    PRIMARY KEY (key_prefix, day)
+);

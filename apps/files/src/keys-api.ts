@@ -1,0 +1,193 @@
+import { displayPrefix, generateKey, hashKey } from "@docx-corpus/shared/download-keys";
+import {
+  type Account,
+  type AccountAnswers,
+  type AccountStore,
+  BUILDING_CHOICES,
+  type KeySummary,
+  MAX_ACTIVE_KEYS,
+} from "./accounts";
+import type { KeyAccess } from "./key-access";
+
+export interface ClerkUser {
+  email: string | null;
+}
+
+export interface KeysApiDeps {
+  authenticate?: (request: Request) => Promise<string | null>;
+  lookupUser: (userId: string) => Promise<ClerkUser>;
+  accounts?: AccountStore;
+  keyAccess: Pick<KeyAccess, "forget">;
+}
+
+const MAX_BODY_BYTES = 4096;
+const LIMITS = { name: 200, company: 200, building_note: 500 } as const;
+const KEY_PATH = /^\/keys\/api\/keys\/(?:dxc_)?([0-9a-f]{12})$/;
+
+class BadRequest extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
+
+function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex", ...headers },
+  });
+}
+
+function error(message: string, status: number, headers: Record<string, string> = {}): Response {
+  return json({ error: message }, status, headers);
+}
+
+function accountJson(account: Account) {
+  return {
+    email: account.email,
+    name: account.name,
+    company: account.company,
+    building: account.building,
+    building_note: account.buildingNote,
+    contact_opt_in: account.contactOptIn,
+    created_at: account.createdAt,
+  };
+}
+
+function keyJson(key: KeySummary) {
+  return {
+    prefix: displayPrefix(key.prefix),
+    created_at: key.createdAt,
+    last_used_on: key.lastUsedOn,
+    revoked_at: key.revokedAt,
+  };
+}
+
+function optionalText(body: Record<string, unknown>, field: keyof typeof LIMITS): string | null {
+  const value = body[field];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new BadRequest(`"${field}" must be a string`);
+  const text = value.trim();
+  if (text.length > LIMITS[field]) {
+    throw new BadRequest(`"${field}" must be at most ${LIMITS[field]} characters`);
+  }
+  return text || null;
+}
+
+/** Reads the body as UTF-8 and stops at `MAX_BODY_BYTES`, whatever Content-Length says. */
+async function readText(request: Request): Promise<string> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new BadRequest("The request body is too large", 413);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+async function readAnswers(request: Request): Promise<AccountAnswers> {
+  if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
+    throw new BadRequest("Send the answers as application/json", 415);
+  }
+  const text = await readText(request);
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new BadRequest("The request body isn't valid JSON");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new BadRequest("The request body must be a JSON object");
+  }
+  const fields = body as Record<string, unknown>;
+  const building = BUILDING_CHOICES.find((choice) => choice === fields.building);
+  if (!building) {
+    throw new BadRequest(`"building" must be one of ${BUILDING_CHOICES.join(", ")}`);
+  }
+  if (fields.contact_opt_in !== undefined && typeof fields.contact_opt_in !== "boolean") {
+    throw new BadRequest('"contact_opt_in" must be true or false');
+  }
+  return {
+    name: optionalText(fields, "name"),
+    company: optionalText(fields, "company"),
+    building,
+    buildingNote: optionalText(fields, "building_note"),
+    contactOptIn: fields.contact_opt_in === true,
+  };
+}
+
+export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promise<Response> {
+  const { authenticate, accounts } = deps;
+  if (!authenticate || !accounts) return error("Keys aren't available right now", 503);
+  const userId = await authenticate(request);
+  if (!userId) {
+    return error("Sign in at https://docxcorp.us/keys", 401, { "WWW-Authenticate": "Bearer" });
+  }
+
+  const { pathname } = new URL(request.url);
+  const method = request.method;
+  try {
+    if (pathname === "/keys/api/account") {
+      if (method === "GET") {
+        const [account, keys] = await Promise.all([
+          accounts.account(userId),
+          accounts.keys(userId),
+        ]);
+        return json({
+          account: account && accountJson(account),
+          keys: keys.map(keyJson),
+          max_active_keys: MAX_ACTIVE_KEYS,
+        });
+      }
+      if (method === "PUT") {
+        const answers = await readAnswers(request);
+        const user = await deps.lookupUser(userId);
+        if (!user.email) return error("Your account has no email address", 400);
+        const account = await accounts.saveAccount(userId, user.email, answers);
+        return json({ account: accountJson(account) });
+      }
+      return error("Method not allowed", 405, { Allow: "GET, PUT" });
+    }
+
+    if (pathname === "/keys/api/keys") {
+      if (method !== "POST") return error("Method not allowed", 405, { Allow: "POST" });
+      const { key, prefix } = generateKey();
+      const result = await accounts.createKey(userId, prefix, await hashKey(key));
+      if (!result.ok) {
+        return result.reason === "no_account"
+          ? error("Answer the questions on https://docxcorp.us/keys first", 409)
+          : error(`You can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first.`, 409);
+      }
+      return json({ key, ...keyJson(result.key) }, 201);
+    }
+
+    const prefix = KEY_PATH.exec(pathname)?.[1];
+    if (prefix) {
+      if (method !== "DELETE") return error("Method not allowed", 405, { Allow: "DELETE" });
+      const revoked = await accounts.revokeKey(userId, prefix);
+      if (!revoked) return error("No such key", 404);
+      deps.keyAccess.forget(prefix, revoked.keyHash);
+      return json({ revoked: displayPrefix(prefix) });
+    }
+    return error("Not found", 404);
+  } catch (err) {
+    if (err instanceof BadRequest) return error(err.message, err.status);
+    throw err;
+  }
+}

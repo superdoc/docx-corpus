@@ -5,4 +5,4 @@ compatibility_date = "2025-03-01"
 [vars]
 CORS_ORIGIN = "https://docxcorp.us"
 
-# DATABASE_URL added via: wrangler secret put DATABASE_URL
+# Secrets: DATABASE_URL (read-only role) and URL_SIGNING_SECRET, uploaded by deploy-worker.yml.

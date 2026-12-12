@@ -1,4 +1,12 @@
 import {
+  bearerToken,
+  hashKey,
+  INVALID_KEY_MESSAGE,
+  keyPrefix,
+  SIGNED_URL_TTL_SECONDS,
+  signDocumentQuery,
+} from "@docx-corpus/shared/download-keys";
+import {
   DOCUMENT_TYPES,
   type DocumentType,
   isDocumentType,
@@ -21,6 +29,8 @@ export interface HandlerDeps {
   query: QueryFn;
   corsOrigin: string;
   cache?: { store: ResponseCache; waitUntil: (promise: Promise<unknown>) => void };
+  signingKey?: Promise<CryptoKey>;
+  now?: () => Date;
 }
 
 interface Facet<Id extends string> {
@@ -209,7 +219,8 @@ function withHeaders(response: Response, origin: string, isHead: boolean): Respo
   headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Content-Type");
   headers.set("Access-Control-Expose-Headers", "Link");
-  headers.set("Vary", "Origin");
+  const vary = response.headers.get("Vary");
+  headers.set("Vary", vary ? `Origin, ${vary}` : "Origin");
   return new Response(isHead ? null : response.body, { status: response.status, headers });
 }
 
@@ -285,8 +296,12 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
     // Bypasses the Cache API: a cache write can outrun a slow client and buffer the stream in memory.
     case "/manifest": {
       const filters = parseFilters(url.searchParams);
+      const authorization = request.headers.get("Authorization");
+      if (authorization !== null && /^bearer\b/i.test(authorization)) {
+        return handleSignedManifest(authorization, deps, filters, isHead);
+      }
       if (isHead) return new Response(null, { status: 200, headers: manifestHeaders(filters) });
-      return handleManifest(deps.query, filters);
+      return handleManifest(deps.query, filters, (id) => `${R2_BASE}${id}.docx\n`);
     }
     default:
       return json({ error: "Not found" }, 404);
@@ -501,16 +516,65 @@ function manifestFilename(filters: Filters): string {
   return `${parts.join("-")}-manifest.txt`;
 }
 
-function manifestHeaders(filters: Filters): HeadersInit {
+function manifestHeaders(filters: Filters, cacheControl = CACHE_CONTROL): HeadersInit {
   return {
     "Content-Type": "text/plain; charset=utf-8",
     "Content-Disposition": `attachment; filename="${manifestFilename(filters)}"`,
-    "Cache-Control": CACHE_CONTROL,
+    "Cache-Control": cacheControl,
+    Vary: "Authorization",
   };
 }
 
+function plainText(body: string, status: number, headers: HeadersInit = {}): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...headers,
+    },
+  });
+}
+
+// With a valid key, every URL is signed for SIGNED_URL_TTL_SECONDS and names the key.
+async function handleSignedManifest(
+  authorization: string,
+  deps: HandlerDeps,
+  filters: Filters,
+  isHead: boolean,
+): Promise<Response> {
+  const key = bearerToken(authorization);
+  const unauthorized = () =>
+    plainText(INVALID_KEY_MESSAGE, 401, { "WWW-Authenticate": 'Bearer realm="docxcorp.us"' });
+  if (!key || !keyPrefix(key)) return unauthorized();
+  if (!deps.signingKey) {
+    return plainText("Signed manifests aren't available right now. Try again later.\n", 503);
+  }
+  const [row] = await deps.query(
+    "SELECT prefix FROM download_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+    [await hashKey(key)],
+  );
+  if (!row) return unauthorized();
+  const headers = manifestHeaders(filters, "private, no-store");
+  if (isHead) return new Response(null, { status: 200, headers });
+  const signingKey = await deps.signingKey;
+  const kid = String(row.prefix);
+  const exp = Math.floor((deps.now?.() ?? new Date()).getTime() / 1000) + SIGNED_URL_TTL_SECONDS;
+  return handleManifest(
+    deps.query,
+    filters,
+    async (id) => `${R2_BASE}${id}.docx?${await signDocumentQuery(signingKey, id, exp, kid)}\n`,
+    headers,
+  );
+}
+
 // Neon's HTTP driver caps a response at 64 MB, so IDs are read in keyset pages and streamed.
-async function handleManifest(query: QueryFn, filters: Filters): Promise<Response> {
+async function handleManifest(
+  query: QueryFn,
+  filters: Filters,
+  line: (id: string) => string | Promise<string>,
+  headers = manifestHeaders(filters),
+): Promise<Response> {
   const { where, params, paramIndex } = buildFilters(filters);
   const text = `SELECT id FROM documents WHERE ${where} AND id > $${paramIndex}
                 ORDER BY id LIMIT $${paramIndex + 1}`;
@@ -528,7 +592,8 @@ async function handleManifest(query: QueryFn, filters: Filters): Promise<Respons
         controller.close();
         return;
       }
-      controller.enqueue(encoder.encode(rows.map((r) => `${R2_BASE}${r.id}.docx\n`).join("")));
+      const lines = await Promise.all(rows.map((r) => line(r.id)));
+      controller.enqueue(encoder.encode(lines.join("")));
       emitted += rows.length;
       const remaining = MANIFEST_MAX_URLS - emitted;
       if (rows.length < requested || remaining === 0) {
@@ -540,5 +605,5 @@ async function handleManifest(query: QueryFn, filters: Filters): Promise<Respons
     },
   });
 
-  return new Response(body, { status: 200, headers: manifestHeaders(filters) });
+  return new Response(body, { status: 200, headers });
 }

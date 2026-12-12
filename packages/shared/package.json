@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
+    "./download-keys": "./download-keys.ts",
     "./taxonomy": "./taxonomy.ts",
     "./storage/keys": "./storage/keys.ts"
   },

@@ -6,6 +6,7 @@ export const routes = {
   classification: () => '/classification',
   quality: () => '/quality',
   download: () => '/download',
+  keys: () => '/keys',
   typesIndex: () => '/types',
   type: (id: string) => `/types/${id}`,
   topicsIndex: () => '/topics',

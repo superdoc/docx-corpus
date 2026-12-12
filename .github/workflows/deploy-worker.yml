@@ -8,6 +8,8 @@ on:
       - ".github/workflows/deploy-worker.yml"
       - "apps/api/**"
       - "packages/shared/taxonomy.ts"
+      - "packages/shared/download-keys.ts"
+      - "packages/shared/package.json"
       - "bun.lock"
 
 jobs:
@@ -30,5 +32,7 @@ jobs:
           packageManager: bun
           secrets: |
             DATABASE_URL
+            URL_SIGNING_SECRET
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          URL_SIGNING_SECRET: ${{ secrets.URL_SIGNING_SECRET }}

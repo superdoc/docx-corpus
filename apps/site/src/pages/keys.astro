@@ -1,0 +1,162 @@
+---
+import WidePageLayout from '../layouts/WidePageLayout.astro';
+import { routes } from '../lib/routes';
+
+const title = 'Download keys · docx-corpus';
+const description = 'Get a free key for bulk .docx downloads from docx-corpus. Metadata, the API and single files stay open.';
+
+const BUILDING = [
+  ['editor_or_renderer', 'A document editor or renderer'],
+  ['document_ai_or_agent', 'Document AI or an agent'],
+  ['research_or_ml', 'Research or ML training'],
+  ['internal_tooling', 'Internal tooling'],
+  ['other', 'Something else'],
+] as const;
+---
+
+<WidePageLayout
+  title={title}
+  description={description}
+  canonicalPath={routes.keys()}
+  active="download"
+  crumb={[{ name: 'Home', path: routes.home() }, { name: 'Download', path: routes.download() }, { name: 'Keys' }]}
+>
+  <div class="hero">
+    <div class="kicker">Access</div>
+    <h1>Free download keys</h1>
+    <p class="sub">Sign in to get a key for downloading .docx files in bulk. The metadata, the API and single files stay open without one.</p>
+    <p class="byline">docx-corpus is built by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=keys">SuperDoc</a>, the DOCX Editor and Agent SDK. Keys tell us who uses the corpus.</p>
+  </div>
+
+  <section class="prose keys-app">
+    <noscript><p>This page needs JavaScript to sign you in.</p></noscript>
+
+    <div id="keys-loading"><p class="muted">Loading sign-in…</p></div>
+
+    <div id="keys-unavailable" hidden>
+      <p id="unavailable-reason"></p>
+      <p>If this keeps happening, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
+    </div>
+
+    <div id="keys-signin" hidden>
+      <div class="section-label">Sign in</div>
+      <form id="email-form" class="key-form">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@company.com" />
+        <div id="clerk-captcha"></div>
+        <button type="submit">Email me a code</button>
+      </form>
+      <form id="code-form" class="key-form" hidden>
+        <p>Enter the six-digit code we sent to <strong id="code-email"></strong>.</p>
+        <label for="code">Code</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
+        <button type="submit">Continue</button>
+        <button type="button" id="change-email" class="link-button">Use another email</button>
+      </form>
+      <p id="signin-error" class="error" role="alert"></p>
+    </div>
+
+    <div id="keys-answers" hidden>
+      <div class="section-label">About you</div>
+      <p id="answers-intro">A few questions before your first key. SuperDoc uses the answers to see who uses the corpus.</p>
+      <form id="answers-form" class="key-form">
+        <label for="name">Name <span class="muted">(optional)</span></label>
+        <input id="name" name="name" autocomplete="name" maxlength="200" />
+        <label for="company">Company or organization <span class="muted">(optional)</span></label>
+        <input id="company" name="company" autocomplete="organization" maxlength="200" />
+        <fieldset>
+          <legend>What are you building?</legend>
+          {BUILDING.map(([value, label]) => (
+            <label class="choice"><input type="radio" name="building" value={value} required /> {label}</label>
+          ))}
+        </fieldset>
+        <label for="building_note">Anything to add? <span class="muted">(optional)</span></label>
+        <textarea id="building_note" name="building_note" rows="3" maxlength="500"></textarea>
+        <label class="choice"><input type="checkbox" name="contact_opt_in" /> SuperDoc may email me about what I'm building.</label>
+        <button type="submit" id="answers-submit">Get my key</button>
+        <button type="button" id="answers-cancel" class="link-button" hidden>Cancel</button>
+      </form>
+      <p id="answers-error" class="error" role="alert"></p>
+    </div>
+
+    <div id="keys-keys" hidden>
+      <div id="new-key" hidden>
+        <div class="section-label">Your new key</div>
+        <p>Copy it now. We store only a hash, so this page can't show it again.</p>
+        <pre class="key-value"><code id="new-key-value"></code></pre>
+        <button type="button" id="copy-key">Copy key</button>
+        <span id="copy-status" class="muted" role="status"></span>
+        <pre class="key-value">export DOCXCORPUS_KEY=<span data-key-example></span></pre>
+      </div>
+
+      <div class="section-label">Your keys</div>
+      <p class="muted">Signed in as <span id="signed-in-as"></span>. <button type="button" id="edit-answers" class="link-button">Change your answers</button> · <button type="button" id="sign-out" class="link-button">Sign out</button></p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Key</th><th>Created</th><th>Last used</th><th><span class="visually-hidden">Status</span></th></tr></thead>
+          <tbody id="keys-rows"></tbody>
+        </table>
+      </div>
+      <p id="keys-empty" hidden>No keys yet.</p>
+      <button type="button" id="create-key">Create another key</button>
+      <p id="keys-error" class="error" role="alert"></p>
+    </div>
+  </section>
+
+  <section class="prose">
+    <div class="section-label">Use your key</div>
+    <p>Send the key as a Bearer token. Keep it in an environment variable, not in code.</p>
+    <pre><span class="c"># One file</span>
+curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> -O https://docxcorp.us/documents/&#123;id&#125;.docx
+
+<span class="c"># Python</span>
+requests.get(url, headers=&#123;<span class="c">"Authorization"</span>: f<span class="c">"Bearer &#123;os.environ['DOCXCORPUS_KEY']&#125;"</span>&#125;)</pre>
+    <p>For <code>wget -i</code>, ask the API for a signed manifest. Each URL in it carries your key's ID and a signature, so it downloads without the header. The URLs stop working after 7 days; get a fresh manifest then.</p>
+    <pre>curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en"</span> -o manifest.txt
+wget -i manifest.txt -P ./corpus/</pre>
+    <p>Downloads through a signed manifest count as yours, so don't publish one. If a key or manifest leaks, revoke the key here; downloads with it stop within a few minutes.</p>
+  </section>
+
+  <section class="prose">
+    <div class="section-label">What we store</div>
+    <p>Your email from sign-in, your answers above, a hash of each key, and how many files each key downloads per day. They stay in the docx-corpus database. SuperDoc emails you only if you tick the box, and you can untick it under Change your answers. To delete your account, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
+  </section>
+</WidePageLayout>
+
+<script>
+  import '../lib/keys-page';
+</script>
+
+<style is:global>
+  .keys-app [hidden] { display: none !important; }
+  .keys-app .visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .keys-app .muted { color: var(--muted); }
+  .keys-app .error { color: var(--coral-text); min-height: 1em; }
+  .keys-app .key-form { display: flex; flex-direction: column; gap: 8px; max-width: 420px; margin-bottom: 12px; }
+  .keys-app .key-form label { font-size: 13px; font-weight: 500; }
+  .keys-app .key-form input:not([type='radio']):not([type='checkbox']),
+  .keys-app .key-form textarea {
+    font: inherit; font-size: 14px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 0; background: var(--bg); color: var(--text);
+  }
+  .keys-app .key-form input:focus,
+  .keys-app .key-form textarea:focus { outline: 2px solid var(--coral); outline-offset: 0; }
+  .keys-app .key-form fieldset { border: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+  .keys-app .key-form legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+  .keys-app .key-form .choice { font-weight: 400; display: flex; gap: 8px; align-items: baseline; }
+  .keys-app button {
+    font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+    padding: 8px 14px; border: 1px solid var(--text); border-radius: 0;
+    background: var(--text); color: var(--bg); align-self: flex-start;
+  }
+  .keys-app button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .keys-app button.link-button { border: none; background: none; padding: 0; color: var(--coral-text); }
+  .keys-app button.link-button:hover { text-decoration: underline; }
+  .keys-app button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+  .keys-app #new-key { margin-bottom: 40px; }
+  .keys-app .key-value { word-break: break-all; white-space: pre-wrap; }
+  .keys-app table { margin-bottom: 16px; }
+</style>

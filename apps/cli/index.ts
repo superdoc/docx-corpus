@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { ConfigError } from "@docx-corpus/shared";
+import { runAccounts } from "./commands/accounts";
 import { runCdxFilter } from "./commands/cdx-filter";
 import { runClassify } from "./commands/classify";
 import { runCrawls } from "./commands/crawls";
@@ -28,6 +29,7 @@ Commands
   status      Show corpus statistics
   takedown    Remove documents on request
   db          Run database migrations (corpus db migrate)
+  accounts    List download key sign-ups and their downloads
 
 Options
   --help, -h       Show help for a command
@@ -41,6 +43,7 @@ Examples
   corpus export --push                 # Push to HuggingFace
   corpus status                        # Show pipeline stats
   corpus takedown --url <url> --reason "Owner request"   # Dry run a removal
+  corpus accounts                      # Who signed up for download keys
 `;
 
 async function main() {
@@ -86,6 +89,9 @@ async function main() {
       break;
     case "db":
       await runDb(commandArgs);
+      break;
+    case "accounts":
+      await runAccounts(commandArgs);
       break;
     default:
       console.error(`Unknown command: ${command}`);

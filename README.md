@@ -71,6 +71,7 @@ bun run corpus export --push              # Push to Hugging Face
 bun run corpus status                     # Show pipeline stats
 bun run corpus takedown --url <url> --reason "Owner request"   # Dry run a removal; --delete applies it
 bun run corpus db migrate                 # List pending migrations; --apply runs them
+bun run corpus accounts                   # Download key sign-ups, their answers and downloads
 ```
 
 Run `bun run corpus <command> --help` for every option.
@@ -95,7 +96,7 @@ Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are de
 | Profile | Used by | Keys |
 |---|---|---|
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
-| `deploy` | GitHub Actions and the `docx-corpus-api` Worker | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| `deploy` | GitHub Actions and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `URL_SIGNING_SECRET`, and the [files Worker's keys](apps/files/README.md#secrets) |
 
 ```bash
 bun run corpus status                                          # Local, with .env
@@ -104,7 +105,7 @@ secretspec run --profile production -- bun run corpus status   # Production
 
 `scrape`, `crawls` and `cdx-filter` need the R2 keys. Without them, `extract` uses `STORAGE_PATH` (default `./corpus`). `cdx-filter` and `scrape --fetch lambda` invoke their Lambdas with the `docx-corpus-operator` access key in the `production` profile, which may invoke, deploy and update only `cdx-filter` and `cc-fetch`. The AWS SDK prefers `AWS_PROFILE` over that key, so leave it unset in your shell and `.env` to use the key, or set it to use a profile of your own instead, and `ml/label.py` needs `ANTHROPIC_API_KEY` in your shell.
 
-[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the API Worker, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
+[keypin](https://github.com/caiopizzol/keypin) copies the `deploy` keys from the vault to GitHub Actions and the Workers, and makes a new `CLOUDFLARE_API_TOKEN` when it's due:
 
 ```bash
 keypin check                                       # What's missing or unpublished
@@ -133,7 +134,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test b
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun run check:python
 ```
 
-`db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. `bun run corpus db migrate` lists the migrations a database hasn't run, and `--apply` runs them in order with `psql -v ON_ERROR_STOP=1`, stopping at the first failure. It records each one in `schema_migrations` with its SHA-256 and refuses to run if a recorded file has changed. A database created from `schema.sql` runs `--apply` once to record every migration, which changes nothing there; one migrated by hand records them without running them with `--baseline <last file it ran>`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have. The migrations upgrade production only. A local database created from a `schema.sql` written before it matched production has different column types, nullability, index names, and column order that no migration changes, so recreate it from the current `schema.sql`.
+`db/schema.sql` is the production schema, and a new database needs only that file. To change the schema, add the next numbered file to `db/migrations/` and make the same change in `db/schema.sql`. `bun run corpus db migrate` lists the migrations a database hasn't run, and `--apply` runs them in order with `psql -v ON_ERROR_STOP=1`, stopping at the first failure. It records each one in `schema_migrations` with its SHA-256 and refuses to run if a recorded file has changed. A database created from `schema.sql` runs `--apply` once to record every migration, which changes nothing there; one migrated by hand records them without running them with `--baseline <last file it ran>`. `db/schema.test.ts` fails if a migration changes anything `schema.sql` doesn't already have. After migration 016, run [`db/download-key-grants.sql`](db/download-key-grants.sql) as the database owner to give the files and API Workers' roles their access to the download key tables. The migrations upgrade production only. A local database created from a `schema.sql` written before it matched production has different column types, nullability, index names, and column order that no migration changes, so recreate it from the current `schema.sql`.
 
 Migration 015 replaces the manual reruns of migration 010. It marks existing eligible copies as duplicates and installs Postgres triggers that check copies when a correction starts being served, a document is uploaded, or a classification changes. The original download URL stays in the catalog. If only the clean copy has a classification, it stays listed until the original gets one too. As in migration 010, retirement is one-way. Editing a correction record alone cannot verify the bytes in storage or republish a retired copy.
 

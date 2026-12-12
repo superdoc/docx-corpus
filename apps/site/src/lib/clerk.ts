@@ -1,0 +1,118 @@
+// The parts of Clerk's browser SDK (@clerk/clerk-js) that /keys uses. Clerk serves the SDK
+// from the instance's Frontend API, as @clerk/react does on ooxml.dev.
+
+export interface ClerkErrorItem {
+  code: string;
+  message: string;
+  longMessage?: string;
+}
+
+interface Factor {
+  strategy: string;
+  emailAddressId?: string;
+}
+
+interface SignIn {
+  status: string | null;
+  createdSessionId: string | null;
+  supportedFirstFactors: Factor[] | null;
+  create(params: { identifier: string }): Promise<SignIn>;
+  prepareFirstFactor(params: { strategy: 'email_code'; emailAddressId: string }): Promise<SignIn>;
+  attemptFirstFactor(params: { strategy: 'email_code'; code: string }): Promise<SignIn>;
+}
+
+interface SignUp {
+  status: string | null;
+  createdSessionId: string | null;
+  create(params: { emailAddress: string }): Promise<SignUp>;
+  prepareEmailAddressVerification(params: { strategy: 'email_code' }): Promise<SignUp>;
+  attemptEmailAddressVerification(params: { code: string }): Promise<SignUp>;
+}
+
+export interface ClerkUser {
+  fullName: string | null;
+  primaryEmailAddress: { emailAddress: string } | null;
+  organizationMemberships?: { organization: { name: string } }[];
+  unsafeMetadata?: Record<string, unknown>;
+}
+
+export interface Clerk {
+  load(): Promise<void>;
+  client?: { signIn: SignIn; signUp: SignUp };
+  user?: ClerkUser | null;
+  session?: { getToken(): Promise<string | null> } | null;
+  setActive(params: { session: string }): Promise<void>;
+  signOut(): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    Clerk?: Clerk;
+  }
+}
+
+export function frontendApi(publishableKey: string): string {
+  const encoded = publishableKey.split('_')[2] ?? '';
+  const host = atob(encoded).replace(/\$$/, '');
+  if (!/^[a-z0-9.-]+$/i.test(host)) throw new Error('Invalid Clerk publishable key');
+  return host;
+}
+
+export function loadClerk(publishableKey: string): Promise<Clerk> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.async = true;
+    script.crossOrigin = 'anonymous';
+    script.dataset.clerkPublishableKey = publishableKey;
+    script.src = `https://${frontendApi(publishableKey)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
+    script.addEventListener('error', () => reject(new Error('Clerk failed to load')));
+    script.addEventListener('load', () => {
+      const clerk = window.Clerk;
+      if (!clerk) return reject(new Error('Clerk failed to load'));
+      clerk.load().then(() => resolve(clerk), reject);
+    });
+    document.head.appendChild(script);
+  });
+}
+
+export function clerkErrors(error: unknown): ClerkErrorItem[] {
+  if (typeof error !== 'object' || error === null || !('errors' in error)) return [];
+  const { errors } = error as { errors: unknown };
+  return Array.isArray(errors) ? (errors as ClerkErrorItem[]) : [];
+}
+
+/**
+ * Sends a sign-in code to `email`, or a sign-up code when no account uses it. The
+ * returned function checks the code and starts the session.
+ */
+export async function sendEmailCode(
+  clerk: Clerk,
+  email: string,
+): Promise<(code: string) => Promise<void>> {
+  const client = clerk.client;
+  if (!client) throw new Error('Clerk is not loaded');
+  try {
+    const signIn = await client.signIn.create({ identifier: email });
+    const factor = signIn.supportedFirstFactors?.find((f) => f.strategy === 'email_code');
+    if (!factor?.emailAddressId) throw new Error('Email codes are not enabled for this account');
+    await signIn.prepareFirstFactor({ strategy: 'email_code', emailAddressId: factor.emailAddressId });
+    return async (code) => {
+      const result = await signIn.attemptFirstFactor({ strategy: 'email_code', code });
+      if (result.status !== 'complete' || !result.createdSessionId) {
+        throw new Error('This account needs another sign-in step that this page does not support.');
+      }
+      await clerk.setActive({ session: result.createdSessionId });
+    };
+  } catch (error) {
+    if (!clerkErrors(error).some((e) => e.code === 'form_identifier_not_found')) throw error;
+  }
+  const signUp = await client.signUp.create({ emailAddress: email });
+  await signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
+  return async (code) => {
+    const result = await signUp.attemptEmailAddressVerification({ code });
+    if (result.status !== 'complete' || !result.createdSessionId) {
+      throw new Error('Sign-up needs more information than this page asks for.');
+    }
+    await clerk.setActive({ session: result.createdSessionId });
+  };
+}

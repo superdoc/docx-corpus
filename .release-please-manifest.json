@@ -1,4 +1,4 @@
 {
-  "apps/cc-fetch": "0.0.0",
+  "apps/cc-fetch": "1.0.0",
   "apps/cdx-filter": "0.26.0"
 }

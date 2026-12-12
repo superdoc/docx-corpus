@@ -41,6 +41,7 @@ export interface HandlerDeps {
   keyUsage: KeyUsage;
   signingKey?: Promise<CryptoKey>;
   keysApi: (request: Request) => Promise<Response>;
+  anonymousLimit: number;
   usageToken?: string;
   now: () => Date;
   waitUntil: (promise: Promise<unknown>) => void;
@@ -134,9 +135,15 @@ async function serveDocument(
   key: string,
   deps: HandlerDeps,
   downloader: Downloader,
+  metered = false,
 ): Promise<Response> {
   const isHead = request.method === "HEAD";
   const range = isHead ? undefined : parseRange(request.headers.get("Range"));
+  if (!downloader && !metered && !isHead) {
+    const refused = await meterAnonymous(request, deps);
+    if (refused) return refused;
+    metered = true;
+  }
   const onlyIf = new Headers(request.headers);
   onlyIf.delete("If-Unmodified-Since");
   let object: StoredObject | StoredObjectBody | null;
@@ -151,7 +158,7 @@ async function serveDocument(
     if (preconditionFailed(request.headers, whole)) return notModified(request, whole);
     if (resolveRange(range, whole.size)) throw error;
     if (!ifRangeMatches(request.headers.get("If-Range"), whole)) {
-      return serveDocument(withoutRange(request), key, deps, downloader);
+      return serveDocument(withoutRange(request), key, deps, downloader, metered);
     }
     return rangeNotSatisfiable(request, whole);
   }
@@ -164,13 +171,15 @@ async function serveDocument(
 
   if (range && !ifRangeMatches(request.headers.get("If-Range"), object)) {
     await object.body.cancel();
-    return serveDocument(withoutRange(request), key, deps, downloader);
+    return serveDocument(withoutRange(request), key, deps, downloader, metered);
   }
 
   const headers = objectHeaders(request, object);
   object.writeHttpMetadata(headers);
+  const filename = key.slice(key.lastIndexOf("/") + 1);
+  headers.set("Content-Disposition", `attachment; filename="${filename}"`);
   const span = range ? resolveRange(range, object.size) : null;
-  if (!isHead && (!span || span.start === 0)) meterDownload(request, deps, downloader);
+  if (downloader && !isHead && (!span || span.start === 0)) meterKey(downloader, deps);
   if (span) {
     headers.set("Content-Range", `bytes ${span.start}-${span.end}/${object.size}`);
     return new Response(object.body, { status: 206, headers });
@@ -184,31 +193,57 @@ async function serveDocument(
   return new Response(object.body, { status: 200, headers });
 }
 
-function meterDownload(request: Request, deps: HandlerDeps, downloader: Downloader): void {
-  if (downloader) {
-    deps.waitUntil(
-      Promise.resolve()
-        .then(() => deps.keyUsage.record(downloader.prefix, utcDay(deps.now())))
-        .catch((error: unknown) => {
-          console.error("Key metering failed:", error instanceof Error ? error.message : error);
-        }),
-    );
-    return;
-  }
-  const ip = request.headers.get("CF-Connecting-IP");
-  if (!ip) return;
-  const download = {
-    ip,
-    kind: clientKind(request.headers.get("User-Agent")),
-    day: utcDay(deps.now()),
-  };
+function meterKey(downloader: { prefix: string }, deps: HandlerDeps): void {
   deps.waitUntil(
     Promise.resolve()
-      .then(() => deps.meter.record(download))
+      .then(() => deps.keyUsage.record(downloader.prefix, utcDay(deps.now())))
       .catch((error: unknown) => {
-        console.error("Metering failed:", error instanceof Error ? error.message : error);
+        console.error("Key metering failed:", error instanceof Error ? error.message : error);
       }),
   );
+}
+
+async function meterAnonymous(request: Request, deps: HandlerDeps): Promise<Response | null> {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip) return null;
+  const now = deps.now();
+  let count: number;
+  try {
+    count = await deps.meter.record({
+      ip,
+      kind: clientKind(request.headers.get("User-Agent")),
+      day: utcDay(now),
+    });
+  } catch (error) {
+    console.error("Metering failed:", error instanceof Error ? error.message : error);
+    return null;
+  }
+  return count > deps.anonymousLimit ? limitReached(request, deps.anonymousLimit, now) : null;
+}
+
+export function limitMessage(limit: number, url: string): string {
+  return `Downloads without a key are limited to ${limit} a day per IP address, counting every GET request, and this address has reached the limit. It resets at 00:00 UTC.
+
+A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:
+  export DOCXCORPUS_KEY=<your key>
+  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO ${url}
+
+For wget -i, download a signed manifest with the key; its URLs work for 7 days without the header:
+  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest" -o manifest.txt
+  wget --content-disposition -i manifest.txt
+
+docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdoc.dev
+`;
+}
+
+function limitReached(request: Request, limit: number, now: Date): Response {
+  const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  const headers = responseHeaders(request);
+  headers.set("Cache-Control", "no-store");
+  headers.set("Content-Type", "text/plain; charset=utf-8");
+  headers.set("Retry-After", String(Math.max(1, Math.ceil((midnight - now.getTime()) / 1000))));
+  const { origin, pathname } = new URL(request.url);
+  return new Response(limitMessage(limit, `${origin}${pathname}`), { status: 429, headers });
 }
 
 async function usage(request: Request, deps: HandlerDeps): Promise<Response> {

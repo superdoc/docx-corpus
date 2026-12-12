@@ -3,7 +3,7 @@ import WidePageLayout from '../layouts/WidePageLayout.astro';
 import { routes } from '../lib/routes';
 
 const title = 'Download keys · docx-corpus';
-const description = 'Get a free key for bulk .docx downloads from docx-corpus. Metadata, the API and single files stay open.';
+const description = 'Get a free key for bulk .docx downloads from docx-corpus. Without one, downloads are limited to 100 files a day; metadata and the API stay open.';
 
 const BUILDING = [
   ['editor_or_renderer', 'A document editor or renderer'],
@@ -24,7 +24,7 @@ const BUILDING = [
   <div class="hero">
     <div class="kicker">Access</div>
     <h1>Free download keys</h1>
-    <p class="sub">Sign in to get a key for downloading .docx files in bulk. The metadata, the API and single files stay open without one.</p>
+    <p class="sub">Without a key, you can download 100 .docx files a day. Sign in to get a free key that lifts the limit. The metadata and the API stay open without one.</p>
     <p class="byline">docx-corpus is built by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=keys">SuperDoc</a>, the DOCX Editor and Agent SDK. Keys tell us who uses the corpus.</p>
   </div>
 
@@ -107,13 +107,13 @@ const BUILDING = [
     <div class="section-label">Use your key</div>
     <p>Send the key as a Bearer token. Keep it in an environment variable, not in code.</p>
     <pre><span class="c"># One file</span>
-curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> -O https://docxcorp.us/documents/&#123;id&#125;.docx
+curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> -fO https://docxcorp.us/documents/&#123;id&#125;.docx
 
 <span class="c"># Python</span>
 requests.get(url, headers=&#123;<span class="c">"Authorization"</span>: f<span class="c">"Bearer &#123;os.environ['DOCXCORPUS_KEY']&#125;"</span>&#125;)</pre>
     <p>For <code>wget -i</code>, ask the API for a signed manifest. Each URL in it carries your key's ID and a signature, so it downloads without the header. The URLs stop working after 7 days; get a fresh manifest then.</p>
     <pre>curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en"</span> -o manifest.txt
-wget -i manifest.txt -P ./corpus/</pre>
+wget --content-disposition -i manifest.txt -P ./corpus/</pre>
     <p>Downloads through a signed manifest count as yours, so don't publish one. If a key or manifest leaks, revoke the key here; downloads with it stop within a few minutes.</p>
   </section>
 

@@ -28,10 +28,13 @@ curl https://api.docxcorp.us/stats
 # Find documents by type, topic, language, and minimum confidence
 curl "https://api.docxcorp.us/documents?type=legal&lang=en&min_confidence=0.8"
 
-# Download a filtered set
-curl "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt
-wget -i manifest.txt -P ./corpus/
+# Download a filtered set with your free key from https://docxcorp.us/keys
+export DOCXCORPUS_KEY=dxc_...
+curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt
+wget --content-disposition -i manifest.txt -P ./corpus/
 ```
+
+Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, each client can make 100 `.docx` download requests per UTC day, where a client is an IPv4 address or an IPv6 /64. Every `GET` counts, including failed and partial (range) requests, and requests past the limit return 429 until 00:00 UTC. A [free key](https://docxcorp.us/keys) lifts the limit: send it as `Authorization: Bearer $DOCXCORPUS_KEY`, or fetch the manifest with it, which signs each URL for 7 days so `wget -i` needs no header.
 
 ## Pipeline
 
@@ -96,7 +99,7 @@ Plain settings go in `.env` (see [`.env.example`](.env.example)). Secrets are de
 | Profile | Used by | Keys |
 |---|---|---|
 | `production` | Running `corpus` against production from your machine | `DATABASE_URL` (read-write), `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
-| `deploy` | GitHub Actions and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `URL_SIGNING_SECRET`, and the [files Worker's keys](apps/files/README.md#secrets) |
+| `deploy` | GitHub Actions, including the site build, and the `docx-corpus-api` and `docx-corpus-files` Workers | `DATABASE_URL` (read-only), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `METER_SECRET`, `USAGE_TOKEN`, `FILES_DATABASE_URL` (the files Worker's role), `URL_SIGNING_SECRET`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` |
 
 ```bash
 bun run corpus status                                          # Local, with .env

@@ -268,16 +268,28 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         })
         .join(", ");
       const params = records.flatMap((r) => [r.id, r.sourceUrl, r.crawlId, r.filename]);
-      await sql.unsafe(
-        `INSERT INTO documents (id, source_url, crawl_id, original_filename, status, error_message)
-         SELECT v.*, 'duplicate', '${CROSS_CRAWL}'
-         FROM (VALUES ${values}) AS v(id, source_url, crawl_id, original_filename)
-         WHERE EXISTS (
-           SELECT 1 FROM documents WHERE source_url = v.source_url AND ${SETTLED_CAPTURE}
-         )
-         ON CONFLICT (id) DO NOTHING`,
-        params,
-      );
+      const batch = `(VALUES ${values}) AS v(id, source_url, crawl_id, original_filename)`;
+      await sql.begin(async (tx) => {
+        // Take recordOutcome's locks in a consistent order across overlapping batches.
+        // The next statement gets a fresh snapshot after any in-flight captures commit.
+        await tx.unsafe(
+          `SELECT pg_advisory_xact_lock(hashtext(source_url), hashtext(crawl_id))
+           FROM ${batch} ORDER BY hashtext(source_url), hashtext(crawl_id)`,
+          params,
+        );
+        await tx.unsafe(
+          `INSERT INTO documents (id, source_url, crawl_id, original_filename, status, error_message)
+           SELECT v.*, 'duplicate', '${CROSS_CRAWL}'
+           FROM ${batch}
+           WHERE EXISTS (
+             SELECT 1 FROM documents WHERE source_url = v.source_url AND ${SETTLED_CAPTURE}
+           ) AND NOT EXISTS (
+             SELECT 1 FROM documents WHERE source_url = v.source_url AND crawl_id = v.crawl_id
+           )
+           ON CONFLICT (id) DO NOTHING`,
+          params,
+        );
+      });
     },
 
     async getUrlsForCrawl(crawlId: string) {

@@ -141,6 +141,35 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     );
   });
 
+  test("a queued cross-crawl skip waits for a concurrent capture and keeps its outcome", async () => {
+    await run(URL_A, "C1", returns(DOCX));
+    const { batch } = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${URL_A}), hashtext('C2'))`;
+      const batch = db.upsertDuplicateBatch([
+        { id: "dup-stale", sourceUrl: URL_A, crawlId: "C2", filename: "x.docx" },
+      ]);
+      const deadline = Date.now() + 2000;
+      while (true) {
+        const [row] = await tx`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+          ) AS waiting
+        `;
+        if (row.waiting) break;
+        if (Date.now() >= deadline) throw new Error("Skip never waited for the capture");
+        await Bun.sleep(5);
+      }
+      await tx`
+        INSERT INTO documents (id, source_url, crawl_id, status)
+        VALUES ('actual', ${URL_A}, 'C2', 'uploaded')
+      `;
+      return { batch };
+    });
+    await batch;
+    expect(await rows()).toEqual([`C1 uploaded ${URL_A}`, `C2 uploaded ${URL_A}`]);
+  });
+
   test("an old cross-crawl duplicate allows a retry and gives way to its outcome", async () => {
     await run(URL_A, "C1", fails);
     await sql`

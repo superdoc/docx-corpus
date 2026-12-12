@@ -19,7 +19,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["packages/shared/worker-log.ts", "apps/*/lambda-log.ts"],
+        files: ["packages/shared/ui.ts", "packages/shared/worker-log.ts", "apps/*/lambda-log.ts"],
         rules: { "no-console": "off" },
       },
       {

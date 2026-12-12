@@ -117,9 +117,8 @@ describe("scrape", () => {
       },
     });
     const written: string[] = [];
-    const write = spyOn(process.stdout, "write").mockImplementation((chunk) => {
-      written.push(String(chunk));
-      return true;
+    const write = spyOn(console, "log").mockImplementation((line: string) => {
+      written.push(line);
     });
     try {
       await scrape(options, deps);

@@ -99,6 +99,8 @@ beforeEach(async () => {
   quiet = [
     spyOn(process.stdout, "write").mockImplementation(() => true),
     spyOn(process.stderr, "write").mockImplementation(() => true),
+    spyOn(console, "log").mockImplementation(() => {}),
+    spyOn(console, "error").mockImplementation(() => {}),
   ];
   scratch = await mkdtemp(join(tmpdir(), "extractor-test-"));
 });

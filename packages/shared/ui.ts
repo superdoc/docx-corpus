@@ -1,9 +1,9 @@
 export function writeLine(text = "") {
-  process.stdout.write(`${text}\n`);
+  console.log(text);
 }
 
 export function writeErrorLine(text: string) {
-  process.stderr.write(`${text}\n`);
+  console.error(text);
 }
 
 export function header(name: string, version: string) {

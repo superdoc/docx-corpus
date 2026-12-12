@@ -10,6 +10,12 @@ Arabic and Hebrew in logical order
 
 שלום עולם Latinmix
 
+== b_digest/1
+Profile: 5 words
+Text:
+مرحبا بالعالم
+שלום עולם Latinmix
+
 == stats
 {
  "altchunks": {},

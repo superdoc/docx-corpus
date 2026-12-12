@@ -13,6 +13,11 @@ Bodywithnote[^1] and endnote[^e1] commented
 
 [^e1]: Endnotetext
 
+== b_digest/1
+Profile: 6 words, 1 footnotes, 1 endnotes, 1 comments, tracked changes
+Text:
+Bodywithnote[^1] and endnote[^e1] commented
+
 == stats
 {
  "altchunks": {},

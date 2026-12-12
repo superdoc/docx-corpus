@@ -1018,6 +1018,71 @@ def _markdown_escapes():
     return write_docx(doc(p("1. Manualnum") + p("2) Parenlead") + p("# Hashlead") + after_break))
 
 
+CORE_PREFIX = {"title": "dc", "subject": "dc", "keywords": "cp", "category": "cp"}
+
+
+def doc_props(core=None, app=None):
+    """docProps/core.xml and docProps/app.xml parts holding the given properties."""
+    decl = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    parts = {}
+    if core:
+        inner = "".join(
+            f"<{CORE_PREFIX[k]}:{k}>{v}</{CORE_PREFIX[k]}:{k}>" for k, v in core.items()
+        )
+        parts["docProps/core.xml"] = (
+            decl
+            + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+            + 'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            + inner
+            + "</cp:coreProperties>"
+        )
+    if app:
+        inner = "".join(f"<{k}>{v}</{k}>" for k, v in app.items())
+        parts["docProps/app.xml"] = (
+            decl
+            + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+            + inner
+            + "</Properties>"
+        )
+    return parts
+
+
+def long_report():
+    """A report with document properties, too long for the catalog record to hold whole, so
+    every section of the record is used."""
+    blocks = []
+    for n in range(1, 13):
+        blocks.append(p(f"Sectionhead{n}", "Heading1"))
+        blocks.append(p(f"Sectionlead{n} explains the findings of this part in plain words."))
+        blocks.append(p("Filler paragraph with more detail about the work. " * 4))
+    rows = [
+        tr([tc("Item"), tc("Amount"), tc("Owner")]),
+        tr([tc("Rowone"), tc("12"), tc("Team")]),
+    ]
+    body = (
+        p("Reporttitle", "Title")
+        + "".join(blocks[:6])
+        + tbl(rows, 3)
+        + "".join(blocks[6:])
+        + p("Signedby Closingname")
+    )
+    sect = '<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:footerReference w:type="default" r:id="rIdF"/></w:sectPr>'
+    parts = {
+        "word/header1.xml": story("hdr", p("Letterheadname Example Agency")),
+        "word/footer1.xml": story("ftr", p("Footerline")),
+        **doc_props(
+            core={"title": "Metatitle Annual Report", "subject": "Metasubject"},
+            app={"Company": "Metacompany", "Template": "Templates\\Report.dotx", "Pages": "3"},
+        ),
+    }
+    rels = [("rIdH", "header", "header1.xml", False), ("rIdF", "footer", "footer1.xml", False)]
+    ov = {
+        "/word/header1.xml": f"{CT_W}.header+xml",
+        "/word/footer1.xml": f"{CT_W}.footer+xml",
+    }
+    return write_docx(doc(body, sect=sect), parts, rels, ov)
+
+
 UNESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|<>~])")
 LIST_LEAD = re.compile(
     r"^\s*(?:[-*+•▪◦]\s+|\d+[.)]\s+|\(?[a-zA-Z0-9]{1,4}[.)]\s+|Article\s+[IVX\d]+\s+)"

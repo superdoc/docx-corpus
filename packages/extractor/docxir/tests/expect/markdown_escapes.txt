@@ -18,6 +18,14 @@ Breaklead
 Breaklead  
 \# Breakhash
 
+== b_digest/1
+Profile: 9 words
+Text:
+1. Manualnum
+2) Parenlead
+# Hashlead
+Breaklead # Breakhash
+
 == stats
 {
  "altchunks": {},

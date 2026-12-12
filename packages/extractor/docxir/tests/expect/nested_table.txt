@@ -13,6 +13,13 @@ Afternested
 
 Afternested
 
+== b_digest/1
+Profile: 11 words, 2 tables
+Text:
+| Outera / [Innera | Innerb; Innerc | Innerd] | Outerb |
+| Outerc | Outerd |
+Afternested
+
 == stats
 {
  "altchunks": {},

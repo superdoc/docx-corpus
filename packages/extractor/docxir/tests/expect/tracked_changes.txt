@@ -17,6 +17,14 @@ Destination Movedword
 | Keptrow | Keptcell |
 |---|---|
 
+== b_digest/1
+Profile: 8 words, 1 tables, tracked changes
+Text:
+Basestart Insertedword Baseend
+stays
+Destination Movedword
+| Keptrow | Keptcell |
+
 == stats
 {
  "altchunks": {},

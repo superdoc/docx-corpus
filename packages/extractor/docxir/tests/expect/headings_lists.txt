@@ -34,6 +34,22 @@ Intro paragraph text.
 - Article I Articleone
 - Article II Articletwo
 
+== b_digest/1
+Profile: 14 words, 7 list items, 4 headings
+Text:
+# Doctitle
+# Headone
+Intro paragraph text.
+## Headtwolocal
+### Clauseoutline
+1. Itemone
+2. Itemtwo
+  - 2.1. Subitem
+- Bulleta
+- Bulletb
+- Article I Articleone
+- Article II Articletwo
+
 == stats
 {
  "altchunks": {},

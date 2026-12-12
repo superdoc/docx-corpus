@@ -10,6 +10,12 @@ Stricttext
 
 Strictsecond
 
+== b_digest/1
+Profile: 2 words
+Text:
+Stricttext
+Strictsecond
+
 == stats
 {
  "altchunks": {},

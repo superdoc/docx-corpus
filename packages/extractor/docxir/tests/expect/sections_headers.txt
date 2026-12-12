@@ -34,6 +34,14 @@ Sectiontwohdr
 
 Sectiontwobody
 
+== b_digest/1
+Profile: 5 words, 2 sections
+Header: Firstpagehdr
+Text:
+Sectiononebody
+End of one
+Sectiontwobody
+
 == stats
 {
  "altchunks": {},

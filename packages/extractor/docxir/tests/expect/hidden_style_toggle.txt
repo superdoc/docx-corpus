@@ -13,6 +13,13 @@ Basedonfalseshown
 
  Charonlyshownafter
 
+== b_digest/1
+Profile: 3 words
+Text:
+Bothtogglesshown
+Basedonfalseshown
+Charonlyshownafter
+
 == stats
 {
  "altchunks": {},

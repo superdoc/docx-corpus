@@ -21,7 +21,15 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from docxir import PackageError, compile_docx, faithful, markdown, package
+from docxir import (
+    DIGEST_VERSION,
+    PackageError,
+    compile_docx,
+    faithful,
+    markdown,
+    package,
+    view_digest,
+)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -41,8 +49,30 @@ def recording(name, case, ir):
         f"case: {name}\n{case['desc']}\n\n"
         f"== faithful\n{faithful(ir)}\n"
         f"== markdown\n{markdown(ir)}\n"
+        f"== {DIGEST_VERSION}\n{view_digest(ir)}\n\n"
         f"== stats\n{stats}\n"
     )
+
+
+def assert_matches_recording(test, name, actual):
+    path = EXPECT / f"{name}.txt"
+    if UPDATE:
+        EXPECT.mkdir(exist_ok=True)
+        path.write_text(actual, encoding="utf-8")
+        return
+    test.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
+    expected = path.read_text(encoding="utf-8")
+    if actual != expected:
+        diff = difflib.unified_diff(
+            expected.splitlines(keepends=True),
+            actual.splitlines(keepends=True),
+            f"expect/{name}.txt",
+            "actual",
+        )
+        test.fail("".join(diff))
+
+
+EXTRA_RECORDINGS = {"long_report"}
 
 
 class SyntheticCaseTests(unittest.TestCase):
@@ -63,24 +93,10 @@ class SyntheticCaseTests(unittest.TestCase):
                 self.assertTrue(ok, f"{results}\n{text}")
 
     def test_targets_match_the_recordings(self):
-        EXPECT.mkdir(exist_ok=True)
         for name, case in synthetic.CASES.items():
             with self.subTest(name):
                 actual = recording(name, case, compile_bytes(case["build"]()))
-                path = EXPECT / f"{name}.txt"
-                if UPDATE:
-                    path.write_text(actual, encoding="utf-8")
-                    continue
-                self.assertTrue(path.exists(), f"no recording for {name}; run with UPDATE_EXPECT=1")
-                expected = path.read_text(encoding="utf-8")
-                if actual != expected:
-                    diff = difflib.unified_diff(
-                        expected.splitlines(keepends=True),
-                        actual.splitlines(keepends=True),
-                        f"expect/{name}.txt",
-                        "actual",
-                    )
-                    self.fail("".join(diff))
+                assert_matches_recording(self, name, actual)
 
     def test_a_hidden_run_counts_no_picture_on_its_paragraph(self):
         ir = compile_bytes(synthetic.CASES["hidden_textbox"]["build"]())
@@ -88,7 +104,44 @@ class SyntheticCaseTests(unittest.TestCase):
 
     def test_no_recording_is_left_without_a_case(self):
         recorded = {p.stem for p in EXPECT.glob("*.txt")}
-        self.assertEqual(recorded - set(synthetic.CASES), set())
+        self.assertEqual(recorded - set(synthetic.CASES) - EXTRA_RECORDINGS, set())
+
+
+class CatalogRecordTests(unittest.TestCase):
+    def test_a_long_document_uses_every_section_of_the_record(self):
+        ir = compile_bytes(synthetic.long_report())
+        digest = view_digest(ir)
+        actual = f"== {DIGEST_VERSION}\n{digest}\n"
+        assert_matches_recording(self, "long_report", actual)
+
+    def test_the_record_never_exceeds_its_limit(self):
+        builds = {name: case["build"] for name, case in synthetic.CASES.items()}
+        builds["long_report"] = synthetic.long_report
+        builds["empty"] = lambda: synthetic.write_docx(synthetic.doc(""))
+        limits = [*range(0, 40), *range(40, 2001, 40)]
+        for name, build in builds.items():
+            ir = compile_bytes(build())
+            for limit in limits:
+                with self.subTest(name=name, limit=limit):
+                    self.assertLessEqual(len(view_digest(ir, limit)), limit)
+
+    def test_a_page_count_that_is_not_a_number_is_left_out(self):
+        body = synthetic.doc(synthetic.p("Bodytext"))
+        for pages, shown in (("3", True), ("²", False)):
+            with self.subTest(pages):
+                props = synthetic.doc_props(app={"Pages": pages})
+                ir = compile_bytes(synthetic.write_docx(body, props))
+                self.assertEqual(f"{pages} pages" in view_digest(ir), shown)
+
+    def test_moved_text_alone_counts_as_tracked_changes(self):
+        a = 'w:author="Tester" w:date="2024-01-01T00:00:00Z"'
+        move_from = f'<w:moveFrom w:id="1" {a}>' + synthetic.r("Movedword") + "</w:moveFrom>"
+        move_to = f'<w:moveTo w:id="2" {a}>' + synthetic.r("Movedword") + "</w:moveTo>"
+        body = synthetic.p("", runs=move_from + synthetic.r(" stays")) + synthetic.p(
+            "", runs=synthetic.r("Destination ") + move_to
+        )
+        ir = compile_bytes(synthetic.write_docx(synthetic.doc(body)))
+        self.assertIn("tracked changes", view_digest(ir))
 
 
 def zip_bytes(entries, compression=zipfile.ZIP_DEFLATED):

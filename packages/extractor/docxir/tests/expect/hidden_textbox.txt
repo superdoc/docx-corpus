@@ -11,6 +11,12 @@ Beforehiddenbox
 
 Afterhiddenbox
 
+== b_digest/1
+Profile: 2 words, 1 images
+Text:
+Beforehiddenbox
+Afterhiddenbox
+
 == stats
 {
  "altchunks": {},

@@ -10,6 +10,11 @@ Notebody[^1]
 
 [^1]: Shownnotetext
 
+== b_digest/1
+Profile: 2 words, 1 footnotes
+Text:
+Notebody[^1]
+
 == stats
 {
  "altchunks": {},

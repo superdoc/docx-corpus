@@ -22,6 +22,16 @@ Name: Sdtrunvalue end
 |---|---|
 | Sdtrowvalue | Rowtwo |
 
+== b_digest/1
+Profile: 10 words, 1 tables, 4 content controls
+Text:
+Sdtblockone
+Sdtblocktwo
+Plainmiddle
+Name: Sdtrunvalue end
+| Sdtcellvalue | Plaincell |
+| Sdtrowvalue | Rowtwo |
+
 == stats
 {
  "altchunks": {},

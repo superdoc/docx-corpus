@@ -26,6 +26,15 @@ Sectiontwoend
 Footertwo
 <!-- /footer -->
 
+== b_digest/1
+Profile: 4 words, 2 sections
+Footer: Footerone
+Text:
+Sectiononebody
+Sectiontwobody
+Chunkline
+Sectiontwoend
+
 == stats
 {
  "altchunks": {

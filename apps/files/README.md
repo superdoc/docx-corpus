@@ -33,7 +33,7 @@ It returns one entry per UTC day for the last 30 days, newest first: total downl
 
 | Name | Use |
 |---|---|
-| `METER_SECRET` | Key for the daily client hash. Without it nothing is counted, but files are still served. Rotating it starts the day's counts over. |
+| `METER_SECRET` | Key for the daily client hash. Without it nothing is counted, but files are still served. Rotate it just after 00:00 UTC: rows hashed under the old key stay in the day's report, so a client that downloads before and after a mid-day rotation counts as two clients that day. |
 | `USAGE_TOKEN` | Bearer token for the usage report. |
 
 Both are in the `deploy` profile of [`secretspec.toml`](../../secretspec.toml). keypin publishes them to GitHub Actions and the Worker, and [`deploy-files.yml`](../../.github/workflows/deploy-files.yml) uploads them again on each deploy.

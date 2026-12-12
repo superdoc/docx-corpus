@@ -6,6 +6,6 @@ compatibility_date = "2025-03-01"
 CORS_ORIGIN = "https://docxcorp.us"
 
 # deploy-worker.yml uploads these. `wrangler dev` reads them from its environment, such as
-# `secretspec run --profile development` (see Development in README.md).
+# `secretspec run --profile development` (see CONTRIBUTING.md).
 [secrets]
 required = ["DATABASE_URL", "URL_SIGNING_SECRET"]

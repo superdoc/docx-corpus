@@ -11,7 +11,7 @@ routes = [
 ANON_DAILY_LIMIT = "100"
 
 # deploy-files.yml uploads these. `wrangler dev` reads them from its environment, such as
-# `secretspec run --profile development` (see Development in README.md).
+# `secretspec run --profile development` (see CONTRIBUTING.md).
 [secrets]
 required = [
   "METER_SECRET",

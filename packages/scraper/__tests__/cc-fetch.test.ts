@@ -108,6 +108,9 @@ describe("ccFetchInvoker with credentials or a function AWS refuses", () => {
     const err = await ccFetchInvoker(send)({ crawlId: "C", records: [] }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ConfigError);
     expect(String(err)).toContain("The cc-fetch Lambda is misconfigured: R2_ACCOUNT_ID is not set");
+    expect(String(err)).toContain(
+      "Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET_NAME in its environment variables.",
+    );
   });
 });
 

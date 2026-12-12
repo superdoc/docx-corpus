@@ -57,8 +57,9 @@ export function lambdaAuthError(err: unknown, functionName: string) {
 
 export function lambdaConfigError(message: string, functionName: string) {
   return new ConfigError(
-    `The ${functionName} Lambda is misconfigured: ${message}. Fix its environment ` +
-      "(see apps/cc-fetch/README.md). The records it was sent were not marked failed.",
+    `The ${functionName} Lambda is misconfigured: ${message}. Set R2_ACCOUNT_ID, ` +
+      "R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET_NAME in its environment " +
+      "variables. The records it was sent were not marked failed.",
   );
 }
 

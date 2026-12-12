@@ -38,7 +38,11 @@ const completeness = (status: CrawlCompleteness["status"]): CrawlCompleteness =>
 });
 
 function fakeDeps(
-  overrides: Partial<ScrapeDeps> & { processedUrls?: string[]; permanentUrls?: string[] } = {},
+  overrides: Partial<ScrapeDeps> & {
+    processedUrls?: string[];
+    permanentUrls?: string[];
+    db?: Partial<Awaited<ReturnType<ScrapeDeps["createDb"]>>>;
+  } = {},
 ) {
   const outcomes: Parameters<DbClient["recordOutcome"]>[0][] = [];
   const duplicates: string[] = [];
@@ -61,6 +65,7 @@ function fakeDeps(
         upsertDuplicateBatch: async (batch) => {
           calls.duplicates.push(...batch.map((d) => d.sourceUrl));
         },
+        ...overrides.db,
       };
     },
     createStorage: () => ({
@@ -658,6 +663,76 @@ describe("scrape", () => {
       expect(calls.outcomes).toEqual([]);
       expect(calls.manifest).toBe(0);
     });
+
+    test("opens no CDX stream when the signal came while loading the crawl's URLs", async () => {
+      let stop = () => {};
+      const scanned: string[] = [];
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        db: {
+          getUrlsForCrawl: async () => {
+            stop();
+            return new Set();
+          },
+        },
+        streamCdx: async function* (_r2, crawlId) {
+          scanned.push(crawlId);
+          yield record(urls[0] ?? "");
+        },
+      });
+      const err = await scrape(options, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Records in flight finished and were recorded");
+      expect(scanned).toEqual([]);
+      expect(calls.manifest).toBe(0);
+    });
+
+    test("stops at once while the CDX stream is waiting for its next record", async () => {
+      let stop = () => {};
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx: async function* () {
+          yield record(urls[0] ?? "");
+          setTimeout(() => stop(), 5);
+          await new Promise(() => {});
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async () => ({ kind: "invalid", sizeBytes: 1, error: "too small" }),
+        }),
+      });
+      const err = await scrape(options, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Records in flight finished and were recorded");
+      expect(calls.outcomes.map((o) => o.source_url)).toEqual(urls.slice(0, 1));
+      expect(calls.manifest).toBe(0);
+    }, 2000);
+
+    test("gives up on time when a database call hangs after the signal", async () => {
+      let stop = () => {};
+      const { deps, calls } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        db: {
+          getProcessedUrlHashes: () => {
+            stop();
+            return new Promise(() => {});
+          },
+        },
+      });
+      const err = await scrape({ ...options, stopTimeoutMs: 20 }, deps).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Stopped after waiting");
+      expect(calls.manifest).toBe(0);
+    }, 2000);
   });
 
   test("a CDX stream error fails the run, keeps processed results, and skips the manifest", async () => {

@@ -270,25 +270,35 @@ function processStopSignals(stop: () => void): () => void {
   };
 }
 
-async function drainBy(
-  tasks: Set<Promise<void>>,
-  stopped: Promise<void>,
-  deadline: () => number,
-): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let settled = false;
-  const timedOut = new Promise<boolean>((resolve) => {
-    void stopped.then(() => {
-      if (settled) return;
-      timer = setTimeout(() => resolve(false), Math.max(0, deadline() - Date.now()));
-    });
-  });
-  try {
-    return await Promise.race([Promise.all(tasks).then(() => true), timedOut]);
-  } finally {
-    settled = true;
-    clearTimeout(timer);
-  }
+type Raced<T> = { fired: false; value: T } | { fired: true };
+
+function latch() {
+  let fired = false;
+  const waiters = new Set<() => void>();
+  return {
+    get fired() {
+      return fired;
+    },
+    fire() {
+      if (fired) return;
+      fired = true;
+      for (const wake of waiters) wake();
+      waiters.clear();
+    },
+    race<T>(work: Promise<T>): Promise<Raced<T>> {
+      if (fired) {
+        void work.catch(() => {});
+        return Promise.resolve({ fired: true });
+      }
+      const { promise, resolve } = Promise.withResolvers<Raced<T>>();
+      const wake = () => resolve({ fired: true });
+      waiters.add(wake);
+      return Promise.race([
+        work.then((value): Raced<T> => ({ fired: false, value })),
+        promise,
+      ]).finally(() => waiters.delete(wake));
+    },
+  };
 }
 
 function stoppedCleanly() {
@@ -341,16 +351,16 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
   }
 
   const stopTimeoutMs = options.stopTimeoutMs ?? STOP_TIMEOUT_MS;
-  const stopped = Promise.withResolvers<void>();
-  let stopRequested = false;
-  let stopDeadline = Infinity;
+  const stop = latch();
+  const gaveUp = latch();
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
+  let recordsInFlight = 0;
   let progressLines = 0;
   const stopKeepingAlive = keepBunAliveWhileAsyncGeneratorsRun();
   const unsubscribe = (deps.onStopSignal ?? processStopSignals)(() => {
-    if (stopRequested) return;
-    stopRequested = true;
-    stopDeadline = Date.now() + stopTimeoutMs;
-    stopped.resolve();
+    if (stop.fired) return;
+    stop.fire();
+    stopTimer = setTimeout(() => gaveUp.fire(), stopTimeoutMs);
     clearLines(progressLines);
     progressLines = 0;
     writeErrorLine(
@@ -358,7 +368,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         "for records in flight. Press Ctrl-C again to quit now.",
     );
   });
-  try {
+  const run = async () => {
     header("docx-corpus", version);
 
     let resolvedCrawlIds: string[];
@@ -423,8 +433,11 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     const streamFailures: string[] = [];
 
     for (const crawlId of resolvedCrawlIds) {
-      if (stopRequested) throw stoppedCleanly();
-      const crawlUrls = force ? new Set<string>() : await db.getUrlsForCrawl(crawlId);
+      const loaded = await stop.race(
+        force ? Promise.resolve(new Set<string>()) : db.getUrlsForCrawl(crawlId),
+      );
+      if (loaded.fired) throw stoppedCleanly();
+      const crawlUrls = loaded.value;
       keyValue("Crawl URLs", `${crawlUrls.size} tracked in ${crawlId}`);
 
       const crawlStartTime = Date.now();
@@ -511,12 +524,15 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         }
       };
 
+      const onInvalidCdx = () => {
+        stats.invalidCdx++;
+      };
+      const records = deps.streamCdx(r2, crawlId, onInvalidCdx)[Symbol.asyncIterator]();
       try {
-        const onInvalidCdx = () => {
-          stats.invalidCdx++;
-        };
-        for await (const record of deps.streamCdx(r2, crawlId, onInvalidCdx)) {
-          if (processingFailure || stopRequested) break;
+        while (!processingFailure) {
+          const next = await stop.race(records.next());
+          if (next.fired || next.value.done) break;
+          const record = next.value.value;
           stats.discovered++;
 
           const urlHash = md5Url(record.url);
@@ -543,7 +559,8 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           updateProgress();
 
           const task = downloadLimit(async () => {
-            if (stopRequested) return;
+            if (stop.fired) return;
+            recordsInFlight++;
             try {
               await processRecord(record, {
                 db: outcomes,
@@ -570,13 +587,15 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
               });
               logError(message);
               progressLines = 0;
+            } finally {
+              recordsInFlight--;
             }
           }).finally(() => tasks.delete(task));
 
           tasks.add(task);
 
           if (tasks.size >= source.concurrency * 2) {
-            await Promise.race([...tasks, stopped.promise]);
+            await stop.race(Promise.race(tasks));
           }
         }
       } catch (err) {
@@ -585,21 +604,16 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         logError(`CDX stream error: ${message}`);
         streamFailures.push(`${crawlId}: ${message}`);
         progressLines = 0;
+      } finally {
+        void records.return?.().catch(() => {});
       }
 
-      const drained = await drainBy(tasks, stopped.promise, () => stopDeadline);
-      if (!drained) {
-        throw new ScrapeInterrupted(
-          `Stopped after waiting ${Math.round(stopTimeoutMs / 1000)}s with ${downloadLimit.activeCount} records ` +
-            "still in flight. They may have left staged files in incoming/; `corpus incoming` " +
-            "lists them once they are old enough. The manifest was not regenerated.",
-        );
-      }
+      await Promise.all(tasks);
       await flushDups();
       clearLines(progressLines);
       progressLines = 0;
       if (processingFailure) throw processingFailure;
-      if (stopRequested) throw stoppedCleanly();
+      if (stop.fired) throw stoppedCleanly();
 
       totalStats.saved += stats.saved;
       totalStats.skipped += stats.skipped;
@@ -639,7 +653,18 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
 
     const duration = Date.now() - startTime;
     writeLine(`Done in ${formatDuration(duration)}`);
+  };
+  try {
+    const finished = await gaveUp.race(run());
+    if (finished.fired) {
+      throw new ScrapeInterrupted(
+        `Stopped after waiting ${Math.round(stopTimeoutMs / 1000)}s with ${recordsInFlight} records ` +
+          "still in flight. They may have left staged files in incoming/; `corpus incoming` " +
+          "lists them once they are old enough. The manifest was not regenerated.",
+      );
+    }
   } finally {
+    clearTimeout(stopTimer);
     stopKeepingAlive();
     unsubscribe();
   }

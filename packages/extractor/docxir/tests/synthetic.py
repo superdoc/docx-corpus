@@ -743,12 +743,35 @@ def _breaks():
 
 @case(
     "hidden_text",
-    "policy: run with w:vanish is not visible in Word, so it is dropped",
-    [{"absent": "Hiddentext"}, {"contains": "Visibletext"}],
+    "policy: run with w:vanish, directly or through its character or paragraph style, is not "
+    "visible in Word, so it is dropped",
+    [
+        {"absent": "Hiddentext"},
+        {"contains": "Visibletext"},
+        {"absent": "Charstylehidden"},
+        {"absent": "Parastylehidden"},
+        {"contains": "Overrideshown"},
+        {"contains": "Parastyleshown"},
+    ],
     kind="policy",
 )
 def _hidden():
-    return write_docx(doc(p("", runs=r("Visibletext ") + r("Hiddentext", "<w:vanish/>"))))
+    hidden_styles = STYLES.replace(
+        "</w:styles>",
+        '<w:style w:type="character" w:styleId="HiddenChar"><w:name w:val="Hidden Char"/>'
+        "<w:rPr><w:vanish/></w:rPr></w:style>"
+        '<w:style w:type="paragraph" w:styleId="HiddenPara"><w:name w:val="Hidden Para"/>'
+        '<w:basedOn w:val="Normal"/><w:rPr><w:vanish/></w:rPr></w:style></w:styles>',
+    )
+    char_style = '<w:rStyle w:val="HiddenChar"/>'
+    body = (
+        p("", runs=r("Visibletext ") + r("Hiddentext", "<w:vanish/>"))
+        + p("", runs=r("Charstylehidden", char_style) + r(" Shownafter"))
+        + p("", runs=r("Overrideshown", char_style + '<w:vanish w:val="0"/>'))
+        + p("", style="HiddenPara", runs=r("Parastylehidden"))
+        + p("", style="HiddenPara", runs=r("Parastyleshown", '<w:vanish w:val="0"/>'))
+    )
+    return write_docx(doc(body), {"word/styles.xml": hidden_styles})
 
 
 @case("math", "OMML equation text kept", [{"contains": "Eqvar"}, {"contains": "Aftermath"}])

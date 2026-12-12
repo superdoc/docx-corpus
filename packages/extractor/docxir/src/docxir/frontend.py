@@ -164,6 +164,7 @@ class Para:
         "rendered_break",
         "images",
         "style_bold",
+        "style_hidden",
     )
 
     def __init__(self):
@@ -177,6 +178,7 @@ class Para:
         self.rendered_break = False
         self.images = 0
         self.style_bold = None
+        self.style_hidden = None
 
 
 STRAY_RUN_CONTENT = {
@@ -391,6 +393,7 @@ class Compiler:
             ilvl = 0
         para = Para()
         para.style_bold = self.styles.prop(style, "b")
+        para.style_hidden = self.styles.prop(style, "vanish")
         self.inline(p, story, para)
         if not para.max_sz:
             para.max_sz = self.styles.prop(style, "sz") or 0
@@ -511,22 +514,26 @@ class Compiler:
         rpr = r.find(f"{WN}rPr")
         bold = None
         sz = None
-        hidden = False
+        hidden = None
         if rpr is not None:
             bold = on(rpr.find(f"{WN}b"))
             sz = ival(rpr.find(f"{WN}sz"))
-            hidden = bool(on(rpr.find(f"{WN}vanish")))
+            hidden = on(rpr.find(f"{WN}vanish"))
             rs = rpr.find(f"{WN}rStyle")
             if rs is not None:
                 if bold is None:
                     bold = self.styles.prop(rs.get(VAL), "b")
                 if sz is None:
                     sz = self.styles.prop(rs.get(VAL), "sz")
+                if hidden is None:
+                    hidden = self.styles.prop(rs.get(VAL), "vanish")
             if rpr.find(f"{WN}rPrChange") is not None:
                 self.stats.c["fmt_changes"] += 1
         if bold is None:
             bold = para.style_bold
-        self.run_items(r, story, para, bold, sz, hidden)
+        if hidden is None:
+            hidden = para.style_hidden
+        self.run_items(r, story, para, bold, sz, bool(hidden))
 
     def run_items(self, items, story, para, bold=None, sz=None, hidden=False):
         for ch in items:

@@ -121,6 +121,7 @@ class Styles:
                 "ilvl": None,
                 "b": None,
                 "sz": None,
+                "vanish": None,
             }
             if ppr is not None:
                 d["outline"] = ival(ppr.find(f"{WN}outlineLvl"))
@@ -135,6 +136,7 @@ class Styles:
             if rpr is not None:
                 d["b"] = on(rpr.find(f"{WN}b"))
                 d["sz"] = ival(rpr.find(f"{WN}sz"))
+                d["vanish"] = on(rpr.find(f"{WN}vanish"))
             self.by_id[sid] = d
             if s.get(f"{WN}default") in ("1", "true", "on") and d["type"] == "paragraph":
                 self.default_para = sid

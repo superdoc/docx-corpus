@@ -88,7 +88,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       is_valid_docx: false,
     });
     stats.failed++;
-    processedHashes.add(md5Url(record.url));
+    // Another capture of this URL can still contain a valid document.
     return;
   }
 
@@ -115,6 +115,24 @@ function keyedQueue() {
       if (tails.get(key) === tail) tails.delete(key);
     });
     return result;
+  };
+}
+
+// Draining queued captures must not replace an interrupted upload with an ordinary
+// failure. A new run starts fresh, so a genuine failure on retry can replace it.
+function captureOutcomes(db: ProcessContext["db"]): ProcessContext["db"] {
+  const failures = keyedQueue();
+  const interrupted = new Set<string>();
+  return {
+    ...db,
+    recordOutcome(doc) {
+      if (doc.status !== "failed") return db.recordOutcome(doc);
+      return failures(doc.source_url, async () => {
+        if (interrupted.has(doc.source_url)) return;
+        await db.recordOutcome(doc);
+        if (doc.id.startsWith(INTERRUPTED_PREFIX)) interrupted.add(doc.source_url);
+      });
+    },
   };
 }
 
@@ -410,6 +428,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       section(`Processing ${crawlId}`);
       updateProgress();
 
+      const outcomes = captureOutcomes(db);
       const tasks: Set<Promise<void>> = new Set();
       let processingFailure: Error | undefined;
 
@@ -454,7 +473,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           const task = downloadLimit(async () => {
             try {
               await processRecord(record, {
-                db,
+                db: outcomes,
                 source,
                 config,
                 crawlId,

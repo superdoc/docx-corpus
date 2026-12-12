@@ -202,6 +202,66 @@ describe("scrape", () => {
     },
   );
 
+  test.skipIf(!process.env.TEST_DATABASE_URL)(
+    "a queued invalid capture cannot erase an interrupted upload for the same URL",
+    async () => {
+      const databaseUrl = process.env.TEST_DATABASE_URL as string;
+      const db = await createDb(databaseUrl);
+      const sql = new SQL(databaseUrl);
+      const url = `https://example.org/${crypto.randomUUID()}.docx`;
+      const hash = new Bun.CryptoHasher("sha256").update(url).digest("hex");
+      const events: string[] = [];
+      let recovered = false;
+      const { deps, calls } = fakeDeps({
+        createDb: async () => db,
+        streamCdx: async function* () {
+          const invalid = { ...record(url), offset: "1" };
+          if (recovered) {
+            // Fill the queue so one invalid capture finishes before the valid one is read.
+            yield invalid;
+            yield invalid;
+          }
+          yield record(url);
+          if (!recovered) yield invalid;
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async (item) => {
+            if (item.offset === "1") {
+              events.push("invalid");
+              return { kind: "invalid", sizeBytes: 1, error: "too small" };
+            }
+            return {
+              kind: "docx",
+              sha256: hash,
+              sizeBytes: 1024,
+              save: async () => {
+                events.push("save");
+                if (!recovered) throw new Error("write unavailable");
+                return true;
+              },
+              discard: async () => {},
+            };
+          },
+        }),
+      });
+      try {
+        await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
+        expect(events).toEqual(["save", "invalid"]);
+        expect(calls.manifest).toBe(0);
+        recovered = true;
+        await scrape(options, deps);
+        expect(events).toEqual(["save", "invalid", "invalid", "invalid", "save"]);
+        expect(await db.getDocument(hash)).toMatchObject({ source_url: url });
+        expect(calls.manifest).toBe(1);
+      } finally {
+        await sql`DELETE FROM documents WHERE source_url = ${url}`;
+        await sql.close();
+        await db.close();
+      }
+    },
+  );
+
   test.each([
     { StatusCode: 500 },
     { StatusCode: 200, Payload: new TextEncoder().encode('{"results":[null]}') },

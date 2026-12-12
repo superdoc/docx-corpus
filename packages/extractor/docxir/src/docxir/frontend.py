@@ -934,6 +934,41 @@ class Compiler:
         return out
 
 
+HTML_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+HTML_BLOCKS = HTML_HEADINGS | {
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "header",
+    "hr",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "td",
+    "th",
+    "tr",
+    "ul",
+}
+HTML_SKIP = {"head", "script", "style"}
+
+
 def html_blocks(data):
     from lxml import html as lhtml
 
@@ -943,23 +978,48 @@ def html_blocks(data):
         )
     except Exception:
         return []
-    for bad in doc.xpath("//script|//style|//head"):
-        bad.getparent().remove(bad)
     out = []
-    for el in doc.iter("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "div"):
-        if el.tag == "div" and el.find(".//p") is not None:
+    buf = []
+    blocks = []
+    skipping = 0
+
+    def flush():
+        txt = " ".join("".join(buf).split())
+        buf.clear()
+        if not txt:
+            return
+        b: dict[str, Any] = {"t": "p", "text": txt}
+        tag = blocks[-1] if blocks else ""
+        if tag in HTML_HEADINGS:
+            b["h"] = int(tag[1])
+            b["hsrc"] = "html"
+        out.append(b)
+
+    for event, el in etree.iterwalk(doc, events=("start", "end")):
+        tag = el.tag if isinstance(el.tag, str) else None
+        if event == "start":
+            if tag in HTML_SKIP:
+                skipping += 1
+            if skipping:
+                continue
+            if tag in HTML_BLOCKS:
+                flush()
+                blocks.append(tag)
+            if tag and el.text:
+                buf.append(el.text)
+            elif tag == "br":
+                buf.append(" ")
             continue
-        txt = " ".join(el.text_content().split())
-        if txt:
-            b: dict[str, Any] = {"t": "p", "text": txt}
-            if el.tag[0] == "h" and el.tag[1:].isdigit():
-                b["h"] = int(el.tag[1])
-                b["hsrc"] = "html"
-            out.append(b)
-    if not out:
-        txt = " ".join(doc.text_content().split())
-        if txt:
-            out.append({"t": "p", "text": txt})
+        if tag in HTML_SKIP:
+            skipping -= 1
+        elif skipping:
+            continue
+        elif tag in HTML_BLOCKS:
+            flush()
+            blocks.pop()
+        if el.tail and not skipping:
+            buf.append(el.tail)
+    flush()
     return out
 
 

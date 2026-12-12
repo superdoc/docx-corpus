@@ -611,6 +611,41 @@ def _altchunk():
 
 
 @case(
+    "altchunk_html_nested",
+    "altChunk HTML with blocks inside blocks: each text segment appears once, in order",
+    [
+        {"count": "Cellfirst", "n": 1},
+        {"count": "Cellsecond", "n": 1},
+        {"absent": "CellfirstCellsecond"},
+        {"count": "Divbefore", "n": 1},
+        {"count": "Divinside", "n": 1},
+        {"count": "Divafter", "n": 1},
+        {"absent": "Scriptcode"},
+        {"contains": "Inlinebold text"},
+        {"order": ["Htmlhead", "Cellfirst", "Cellsecond", "Divbefore", "Divinside", "Divafter"]},
+        {"order": ["Divafter", "Scripttail", "Lastline"]},
+    ],
+)
+def _altchunk_nested():
+    html = (
+        "<html><head><title>Titletext</title></head><body>"
+        "<h2>Htmlhead</h2>"
+        "<table><tr><td><p>Cellfirst</p><p>Cellsecond</p></td></tr></table>"
+        "<div>Divbefore<p>Divinside</p>Divafter</div>"
+        "<p><script>Scriptcode</script>Scripttail</p>"
+        "<p>Inline<b>bold</b> text<br>Lastline</p>"
+        "</body></html>"
+    )
+    body = p("Beforechunk") + '<w:altChunk r:id="rIdAlt"/>' + p("Afterchunk")
+    return write_docx(
+        doc(body),
+        {"word/chunk1.html": html},
+        [("rIdAlt", "aFChunk", "chunk1.html", False)],
+        defaults={"html": "text/html"},
+    )
+
+
+@case(
     "strict_ooxml",
     "ISO Strict namespaces",
     [{"contains": "Stricttext"}, {"contains": "Strictsecond"}],

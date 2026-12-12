@@ -22,6 +22,25 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: [
+          "apps/cc-fetch/index.ts",
+          "apps/cc-fetch/lambda-log.ts",
+          "apps/cdx-filter/*.ts",
+          "packages/scraper/commoncrawl/cc-fetch-protocol.ts",
+          "packages/scraper/commoncrawl/warc-record.ts",
+          "packages/scraper/core.ts",
+          "packages/scraper/retry.ts",
+          "packages/scraper/validation.ts",
+          "packages/shared/storage/keys.ts",
+        ],
+        rules: {
+          "no-restricted-globals": [
+            "error",
+            { name: "Bun", message: "This file runs in a Node Lambda, where Bun does not exist." },
+          ],
+        },
+      },
+      {
         files: ["packages/shared/ui.ts", "packages/shared/worker-log.ts", "apps/*/lambda-log.ts"],
         rules: { "no-console": "off" },
       },

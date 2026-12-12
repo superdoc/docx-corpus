@@ -1002,8 +1002,12 @@ def html_blocks(data):
             b["hsrc"] = "html"
         out.append(b)
 
-    for event, el in etree.iterwalk(doc, events=("start", "end")):
+    for event, el in etree.iterwalk(doc, events=("start", "end", "comment", "pi")):
         tag = el.tag if isinstance(el.tag, str) else None
+        if event in ("comment", "pi"):
+            if el.tail and not skipping:
+                buf.append(el.tail)
+            continue
         if event == "start":
             if tag in HTML_SKIP:
                 skipping += 1

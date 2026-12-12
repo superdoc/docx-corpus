@@ -693,6 +693,32 @@ def _altchunk_nested():
 
 
 @case(
+    "altchunk_html_comments",
+    "altChunk HTML comments and processing instructions are dropped and the text after them kept",
+    [
+        {"absent": "Commentbody"},
+        {"absent": "Pibody"},
+        {"order": ["Commentbefore", "Commentafter", "Piafter", "Bodytail"]},
+    ],
+)
+def _altchunk_comments():
+    html = (
+        "<html><body>"
+        "<p>Commentbefore<!-- Commentbody -->Commentafter</p>"
+        "<p>Pibefore<?Pibody?>Piafter</p>"
+        "<!-- Commentbody -->Bodytail"
+        "</body></html>"
+    )
+    body = p("Beforechunk") + '<w:altChunk r:id="rIdAlt"/>' + p("Afterchunk")
+    return write_docx(
+        doc(body),
+        {"word/chunk1.html": html},
+        [("rIdAlt", "aFChunk", "chunk1.html", False)],
+        defaults={"html": "text/html"},
+    )
+
+
+@case(
     "altchunk_later_section",
     "altChunk in the second section: its text stays before that section's footer",
     [

@@ -74,10 +74,18 @@ def fetch_documents_text_parallel(
     return {doc_id: texts.get(doc_id, "") for doc_id in doc_ids}
 
 
-# Serving a correction can retire a clean copy in the same batch as its raw
-# document. Both writers lock the pair in ID order before changing either row.
+# A label can retire a clean copy outside the batch. Lock those copies with
+# the raw rows in serving order, even if serving starts while we wait.
 LOCK_LABEL_ROWS = """
-    SELECT id FROM documents WHERE id = ANY(%s) AND status = 'uploaded'
+    WITH batch AS (SELECT unnest(%s::text[]) AS id)
+    SELECT id FROM documents
+    WHERE status = 'uploaded' AND id IN (
+        SELECT id FROM batch
+        UNION
+        SELECT corrected_id FROM document_corrections
+        JOIN batch ON raw_id = batch.id
+        WHERE status = 'corrected'
+    )
     ORDER BY id FOR NO KEY UPDATE
 """
 

@@ -263,6 +263,26 @@ class SaveLabelsTests(unittest.TestCase):
             cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
         self.conn.close()
 
+    def test_batch_locks_shared_clean_copy_before_both_raw_rows(self):
+        # The second correction can start serving while the first label retires the copy.
+        copy = "test-classify-clean"
+        with (
+            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as conn,
+            conn.cursor() as cur,
+        ):
+            cur.execute(
+                "INSERT INTO documents (id, source_url, crawl_id, status, document_type)"
+                " VALUES (%s, 'https://example.org/c.docx', 'CC-MAIN-TEST', 'uploaded', 'legal')",
+                (copy,),
+            )
+            cur.execute(
+                "INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)"
+                " VALUES (%s, %s, 'corrected', NOW()), (%s, %s, 'corrected', NULL)",
+                (self.IDS[0], copy, self.IDS[1], copy),
+            )
+            cur.execute(common.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),))
+            self.assertEqual(cur.fetchall(), [(copy,), (self.IDS[0],), (self.IDS[1],)])
+
     def test_skips_a_copy_retired_while_inference_ran(self):
         with self.conn.cursor() as cur:
             cur.execute("UPDATE documents SET status = 'duplicate' WHERE id = %s", (self.IDS[0],))

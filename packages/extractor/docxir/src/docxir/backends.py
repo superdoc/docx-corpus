@@ -5,7 +5,7 @@ import re
 WS = re.compile(r"[ \t  -​　]+")
 NOTE_MARK = re.compile(r"\[(e?\d+)\]")
 TOC_PAGE = re.compile(r"\t\s*\d+\s*$")
-MD_LEAD = re.compile(r"^(\s*)([#>*+\-]|\d+[.)]\s)")
+MD_LEAD = re.compile(r"^(\s*)(?:([#>*+\-])|(\d+)([.)]\s))")
 
 
 def squash(s):
@@ -133,7 +133,16 @@ def words(ir):
 
 
 def md_escape_lead(s):
-    return MD_LEAD.sub(lambda m: m.group(1) + "\\" + m.group(2), s, count=1)
+    """Escape a leading character that would start a heading, quote or list. An ordered-list
+    number is escaped at its delimiter, since a backslash before a digit stays visible."""
+
+    def escape(m):
+        indent, mark, number, delimiter = m.groups()
+        if mark:
+            return f"{indent}\\{mark}"
+        return f"{indent}{number}\\{delimiter}"
+
+    return MD_LEAD.sub(escape, s, count=1)
 
 
 def md_cell(c):

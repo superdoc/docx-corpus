@@ -1,0 +1,25 @@
+case: markdown_escapes
+plain paragraphs that start like markdown blocks stay paragraphs, without a visible backslash
+
+== faithful
+1. Manualnum
+2) Parenlead
+# Hashlead
+
+== markdown
+1\. Manualnum
+
+2\) Parenlead
+
+\# Hashlead
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 3,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

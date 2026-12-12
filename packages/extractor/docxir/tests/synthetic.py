@@ -725,6 +725,21 @@ def _math():
     return write_docx(doc(body))
 
 
+@case(
+    "markdown_escapes",
+    "plain paragraphs that start like markdown blocks stay paragraphs, without a visible backslash",
+    [
+        {"contains": "Manualnum"},
+        {"contains": "Parenlead"},
+        {"contains": "Hashlead"},
+        {"absent": "\\1"},
+        {"absent": "\\2"},
+    ],
+)
+def _markdown_escapes():
+    return write_docx(doc(p("1. Manualnum") + p("2) Parenlead") + p("# Hashlead")))
+
+
 UNESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|<>~])")
 LIST_LEAD = re.compile(
     r"^\s*(?:[-*+•▪◦]\s+|\d+[.)]\s+|\(?[a-zA-Z0-9]{1,4}[.)]\s+|Article\s+[IVX\d]+\s+)"

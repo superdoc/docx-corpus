@@ -1,5 +1,6 @@
 == b_digest/1
-Profile: 525 words, 1 tables, 13 headings
+Title: Metatitle Annual Report | Subject: Metasubject | Company: Metacompany | Template: Report.dotx
+Profile: 3 pages, 525 words, 1 tables, 13 headings
 Header: Letterheadname Example Agency
 Footer: Footerline
 Opening:
@@ -17,7 +18,7 @@ Sectionlead3 explains the findings of this part in plain words.
 Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work.
 # Sectionhead4
 Sectionlead4 explains the findings of this part in plain words.
-Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail…
+Filler paragraph with more detail about the work. Filler paragraph with more…
 Outline (after 4 shown above):
 Sectionhead4
 Sectionhead5

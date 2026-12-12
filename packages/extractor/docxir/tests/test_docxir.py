@@ -115,13 +115,15 @@ class CatalogRecordTests(unittest.TestCase):
         assert_matches_recording(self, "long_report", actual)
 
     def test_the_record_never_exceeds_its_limit(self):
-        ir = compile_bytes(synthetic.long_report())
-        for limit in (2000, 1200, 600):
-            with self.subTest(limit):
-                self.assertLessEqual(len(view_digest(ir, limit)), limit)
-        for name, case in synthetic.CASES.items():
-            with self.subTest(name):
-                self.assertLessEqual(len(view_digest(compile_bytes(case["build"]()))), 2000)
+        builds = {name: case["build"] for name, case in synthetic.CASES.items()}
+        builds["long_report"] = synthetic.long_report
+        builds["empty"] = lambda: synthetic.write_docx(synthetic.doc(""))
+        limits = [*range(0, 40), *range(40, 2001, 40)]
+        for name, build in builds.items():
+            ir = compile_bytes(build())
+            for limit in limits:
+                with self.subTest(name=name, limit=limit):
+                    self.assertLessEqual(len(view_digest(ir, limit)), limit)
 
     def test_a_page_count_that_is_not_a_number_is_left_out(self):
         body = synthetic.doc(synthetic.p("Bodytext"))

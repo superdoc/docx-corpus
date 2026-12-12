@@ -1048,7 +1048,8 @@ def doc_props(core=None, app=None):
 
 
 def long_report():
-    """A report too long for the catalog record to hold whole, so every section of it is used."""
+    """A report with document properties, too long for the catalog record to hold whole, so
+    every section of the record is used."""
     blocks = []
     for n in range(1, 13):
         blocks.append(p(f"Sectionhead{n}", "Heading1"))
@@ -1069,6 +1070,10 @@ def long_report():
     parts = {
         "word/header1.xml": story("hdr", p("Letterheadname Example Agency")),
         "word/footer1.xml": story("ftr", p("Footerline")),
+        **doc_props(
+            core={"title": "Metatitle Annual Report", "subject": "Metasubject"},
+            app={"Company": "Metacompany", "Template": "Templates\\Report.dotx", "Pages": "3"},
+        ),
     }
     rels = [("rIdH", "header", "header1.xml", False), ("rIdF", "footer", "footer1.xml", False)]
     ov = {

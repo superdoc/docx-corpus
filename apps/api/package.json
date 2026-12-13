@@ -1,6 +1,7 @@
 {
-  "name": "docx-corpus-api",
+  "name": "@docx-corpus/api",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",

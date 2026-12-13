@@ -1,6 +1,7 @@
 {
   "name": "@docx-corpus/cc-fetch",
   "private": true,
+  "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.test.json",
     "test": "bun test",

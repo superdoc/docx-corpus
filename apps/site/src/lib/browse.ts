@@ -1,4 +1,12 @@
-import type { BrowseApi, ClearKey, DocumentsPage, Facets, FilterKey, Filters } from "./browse-api";
+import {
+  type BrowseApi,
+  type ClearKey,
+  type DocumentsPage,
+  type Facets,
+  type FilterKey,
+  type Filters,
+  hasActiveFilters,
+} from "./browse-api";
 
 export interface BrowseView {
   showSkeletons(): void;
@@ -29,16 +37,19 @@ export function createBrowse(
 ): Browse {
   let filters: Filters = { ...initial };
   let currentPage = 1;
+  let latestRequest = 0;
 
   async function loadDocuments(): Promise<void> {
+    const request = ++latestRequest;
     view.showLoading();
     view.showFilters(filters);
     try {
       const result = await api.documents(filters, currentPage);
+      if (request !== latestRequest) return;
       view.showDocuments(result);
       view.showFacets(result.facets, filters);
     } catch {
-      view.showDocumentsError();
+      if (request === latestRequest) view.showDocumentsError();
     }
   }
 
@@ -74,7 +85,7 @@ export function createBrowse(
       view.showSkeletons();
       view.showLoading();
       const [stats] = await Promise.all([api.stats(), loadDocuments()]);
-      if (stats) view.showFacets(stats, filters);
+      if (stats && !hasActiveFilters(filters)) view.showFacets(stats, filters);
     },
   };
 }

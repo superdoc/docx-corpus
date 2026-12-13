@@ -107,3 +107,49 @@ test("changing a filter toggles it, resets to page 1 and refetches", async () =>
   expect(browse.filters()).toEqual({ ...NONE, lang: "en" });
   expect(browse.page()).toBe(1);
 });
+
+test("with a filter in the URL, facets come from the filtered /documents response, not /stats", async () => {
+  const { api } = fakeApi(Promise.resolve(CORPUS), async () => page(30));
+  const view = recordingView();
+  await createBrowse(api, view.view, { ...NONE, type: "legal" }).start();
+  expect(view.shownFacets).toEqual([FILTERED]);
+});
+
+test("a filter chosen before /stats arrives keeps the filtered facets", async () => {
+  let resolveStats: (facets: Facets) => void = () => undefined;
+  const stats = new Promise<Facets>((resolve) => {
+    resolveStats = resolve;
+  });
+  const { api } = fakeApi(stats, async ({ filters }) => ({
+    ...page(filters.type ? 30 : 120),
+    facets: filters.type ? FILTERED : CORPUS,
+  }));
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, NONE);
+  const started = browse.start();
+  await Promise.resolve();
+  browse.toggle("type", "legal");
+  await Promise.resolve();
+  resolveStats(CORPUS);
+  await started;
+  expect(view.shownFacets.at(-1)).toBe(FILTERED);
+});
+
+test("a slow response for filters the reader has left does not overwrite the current ones", async () => {
+  let resolveUnfiltered: (result: DocumentsPage) => void = () => undefined;
+  const unfiltered = new Promise<DocumentsPage>((resolve) => {
+    resolveUnfiltered = resolve;
+  });
+  const { api } = fakeApi(Promise.resolve(null), ({ filters }) =>
+    filters.type ? Promise.resolve(page(30)) : unfiltered,
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, NONE);
+  const started = browse.start();
+  browse.toggle("type", "legal");
+  await Promise.resolve();
+  resolveUnfiltered({ ...page(120), facets: CORPUS });
+  await started;
+  expect(view.calls.filter((call) => call.startsWith("documents"))).toEqual(["documents 30"]);
+  expect(view.shownFacets).toEqual([FILTERED]);
+});

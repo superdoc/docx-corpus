@@ -27,7 +27,11 @@ interface SignUp {
 }
 
 export interface ClerkUser {
+  firstName: string | null;
+  lastName: string | null;
   fullName: string | null;
+  hasImage: boolean;
+  imageUrl: string;
   primaryEmailAddress: { emailAddress: string } | null;
   organizationMemberships?: { organization: { name: string } }[];
   unsafeMetadata?: Record<string, unknown>;
@@ -37,7 +41,7 @@ export interface Clerk {
   load(): Promise<void>;
   client?: { signIn: SignIn; signUp: SignUp };
   user?: ClerkUser | null;
-  session?: { getToken(): Promise<string | null> } | null;
+  session?: { expireAt: Date; getToken(): Promise<string | null> } | null;
   setActive(params: { session: string }): Promise<void>;
   signOut(): Promise<void>;
 }

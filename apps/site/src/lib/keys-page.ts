@@ -1,3 +1,4 @@
+import { clearAccount, saveAccount } from "./account";
 import { type Clerk, clerkErrors, loadClerk, sendEmailCode } from "./clerk";
 
 interface Account {
@@ -351,6 +352,7 @@ async function start(): Promise<void> {
   }
 
   async function signedIn(): Promise<void> {
+    if (clerk.user) saveAccount(clerk.user, clerk.session?.expireAt);
     try {
       await refresh();
     } catch (error) {
@@ -419,13 +421,17 @@ async function start(): Promise<void> {
   });
 
   element("sign-out").addEventListener("click", async () => {
+    clearAccount();
     await clerk.signOut();
     window.location.reload();
   });
 
   await signIn(clerk, signedIn);
   if (clerk.user) await signedIn();
-  else show("signin");
+  else {
+    clearAccount();
+    show("signin");
+  }
 }
 
 void start();

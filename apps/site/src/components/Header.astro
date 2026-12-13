@@ -1,6 +1,13 @@
 ---
 import Logo from './Logo.astro';
 import { routes } from '../lib/routes';
+import {
+  ACCOUNT_CHANGE_EVENT,
+  ACCOUNT_MAX_AGE_MS,
+  ACCOUNT_STORAGE_KEY,
+  clerkCookieSuffix,
+  runHeaderAccount,
+} from '../lib/account';
 
 export interface Props {
   active?: 'dataset' | 'classification' | 'quality' | 'download' | null;
@@ -9,6 +16,15 @@ export interface Props {
 const { active = null } = Astro.props;
 const current = (name: Props['active']) =>
   active === name ? { class: 'active', 'aria-current': 'true' as const } : {};
+const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
+const suffixedCookie = publishableKey ? `__client_uat_${await clerkCookieSuffix(publishableKey)}` : null;
+const accountConfig = JSON.stringify({
+  storageKey: ACCOUNT_STORAGE_KEY,
+  changeEvent: ACCOUNT_CHANGE_EVENT,
+  maxAge: ACCOUNT_MAX_AGE_MS,
+  suffixedCookie,
+});
+const accountScript = `(${runHeaderAccount.toString()})(${accountConfig});`;
 ---
 
 <header class="site-header">
@@ -26,5 +42,10 @@ const current = (name: Props['active']) =>
       <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5"></circle><path d="M11.5 11.5L21 21M16 16L19 13M19 19L22 16"></path></svg>
       Sign in for a key
     </a>
+    <a class="account-button" href={routes.keys()}>
+      <span class="account-avatar" aria-hidden="true"><span class="account-initials"></span><img alt="" width="30" height="30" referrerpolicy="no-referrer" decoding="async" /></span>
+      <span class="account-label">Your keys</span>
+    </a>
   </div>
 </header>
+<script is:inline set:html={accountScript}></script>

@@ -114,6 +114,56 @@ pre {
   color: #fff;
   text-decoration: none;
 }
+.header-actions a.account-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 16px 5px 5px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.header-actions a.account-button:hover {
+  border-color: var(--blue);
+  text-decoration: none;
+}
+.header-actions a:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+html.signed-in .header-actions a.key-button,
+html:not(.signed-in) .header-actions a.account-button {
+  display: none;
+}
+.account-avatar {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.account-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.account-avatar img:not([src]) {
+  display: none;
+}
 
 /* Main */
 main {
@@ -612,5 +662,18 @@ table.sample th {
   }
   pre {
     font-size: 11.5px;
+  }
+}
+@media (max-width: 359px) {
+  .header-actions a.account-button {
+    padding: 5px;
+  }
+  .account-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }

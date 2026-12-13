@@ -489,6 +489,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         `;
         if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
         await tx`DELETE FROM extractions WHERE document_id = ANY(${sql.array(ids, "TEXT")})`;
+        await tx`DELETE FROM labels WHERE document_id = ANY(${sql.array(ids, "TEXT")})`;
         return changed.count;
       });
     },

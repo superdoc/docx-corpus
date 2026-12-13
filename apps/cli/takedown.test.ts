@@ -253,6 +253,22 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(left.map((r) => r.document_id)).toEqual(["other"]);
   });
 
+  test("markRemoved deletes the labels of the documents it removes", async () => {
+    await sql`
+      INSERT INTO labels (document_id, labeler, taxonomy_version, type, rationale) VALUES
+        ('raw', 'llm', '2.0.0', 'legal', 'Quotes the document'),
+        ('other', 'llm', '2.0.0', 'forms', 'Quotes another document')
+    `;
+    const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
+    await db.markRemoved(ids(p), "Owner request");
+    const left = rows(
+      "labels left",
+      { document_id: text },
+      await sql`SELECT document_id FROM labels ORDER BY document_id`,
+    );
+    expect(left.map((r) => r.document_id)).toEqual(["other"]);
+  });
+
   test("the manifest stops listing removed documents", async () => {
     expect(await manifestIds(url)).toEqual(["other", "raw", "sibling"]);
     const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });

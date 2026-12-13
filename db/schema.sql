@@ -239,7 +239,10 @@ CREATE INDEX IF NOT EXISTS idx_labels_document_id ON labels(document_id);
 CREATE OR REPLACE FUNCTION reject_label_change()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
+  IF TG_OP = 'DELETE' AND (
+    pg_trigger_depth() > 1
+    OR EXISTS (SELECT 1 FROM documents d WHERE d.id = OLD.document_id AND d.status = 'removed')
+  ) THEN
     RETURN OLD;
   END IF;
   RAISE EXCEPTION 'labels are append-only: insert a new label instead of changing label %', OLD.id;

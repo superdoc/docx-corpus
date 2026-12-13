@@ -61,6 +61,15 @@ describe("loadConfig", () => {
     expect(() => loadConfig()).toThrow('CONCURRENCY must be a positive integer, got "two"');
   });
 
+  test("rejects a CRAWL_ID that is not a crawl ID", () => {
+    setEnv({ CRAWL_ID: "CC-MAIN-2025-51" });
+    expect(loadConfig().crawl.id).toBe("CC-MAIN-2025-51");
+    setEnv({ CRAWL_ID: "../CC-MAIN-2025-51" });
+    expect(() => loadConfig()).toThrow(
+      new ConfigError('CRAWL_ID got an invalid crawl ID "../CC-MAIN-2025-51"'),
+    );
+  });
+
   test("rejects a TIMEOUT_MS too long for a timer, which would fire at once", () => {
     setEnv({ TIMEOUT_MS: "2147483647" });
     expect(loadConfig().crawl.timeoutMs).toBe(2147483647);

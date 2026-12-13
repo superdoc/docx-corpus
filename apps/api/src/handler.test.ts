@@ -629,10 +629,7 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
         count: Number(f.count),
       });
       const languages = records(facets.languages).map(select("lang", "code"));
-      expect(languages.map((l) => `${l.value}: ${l.count}`).sort()).toEqual([
-        "en: 3",
-        "unknown: 3",
-      ]);
+      expect(languages.map((l) => `${l.value}: ${l.count}`)).toEqual(["en: 3", "unknown: 3"]);
       const selections = [
         ...records(facets.types).map(select("type", "id")),
         ...records(facets.topics).map(select("topic", "id")),

@@ -309,7 +309,7 @@ async function getSamples(column: FacetColumn, value: string, limit: number) {
            classification_confidence AS confidence
     FROM documents
     WHERE ${catalog} AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
-    ORDER BY classification_confidence DESC NULLS LAST
+    ORDER BY classification_confidence DESC NULLS LAST, id
     LIMIT ${limit}
   `;
   return checkRows(rows, isSampleDocument, "sample document");

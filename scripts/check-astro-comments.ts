@@ -1,8 +1,10 @@
 import { convertToTSX } from "@astrojs/compiler";
 import ts from "typescript";
 
-const files = (await Bun.$`git ls-files --cached --others --exclude-standard -- '*.astro'`.text())
-  .split("\n")
+const files = (
+  await Bun.$`git ls-files -z --cached --others --exclude-standard -- '*.astro'`.text()
+)
+  .split("\0")
   .filter(Boolean);
 
 const found: string[] = [];

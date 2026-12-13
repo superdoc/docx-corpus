@@ -1,4 +1,5 @@
 import { SQL } from "bun";
+import { CATALOG, UPLOADED } from "./document-sets";
 import { boolean, integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
 
 const DOCUMENT_STATUSES = ["uploaded", "failed", "duplicate", "removed"] as const;
@@ -313,7 +314,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         await sql`
         SELECT id, source_url FROM (
           SELECT id, source_url, 0 AS rank FROM documents
-          WHERE served_sha256 = ${sha256} AND id <> ${sha256} AND status = 'uploaded'
+          WHERE served_sha256 = ${sha256} AND id <> ${sha256} AND ${sql.unsafe(UPLOADED)}
           UNION ALL
           SELECT id, source_url, 1 AS rank FROM documents WHERE id = ${sha256}
         ) matches
@@ -695,7 +696,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         { id: text },
         await sql`
           SELECT id FROM documents
-          WHERE status = 'uploaded'
+          WHERE ${sql.unsafe(UPLOADED)}
             AND extracted_at IS NULL
             AND extraction_error IS NULL
           ORDER BY uploaded_at ASC
@@ -711,7 +712,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         { id: text },
         await sql`
           SELECT id FROM documents
-          WHERE status = 'uploaded'
+          WHERE ${sql.unsafe(UPLOADED)}
             AND extracted_at IS NULL
             AND extraction_error IN ${sql([...errors])}
           ORDER BY uploaded_at ASC
@@ -726,7 +727,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         { classified: integer, pending: integer, no_text: integer, too_short: integer },
         await sql.unsafe(`
           SELECT
-            COUNT(*) FILTER (WHERE status = 'uploaded' AND classification_model IS NOT NULL)::int as classified,
+            COUNT(*) FILTER (WHERE ${UPLOADED} AND classification_model IS NOT NULL)::int as classified,
             COUNT(*) FILTER (WHERE ${classificationPendingWhere(minWords)})::int as pending,
             COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text,
             COUNT(*) FILTER (WHERE ${classificationTooShortWhere(minWords)})::int as too_short
@@ -741,7 +742,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         await sql`
           SELECT document_type as type, COUNT(*)::int as count
           FROM documents
-          WHERE status = 'uploaded' AND document_type IS NOT NULL
+          WHERE ${sql.unsafe(CATALOG)}
           GROUP BY document_type
         `,
       );
@@ -770,7 +771,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
             COUNT(*) FILTER (WHERE extracted_at IS NULL)::int as pending,
             COUNT(*) FILTER (WHERE extraction_error IS NOT NULL)::int as errors
           FROM documents
-          WHERE status = 'uploaded'
+          WHERE ${sql.unsafe(UPLOADED)}
         `,
       );
       if (!stats) throw new Error("Extraction stats query returned no row");

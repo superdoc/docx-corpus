@@ -1,3 +1,4 @@
+import { CATALOG, UPLOADED } from "@docx-corpus/shared/document-sets";
 import { KNOWN_LANGUAGE_SQL, LANGUAGE_CODE_SQL } from "@docx-corpus/shared/language";
 import { routeLocalNeon } from "@docx-corpus/shared/neon";
 import {
@@ -24,6 +25,8 @@ if (!DATABASE_URL) {
 
 routeLocalNeon(neonConfig);
 const sql = neon(DATABASE_URL);
+const uploaded = sql.unsafe(UPLOADED);
+const catalog = sql.unsafe(CATALOG);
 const languageCode = sql.unsafe(LANGUAGE_CODE_SQL);
 const knownLanguage = sql.unsafe(KNOWN_LANGUAGE_SQL);
 
@@ -188,19 +191,19 @@ function firstNumber(rows: unknown[], column: string): number {
 }
 
 export async function getTotalDocuments(): Promise<number> {
-  const rows = await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded'`;
+  const rows = await sql`SELECT COUNT(*)::int AS total FROM documents WHERE ${uploaded}`;
   return firstNumber(rows, "total");
 }
 
 export async function getLanguageCount(): Promise<number> {
   const rows =
-    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND ${knownLanguage}`;
+    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE ${uploaded} AND ${knownLanguage}`;
   return firstNumber(rows, "langs");
 }
 
 export async function getMeanConfidence(): Promise<number> {
   const rows =
-    await sql`SELECT COALESCE(AVG(classification_confidence), 0)::float8 AS mean FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL AND classification_confidence IS NOT NULL`;
+    await sql`SELECT COALESCE(AVG(classification_confidence), 0)::float8 AS mean FROM documents WHERE ${catalog} AND classification_confidence IS NOT NULL`;
   return firstNumber(rows, "mean");
 }
 
@@ -208,16 +211,15 @@ export async function getLabeledLanguageShare(code: string): Promise<number> {
   const rows = await sql`
     SELECT COALESCE((COUNT(*) FILTER (WHERE ${languageCode} = ${code}))::float8 / NULLIF(COUNT(*), 0), 0) AS share
     FROM documents
-    WHERE status = 'uploaded' AND document_type IS NOT NULL
+    WHERE ${catalog}
   `;
   return firstNumber(rows, "share");
 }
 
 export async function getCorpusStats() {
-  const totals =
-    await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;
+  const totals = await sql`SELECT COUNT(*)::int AS total FROM documents WHERE ${catalog}`;
   const languages =
-    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL AND ${knownLanguage}`;
+    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE ${catalog} AND ${knownLanguage}`;
   return {
     totalClassified: firstNumber(totals, "total"),
     languageCount: firstNumber(languages, "langs"),
@@ -254,14 +256,14 @@ async function countBy<C extends FacetColumn>(
       ? await sql`
         SELECT ${col(column)} AS id, COUNT(*)::int AS count
         FROM documents
-        WHERE status = 'uploaded' AND ${col(where.column)} = ${where.value} AND ${col(column)} IS NOT NULL
+        WHERE ${catalog} AND ${col(where.column)} = ${where.value} AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
         ORDER BY count DESC
       `
       : await sql`
         SELECT ${col(column)} AS id, COUNT(*)::int AS count
         FROM documents
-        WHERE status = 'uploaded' AND ${col(column)} IS NOT NULL
+        WHERE ${catalog} AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
         ORDER BY count DESC
       `,
@@ -309,7 +311,7 @@ async function getSamples(column: FacetColumn, value: string, limit: number) {
            document_topic AS topic, ${languageCode} AS language,
            classification_confidence AS confidence
     FROM documents
-    WHERE status = 'uploaded' AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
+    WHERE ${catalog} AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
     ORDER BY classification_confidence DESC NULLS LAST
     LIMIT ${limit}
   `;
@@ -346,7 +348,7 @@ async function getLanguagesForFacet(
     sql`
       SELECT ${languageCode} AS code, COUNT(*)::int AS count
       FROM documents
-      WHERE status = 'uploaded' AND ${col(column)} = ${value}
+      WHERE ${catalog} AND ${col(column)} = ${value}
       GROUP BY 1
       ORDER BY count DESC
       LIMIT ${limit}
@@ -355,7 +357,7 @@ async function getLanguagesForFacet(
       SELECT COUNT(DISTINCT language) FILTER (WHERE ${knownLanguage})::int AS known,
              COUNT(DISTINCT ${languageCode})::int AS codes
       FROM documents
-      WHERE status = 'uploaded' AND ${col(column)} = ${value}
+      WHERE ${catalog} AND ${col(column)} = ${value}
     `,
   ]);
   const top = checkRows(rows, isLanguageCount, "language count");
@@ -402,7 +404,7 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
       END AS bucket,
       COUNT(*)::int AS count
     FROM documents
-    WHERE status = 'uploaded' AND document_type IS NOT NULL AND classification_confidence IS NOT NULL
+    WHERE ${catalog} AND classification_confidence IS NOT NULL
     GROUP BY bucket
   `;
   const rows = checkRows(result, isBucketCount, "confidence bucket");

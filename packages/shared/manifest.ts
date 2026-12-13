@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { SQL } from "bun";
+import { UPLOADED } from "./document-sets";
 import { rows, text } from "./rows";
 import { createR2Client, type R2Config } from "./storage";
 
@@ -12,7 +13,7 @@ export async function manifestIds(databaseUrl: string): Promise<string[]> {
     const uploaded = rows(
       "manifestIds",
       { id: text },
-      await sql`SELECT id FROM documents WHERE status = 'uploaded' ORDER BY id`,
+      await sql`SELECT id FROM documents WHERE ${sql.unsafe(UPLOADED)} ORDER BY id`,
     );
     return uploaded.map((r) => r.id);
   } finally {

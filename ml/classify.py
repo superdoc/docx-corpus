@@ -33,6 +33,7 @@ from common import (
     get_db_connection,
     save_labels_to_db,
 )
+from document_sets import UPLOADED
 from label_store import COMPAT_TAXONOMY_VERSION, Labeler, sha256_json
 
 DEFAULT_BATCH_SIZE = 128
@@ -195,9 +196,9 @@ def get_classification_stats(min_words: int = DEFAULT_MIN_WORDS) -> dict:
         with conn.cursor() as cur:
             cur.execute(f"""
                 SELECT
-                    COUNT(*) FILTER (WHERE status = 'uploaded')::int as total,
+                    COUNT(*) FILTER (WHERE {UPLOADED})::int as total,
                     COUNT(*) FILTER (
-                        WHERE status = 'uploaded' AND classification_model IS NOT NULL
+                        WHERE {UPLOADED} AND classification_model IS NOT NULL
                     )::int as classified,
                     COUNT(*) FILTER (WHERE {pending_where(min_words)})::int as remaining,
                     COUNT(*) FILTER (WHERE {too_short_where(min_words)})::int as too_short

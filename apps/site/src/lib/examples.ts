@@ -1,3 +1,4 @@
+import { CATALOG } from "@docx-corpus/shared/document-sets";
 import {
   KNOWN_LANGUAGE_SQL,
   LANGUAGE_CODE_SQL,
@@ -1145,7 +1146,7 @@ candidates AS MATERIALIZED (
          ${LANGUAGE_CODE_SQL} AS language, word_count,
          classification_confidence::float8 AS confidence
   FROM documents, anchors
-  WHERE status = 'uploaded' AND document_type IS NOT NULL
+  WHERE ${CATALOG}
     AND lower(original_filename) LIKE ANY (anchors.patterns)
 ),
 matched AS MATERIALIZED (
@@ -1165,7 +1166,7 @@ matched AS MATERIALIZED (
 corpus AS (
   SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY word_count) AS median_words
   FROM documents
-  WHERE status = 'uploaded' AND document_type IS NOT NULL AND word_count > 0
+  WHERE ${CATALOG} AND word_count > 0
 ),
 totals AS (
   SELECT slug,

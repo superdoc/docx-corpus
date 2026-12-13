@@ -37,6 +37,7 @@ const unknownValidity: string[] = [
   "Invalid WARC byte range: offset 0, length 0",
   `${S3} 20 attempts: SlowDown: Please reduce your request rate.`,
   `${S3} 20 attempts: Unknown: UnknownError (HTTP 503)`,
+  `${S3} 20 attempts: Unknown: 503 Service Unavailable`,
   `${S3} 1 attempts: Forbidden: UnknownError`,
   `${S3} 1 attempts: AccessDenied: Access Denied`,
   `${S3} 1 attempts: NoSuchKey: The specified key does not exist.`,

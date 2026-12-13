@@ -34,6 +34,7 @@ warc_unparseable              null  Invalid WARC record: no HTTP header separato
 warc_unparseable              null  Invalid WARC byte range: offset 0, length 0
 warc_throttled                null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: SlowDown: Please reduce your request rate.
 warc_throttled                null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: Unknown: UnknownError (HTTP 503)
+warc_throttled                null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: Unknown: 503 Service Unavailable
 warc_forbidden                null  WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: Forbidden: UnknownError
 warc_forbidden                null  WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: AccessDenied: Access Denied
 warc_not_found                null  WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.

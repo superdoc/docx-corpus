@@ -105,7 +105,7 @@ const LAMBDA_READ =
   /^WARC fetch via Lambda failed: S3 GetObject failed after (\d+) attempts: (.*)$/s;
 
 const S3_THROTTLE =
-  /^(?:SlowDown|Throttl\w*|TooManyRequests\w*|RequestLimitExceeded|ServiceUnavailable)\b|\(HTTP (?:429|503)\)$/;
+  /^(?:SlowDown|Throttl\w*|TooManyRequests\w*|RequestLimitExceeded|ServiceUnavailable)\b|^Unknown: (?:429|503)\b|\(HTTP (?:429|503)\)$/;
 
 function lambdaReadReason(attempts: number, error: string): FailureReason {
   if (S3_THROTTLE.test(error)) return "warc_throttled";

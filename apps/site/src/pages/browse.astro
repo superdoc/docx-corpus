@@ -890,6 +890,8 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
       }
 
       function renderFilters() {
+        $('conf-slider').value = String(filters.minConf || 0);
+        $('conf-value').textContent = filters.minConf > 0 ? filters.minConf.toFixed(2) : 'any';
         const el = $('active-filters');
         let html = '';
         if (filters.type) html += `<span class="filter-pill">type: ${escHtml(filters.type)} <button data-clear="type">&times;</button></span>`;
@@ -1087,9 +1089,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         if (stats) renderStats(stats);
 
         $('conf-slider').addEventListener('input', function () {
-          const val = parseFloat(this.value);
-          $('conf-value').textContent = val > 0 ? val.toFixed(2) : 'any';
-          filters.minConf = val;
+          filters.minConf = parseFloat(this.value);
           currentPage = 1;
           renderFilters();
           fetchDocuments();

@@ -250,8 +250,12 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
       "Owner request",
     );
 
-    const rows = await sql<{ document_id: string }[]>`SELECT document_id FROM extractions`;
-    expect(rows.map((r) => r.document_id)).toEqual(["other"]);
+    const left = rows(
+      "extractions",
+      { document_id: text },
+      await sql`SELECT document_id FROM extractions`,
+    );
+    expect(left.map((r) => r.document_id)).toEqual(["other"]);
   });
 
   test("the manifest stops listing removed documents", async () => {

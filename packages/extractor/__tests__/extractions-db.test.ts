@@ -1,9 +1,20 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient, type SuccessfulExtraction } from "@docx-corpus/shared";
+import { boolean, type Column, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 
 const url = testDatabaseUrl() ?? "";
+
+const json: Column<unknown> = {
+  expected: "JSON",
+  is: (value): value is unknown => value !== undefined,
+};
+const texts: Column<string[]> = {
+  expected: "a text array",
+  is: (value): value is string[] =>
+    Array.isArray(value) && value.every((item) => typeof item === "string"),
+};
 
 const NO_FACETS = {
   has_tracked_changes: false,
@@ -63,31 +74,33 @@ describe.skipIf(!url)("extractions", () => {
     await sql?.close();
   });
 
-  const extraction = async () => {
-    const rows = await sql<
+  const extraction = async () =>
+    rows(
+      "extraction",
       {
-        extractor: string;
-        status: string;
-        error: string | null;
-        word_count: number | null;
-        has_tracked_changes: boolean | null;
-        doc_props: unknown;
-      }[]
-    >`
-      SELECT extractor, status, error, word_count, has_tracked_changes, doc_props
-      FROM extractions WHERE document_id = 'doc'
-    `;
-    return rows;
-  };
+        extractor: text,
+        status: text,
+        error: nullable(text),
+        word_count: nullable(integer),
+        has_tracked_changes: nullable(boolean),
+        doc_props: json,
+      },
+      await sql`
+        SELECT extractor, status, error, word_count, has_tracked_changes, doc_props
+        FROM extractions WHERE document_id = 'doc'
+      `,
+    );
   const mirrored = async () => {
-    const [row] = await sql<
+    const [row] = rows(
+      "mirrored document",
       {
-        extractor: string | null;
-        word_count: number | null;
-        language: string | null;
-        extraction_error: string | null;
-      }[]
-    >`SELECT extractor, word_count, language, extraction_error FROM documents WHERE id = 'doc'`;
+        extractor: nullable(text),
+        word_count: nullable(integer),
+        language: nullable(text),
+        extraction_error: nullable(text),
+      },
+      await sql`SELECT extractor, word_count, language, extraction_error FROM documents WHERE id = 'doc'`,
+    );
     return row;
   };
 
@@ -145,9 +158,13 @@ describe.skipIf(!url)("extractions", () => {
       doc_props: { title: "A title" },
     });
     const row = async () => {
-      const [r] = await sql<{ row: unknown }[]>`
-        SELECT to_jsonb(e) - 'document_id' AS row FROM extractions e WHERE document_id = 'doc'
-      `;
+      const [r] = rows(
+        "extraction row",
+        { row: json },
+        await sql`
+          SELECT to_jsonb(e) - 'document_id' AS row FROM extractions e WHERE document_id = 'doc'
+        `,
+      );
       return r?.row;
     };
 
@@ -163,11 +180,15 @@ describe.skipIf(!url)("extractions", () => {
         ...success("docxir/1.0.0", 3),
         facets: { ...NO_FACETS, [facet]: true },
       });
-      const [row] = await sql<{ facets: string[] }[]>`
-        SELECT array_agg(key ORDER BY key) AS facets
-        FROM extractions e, jsonb_each(to_jsonb(e))
-        WHERE document_id = 'doc' AND value = 'true'::jsonb
-      `;
+      const [row] = rows(
+        "true facets",
+        { facets: texts },
+        await sql`
+          SELECT array_agg(key ORDER BY key) AS facets
+          FROM extractions e, jsonb_each(to_jsonb(e))
+          WHERE document_id = 'doc' AND value = 'true'::jsonb
+        `,
+      );
       expect(row?.facets).toEqual([facet]);
     }
   });
@@ -179,7 +200,9 @@ describe.skipIf(!url)("extractions", () => {
     await expect(
       db.recordExtractionError({ ...failure("docxir/1.0.0", "boom"), document_id: "missing" }),
     ).rejects.toThrow("no document missing");
-    expect(await sql<{ document_id: string }[]>`SELECT document_id FROM extractions`).toEqual([]);
+    expect(
+      rows("extractions", { document_id: text }, await sql`SELECT document_id FROM extractions`),
+    ).toEqual([]);
   });
 
   test("an error with no earlier success is copied to documents, and a retry clears it", async () => {
@@ -221,9 +244,11 @@ describe.skipIf(!url)("extractions", () => {
       language_confidence: null,
     });
 
-    const [row] = await sql<{ language: string | null }[]>`
-      SELECT language FROM extractions WHERE document_id = 'doc'
-    `;
+    const [row] = rows(
+      "extraction language",
+      { language: nullable(text) },
+      await sql`SELECT language FROM extractions WHERE document_id = 'doc'`,
+    );
     expect(row?.language).toBeNull();
     expect((await mirrored())?.language).toBe("unknown");
   });

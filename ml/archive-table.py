@@ -82,20 +82,22 @@ def table_schema(conn, table: str) -> pa.Schema:
 
 def table_rows(conn, table: str, names: list[str], batch_size: int) -> Iterator[list[dict]]:
     key = PRIMARY_KEYS[table]
-    query = sql.SQL("SELECT {cols} FROM {table} WHERE {key} > %s ORDER BY {key} LIMIT %s").format(
-        cols=sql.SQL(", ").join(map(sql.Identifier, names)),
-        table=sql.Identifier(table),
-        key=sql.Identifier(key),
-    )
-    last = ""
+    columns = sql.SQL(", ").join(map(sql.Identifier, names))
+    first = sql.SQL("SELECT {cols} FROM {table} ORDER BY {key} LIMIT %s")
+    after = sql.SQL("SELECT {cols} FROM {table} WHERE {key} > %s ORDER BY {key} LIMIT %s")
+    parts = {"cols": columns, "table": sql.Identifier(table), "key": sql.Identifier(key)}
     with conn.cursor() as cur:
-        while True:
-            cur.execute(query, (last, batch_size))
-            rows = [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
-            if not rows:
-                return
+        cur.execute(first.format(**parts), (batch_size,))
+        while rows := [dict(zip(names, row, strict=True)) for row in cur.fetchall()]:
             yield rows
-            last = rows[-1][key]
+            cur.execute(after.format(**parts), (rows[-1][key], batch_size))
+
+
+def positive_int(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {value}")
+    return n
 
 
 def file_sha256(path: Path) -> str:
@@ -158,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("table", choices=sorted(PRIMARY_KEYS))
     parser.add_argument("output", type=Path)
     parser.add_argument("--verify", action="store_true", help="compare the file with the table")
-    parser.add_argument("--batch-size", type=int, default=10_000)
+    parser.add_argument("--batch-size", type=positive_int, default=10_000)
     args = parser.parse_args(argv)
     database_url = os.getenv("DATABASE_URL")
     if not database_url:

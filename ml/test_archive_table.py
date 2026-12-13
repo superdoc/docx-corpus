@@ -151,6 +151,20 @@ class ArchiveTableTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"ends before raw_id {'4' * 64}", err)
 
+    def test_an_empty_key_is_archived_and_checked(self):
+        with self.conn.cursor() as cur:
+            cur.execute("INSERT INTO document_corrections (raw_id, status) VALUES ('', 'error')")
+        self.run_script("document_corrections", str(self.path), "--batch-size", "2")
+        self.assertEqual(pq.read_table(self.path).num_rows, 6)
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE document_corrections SET reason = 'x' WHERE raw_id = ''")
+        self.assertEqual(self.run_script("document_corrections", str(self.path), "--verify")[0], 1)
+
+    def test_refuses_a_batch_size_below_one(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            archive_table.main(["document_corrections", str(self.path), "--batch-size", "0"])
+        self.assertFalse(self.path.exists())
+
     def test_archives_font_lists(self):
         path = Path(self.dir.name) / "fonts.parquet"
         self.assertEqual(self.run_script("document_fonts", str(path))[0], 0)

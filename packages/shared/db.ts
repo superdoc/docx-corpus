@@ -596,7 +596,8 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           `
         : sql<{ id: string }[]>`
             SELECT d.id
-            FROM documents d LEFT JOIN extractions e ON e.document_id = d.id
+            FROM documents d
+            LEFT JOIN extractions e ON e.document_id = d.id AND e.document_id > ${after}
             WHERE d.status = 'uploaded' AND d.id > ${after}
               AND e.extractor IS DISTINCT FROM ${extractor}
             ORDER BY d.id

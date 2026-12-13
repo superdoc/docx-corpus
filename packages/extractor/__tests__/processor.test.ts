@@ -554,9 +554,26 @@ describe("--reextract", () => {
     expect(pages).toEqual([
       'fake/1 after "" limit 2',
       'fake/1 after "b" limit 2',
-      'fake/1 after "c" limit 1',
+      'fake/1 after "c" limit 2',
     ]);
     expect(c.extractions.map((e) => e.document_id)).toEqual(["a", "b", "c"]);
+  });
+
+  test("keeps paging past the count when more targets appear during the run", async () => {
+    const c = corpus({ a: "ok", b: "ok", c: "ok" });
+    c.db.countExtractionTargets = async () => 1;
+
+    await run(c, { startWorker: fakePython, reextract: "fake/1", pageSize: 1 });
+
+    expect(c.extractions.map((e) => e.document_id)).toEqual(["a", "b", "c"]);
+  });
+
+  test("stops at --batch even when more targets remain", async () => {
+    const c = corpus({ a: "ok", b: "ok", c: "ok" });
+
+    await run(c, { startWorker: fakePython, reextract: "fake/1", pageSize: 1, limit: 2 });
+
+    expect(c.extractions.map((e) => e.document_id)).toEqual(["a", "b"]);
   });
 
   test("retries a page that fails to load", async () => {

@@ -2,11 +2,17 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDb, createLocalStorage, type DbClient, type Storage } from "@docx-corpus/shared";
+import {
+  ConfigError,
+  createDb,
+  createLocalStorage,
+  type DbClient,
+  type Storage,
+} from "@docx-corpus/shared";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { backfillExtractions } from "../backfill";
-import { type ExtractConfig, IncompleteExtractionError, processDirectory } from "../processor";
+import { type ExtractConfig, processDirectory } from "../processor";
 import { pythonWorkerFactory, WORKER_CRASHED } from "../worker";
 
 const url = testDatabaseUrl() ?? "";
@@ -156,7 +162,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
     const result = run({ reextract: "fake/2" });
 
-    await expect(result).rejects.toBeInstanceOf(IncompleteExtractionError);
+    await expect(result).rejects.toBeInstanceOf(ConfigError);
     await expect(result).rejects.toThrow("the installed extractor is fake/1, not fake/2");
     expect(await history()).toEqual([]);
     expect(await read("extracted/a.txt")).toBeNull();

@@ -113,9 +113,10 @@ function keysetSource(
   target: ExtractionTarget,
   total: number,
   pageSize: number,
+  limit: number | undefined,
 ): DocumentSource {
   let after = "";
-  let remaining = total;
+  let remaining = limit ?? Number.POSITIVE_INFINITY;
   return {
     total,
     next: async () => {
@@ -157,6 +158,7 @@ async function reextractionSource(
     target,
     limit === undefined ? count : Math.min(count, limit),
     config.pageSize ?? DEFAULT_PAGE_SIZE,
+    limit,
   );
 }
 
@@ -518,6 +520,7 @@ async function processBatch(
     }
   } catch (err) {
     await Promise.all(initial.map((w) => w.stop().catch(() => {})));
+    if (err instanceof ConfigError) throw err;
     return {
       extracted,
       failed,

@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.repository == 'superdoc/docx-corpus'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

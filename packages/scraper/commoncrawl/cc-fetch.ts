@@ -8,13 +8,7 @@ import {
 } from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { documentKey, isStagingKeyFor } from "../core";
-import {
-  isAuthError,
-  lambdaAuthError,
-  lambdaConfigError,
-  lambdaErrorMessage,
-  r2AuthError,
-} from "../fatal-errors";
+import { isAuthError, lambdaAuthError, lambdaConfigError, r2AuthError } from "../fatal-errors";
 import { type FetchedRecord, SourceError, type WarcSource } from "../source";
 import {
   CC_FETCH_FUNCTION,
@@ -28,6 +22,22 @@ import {
 import type { CdxRecord } from "./cdx-r2";
 
 export type InvokeCcFetch = (request: CcFetchRequest) => Promise<CcFetchPayload>;
+
+function lambdaErrorMessage(payload: string): string {
+  try {
+    const parsed: unknown = JSON.parse(payload);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "errorMessage" in parsed &&
+      typeof parsed.errorMessage === "string" &&
+      parsed.errorMessage
+    ) {
+      return parsed.errorMessage;
+    }
+  } catch {}
+  return payload || "no error message";
+}
 
 export type SendInvoke = (
   command: InvokeCommand,

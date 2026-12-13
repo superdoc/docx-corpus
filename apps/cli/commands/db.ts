@@ -4,6 +4,7 @@ import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
 import { boolean, type RowOf, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
 import { parseFlags, positiveInt } from "../flags";
+import { runRepairExtraction } from "./repair-extraction";
 import { backfillServedSha256 } from "./served-sha256";
 
 const HELP = `
@@ -43,6 +44,10 @@ Options for backfill-served-sha256
 Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)
 
+Other commands
+  corpus db repair-extraction   Clear extraction_error on documents that
+                                were extracted (--help for details)
+
 Examples
   corpus db migrate                                     # List pending files
   corpus db migrate --apply                             # Run them
@@ -51,7 +56,7 @@ Examples
 `;
 
 const USAGE =
-  "usage: corpus db migrate [--apply | --baseline <file>] | corpus db backfill-served-sha256 [--apply]";
+  "usage: corpus db migrate [--apply | --baseline <file>] | corpus db backfill-served-sha256 [--apply] | corpus db repair-extraction [--apply]";
 const DEFAULT_BATCH_SIZE = 5000;
 const MIGRATION_FILE = /^\d+_.+\.sql$/;
 
@@ -221,6 +226,10 @@ async function runBackfill(args: string[], deps: DbDeps) {
 
 export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
   if (args[0] === "backfill-served-sha256") return runBackfill(args.slice(1), deps);
+  if (args[0] === "repair-extraction") {
+    await runRepairExtraction(args.slice(1), { databaseUrl: deps.databaseUrl, log: deps.log });
+    return;
+  }
   if (args[0] !== "migrate") {
     if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
       writeLine(HELP);

@@ -568,41 +568,49 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async countExtractionTargets({ extractor, errors }) {
-      const [row] = errors
-        ? await sql<{ count: number }[]>`
-            SELECT COUNT(*)::int AS count
-            FROM extractions e JOIN documents d ON d.id = e.document_id
-            WHERE e.extractor = ${extractor} AND e.status = 'error'
-              AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
-          `
-        : await sql<{ count: number }[]>`
-            SELECT COUNT(*)::int AS count
-            FROM documents d LEFT JOIN extractions e ON e.document_id = d.id
-            WHERE d.status = 'uploaded' AND e.extractor IS DISTINCT FROM ${extractor}
-          `;
+      const [row] = rows(
+        "countExtractionTargets",
+        { count: integer },
+        errors
+          ? await sql`
+              SELECT COUNT(*)::int AS count
+              FROM extractions e JOIN documents d ON d.id = e.document_id
+              WHERE e.extractor = ${extractor} AND e.status = 'error'
+                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
+            `
+          : await sql`
+              SELECT COUNT(*)::int AS count
+              FROM documents d LEFT JOIN extractions e ON e.document_id = d.id
+              WHERE d.status = 'uploaded' AND e.extractor IS DISTINCT FROM ${extractor}
+            `,
+      );
       if (!row) throw new Error("Extraction target count returned no row");
       return row.count;
     },
 
     async getExtractionTargets({ extractor, errors }, after, limit) {
-      return errors
-        ? sql<{ id: string }[]>`
-            SELECT e.document_id AS id
-            FROM extractions e JOIN documents d ON d.id = e.document_id
-            WHERE e.extractor = ${extractor} AND e.status = 'error' AND e.document_id > ${after}
-              AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
-            ORDER BY e.document_id
-            LIMIT ${limit}
-          `
-        : sql<{ id: string }[]>`
-            SELECT d.id
-            FROM documents d
-            LEFT JOIN extractions e ON e.document_id = d.id AND e.document_id > ${after}
-            WHERE d.status = 'uploaded' AND d.id > ${after}
-              AND e.extractor IS DISTINCT FROM ${extractor}
-            ORDER BY d.id
-            LIMIT ${limit}
-          `;
+      return rows(
+        "getExtractionTargets",
+        { id: text },
+        errors
+          ? await sql`
+              SELECT e.document_id AS id
+              FROM extractions e JOIN documents d ON d.id = e.document_id
+              WHERE e.extractor = ${extractor} AND e.status = 'error' AND e.document_id > ${after}
+                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
+              ORDER BY e.document_id
+              LIMIT ${limit}
+            `
+          : await sql`
+              SELECT d.id
+              FROM documents d
+              LEFT JOIN extractions e ON e.document_id = d.id AND e.document_id > ${after}
+              WHERE d.status = 'uploaded' AND d.id > ${after}
+                AND e.extractor IS DISTINCT FROM ${extractor}
+              ORDER BY d.id
+              LIMIT ${limit}
+            `,
+      );
     },
 
     async countUnrecordedExtractions(after) {

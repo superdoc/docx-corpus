@@ -9,6 +9,7 @@ import {
   type DbClient,
   type Storage,
 } from "@docx-corpus/shared";
+import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { backfillExtractions } from "../backfill";
@@ -81,9 +82,12 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     return bytes === null ? null : new TextDecoder().decode(bytes);
   };
 
-  const history = () => sql<{ document_id: string; extractor: string; status: string }[]>`
-    SELECT document_id, extractor, status FROM extractions ORDER BY document_id
-  `;
+  const history = async () =>
+    rows(
+      "extraction history",
+      { document_id: text, extractor: text, status: text },
+      await sql`SELECT document_id, extractor, status FROM extractions ORDER BY document_id`,
+    );
 
   test("re-extracts every document not extracted by the version, including ones that failed before", async () => {
     await insert("a", "extracted");
@@ -99,9 +103,11 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
       { document_id: "c", extractor: "fake/1", status: "ok" },
     ]);
     expect(await read("extracted/a.txt")).toEndWith("/a.docx");
-    const docs = await sql<{ id: string; extractor: string; extraction_error: string | null }[]>`
-      SELECT id, extractor, extraction_error FROM documents ORDER BY id
-    `;
+    const docs = rows(
+      "documents",
+      { id: text, extractor: nullable(text), extraction_error: nullable(text) },
+      await sql`SELECT id, extractor, extraction_error FROM documents ORDER BY id`,
+    );
     expect(docs).toEqual([
       { id: "a", extractor: "fake/1", extraction_error: null },
       { id: "b", extractor: "fake/1", extraction_error: null },
@@ -124,9 +130,11 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     await insert("b", "new");
 
     await run();
-    const [failure] = await sql<{ error: string }[]>`
-      SELECT error FROM extractions WHERE document_id = 'a'
-    `;
+    const [failure] = rows(
+      "extraction error",
+      { error: nullable(text) },
+      await sql`SELECT error FROM extractions WHERE document_id = 'a'`,
+    );
     expect(failure?.error).toBe(WORKER_CRASHED);
 
     await storage.write("documents/a.docx", "ok");
@@ -151,9 +159,11 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
     expect(await history()).toEqual([{ document_id: "a", extractor: "fake/1", status: "error" }]);
     expect(await read("extracted/a.txt")).toBe("docling text");
-    const [doc] = await sql<{ word_count: number; extraction_error: string | null }[]>`
-      SELECT word_count, extraction_error FROM documents WHERE id = 'a'
-    `;
+    const [doc] = rows(
+      "document",
+      { word_count: nullable(integer), extraction_error: nullable(text) },
+      await sql`SELECT word_count, extraction_error FROM documents WHERE id = 'a'`,
+    );
     expect(doc).toEqual({ word_count: 4, extraction_error: null });
   });
 

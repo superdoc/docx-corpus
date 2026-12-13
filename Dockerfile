@@ -20,6 +20,7 @@ COPY apps/cdx-filter/package.json ./apps/cdx-filter/
 COPY apps/cli/package.json ./apps/cli/
 COPY apps/files/package.json ./apps/files/
 COPY apps/site/package.json ./apps/site/
+COPY db/package.json ./db/
 
 # Install runtime TS dependencies only
 RUN python3 -c "import json; p=json.load(open('package.json')); p.pop('devDependencies',None); json.dump(p,open('package.json','w'),indent=2)"

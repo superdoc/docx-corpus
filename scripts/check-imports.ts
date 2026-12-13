@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 import { convertToTSX } from "@astrojs/compiler";
 import ts from "typescript";
+import { importSpecifiers } from "./import-specifiers";
 
 const SHARED_BARREL = "@docx-corpus/shared";
 const SCRAPER = "@docx-corpus/scraper";
@@ -50,10 +51,19 @@ async function workspaces(): Promise<Workspace[]> {
   return found;
 }
 
-async function specifiers(file: string): Promise<string[]> {
+async function readSpecifiers(file: string): Promise<string[]> {
   const text = await Bun.file(file).text();
-  const code = file.endsWith(".astro") ? (await convertToTSX(text)).code : text;
-  return ts.preProcessFile(code, true, true).importedFiles.map((imported) => imported.fileName);
+  if (!file.endsWith(".astro")) return importSpecifiers(file, text);
+  return importSpecifiers(`${file}.tsx`, (await convertToTSX(text)).code);
+}
+
+const specifiersByFile = new Map<string, Promise<string[]>>();
+function specifiers(file: string): Promise<string[]> {
+  const cached = specifiersByFile.get(file);
+  if (cached) return cached;
+  const read = readSpecifiers(file);
+  specifiersByFile.set(file, read);
+  return read;
 }
 
 const all = await workspaces();

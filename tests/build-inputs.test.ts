@@ -51,7 +51,7 @@ test.each([
   expect(imports.filter((path) => !filters.some((filter) => filter.match(path)))).toEqual([]);
 });
 
-test("the Dockerfile copies the package.json of every workspace before bun install", () => {
+test("the Dockerfile copies the package.json of every workspace before it runs bun install", () => {
   const manifest: unknown = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const workspaces = strings(isRecord(manifest) ? manifest.workspaces : undefined).flatMap(
     (pattern) =>
@@ -61,8 +61,11 @@ test("the Dockerfile copies the package.json of every workspace before bun insta
           )
         : [pattern],
   );
+  const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
+  const install = dockerfile.search(/^RUN bun install/m);
+  expect(install).toBeGreaterThan(0);
   const copied = [
-    ...readFileSync(join(ROOT, "Dockerfile"), "utf8").matchAll(/^COPY (\S+)\/package\.json /gm),
+    ...dockerfile.slice(0, install).matchAll(/^COPY (\S+)\/package\.json /gm),
   ].flatMap((match) => match[1] ?? []);
   const sorted = (dirs: string[]) => dirs.toSorted((a, b) => a.localeCompare(b));
   expect(sorted(copied)).toEqual(sorted(workspaces));

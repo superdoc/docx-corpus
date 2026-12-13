@@ -7,6 +7,7 @@ export {
   DEFAULT_MIN_WORDS,
   type DownloadAccount,
   type ExtractionFacets,
+  type ExtractionTarget,
   type FailedExtraction,
   INTERRUPTED_PREFIX,
   LEGACY_PREFIX,
@@ -16,6 +17,7 @@ export {
 } from "./db";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {
+  createLocalStorage,
   createR2Client,
   createR2Storage,
   DOCUMENTS_PREFIX,

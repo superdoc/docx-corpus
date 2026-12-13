@@ -273,6 +273,7 @@ describe("lambdaSource", () => {
 
   test("keeps invoking after a failed batch and stops after five failures in a row", async () => {
     const outcomes: string[] = [];
+    const stoppedWith: string[] = [];
     let calls = 0;
     const source = lambdaSource({
       invoke: async (request) => {
@@ -291,8 +292,11 @@ describe("lambdaSource", () => {
       urls.map((url) =>
         source.fetch(record(url), fetchOptions).then(
           () => outcomes.push("fetched"),
-          (err: unknown) =>
-            outcomes.push(err instanceof SourceError && err.deferred ? "deferred" : "stopped"),
+          (err: unknown) => {
+            if (err instanceof SourceError && err.deferred) return outcomes.push("deferred");
+            stoppedWith.push(String(err));
+            return outcomes.push("stopped");
+          },
         ),
       ),
     );
@@ -305,13 +309,16 @@ describe("lambdaSource", () => {
       "deferred",
       "deferred",
       "stopped",
-      "stopped",
-      "stopped",
+      "deferred",
+      "deferred",
+    ]);
+    expect(stoppedWith).toEqual([
+      "Error: 5 cc-fetch invocations in a row failed, the last with: invocation 7 failed",
     ]);
     expect(calls).toBe(7);
-    await expect(source.fetch(record("https://z.example/"), fetchOptions)).rejects.toThrow(
-      "5 cc-fetch invocations in a row failed, the last with: invocation 7 failed",
-    );
+    await expect(source.fetch(record("https://z.example/"), fetchOptions)).rejects.toMatchObject({
+      deferred: true,
+    });
   });
 
   test("runs fewer invocations at once after one reports throttling, and recovers slowly", async () => {
@@ -398,6 +405,70 @@ describe("lambdaSource", () => {
     release.resolve();
     expect(await first).toMatchObject({ kind: "docx" });
     expect(await second.catch((e: unknown) => e)).toMatchObject({ deferred: true });
+    expect(invoked).toEqual(["https://a.example/1.docx"]);
+  });
+
+  test("after five failures in a row, rejects batches waiting behind a pause at once", async () => {
+    const paused: number[] = [];
+    const admission = createAdmission({
+      max: FAILED_INVOCATIONS_BEFORE_STOPPING,
+      pauseMs: 15_000,
+      sleep: (ms) => {
+        paused.push(ms);
+        return new Promise(() => {});
+      },
+    });
+    let calls = 0;
+    const source = lambdaSource({
+      invoke: async () => {
+        calls++;
+        await Bun.sleep(1);
+        throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+      },
+      staging,
+      invocations: FAILED_INVOCATIONS_BEFORE_STOPPING,
+      batchSize: 1,
+      lingerMs: 1,
+      admission,
+    });
+    const settled = await Promise.allSettled(
+      Array.from({ length: FAILED_INVOCATIONS_BEFORE_STOPPING + 1 }, (_, i) =>
+        source.fetch(record(`https://a.example/${i}.docx`), fetchOptions),
+      ),
+    );
+    expect(calls).toBe(FAILED_INVOCATIONS_BEFORE_STOPPING);
+    expect(paused.length).toBeGreaterThan(0);
+    expect(settled.at(-1)).toMatchObject({ status: "rejected", reason: { deferred: true } });
+  });
+
+  test("after a result that stops the run, invokes no batch that has not started", async () => {
+    const invoked: string[] = [];
+    const source = lambdaSource({
+      invoke: async ({ records }) => {
+        invoked.push(...records.map((r) => r.url));
+        return {
+          results: records.map(({ url }) => ({
+            url,
+            status: "storage_failed",
+            error: "R2 upload failed: socket hang up",
+          })),
+        };
+      },
+      staging,
+      invocations: 1,
+      batchSize: 1,
+      lingerMs: 1,
+      admission: createAdmission({ max: 1 }),
+    });
+    const [first, second] = await Promise.allSettled([
+      source.fetch(record("https://a.example/1.docx"), fetchOptions),
+      source.fetch(record("https://a.example/2.docx"), fetchOptions),
+    ]);
+    expect(first).toMatchObject({
+      status: "rejected",
+      reason: { deferred: false, message: "R2 upload failed: socket hang up" },
+    });
+    expect(second).toMatchObject({ status: "rejected", reason: { deferred: true } });
     expect(invoked).toEqual(["https://a.example/1.docx"]);
   });
 
@@ -757,7 +828,6 @@ describe("scrape --fetch lambda --retry-failed", () => {
   test("fetches previously failed URLs again through the Lambda", async () => {
     const failedUrl = "https://failed.example/x.docx";
     const md5 = (u: string) => new Bun.CryptoHasher("md5").update(u).digest("hex");
-
     const invoked: string[] = [];
     const statuses: string[] = [];
     const deps: ScrapeDeps = {
@@ -1086,19 +1156,11 @@ describe("congestionOf", () => {
 });
 
 describe("scrape --fetch lambda with a failed invocation", () => {
-  test("fails only that batch: the run goes on, leaves the batch to a rerun, and skips the manifest", async () => {
-    const url = (i: number) => `https://a.example/${i}.docx`;
-    const urls = Array.from({ length: 6 }, (_, i) => url(i));
+  const url = (i: number) => `https://a.example/${i}.docx`;
+
+  async function scrapeTwoCrawls(invoke: InvokeCcFetch, c1Records: number) {
     const outcomes: { id: string; status: string; url: string; crawl: string }[] = [];
-    const invoke: InvokeCcFetch = async ({ crawlId, records }) => {
-      if (records.length === 0) return { results: [] };
-      if (crawlId === "C1" && records.some((r) => r.url === url(2))) {
-        throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
-      }
-      return {
-        results: records.map(({ url }) => ({ url, status: "exists", sha256: SHA, sizeBytes: 10 })),
-      };
-    };
+    const invoked: string[] = [];
     let manifests = 0;
     const deps: ScrapeDeps = {
       createDb: async () => ({
@@ -1125,7 +1187,10 @@ describe("scrape --fetch lambda with a failed invocation", () => {
       }),
       createSource: () =>
         lambdaSource({
-          invoke,
+          invoke: async (request) => {
+            invoked.push(...request.records.map((r) => r.url));
+            return invoke(request);
+          },
           staging: fakeBucket().staging,
           invocations: 1,
           batchSize: 2,
@@ -1133,6 +1198,7 @@ describe("scrape --fetch lambda with a failed invocation", () => {
           admission: createAdmission({ max: 1 }),
         }),
       streamCdx: async function* (_, crawlId) {
+        const urls = Array.from({ length: c1Records }, (_, i) => url(i));
         for (const each of crawlId === "C1" ? urls : ["https://b.example/x.docx"]) {
           yield record(each);
         }
@@ -1158,6 +1224,19 @@ describe("scrape --fetch lambda with a failed invocation", () => {
       },
       deps,
     ).catch((e: unknown) => e);
+    return { err, outcomes, invoked, manifests };
+  }
+
+  test("fails only that batch: the run goes on, leaves the batch to a rerun, and skips the manifest", async () => {
+    const { err, outcomes, manifests } = await scrapeTwoCrawls(async ({ crawlId, records }) => {
+      if (records.length === 0) return { results: [] };
+      if (crawlId === "C1" && records.some((r) => r.url === url(2))) {
+        throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+      }
+      return {
+        results: records.map(({ url }) => ({ url, status: "exists", sha256: SHA, sizeBytes: 10 })),
+      };
+    }, 6);
     expect(String(err)).toContain(
       "2 records were not fetched because their cc-fetch invocation failed " +
         "(first error: cc-fetch Lambda failed: Task timed out after 300.00 seconds)",
@@ -1177,6 +1256,21 @@ describe("scrape --fetch lambda with a failed invocation", () => {
       url(5),
       "https://b.example/x.docx",
     ]);
+  });
+
+  test("five failed invocations in a row stop the run before the next crawl", async () => {
+    const { err, outcomes, invoked, manifests } = await scrapeTwoCrawls(async ({ records }) => {
+      if (records.length === 0) return { results: [] };
+      throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+    }, 14);
+    expect(String(err)).toContain(
+      "5 cc-fetch invocations in a row failed, the last with: cc-fetch Lambda failed",
+    );
+    expect(String(err)).toContain("The manifest was not regenerated.");
+    expect(manifests).toBe(0);
+    expect(invoked).toEqual(Array.from({ length: 10 }, (_, i) => url(i)));
+    expect(outcomes.every((o) => o.id.startsWith(INTERRUPTED_PREFIX))).toBe(true);
+    expect(invoked.filter((u) => !outcomes.some((o) => o.url === u))).toEqual([]);
   });
 });
 

@@ -227,12 +227,21 @@ export function lambdaSource({
   let batch: Pending[] = [];
   let batchCrawlId = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let fatal: ConfigError | SourceError | undefined;
+  let fatal: ConfigError | undefined;
   let stopped: SourceError | undefined;
   let failedInARow = 0;
 
+  function halt(): SourceError {
+    stopped ??= new SourceError("The scrape stopped before this record's cc-fetch invocation", {
+      deferred: true,
+    });
+    admission.close();
+    return stopped;
+  }
+
   const stopOn = (err: unknown) => {
     if (err instanceof ConfigError) fatal ??= err;
+    if (err instanceof ConfigError || (err instanceof SourceError && !err.deferred)) halt();
   };
 
   const refusal = () => fatal ?? stopped;
@@ -242,6 +251,7 @@ export function lambdaSource({
       const failure = new SourceError(
         `cc-fetch returned ${results.length} results for ${items.length} records`,
       );
+      stopOn(failure);
       for (const item of items) item.reject(failure);
       return;
     }
@@ -265,17 +275,19 @@ export function lambdaSource({
   }
 
   function invocationFailed(err: unknown): ConfigError | SourceError {
-    stopOn(err);
-    if (err instanceof ConfigError) return err;
+    if (err instanceof ConfigError) {
+      stopOn(err);
+      return err;
+    }
     failedInARow++;
-    if (failedInARow < FAILED_INVOCATIONS_BEFORE_STOPPING) {
+    if (stopped || failedInARow < FAILED_INVOCATIONS_BEFORE_STOPPING) {
       return new SourceError(errorMessage(err), { cause: err, deferred: true });
     }
-    fatal ??= new SourceError(
+    halt();
+    return new SourceError(
       `${failedInARow} cc-fetch invocations in a row failed, the last with: ${errorMessage(err)}`,
       { cause: err },
     );
-    return fatal;
   }
 
   async function run(crawlId: string, items: Pending[]) {
@@ -283,7 +295,7 @@ export function lambdaSource({
     const refused = refusal();
     if (!ticket || refused) {
       ticket?.release();
-      const failure = refused ?? stopping();
+      const failure = refused ?? halt();
       for (const item of items) item.reject(failure);
       return;
     }
@@ -310,13 +322,6 @@ export function lambdaSource({
     }
   }
 
-  function stopping(): SourceError {
-    stopped ??= new SourceError("The scrape stopped before this record's cc-fetch invocation", {
-      deferred: true,
-    });
-    return stopped;
-  }
-
   function flush() {
     clearTimeout(timer);
     timer = undefined;
@@ -337,8 +342,7 @@ export function lambdaSource({
       }
     },
     stop() {
-      stopping();
-      admission.close();
+      halt();
       flush();
     },
     fetch(record, { crawlId }) {

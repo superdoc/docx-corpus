@@ -79,9 +79,21 @@ export function lambdaConfigError(message: string, functionName: string) {
   );
 }
 
-export function r2AuthError(err: unknown, where: string) {
+function r2RefusalDetail(err: unknown): string {
   const { message, status } = nameAndMessage(err);
-  const detail = status !== undefined && message === "UnknownError" ? `HTTP ${status}` : message;
+  return status !== undefined && message === "UnknownError" ? `HTTP ${status}` : message;
+}
+
+export function r2ListingAuthError(err: unknown, prefix: string) {
+  return new ConfigError(
+    `R2 refused to list ${prefix}: ${r2RefusalDetail(err)}. Check R2_ACCESS_KEY_ID and ` +
+      "R2_SECRET_ACCESS_KEY, and that the key can read the bucket.",
+    { cause: err },
+  );
+}
+
+export function r2AuthError(err: unknown, where: string) {
+  const detail = r2RefusalDetail(err);
   return new ConfigError(
     `R2 refused ${where}: ${detail}. Check the R2 keys it uses. ` +
       "The scrape stopped before publishing, and the record was not marked failed.",

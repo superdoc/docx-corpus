@@ -52,6 +52,19 @@ describe("createAdmission", () => {
     expect(admission.state().limit).toBe(2);
   });
 
+  test("with backOffOn overloaded, throttled requests that succeeded hold the limit without halving it", async () => {
+    const admission = createAdmission({ max: 4, backOffOn: "overloaded" });
+    releaseAll(await take(admission, 4), "congested");
+    expect(admission.state().limit).toBe(4);
+    releaseAll(await take(admission, 4), "overloaded");
+    expect(admission.state().limit).toBe(2);
+    releaseAll(await take(admission, 2), "congested");
+    releaseAll(await take(admission, 1), "clear");
+    expect(admission.state().limit).toBe(2);
+    releaseAll(await take(admission, 1), "clear");
+    expect(admission.state().limit).toBe(3);
+  });
+
   test("never drops below min", async () => {
     const admission = createAdmission({ max: 8, min: 2 });
     for (let i = 0; i < 5; i++) releaseAll(await take(admission, 1), "congested");

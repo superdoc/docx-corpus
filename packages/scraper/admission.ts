@@ -5,6 +5,7 @@ export type Congestion = "clear" | "congested" | "overloaded";
 export interface AdmissionOptions {
   max: number;
   min?: number;
+  backOffOn?: "congested" | "overloaded";
   pauseMs?: number;
   maxPauseMs?: number;
   now?: () => number;
@@ -31,6 +32,7 @@ export interface Admission {
 export function createAdmission({
   max,
   min = 1,
+  backOffOn = "congested",
   pauseMs = 0,
   maxPauseMs = pauseMs,
   now = Date.now,
@@ -86,6 +88,7 @@ export function createAdmission({
       return;
     }
     clearStreak = 0;
+    if (congestion === "congested" && backOffOn === "overloaded") return;
     if (started === epoch) {
       limit = Math.max(min, Math.floor(limit / 2));
       epoch++;

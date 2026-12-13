@@ -1,9 +1,11 @@
 -- Schema for docx-corpus document tracking.
 --
--- This is the production schema. A new database needs only this file. An
--- existing one runs the files in db/migrations/ it has not run yet, in order,
--- with `corpus db migrate`; db/schema.test.ts checks that this file already
--- contains what each does.
+-- This is the production schema. A new database needs only this file, then
+-- `corpus db migrate --baseline` with the newest file in db/migrations/ to
+-- record them all as run: 010, 014 and 015 read document_corrections, which
+-- 021_d drops. An existing one runs the files in db/migrations/ it has not run
+-- yet, in order, with `corpus db migrate`; db/schema.test.ts checks that this
+-- file already contains what each does.
 
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,                               -- SHA-256 of the file as scraped; dup-/failed-/removed- prefixed for rows without stored content
@@ -138,34 +140,6 @@ CREATE INDEX IF NOT EXISTS idx_documents_confidence_id
 
 -- Vacuum and analyze after 2% and 1% of rows change, not 20% and 10% (migration 018)
 ALTER TABLE documents SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.01);
-
--- One row per inspected documents/{raw_id}.docx for the pre-477d1b9 WARC
--- trailing-bytes bug. The corrected bytes were stored at
--- documents/{corrected_id}.docx and then copied over documents/{raw_id}.docx,
--- recording served_at. Nothing writes it since migration 021_c, and
--- documents.served_sha256 holds what it says each document serves.
-CREATE TABLE IF NOT EXISTS document_corrections (
-    raw_id TEXT PRIMARY KEY,
-    corrected_id TEXT,                                 -- SHA-256 of the corrected bytes
-    status TEXT NOT NULL,                              -- corrected | already_clean | skipped | error
-    reason TEXT,
-    raw_file_size_bytes BIGINT,
-    corrected_file_size_bytes BIGINT,
-    correction_type TEXT NOT NULL DEFAULT 'warc_trailing_crlf',
-    inspected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    corrected_at TIMESTAMPTZ,
-    served_at TIMESTAMPTZ                              -- when documents/{raw_id}.docx started serving the corrected bytes
-);
-
-ALTER TABLE document_corrections SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.01);
-
-CREATE INDEX IF NOT EXISTS idx_document_corrections_status
-  ON document_corrections(status);
-CREATE INDEX IF NOT EXISTS idx_document_corrections_corrected_id
-  ON document_corrections(corrected_id);
-CREATE INDEX IF NOT EXISTS idx_document_corrections_unserved
-  ON document_corrections(raw_id)
-  WHERE status = 'corrected' AND served_at IS NULL;
 
 -- Font usage scan results: one row per uploaded document, with the fonts
 -- declared in word/fontTable.xml and the resolved default body font. Doubles

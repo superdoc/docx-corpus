@@ -71,18 +71,7 @@ def sha(c: str) -> str:
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class ExportRowsTest(unittest.TestCase):
-    """The export reads served_sha256 and gives the rows the document_corrections join gave."""
-
-    QUERY_BEFORE_SERVED_SHA256 = """
-        SELECT d.id, d.original_filename, d.document_type, d.document_topic,
-               d.language, d.word_count, d.classification_confidence,
-               COALESCE(c.corrected_id, d.id)
-        FROM documents d
-        LEFT JOIN document_corrections c
-          ON c.raw_id = d.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
-        WHERE d.status = 'uploaded' AND d.document_type IS NOT NULL
-        ORDER BY d.id
-    """
+    """The export lists classified uploaded documents with the SHA-256 of the bytes they serve."""
 
     DOCUMENTS = [
         (sha("1"), "uploaded", "legal"),
@@ -94,14 +83,7 @@ class ExportRowsTest(unittest.TestCase):
         (sha("8"), "uploaded", "legal"),
         (sha("9"), "removed", "legal"),
     ]
-    CORRECTIONS = [
-        (sha("1"), sha("2"), "corrected", True),
-        (sha("3"), sha("5"), "corrected", True),
-        (sha("4"), sha("5"), "corrected", True),
-        (sha("6"), None, "already_clean", False),
-        (sha("7"), None, "skipped", False),
-        (sha("9"), sha("a"), "corrected", True),
-    ]
+    SERVED = {sha("1"): sha("2"), sha("3"): sha("5"), sha("4"): sha("5"), sha("9"): sha("a")}
     IDS = tuple(doc[0] for doc in DOCUMENTS)
 
     def setUp(self):
@@ -126,21 +108,14 @@ class ExportRowsTest(unittest.TestCase):
                         doc_id,
                     ),
                 )
-            for raw_id, corrected_id, status, served in self.CORRECTIONS:
+            for raw_id, served_sha256 in self.SERVED.items():
                 cur.execute(
-                    "INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)"
-                    " VALUES (%s, %s, %s, CASE WHEN %s THEN NOW() END)",
-                    (raw_id, corrected_id, status, served),
+                    "UPDATE documents SET served_sha256 = %s WHERE id = %s",
+                    (served_sha256, raw_id),
                 )
-                if served:
-                    cur.execute(
-                        "UPDATE documents SET served_sha256 = %s WHERE id = %s",
-                        (corrected_id, raw_id),
-                    )
 
     def clear(self):
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM document_corrections WHERE raw_id IN %s", (self.IDS,))
             cur.execute("DELETE FROM documents WHERE id IN %s", (self.IDS,))
 
     def tearDown(self):
@@ -152,9 +127,8 @@ class ExportRowsTest(unittest.TestCase):
             cur.execute(query)
             return [row for row in cur.fetchall() if row[0] in self.IDS]
 
-    def test_rows_match_the_corrections_join(self):
+    def test_rows_carry_the_served_sha256(self):
         rows = self.rows(export_hf.EXPORT_QUERY)
-        self.assertEqual(rows, self.rows(self.QUERY_BEFORE_SERVED_SHA256))
         self.assertEqual(
             [(row[0][0], row[7][0]) for row in rows],
             [("1", "2"), ("3", "5"), ("4", "5"), ("6", "6"), ("8", "8")],

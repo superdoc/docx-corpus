@@ -7,8 +7,14 @@ import { runMigration } from "./run-migration";
 const url = testDatabaseUrl();
 const dbDir = new URL("./", import.meta.url);
 const read = (path: string) => Bun.file(new URL(path, dbDir)).text();
+const READ_A_DROPPED_TABLE = new Set([
+  "010_mark_corrected_copies_duplicate.sql",
+  "014_quarantine_unreadable_files.sql",
+  "015_reconcile_corrected_copies.sql",
+  "018_hygiene.sql",
+]);
 const migrations = readdirSync(new URL("migrations/", dbDir))
-  .filter((f) => f.endsWith(".sql"))
+  .filter((f) => f.endsWith(".sql") && !READ_A_DROPPED_TABLE.has(f))
   .sort();
 
 interface Snapshot {

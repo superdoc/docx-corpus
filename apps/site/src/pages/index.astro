@@ -189,7 +189,7 @@ const bibtex = [
               <div class="endpoints">
                 <a href="https://api.docxcorp.us/stats">/stats</a>
                 <a href="https://api.docxcorp.us/documents">/documents</a>
-                <a href="https://api.docxcorp.us/manifest">/manifest</a>
+                <a href={`${routes.download()}#manifest`}>/manifest</a>
               </div>
             </div>
           </li>
@@ -1002,9 +1002,11 @@ const bibtex = [
       flex-basis: auto;
     }
     .stats {
+      display: grid;
+      grid-template-columns: repeat(2, max-content);
       row-gap: 20px;
     }
-    .stats div:nth-child(4) {
+    .stats div:nth-child(odd) {
       padding-left: 0;
       border-left: none;
     }
@@ -1051,8 +1053,7 @@ const bibtex = [
       grid-template-columns: 1fr 1fr;
       gap: 20px 0;
     }
-    .stats div,
-    .stats div:nth-child(4) {
+    .stats div {
       flex-direction: column-reverse;
       align-items: flex-start;
       gap: 0;

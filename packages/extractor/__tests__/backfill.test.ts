@@ -126,7 +126,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
     expect(await rows()).toEqual([
       {
         document_id: "a-docling",
-        extractor: "docling/legacy",
+        extractor: "legacy:docling",
         status: "ok",
         error: null,
         word_count: 5,
@@ -136,7 +136,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
       },
       {
         document_id: "b-docxir",
-        extractor: "docxir/1.0.0",
+        extractor: "legacy:docxir/1.0.0",
         status: "ok",
         error: null,
         word_count: 7,
@@ -146,7 +146,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
       },
       {
         document_id: "c-failed",
-        extractor: "docling/legacy",
+        extractor: "legacy:docling",
         status: "error",
         error: "Input document c.docx is not valid.",
         word_count: null,
@@ -156,7 +156,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
       },
       {
         document_id: "d-both",
-        extractor: "docling/legacy",
+        extractor: "legacy:docling",
         status: "ok",
         error: null,
         word_count: 2,
@@ -166,7 +166,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
       },
       {
         document_id: "i-no-words-failed",
-        extractor: "docling/legacy",
+        extractor: "legacy:docling",
         status: "error",
         error: "Timed out",
         word_count: null,

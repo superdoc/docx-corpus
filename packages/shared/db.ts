@@ -94,7 +94,7 @@ export interface FailedExtraction {
   error: string;
 }
 
-export const LEGACY_EXTRACTOR = "docling/legacy";
+export const LEGACY_PREFIX = "legacy:";
 
 export interface UnrecordedCounts {
   extracted: number;
@@ -592,7 +592,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
              document_id, extractor, status, error, extracted_at,
              word_count, char_count, table_count, image_count, language, language_confidence
            )
-           SELECT d.id, COALESCE(d.extractor, '${LEGACY_EXTRACTOR}'),
+           SELECT d.id, '${LEGACY_PREFIX}' || COALESCE(d.extractor, 'docling'),
                   CASE WHEN ${LEGACY_OK} THEN 'ok' ELSE 'error' END,
                   CASE WHEN ${LEGACY_OK} THEN NULL ELSE d.extraction_error END,
                   CASE WHEN ${LEGACY_OK} THEN d.extracted_at END,

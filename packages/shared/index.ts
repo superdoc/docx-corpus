@@ -9,7 +9,7 @@ export {
   type ExtractionFacets,
   type FailedExtraction,
   INTERRUPTED_PREFIX,
-  LEGACY_EXTRACTOR,
+  LEGACY_PREFIX,
   type SuccessfulExtraction,
   type TakedownPlan,
   type UnrecordedCounts,

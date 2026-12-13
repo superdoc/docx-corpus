@@ -80,7 +80,7 @@ CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, 
 -- where the extractor did not report them, which is different from false.
 CREATE TABLE IF NOT EXISTS extractions (
     document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
-    extractor TEXT NOT NULL,                           -- name/version, such as docxir/1.0.0; docling/legacy for backfilled rows
+    extractor TEXT NOT NULL,                           -- name/version, such as docxir/1.0.0; legacy:<extractor> when backfilled
     status TEXT NOT NULL,                              -- ok | error
     error TEXT,
     extracted_at TIMESTAMPTZ,                          -- NULL only for backfilled errors, whose time was not kept

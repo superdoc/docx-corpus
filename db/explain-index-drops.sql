@@ -35,7 +35,7 @@ ORDER BY s.indexrelname;
 \set type_count 'SELECT COUNT(*)::int FROM documents WHERE status = ''uploaded'' AND document_type IS NOT NULL AND document_type = ''legal'''
 \set type_topic_facet 'SELECT document_topic, COUNT(*)::int FROM documents WHERE status = ''uploaded'' AND document_type IS NOT NULL AND document_type = ''legal'' AND document_topic IS NOT NULL GROUP BY document_topic'
 \set type_lang_facet 'SELECT COALESCE(NULLIF(language, ''unknown''), ''unknown''), COUNT(*)::int FROM documents WHERE status = ''uploaded'' AND document_type IS NOT NULL AND document_type = ''legal'' GROUP BY 1 ORDER BY 2 DESC LIMIT 20'
-\set type_lang_page 'SELECT id FROM documents WHERE status = ''uploaded'' AND document_type IS NOT NULL AND document_type = ''creative'' AND language = ''pl'' ORDER BY classification_confidence DESC NULLS LAST, id LIMIT 25 OFFSET 2500'
+\set type_lang_page 'SELECT id, COALESCE((SELECT c.corrected_id FROM document_corrections c WHERE c.raw_id = documents.id AND c.status = ''corrected'' AND c.served_at IS NOT NULL), documents.id) AS sha256, original_filename AS filename, document_type, document_topic, language, word_count, classification_confidence FROM documents WHERE status = ''uploaded'' AND document_type IS NOT NULL AND document_type = ''creative'' AND language = ''pl'' ORDER BY classification_confidence DESC NULLS LAST, id LIMIT 25 OFFSET 2500'
 \set type_manifest 'SELECT id FROM documents WHERE status = ''uploaded'' AND document_type IS NOT NULL AND document_type = ''legal'' AND id > '''' ORDER BY id LIMIT 50000'
 \set site_languages 'SELECT COUNT(DISTINCT language)::int FROM documents WHERE status = ''uploaded'' AND document_type = ''legal'' AND language IS NOT NULL'
 

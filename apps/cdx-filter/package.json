@@ -2,7 +2,7 @@
   "name": "@docx-corpus/cdx-filter",
   "private": true,
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.test.json",
     "test": "bun test",
     "build": "rm -rf dist function.zip && bun build index.ts --target node --format cjs --outfile dist/index.js && cd dist && zip -qr ../function.zip .",
     "deploy": "bun run build && aws lambda update-function-code --function-name cdx-filter --region us-east-1 --zip-file fileb://function.zip --query LastUpdateStatus --output text"
@@ -11,5 +11,8 @@
     "@aws-sdk/client-s3": "^3.971.0",
     "@aws-sdk/lib-storage": "3.971.0",
     "@docx-corpus/scraper": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8"
   }
 }

@@ -6,7 +6,7 @@ import { builtOnProjects, projectGroups } from '../lib/corpus-users';
 
 const title = 'Built on the corpus · docx-corpus';
 const description =
-  'Open-source editors, converters, benchmarks and papers that use docx-corpus as their source of real Word documents, each linked to public evidence.';
+  'Editors, converters, benchmarks, papers and companies that use docx-corpus as a source of real Word documents, each linked to public evidence.';
 
 const structuredData = {
   '@context': 'https://schema.org',
@@ -42,7 +42,7 @@ const countLabel = (count: number) => `${count} ${count === 1 ? 'project' : 'pro
 >
   <div class="page">
     <PageIntro eyebrow="In use" title="Built on the corpus">
-      Open-source editors, converters, benchmarks and papers that use docx-corpus as their source of real Word documents.
+      Editors, converters, benchmarks, papers and companies that use docx-corpus as a source of real Word documents.
       <p slot="action" class="total">
         <span class="total-value">{builtOnProjects.length}</span>
         <span class="total-label">Projects with public evidence</span>
@@ -240,6 +240,9 @@ const countLabel = (count: number) => `${count} ${count === 1 ? 'project' : 'pro
     .projects li {
       grid-template-columns: 200px minmax(0, 1fr);
     }
+    .projects h3 {
+      grid-row: span 2;
+    }
     .evidence {
       grid-column: 2;
     }
@@ -257,6 +260,9 @@ const countLabel = (count: number) => `${count} ${count === 1 ? 'project' : 'pro
     .projects li {
       grid-template-columns: minmax(0, 1fr);
       padding: 18px 0;
+    }
+    .projects h3 {
+      grid-row: auto;
     }
     .evidence {
       grid-column: 1;

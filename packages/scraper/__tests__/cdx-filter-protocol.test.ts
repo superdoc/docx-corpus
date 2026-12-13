@@ -164,6 +164,19 @@ describe("filteredShardKey", () => {
     );
     expect(() => filteredShardKey("../C", "cdx-00000.gz")).toThrow("Not a crawl ID");
   });
+
+  test("rejects a shard from another crawl, so it cannot mark that crawl's shard filtered", () => {
+    expect(() =>
+      filteredShardKey(
+        "CC-MAIN-2026-17",
+        "cc-index/collections/CC-MAIN-2025-51/indexes/cdx-00004.gz",
+      ),
+    ).toThrow("is not in crawl CC-MAIN-2026-17");
+    expect(() => filteredShardKey("C", "cc-index/collections/CC/indexes/cdx-00000.gz")).toThrow(
+      "is not in crawl C",
+    );
+    expect(() => filteredShardKey("C", "cdx-00000.gz")).toThrow("is not in crawl C");
+  });
 });
 
 describe("isCdxFilterResponse", () => {

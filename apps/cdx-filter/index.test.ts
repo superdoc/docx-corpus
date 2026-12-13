@@ -198,6 +198,26 @@ describe("cdx-filter handler", () => {
       "Expected an event with a CDX shard",
     );
   });
+
+  test("rejects a shard from another crawl before reading or writing anything", async () => {
+    const calls: string[] = [];
+    const handle = createHandler({
+      open: async (key) => {
+        calls.push(`open ${key}`);
+        return Readable.from([gzipSync("")]);
+      },
+      upload: async (key) => {
+        calls.push(`upload ${key}`);
+      },
+    });
+    await expect(
+      handle({
+        cdxPath: "cc-index/collections/CC-MAIN-2025-51/indexes/cdx-00004.gz",
+        crawlId: "CC-MAIN-2026-17",
+      }),
+    ).rejects.toThrow("is not in crawl CC-MAIN-2026-17");
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("CdxLineFilter", () => {

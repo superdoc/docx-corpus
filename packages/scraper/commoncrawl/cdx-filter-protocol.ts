@@ -67,6 +67,7 @@ export function filterCdxLine(line: string): CdxLineResult {
 }
 
 const CDX_SHARD = /^(?:.*\/)?(cdx-\d+)\.gz$/;
+const CDX_COLLECTION = /(?:^|\/)collections\/([^/]+)\//;
 
 export function cdxShardName(cdxPath: string): string | null {
   return CDX_SHARD.exec(cdxPath)?.[1] ?? null;
@@ -76,6 +77,9 @@ export function filteredShardKey(crawlId: string, cdxPath: string): string {
   const shard = cdxShardName(cdxPath);
   if (shard === null) throw new Error(`Not a CDX shard path: ${cdxPath}`);
   if (!/^[\w.-]+$/.test(crawlId)) throw new Error(`Not a crawl ID: ${crawlId}`);
+  if (CDX_COLLECTION.exec(cdxPath)?.[1] !== crawlId) {
+    throw new Error(`CDX shard ${cdxPath} is not in crawl ${crawlId}`);
+  }
   return `${CDX_FILTERED_PREFIX}${crawlId}/${shard}.jsonl`;
 }
 

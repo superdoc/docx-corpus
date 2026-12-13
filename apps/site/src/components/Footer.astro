@@ -1,21 +1,57 @@
 ---
 import Logo from './Logo.astro';
 import { routes } from '../lib/routes';
+
+const columns = [
+  {
+    title: 'Dataset',
+    links: [
+      { label: 'Schema', href: routes.dataset() },
+      { label: 'Browse documents', href: routes.browse() },
+      { label: 'Document types', href: routes.typesIndex() },
+      { label: 'Topics', href: routes.topicsIndex() },
+      { label: 'Quality & limitations', href: routes.quality() },
+    ],
+  },
+  {
+    title: 'Access',
+    links: [
+      { label: 'Hugging Face', href: 'https://huggingface.co/datasets/superdoc-dev/docx-corpus', external: true },
+      { label: 'Download guide', href: routes.download() },
+      { label: 'API statistics', href: 'https://api.docxcorp.us/stats', external: true },
+      { label: 'Manage keys', href: routes.keys() },
+    ],
+  },
+  {
+    title: 'Project',
+    links: [
+      { label: 'GitHub', href: 'https://github.com/superdoc/docx-corpus', external: true },
+      { label: 'Releases', href: 'https://github.com/superdoc/docx-corpus/releases', external: true },
+      { label: 'Classification', href: routes.classification() },
+      { label: 'Citation & licenses', href: `${routes.home()}#citation` },
+    ],
+  },
+];
 ---
 
 <footer class="site-footer">
   <div class="footer-main">
     <div class="footer-brand">
-      <a class="brand" href={routes.home()}><Logo size={28} />docx-corpus</a>
-      <span>by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=footer">SuperDoc <span aria-hidden="true">↗</span></a></span>
+      <a class="brand" href={routes.home()}><Logo size={30} />docx-corpus</a>
+      <p>Built and maintained by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=footer">SuperDoc <span aria-hidden="true">↗</span></a></p>
+      <p class="footer-about">An open research dataset of Word documents collected from the public web.</p>
     </div>
-    <nav class="footer-links">
-      <a href={routes.dataset()}>Dataset</a>
-      <a href={routes.download()}>Download</a>
-      <a href={routes.keys()}>Keys</a>
-      <a href="https://huggingface.co/datasets/superdoc-dev/docx-corpus">Hugging Face <span aria-hidden="true">↗</span></a>
-      <a href="https://github.com/superdoc/docx-corpus">GitHub <span aria-hidden="true">↗</span></a>
-    </nav>
+    {columns.map((column) => (
+      <nav class="footer-column" aria-label={`${column.title} links`}>
+        <span class="footer-title">{column.title}</span>
+        {column.links.map((link) => (
+          <a href={link.href}>{link.label}{link.external && <span aria-hidden="true"> ↗</span>}</a>
+        ))}
+      </nav>
+    ))}
   </div>
-  <p class="footer-takedown">Removal requests: email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> with the document ID or URL.</p>
+  <div class="footer-base">
+    <p>For removal requests, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> with the document ID or URL.</p>
+    <a class="footer-domain" href={routes.home()}>docxcorp.us<span class="mark" aria-hidden="true"></span></a>
+  </div>
 </footer>

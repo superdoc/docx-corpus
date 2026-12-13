@@ -294,6 +294,7 @@ describe("runScrape", () => {
     const scraped: (string[] | undefined)[] = [];
     const { outcome, errors } = await scrapeWith(async (options) => {
       scraped.push(options.crawlIds);
+      return { saved: 0, skipped: 0, failed: 0, retryable: 0 };
     });
     expect(scraped).toEqual([["C"]]);
     expect(outcome).toEqual(new Exited(0));

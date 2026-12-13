@@ -1,12 +1,21 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CDX_FILTER_VERSION, ScrapeInterrupted } from "@docx-corpus/scraper";
-import { ConfigError } from "@docx-corpus/shared";
+import {
+  CDX_FILTER_VERSION,
+  lambdaSource,
+  ScrapeInterrupted,
+  type ScrapeResult,
+} from "@docx-corpus/scraper";
+import { ConfigError, createDb } from "@docx-corpus/shared";
+import { rows, text } from "@docx-corpus/shared/rows";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { SQL } from "bun";
 import {
   type BackfillDeps,
   type BackfillOptions,
+  type BackfillScrapeDeps,
   closingWhatItOpens,
   FAILURE_BACKOFF_MS,
   type FilterResult,
@@ -18,8 +27,11 @@ import {
   runBackfill,
   runBackfillLoop,
   type StateStore,
+  scrapeCrawl,
   stopControl,
 } from "./commands/backfill";
+
+const testUrl = testDatabaseUrl() ?? "";
 
 const CRAWLS = ["CC-MAIN-2026-12", "CC-MAIN-2026-08", "CC-MAIN-2026-04", "CC-MAIN-2025-51"];
 const [NEWEST = "", SECOND = "", THIRD = "", OLDEST = ""] = CRAWLS;
@@ -27,7 +39,10 @@ const [NEWEST = "", SECOND = "", THIRD = "", OLDEST = ""] = CRAWLS;
 interface HarnessOptions {
   crawls?: () => Promise<string[]>;
   filter?: (crawlId: string, call: number) => Promise<FilterResult>;
-  scrape?: BackfillDeps["scrape"];
+  scrape?: (
+    crawlId: string,
+    onStopSignal: (stop: () => void) => () => void,
+  ) => Promise<ScrapeResult | void>;
   state?: StateStore;
   passesBeforeStop?: number;
 }
@@ -52,7 +67,7 @@ function harness(options: HarnessOptions = {}) {
     },
     async scrape(crawlId, onStopSignal) {
       events.push(`scrape ${crawlId}`);
-      await options.scrape?.(crawlId, onStopSignal);
+      return (await options.scrape?.(crawlId, onStopSignal)) ?? scraped();
     },
     state,
     stop,
@@ -68,6 +83,13 @@ function harness(options: HarnessOptions = {}) {
   const run = (runOptions: BackfillOptions = {}) => runBackfillLoop(runOptions, deps);
   return { deps, events, sleeps, lines, errors, stop, state, run };
 }
+
+const scraped = (retryable = 0): ScrapeResult => ({
+  saved: 1,
+  skipped: 0,
+  failed: retryable,
+  retryable,
+});
 
 const steps = (...crawls: string[]) => crawls.flatMap((id) => [`filter ${id}`, `scrape ${id}`]);
 const completedIds = async (state: StateStore) => Object.keys((await state.load()).completed);
@@ -97,7 +119,8 @@ describe("runBackfillLoop", () => {
       `2026-12-13T00:00:00.000Z backfill: ${NEWEST} complete in 0s: 3 CDX shards filtered, scraped`,
     );
     expect(lines.at(-1)).toBe(
-      "2026-12-13T00:00:00.000Z backfill: pass 1 done: 4 completed, 0 failed, 0 already complete",
+      "2026-12-13T00:00:00.000Z backfill: pass 1 done: 4 completed, 0 incomplete, 0 failed, " +
+        "0 already complete",
     );
   });
 
@@ -222,6 +245,39 @@ describe("runBackfillLoop", () => {
       FAILURE_BACKOFF_MS,
       PASS_INTERVAL_MS,
     ]);
+  });
+
+  test("a crawl left with records that failed for a retryable reason is not recorded, and is scraped again next pass", async () => {
+    let calls = 0;
+    const { run, events, sleeps, state, errors, lines } = harness({
+      passesBeforeStop: 2,
+      crawls: async () => [NEWEST, SECOND],
+      scrape: async (crawlId) => (crawlId === NEWEST && ++calls === 1 ? scraped(2) : undefined),
+    });
+    expect(await run()).toBe("stopped");
+    expect(events).toEqual([...steps(NEWEST, SECOND), ...steps(NEWEST)]);
+    expect(sleeps).toEqual([FAILURE_BACKOFF_MS, PASS_INTERVAL_MS, PASS_INTERVAL_MS]);
+    expect(await completedIds(state)).toEqual([SECOND, NEWEST]);
+    expect(errors).toEqual([
+      `2026-12-13T00:00:00.000Z backfill: ${NEWEST} is incomplete after 0s: 2 records failed ` +
+        "for a reason that may pass, such as Common Crawl throttling. It is retried next pass.",
+    ]);
+    expect(lines).toContain(
+      "2026-12-13T00:01:00.000Z backfill: pass 1 done: 1 completed, " +
+        `1 incomplete (${NEWEST}), 0 failed, 0 already complete`,
+    );
+  });
+
+  test("an incomplete crawl fails a --once run; records that failed for good do not", async () => {
+    const incomplete = harness({ scrape: async () => scraped(1) });
+    expect(await incomplete.run({ once: true })).toBe("failed");
+    expect(await completedIds(incomplete.state)).toEqual([]);
+
+    const permanent = harness({
+      scrape: async () => ({ saved: 0, skipped: 0, failed: 3, retryable: 0 }),
+    });
+    expect(await permanent.run({ once: true })).toBe("complete");
+    expect(await completedIds(permanent.state)).toEqual(CRAWLS);
   });
 
   test("the backoff after failures in a row doubles up to its cap", () => {
@@ -416,5 +472,122 @@ describe("runBackfill", () => {
     await expect(runBackfill(["--filter-concurrency", "0"])).rejects.toThrow(
       "--filter-concurrency must be a positive integer",
     );
+  });
+});
+
+describe.skipIf(!testUrl)("backfill with the real scraper and a stub cc-fetch Lambda", () => {
+  const CRAWL = "CC-MAIN-2026-12";
+  const URL = "https://throttled.example/backfill.docx";
+  const SHA = "b".repeat(64);
+  const STAGED = `incoming/${SHA}/00000000-0000-0000-0000-000000000001.docx`;
+  const THROTTLED = {
+    status: "fetch_failed",
+    error: "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
+  };
+  const STAGED_RESULT = { status: "staged", sha256: SHA, sizeBytes: 10, stagingKey: STAGED };
+  const config = {
+    crawl: { id: "", concurrency: 1, rateLimitRps: 1, maxRps: 1, minRps: 1, timeoutMs: 1000 },
+    storage: { localPath: "/nonexistent" },
+    database: { url: testUrl },
+    r2: { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" },
+  };
+  let sql: SQL | undefined;
+  const db = () => (sql ??= new SQL({ url: testUrl }));
+  afterAll(async () => {
+    await db()`DELETE FROM documents WHERE source_url = ${URL}`;
+    await sql?.close();
+  });
+
+  function scrapeDeps(respond: (call: number) => object) {
+    const invoked: string[] = [];
+    const opened: string[] = [];
+    const deps: BackfillScrapeDeps = {
+      createDb: async (url) => {
+        opened.push(url);
+        return createDb(url);
+      },
+      createStorage: () => ({
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      }),
+      createSource: () =>
+        lambdaSource({
+          invoke: async ({ records }) => ({
+            results: records.map(({ url }) => {
+              invoked.push(url);
+              return { url, ...respond(invoked.length) };
+            }),
+          }),
+          staging: { promote: async () => true, drop: async () => {} },
+          invocations: 1,
+          lingerMs: 1,
+        }),
+      streamCdx: async function* () {
+        yield {
+          url: URL,
+          mime: "",
+          status: "200",
+          digest: "",
+          length: 50,
+          offset: 100,
+          filename: `crawl-data/${CRAWL}/segments/1/warc/f.warc.gz`,
+        };
+      },
+      crawlCompleteness: async () => ({
+        crawlId: CRAWL,
+        status: "complete",
+        expected: [],
+        present: [],
+        missing: [],
+      }),
+      generateManifest: async () => null,
+    };
+    return { deps, invoked, opened };
+  }
+
+  test("a one-record crawl throttled on the first pass is fetched again and completed on the next", async () => {
+    await db()`DELETE FROM documents WHERE source_url = ${URL}`;
+    const { deps, invoked } = scrapeDeps((call) => (call === 1 ? THROTTLED : STAGED_RESULT));
+    const { run, state, errors } = harness({
+      passesBeforeStop: 2,
+      crawls: async () => [CRAWL],
+      scrape: scrapeCrawl(config, { region: "us-east-1", invocations: 1 }, deps),
+    });
+
+    expect(await run()).toBe("stopped");
+    expect(invoked).toEqual([URL, URL]);
+    expect(errors).toEqual([
+      `2026-12-13T00:00:00.000Z backfill: ${CRAWL} is incomplete after 0s: 1 record failed for ` +
+        "a reason that may pass, such as Common Crawl throttling. It is retried next pass.",
+    ]);
+    expect(await completedIds(state)).toEqual([CRAWL]);
+    const statuses = rows(
+      "statuses",
+      { status: text },
+      await db()`SELECT status FROM documents WHERE source_url = ${URL}`,
+    );
+    expect(statuses).toEqual([{ status: "uploaded" }]);
+  });
+
+  test("a crawl whose record is not a docx is complete and not fetched again", async () => {
+    await db()`DELETE FROM documents WHERE source_url = ${URL}`;
+    const { deps, invoked, opened } = scrapeDeps(() => ({
+      status: "invalid",
+      sizeBytes: 50,
+      error: "File too small to be valid docx",
+    }));
+    const { run, state } = harness({
+      crawls: async () => [CRAWL],
+      scrape: scrapeCrawl(config, { region: "us-east-1", invocations: 1 }, deps),
+    });
+
+    expect(await run({ once: true })).toBe("complete");
+    expect(await completedIds(state)).toEqual([CRAWL]);
+    await state.save({ completed: {} });
+    expect(await run({ once: true })).toBe("complete");
+    expect(invoked).toEqual([URL]);
+    expect(opened).toEqual([testUrl, testUrl]);
   });
 });

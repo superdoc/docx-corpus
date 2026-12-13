@@ -83,7 +83,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       source: httpsSource(storage, 1, fetch),
       config,
       crawlId,
-      stats: { saved: 0, skipped: 0, failed: 0 },
+      stats: { saved: 0, skipped: 0, failed: 0, retryable: 0 },
       rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
       processedHashes: new Set(),
     });
@@ -521,7 +521,7 @@ describe("a fetched duplicate", () => {
       source,
       config,
       crawlId: "C1",
-      stats: { saved: 0, skipped: 0, failed: 0 },
+      stats: { saved: 0, skipped: 0, failed: 0, retryable: 0 },
       rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
       processedHashes: new Set(),
     });

@@ -2,14 +2,19 @@ import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   CDX_FILTER_VERSION,
+  type CrawlDeps,
   defaultScrapeDeps,
   getAllCrawlIds,
   getCrawlCompleteness,
+  type InvokeCdxShard,
   lambdaInvoker,
   loadConfig,
   processStopSignals,
   r2CrawlDeps,
+  type ScrapeDeps,
   ScrapeInterrupted,
+  type ScrapeOptions,
+  type ScrapeResult,
   scrape,
 } from "@docx-corpus/scraper";
 import {
@@ -41,13 +46,16 @@ cc-fetch Lambda. The two steps run one after the other, so no more than
 each within the AWS account's Lambda concurrency limit (10).
 
 A crawl is complete when filtering leaves no shard missing and its scrape
-finishes without an error. With --state, completed crawls are recorded in
+finishes without an error and without records that failed for a reason
+that may pass, such as Common Crawl throttling. Records that are not a
+docx, truncated or corrupt do not hold a crawl back. With --state, completed crawls are recorded in
 that file with the filter version, so a restart skips them. A crawl
 completed under an older filter version is done again. The run stops
 before the first crawl if it cannot write the file.
 
-A crawl that fails, in either step, is logged and retried on the next
-pass. The run backs off, from 1 minute doubling up to 30, and goes on with
+A crawl that fails, in either step, or is left incomplete is logged and
+retried on the next pass, whose scrape fetches again only the records
+that failed for a reason that may pass. The run backs off, from 1 minute doubling up to 30, and goes on with
 the next crawl. A configuration error, such as a missing environment
 variable or credentials AWS or R2 refuses, stops the run.
 
@@ -221,7 +229,10 @@ export interface FilterResult {
 export interface BackfillDeps {
   listCrawls: () => Promise<string[]>;
   filter: (crawlId: string) => Promise<FilterResult>;
-  scrape: (crawlId: string, onStopSignal: (stop: () => void) => () => void) => Promise<void>;
+  scrape: (
+    crawlId: string,
+    onStopSignal: (stop: () => void) => () => void,
+  ) => Promise<ScrapeResult>;
   state: StateStore;
   stop: StopControl;
   sleep?: (ms: number) => Promise<void>;
@@ -239,7 +250,7 @@ export type BackfillResult = "complete" | "failed" | "stopped";
 
 type CrawlOutcome =
   | { kind: "complete"; detail: string }
-  | { kind: "failed"; reason: string }
+  | { kind: "failed" | "incomplete"; reason: string }
   | { kind: "stopped"; message?: string };
 
 type Raced<T> = { stopped: true } | { stopped: false; value: T };
@@ -283,12 +294,21 @@ async function backfillCrawl(crawlId: string, deps: BackfillDeps): Promise<Crawl
   }
   if (deps.stop.stopped) return { kind: "stopped" };
 
+  let scraped: ScrapeResult;
   try {
-    await deps.scrape(crawlId, (stop) => deps.stop.onStop(stop));
+    scraped = await deps.scrape(crawlId, (stop) => deps.stop.onStop(stop));
   } catch (err) {
     if (err instanceof ConfigError) throw err;
     if (err instanceof ScrapeInterrupted) return { kind: "stopped", message: err.message };
     return { kind: "failed", reason: `scraping failed: ${errorMessage(err)}` };
+  }
+  if (scraped.retryable > 0) {
+    return {
+      kind: "incomplete",
+      reason:
+        `${scraped.retryable} ${scraped.retryable === 1 ? "record" : "records"} failed for a ` +
+        "reason that may pass, such as Common Crawl throttling",
+    };
   }
   return { kind: "complete", detail: `${filtered.shards} CDX shards filtered, scraped` };
 }
@@ -352,6 +372,7 @@ export async function runBackfillLoop(
     );
     let completed = 0;
     const failed: string[] = [];
+    const incomplete: string[] = [];
     for (const [i, crawlId] of pending.entries()) {
       if (stop.stopped) return "stopped";
       log(`${crawlId}: filtering and scraping`);
@@ -381,9 +402,12 @@ export async function runBackfillLoop(
         log(`${crawlId} complete in ${took}: ${outcome.detail}`);
         continue;
       }
-      failed.push(crawlId);
+      (outcome.kind === "incomplete" ? incomplete : failed).push(crawlId);
       failuresInARow++;
-      logError(`${crawlId} failed after ${took}: ${outcome.reason}. It is retried next pass.`);
+      logError(
+        `${crawlId} ${outcome.kind === "incomplete" ? "is incomplete" : "failed"} after ${took}: ` +
+          `${outcome.reason}. It is retried next pass.`,
+      );
       if (i < pending.length - 1) {
         const wait = failureBackoff(failuresInARow);
         log(`backing off ${formatDuration(wait)} before the next crawl`);
@@ -391,12 +415,13 @@ export async function runBackfillLoop(
       }
     }
 
+    const listed = (ids: string[]) => (ids.length > 0 ? ` (${ids.join(", ")})` : "");
     log(
-      `pass ${pass} done: ${completed} completed, ${failed.length} failed` +
-        (failed.length > 0 ? ` (${failed.join(", ")})` : "") +
+      `pass ${pass} done: ${completed} completed, ${incomplete.length} incomplete` +
+        `${listed(incomplete)}, ${failed.length} failed${listed(failed)}` +
         `, ${crawls.length - pending.length} already complete`,
     );
-    if (options.once) return failed.length > 0 ? "failed" : "complete";
+    if (options.once) return failed.length + incomplete.length > 0 ? "failed" : "complete";
     if (stop.stopped) break;
     log(`next pass at ${timestamp(now() + PASS_INTERVAL_MS)}`);
     await pause(PASS_INTERVAL_MS);
@@ -419,6 +444,38 @@ export async function closingWhatItOpens<D extends { close(): Promise<void> }, T
   } finally {
     await Promise.allSettled(opened.map((client) => client.close()));
   }
+}
+
+export function filterCrawl(
+  crawlDeps: CrawlDeps,
+  invoke: InvokeCdxShard,
+  concurrency: number,
+): BackfillDeps["filter"] {
+  return async (crawlId) => {
+    await filterMissingShards(crawlId, crawlDeps, invoke, { concurrency });
+    const { expected, missing } = await getCrawlCompleteness(crawlId, crawlDeps);
+    return { shards: expected.length, missing: missing.length };
+  };
+}
+
+type ScrapeDb = Awaited<ReturnType<ScrapeDeps["createDb"]>>;
+
+export type BackfillScrapeDeps = Omit<ScrapeDeps, "createDb"> & {
+  createDb: (url: string) => Promise<ScrapeDb & { close(): Promise<void> }>;
+};
+
+export function scrapeCrawl(
+  config: ScrapeOptions["config"],
+  lambda: NonNullable<ScrapeOptions["lambda"]>,
+  scrapeDeps: BackfillScrapeDeps = { ...defaultScrapeDeps, createDb },
+): BackfillDeps["scrape"] {
+  return (crawlId, onStopSignal) =>
+    closingWhatItOpens(scrapeDeps.createDb, (openDb) =>
+      scrape(
+        { config, retryFailed: true, crawlIds: [crawlId], version, lambda },
+        { ...scrapeDeps, createDb: openDb, onStopSignal },
+      ),
+    );
 }
 
 export async function runBackfill(
@@ -464,26 +521,8 @@ export async function runBackfill(
       { from: flags.from, once: flags.once },
       {
         listCrawls: getAllCrawlIds,
-        async filter(crawlId) {
-          await filterMissingShards(crawlId, crawlDeps, invoke, {
-            concurrency: filterConcurrency,
-          });
-          const { expected, missing } = await getCrawlCompleteness(crawlId, crawlDeps);
-          return { shards: expected.length, missing: missing.length };
-        },
-        scrape: (crawlId, onStopSignal) =>
-          closingWhatItOpens(createDb, (openDb) =>
-            scrape(
-              {
-                config,
-                retryFailed: true,
-                crawlIds: [crawlId],
-                version,
-                lambda: { region, invocations },
-              },
-              { ...defaultScrapeDeps, createDb: openDb, onStopSignal },
-            ),
-          ),
+        filter: filterCrawl(crawlDeps, invoke, filterConcurrency),
+        scrape: scrapeCrawl(config, { region, invocations }),
         state: flags.state ? fileStateStore(flags.state) : memoryStateStore(),
         stop,
       },

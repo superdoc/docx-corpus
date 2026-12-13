@@ -80,7 +80,7 @@ export interface Clerk {
   user?: ClerkUser | null;
   session?: { expireAt: Date; getToken(): Promise<string | null> } | null;
   setActive(params: { session: string }): Promise<void>;
-  signOut(): Promise<void>;
+  signOut(afterSignOut?: () => void): Promise<void>;
 }
 
 declare global {
@@ -96,21 +96,39 @@ export function frontendApi(publishableKey: string): string {
   return host;
 }
 
-export function loadClerk(publishableKey: string): Promise<Clerk> {
+const loading = new Map<string, Promise<Clerk>>();
+
+function startClerk(publishableKey: string): Promise<Clerk> {
   return new Promise((resolve, reject) => {
+    const ready = (clerk: Clerk): void => {
+      clerk.load().then(() => resolve(clerk), reject);
+    };
+    if (window.Clerk) return ready(window.Clerk);
     const script = document.createElement("script");
     script.async = true;
     script.crossOrigin = "anonymous";
     script.dataset.clerkPublishableKey = publishableKey;
     script.src = `https://${frontendApi(publishableKey)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
-    script.addEventListener("error", () => reject(new Error("Clerk failed to load")));
+    script.addEventListener("error", () => {
+      script.remove();
+      reject(new Error("Clerk failed to load"));
+    });
     script.addEventListener("load", () => {
       const clerk = window.Clerk;
       if (!clerk) return reject(new Error("Clerk failed to load"));
-      clerk.load().then(() => resolve(clerk), reject);
+      ready(clerk);
     });
     document.head.appendChild(script);
   });
+}
+
+export function loadClerk(publishableKey: string): Promise<Clerk> {
+  const pending = loading.get(publishableKey);
+  if (pending) return pending;
+  const started = startClerk(publishableKey);
+  loading.set(publishableKey, started);
+  started.catch(() => loading.delete(publishableKey));
+  return started;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

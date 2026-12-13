@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.20.0](https://github.com/superdoc/docx-corpus/compare/v0.19.0...v0.20.0) (2026-12-13)
+
+
+### Features
+
+* **ci:** mirror Hugging Face dataset discussions into GitHub issues ([#158](https://github.com/superdoc/docx-corpus/issues/158)) ([f3bc406](https://github.com/superdoc/docx-corpus/commit/f3bc406ed9e451fc1fd87ffa3d5337e0635ac05d))
+* **cli:** run every Common Crawl crawl unattended with corpus backfill ([#190](https://github.com/superdoc/docx-corpus/issues/190)) ([b9e2f5f](https://github.com/superdoc/docx-corpus/commit/b9e2f5fb241a5ed7e82b89274fdde9536e7a8b4a))
+
+
+### Bug Fixes
+
+* **site:** allow samples without a confidence ([#192](https://github.com/superdoc/docx-corpus/issues/192)) ([e56342c](https://github.com/superdoc/docx-corpus/commit/e56342ca05d4f4d486d489337bf809539d609741))
+* **site:** keep answer requests through email sign-in and mark the header signed in before it paints ([#188](https://github.com/superdoc/docx-corpus/issues/188)) ([db86106](https://github.com/superdoc/docx-corpus/commit/db86106516d33a4e3ad32f3c4cfc2783bf543cc6))
+* **site:** show a signed-in loading view on /keys ([#189](https://github.com/superdoc/docx-corpus/issues/189)) ([f1bfd5a](https://github.com/superdoc/docx-corpus/commit/f1bfd5ac2c3b7903011c72ce174be27c314cf589))
+* small contract leftovers ([#194](https://github.com/superdoc/docx-corpus/issues/194)) ([8ed8ece](https://github.com/superdoc/docx-corpus/commit/8ed8eceec866aa489de01fa65e38cc060aeb653a))
+
 ## [0.19.0](https://github.com/superdoc/docx-corpus/compare/v0.18.0...v0.19.0) (2026-12-13)
 
 

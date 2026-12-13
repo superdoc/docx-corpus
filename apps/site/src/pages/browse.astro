@@ -13,21 +13,11 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
   crumb={[{ name: 'Home', path: routes.home() }, { name: 'Browse' }]}
 >
   <style is:inline>
-
     .taxonomy {
       padding: 24px 0;
       border-bottom: 1px solid var(--border);
       margin-bottom: 24px;
       min-height: 120px;
-    }
-
-    .section-label {
-      font-size: 0.72rem;
-      font-weight: 600;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      margin-bottom: 20px;
     }
 
     .taxonomy-grid {
@@ -53,7 +43,7 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
 
     .tax-cell.active {
       border-color: var(--blue);
-      background: #f1f3fb;
+      background: var(--tint);
     }
 
     .tax-name {
@@ -70,7 +60,7 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
 
     .tax-bar {
       height: 3px;
-      background: #f1f0e9;
+      background: var(--code-bg);
       border-radius: 2px;
       margin-top: 8px;
     }
@@ -242,7 +232,7 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
     }
 
     .guide-content pre {
-      background: #f1f0e9;
+      background: var(--code-bg);
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 14px 16px;
@@ -295,7 +285,7 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
 
     .dtable td {
       padding: 12px 0;
-      border-bottom: 1px solid #f1f0e9;
+      border-bottom: 1px solid var(--code-bg);
       font-size: 0.85rem;
       vertical-align: middle;
     }
@@ -379,22 +369,11 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
     }
 
     .skeleton {
-      background: linear-gradient(90deg, var(--border) 25%, #e8e8e8 50%, var(--border) 75%);
+      background: linear-gradient(90deg, var(--code-bg) 25%, var(--border) 50%, var(--code-bg) 75%);
       background-size: 800px 100%;
       animation: shimmer 1.5s infinite;
       border-radius: 4px;
       display: inline-block;
-    }
-
-    .skeleton-text {
-      height: 1em;
-      width: 80px;
-      vertical-align: middle;
-    }
-
-    .skeleton-num {
-      height: 2rem;
-      width: 100px;
     }
 
     .skeleton-cell {
@@ -624,7 +603,6 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
         grid-template-columns: 1fr 1fr;
       }
     }
-  
   </style>
 
     <div class="hero">
@@ -651,7 +629,7 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
 
     <div class="explore-section" id="explore">
       <div class="explore-header">
-        <div class="section-label" style="margin-bottom:0">Browse Documents</div>
+        <div class="section-label" style="margin-bottom:0">Documents</div>
         <div class="active-filters" id="active-filters"></div>
         <div style="display:flex;align-items:center;gap:12px">
           <div class="explore-count" id="explore-count"></div>

@@ -105,7 +105,7 @@ describe.skipIf(!url)("extractions", () => {
   };
 
   test("a successful extraction is recorded and copied to documents", async () => {
-    await db.recordExtraction(success("docxir/1.0.0", 3));
+    expect(await db.recordExtraction(success("docxir/1.0.0", 3))).toBe(true);
 
     expect(await extraction()).toEqual([
       {
@@ -271,7 +271,7 @@ describe.skipIf(!url)("extractions", () => {
   test("a document no longer uploaded, such as one taken down mid-run, is not written", async () => {
     await sql`UPDATE documents SET status = 'removed', removed_at = now(), removal_reason = 'Owner request' WHERE id = 'doc'`;
 
-    await db.recordExtraction(success("docxir/1.0.0", 3));
+    expect(await db.recordExtraction(success("docxir/1.0.0", 3))).toBe(false);
     await db.recordExtractionError(failure("docxir/1.0.0", "boom"));
 
     expect(await extraction()).toEqual([]);
@@ -281,6 +281,25 @@ describe.skipIf(!url)("extractions", () => {
       language: null,
       extraction_error: null,
     });
+  });
+
+  test("hasExtraction finds only this attempt's recorded extraction of an uploaded document", async () => {
+    const attempt = success("docxir/1.1.0", 4);
+    expect(await db.hasExtraction(attempt)).toBe(false);
+
+    await db.recordExtraction(attempt);
+    expect(await db.hasExtraction(attempt)).toBe(true);
+    expect(await db.hasExtraction({ ...attempt, extractor: "docxir/1.0.0" })).toBe(false);
+    expect(await db.hasExtraction({ ...attempt, extracted_at: "2026-12-03T00:00:00Z" })).toBe(
+      false,
+    );
+
+    await db.recordExtractionError(failure("docxir/1.1.0", "boom"));
+    expect(await db.hasExtraction(attempt)).toBe(false);
+
+    await db.recordExtraction(attempt);
+    await db.markRemoved(["doc"], "Owner request");
+    expect(await db.hasExtraction(attempt)).toBe(false);
   });
 
   test("deleting a document deletes its extraction", async () => {

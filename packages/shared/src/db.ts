@@ -166,8 +166,12 @@ export interface DbClient {
 
   getTakedownPlan(target: { ids: string[]; urls: string[] }): Promise<TakedownPlan>;
   markRemoved(ids: string[], reason: string): Promise<number>;
+  getRemovedIds(): Promise<string[]>;
 
-  recordExtraction(extraction: SuccessfulExtraction): Promise<void>;
+  recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
+  hasExtraction(
+    extraction: Pick<SuccessfulExtraction, "document_id" | "extractor" | "extracted_at">,
+  ): Promise<boolean>;
   recordExtractionError(failure: FailedExtraction): Promise<void>;
   countExtractionTargets(target: ExtractionTarget): Promise<number>;
   getExtractionTargets(
@@ -469,10 +473,19 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       });
     },
 
+    async getRemovedIds() {
+      const removed = rows(
+        "getRemovedIds",
+        { id: text },
+        await sql`SELECT id FROM documents WHERE status = 'removed' ORDER BY id`,
+      );
+      return removed.map((r) => r.id);
+    },
+
     async recordExtraction(e) {
       const f = e.facets;
-      await sql.begin(async (tx) => {
-        if (!(await lockUploadedDocument(tx, e.document_id))) return;
+      return sql.begin(async (tx) => {
+        if (!(await lockUploadedDocument(tx, e.document_id))) return false;
         await tx`
           INSERT INTO extractions (
             document_id, extractor, status, error, extracted_at,
@@ -519,7 +532,22 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
             extraction_error = NULL
           WHERE id = ${e.document_id}
         `;
+        return true;
       });
+    },
+
+    async hasExtraction(e) {
+      const found = rows(
+        "hasExtraction",
+        {},
+        await sql`
+          SELECT 1 FROM extractions x JOIN documents d ON d.id = x.document_id
+          WHERE x.document_id = ${e.document_id} AND x.status = 'ok'
+            AND x.extractor = ${e.extractor} AND x.extracted_at = ${e.extracted_at}
+            AND d.status = 'uploaded'
+        `,
+      );
+      return found.length > 0;
     },
 
     async recordExtractionError(e) {

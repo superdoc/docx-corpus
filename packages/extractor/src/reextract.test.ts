@@ -13,7 +13,7 @@ import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { type ExtractConfig, processDirectory } from "./processor";
-import { pythonWorkerFactory, WORKER_CRASHED } from "./worker";
+import { type ExtractionWorker, pythonWorkerFactory, WORKER_CRASHED } from "./worker";
 
 const url = testDatabaseUrl() ?? "";
 const SERVER = join(import.meta.dir, "fake-extract-server.ts");
@@ -25,12 +25,16 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
   let dir: string;
   let storage: Storage;
   let quiet: { mockRestore(): void }[] = [];
+  let printed: string[] = [];
 
   beforeEach(async () => {
+    printed = [];
     quiet = [
       spyOn(process.stdout, "write").mockImplementation(() => true),
       spyOn(process.stderr, "write").mockImplementation(() => true),
-      spyOn(console, "log").mockImplementation(() => {}),
+      spyOn(console, "log").mockImplementation((line) => {
+        printed.push(String(line));
+      }),
       spyOn(console, "error").mockImplementation(() => {}),
     ];
     db ??= await createDb(url);
@@ -183,5 +187,116 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     await expect(result).rejects.toThrow("the installed extractor is fake/1, not fake/2");
     expect(await history()).toEqual([]);
     expect(await read("extracted/a.txt")).toBeNull();
+  });
+
+  const takeDown = async (id: string) => {
+    await db.markRemoved([id], "Owner request");
+    for (const key of [`documents/${id}.docx`, `extracted/${id}.txt`, `extracted/${id}.json`]) {
+      await storage.delete(key);
+    }
+  };
+
+  test("a takedown while the document is extracted leaves no files, and the run does not count it extracted", async () => {
+    await insert("a", "new");
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      const worker = await fakePython();
+      return {
+        extractor: worker.extractor,
+        extract: async (path) => {
+          const result = await worker.extract(path);
+          await takeDown("a");
+          return result;
+        },
+        stop: () => worker.stop(),
+      };
+    };
+
+    await run({ startWorker, workers: 1 });
+
+    expect(await read("extracted/a.txt")).toBeNull();
+    expect(await read("extracted/a.json")).toBeNull();
+    expect(await history()).toEqual([]);
+    expect(printed).toContain("Processed: 0 success, 1 errors");
+  });
+
+  test("a takedown while the extracted files are written leaves none behind", async () => {
+    await insert("a", "new");
+    let takedown: Promise<void> | undefined;
+    const racing: Storage = {
+      ...storage,
+      write: async (key, content) => {
+        if (key === "extracted/a.txt" && !takedown) {
+          takedown = takeDown("a");
+          await Bun.sleep(200);
+        }
+        await storage.write(key, content);
+      },
+    };
+
+    await run({ storage: racing, workers: 1 });
+    await takedown;
+
+    expect(await read("extracted/a.txt")).toBeNull();
+    expect(await read("extracted/a.json")).toBeNull();
+    expect(await history()).toEqual([]);
+    expect(printed).toContain("Processed: 0 success, 1 errors");
+  });
+
+  test("a takedown after the database connection drops mid-write leaves no files", async () => {
+    await insert("a", "new");
+    const admin = await createDb(url);
+    let takedown: Promise<void> | undefined;
+    const dropping: Storage = {
+      ...storage,
+      write: async (key, content) => {
+        if (key === "extracted/a.txt" && !takedown) {
+          await sql`
+            SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()
+          `;
+          takedown = (async () => {
+            await admin.markRemoved(["a"], "Owner request");
+            for (const k of ["documents/a.docx", "extracted/a.txt", "extracted/a.json"]) {
+              await storage.delete(k);
+            }
+          })();
+          await takedown;
+        }
+        await storage.write(key, content);
+      },
+    };
+
+    try {
+      await run({ storage: dropping, workers: 1 }).catch(() => {});
+    } finally {
+      await admin.close();
+    }
+
+    expect(await read("extracted/a.txt")).toBeNull();
+    expect(await read("extracted/a.json")).toBeNull();
+    expect(await history()).toEqual([]);
+  });
+
+  test("a JSON upload that fails after the text upload leaves neither file", async () => {
+    await insert("a", "extracted");
+    await storage.write("extracted/a.json", "docling json");
+    await recordLegacyExtractions();
+    const failing: Storage = {
+      ...storage,
+      write: async (key, content) => {
+        if (key === "extracted/a.json") throw new Error("storage unavailable");
+        await storage.write(key, content);
+      },
+    };
+
+    await run({ storage: failing }).catch(() => {});
+
+    expect(await read("extracted/a.txt")).toBeNull();
+    expect(await read("extracted/a.json")).toBeNull();
+    expect(await history()).not.toContainEqual({
+      document_id: "a",
+      extractor: "fake/1",
+      status: "ok",
+    });
   });
 });

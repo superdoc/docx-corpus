@@ -24,6 +24,7 @@ function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
         calls.push(`mark ${ids.join(",")} (${reason})`);
         return ids.length;
       },
+      getRemovedIds: async () => ["gone"],
       close: async () => {
         calls.push("close");
       },
@@ -145,6 +146,34 @@ describe("corpus takedown", () => {
       ),
     ).rejects.toThrow("no document matches https://typo.example/");
     expect(calls).toEqual(["close"]);
+  });
+
+  test("--sweep by default lists the files of removed documents and deletes nothing", async () => {
+    const { deps, calls, output } = fakeDeps(plan, { r2: false });
+    await runTakedown(["--sweep"], deps);
+    expect(calls).toEqual(["close"]);
+    for (const key of ["documents/gone.docx", "extracted/gone.txt", "extracted/gone.json"]) {
+      expect(output).toContain(`  ${key}`);
+    }
+  });
+
+  test("--sweep --delete deletes the files of removed documents and changes no rows", async () => {
+    const { deps, calls } = fakeDeps(plan);
+    await runTakedown(["--sweep", "--delete"], deps);
+    expect(calls).toEqual([
+      "delete documents/gone.docx",
+      "delete extracted/gone.txt",
+      "delete extracted/gone.json",
+      "close",
+    ]);
+  });
+
+  test("--sweep takes no target", async () => {
+    const { deps, calls } = fakeDeps(plan);
+    await expect(runTakedown(["--sweep", "--id", "raw", "--delete"], deps)).rejects.toThrow(
+      "--sweep takes no --id",
+    );
+    expect(calls).toEqual([]);
   });
 
   test("needs a target and a short reason", async () => {
@@ -292,6 +321,15 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(ids(byUrl)).toEqual([CLEAN, "dup-copy", "raw"]);
     expect(byUrl.fileIds).toEqual([CLEAN, "raw"]);
     expect(await db.getTakedownPlan({ ids: [CLEAN], urls: [] })).toEqual(byUrl);
+  });
+
+  test("getRemovedIds lists every removed document", async () => {
+    expect(await db.getRemovedIds()).toEqual([]);
+    await db.markRemoved(
+      ids(await db.getTakedownPlan({ ids: ["raw"], urls: [] })),
+      "Owner request",
+    );
+    expect(await db.getRemovedIds()).toEqual(sameFile);
   });
 
   test("names nothing for an unknown id or URL", async () => {

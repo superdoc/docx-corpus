@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+unset PGDATABASE
 
 fail() {
   echo "verify: $1" >&2

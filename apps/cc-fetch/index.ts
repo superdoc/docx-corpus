@@ -16,6 +16,7 @@ import {
   decodeWarcBytes,
   documentKey,
   inspectDocx,
+  isThrottleError,
   jitteredBackoff,
   parseWarcRecord,
   sleep,
@@ -94,6 +95,12 @@ function isThrottle(err: unknown): boolean {
   return (name !== undefined && THROTTLE_ERROR_NAMES.has(name)) || status === 503 || status === 429;
 }
 
+function readFailureText(err: unknown): string {
+  const text = errorText(err);
+  const { httpStatusCode } = awsError(err);
+  return isThrottle(err) && !isThrottleError(text) ? `${text} (HTTP ${httpStatusCode})` : text;
+}
+
 function isRetryable(err: unknown): boolean {
   const { httpStatusCode: status } = awsError(err);
   return isThrottle(err) || status === undefined || status >= 500;
@@ -118,11 +125,11 @@ async function getWithRetry(
       if (isThrottle(err)) tally.throttles++;
       const failed = `S3 GetObject failed after ${attempt + 1} attempts`;
       if (attempt + 1 >= MAX_ATTEMPTS || !isRetryable(err)) {
-        throw new Error(`${failed}: ${errorText(err)}`);
+        throw new Error(`${failed}: ${readFailureText(err)}`);
       }
       const delay = jitteredBackoff(attempt, BACKOFF, deps.random);
       if (deps.now() + delay >= deadline) {
-        throw new Error(`${failed}, with no time left to retry: ${errorText(err)}`);
+        throw new Error(`${failed}, with no time left to retry: ${readFailureText(err)}`);
       }
       await deps.sleep(delay);
     }

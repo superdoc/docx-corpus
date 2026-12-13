@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type CcFetchRecord, computeHash } from "@docx-corpus/scraper/core";
+import { type CcFetchRecord, computeHash, isThrottleError } from "@docx-corpus/scraper/core";
 import { awsDeps, createHandler, type Deps } from "./index";
 import { docxBytes } from "@docx-corpus/scraper/test-zip";
 
@@ -230,6 +230,46 @@ describe("cc-fetch", () => {
     const response = await run(deps);
     expect(first(response.results).status).toBe("staged");
     expect(response.throttles).toBe(1);
+  });
+
+  test.each([
+    [503, undefined, "S3 GetObject failed after 20 attempts: Unknown: UnknownError (HTTP 503)"],
+    [
+      429,
+      35_000,
+      "S3 GetObject failed after 3 attempts, with no time left to retry: Unknown: UnknownError (HTTP 429)",
+    ],
+  ])(
+    "keeps the status of a nameless %d in the record's error so clients see the throttling",
+    async (status, remainingMs, error) => {
+      const { deps } = fakeDeps({
+        getRange: async () => {
+          throw Object.assign(new Error("UnknownError"), {
+            name: "Unknown",
+            $metadata: { httpStatusCode: status },
+          });
+        },
+      });
+      const response = await run(deps, [record()], remainingMs);
+      const result = first(response.results);
+      expect(result).toEqual({ url: record().url, status: "fetch_failed", error });
+      expect(isThrottleError(result.error ?? "")).toBe(true);
+      expect(response.throttles).toBeGreaterThan(0);
+    },
+  );
+
+  test("adds no status to a read error that already names its throttling", async () => {
+    const { deps } = fakeDeps({
+      getRange: async () => {
+        throw Object.assign(new Error("Service Unavailable"), {
+          name: "ServiceUnavailable",
+          $metadata: { httpStatusCode: 503 },
+        });
+      },
+    });
+    expect(first((await run(deps)).results).error).toBe(
+      "S3 GetObject failed after 20 attempts: ServiceUnavailable: Service Unavailable",
+    );
   });
 
   test("retries a timed-out read without counting it as throttling", async () => {

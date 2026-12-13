@@ -8,6 +8,7 @@ export {
   type CcFetchResponse,
   type CcFetchResult,
   type CcFetchStatus,
+  isThrottleError,
   THROTTLE_ERROR_NAMES,
 } from "./commoncrawl/cc-fetch-protocol";
 export {

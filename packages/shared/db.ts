@@ -233,13 +233,14 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
   );
 }
 
-async function lockDocument(tx: SQL, id: string) {
-  const locked = rows(
-    "lockDocument",
-    { id: text },
-    await tx`SELECT id FROM documents WHERE id = ${id} FOR NO KEY UPDATE`,
+async function lockUploadedDocument(tx: SQL, id: string): Promise<boolean> {
+  const [locked] = rows(
+    "lockUploadedDocument",
+    { status: nullable(oneOf(DOCUMENT_STATUSES)) },
+    await tx`SELECT status FROM documents WHERE id = ${id} FOR NO KEY UPDATE`,
   );
-  if (locked.length === 0) throw new Error(`no document ${id}`);
+  if (!locked) throw new Error(`no document ${id}`);
+  return locked.status === "uploaded";
 }
 
 export async function createDb(databaseUrl: string): Promise<DbClient> {
@@ -475,7 +476,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     async recordExtraction(e) {
       const f = e.facets;
       await sql.begin(async (tx) => {
-        await lockDocument(tx, e.document_id);
+        if (!(await lockUploadedDocument(tx, e.document_id))) return;
         await tx`
           INSERT INTO extractions (
             document_id, extractor, status, error, extracted_at,
@@ -527,7 +528,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
 
     async recordExtractionError(e) {
       await sql.begin(async (tx) => {
-        await lockDocument(tx, e.document_id);
+        if (!(await lockUploadedDocument(tx, e.document_id))) return;
         await tx`
           INSERT INTO extractions (document_id, extractor, status, error, extracted_at)
           VALUES (${e.document_id}, ${e.extractor}, 'error', ${e.error}, ${e.extracted_at})

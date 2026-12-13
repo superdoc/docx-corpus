@@ -144,7 +144,7 @@ describe.skipIf(!url)("extractions", () => {
       extractor,
       status: "ok",
       error: null,
-      extracted_at: "2026-12-01T00:00:00+00:00",
+      extracted_at: "2026-12-01T00:00:00Z",
       word_count: words,
       char_count: words * 5,
       table_count: 7,
@@ -162,7 +162,11 @@ describe.skipIf(!url)("extractions", () => {
         "extraction row",
         { row: json },
         await sql`
-          SELECT to_jsonb(e) - 'document_id' AS row FROM extractions e WHERE document_id = 'doc'
+          SELECT to_jsonb(e) - 'document_id' || jsonb_build_object(
+                   'extracted_at',
+                   to_char(extracted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                 ) AS row
+          FROM extractions e WHERE document_id = 'doc'
         `,
       );
       return r?.row;
@@ -266,6 +270,21 @@ describe.skipIf(!url)("extractions", () => {
         VALUES ('doc', 'x/1', 'ok', now())
       `.then(() => "inserted"),
     ).rejects.toThrow("extraction_outcome");
+  });
+
+  test("a document no longer uploaded, such as one taken down mid-run, is not written", async () => {
+    await sql`UPDATE documents SET status = 'removed', removed_at = now(), removal_reason = 'Owner request' WHERE id = 'doc'`;
+
+    await db.recordExtraction(success("docxir/1.0.0", 3));
+    await db.recordExtractionError(failure("docxir/1.0.0", "boom"));
+
+    expect(await extraction()).toEqual([]);
+    expect(await mirrored()).toEqual({
+      extractor: null,
+      word_count: null,
+      language: null,
+      extraction_error: null,
+    });
   });
 
   test("deleting a document deletes its extraction", async () => {

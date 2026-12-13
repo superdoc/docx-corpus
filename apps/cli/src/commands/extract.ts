@@ -94,7 +94,8 @@ export const WATCH_PAUSE_MS = 30 * 60_000;
 
 export interface WatchDeps {
   run: () => Promise<void>;
-  signal: AbortSignal;
+  onStopSignal?: (stop: () => void) => () => void;
+  exit?: (code: number) => never;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
@@ -122,29 +123,49 @@ function failureLine(err: unknown): string {
 }
 
 export async function watchExtraction(deps: WatchDeps): Promise<void> {
-  const { run, signal } = deps;
+  const { run } = deps;
   const sleep = deps.sleep ?? sleepUnlessAborted;
   const now = deps.now ?? Date.now;
+  const exit = deps.exit ?? ((code: number) => process.exit(code));
   const timestamp = (at = now()) => new Date(at).toISOString();
   const log = (line: string) => (deps.log ?? writeLine)(`${timestamp()} extract: ${line}`);
   const logError = (line: string) =>
     (deps.logError ?? writeErrorLine)(`${timestamp()} extract: ${line}`);
 
-  for (let pass = 1; !signal.aborted; pass++) {
-    log(`run ${pass} starting`);
-    const started = now();
-    try {
-      await run();
-      log(`run ${pass} done in ${formatDuration(now() - started)}`);
-    } catch (err) {
-      if (err instanceof ConfigError) throw err;
-      logError(`run ${pass} ended after ${formatDuration(now() - started)}. ${failureLine(err)}`);
+  const stop = new AbortController();
+  const { signal } = stop;
+  let running = false;
+  const unsubscribe = (deps.onStopSignal ?? processStopSignals)(() => {
+    if (running) {
+      logError(
+        "stopping now: the documents in flight are not recorded, so the next start extracts them",
+      );
+      exit(130);
     }
-    if (signal.aborted) break;
-    log(`next run at ${timestamp(now() + WATCH_PAUSE_MS)}`);
-    await sleep(WATCH_PAUSE_MS, signal);
+    stop.abort();
+  });
+  try {
+    for (let pass = 1; !signal.aborted; pass++) {
+      log(`run ${pass} starting`);
+      const started = now();
+      running = true;
+      try {
+        await run();
+        log(`run ${pass} done in ${formatDuration(now() - started)}`);
+      } catch (err) {
+        if (err instanceof ConfigError) throw err;
+        logError(`run ${pass} ended after ${formatDuration(now() - started)}. ${failureLine(err)}`);
+      } finally {
+        running = false;
+      }
+      if (signal.aborted) break;
+      log(`next run at ${timestamp(now() + WATCH_PAUSE_MS)}`);
+      await sleep(WATCH_PAUSE_MS, signal);
+    }
+    log("stopped");
+  } finally {
+    unsubscribe();
   }
-  log("stopped");
 }
 
 export async function runExtract(args: string[]) {
@@ -169,7 +190,6 @@ export async function runExtract(args: string[]) {
   }
   const { storage, location } = loadStorage();
   const db = await createDb(loadDatabaseUrl());
-  const stop = new AbortController();
 
   const config: ExtractConfig = {
     db,
@@ -194,30 +214,11 @@ export async function runExtract(args: string[]) {
     writeLine(`Watch:   runs again ${WATCH_PAUSE_MS / 60_000} minutes after each run`);
   writeLine("");
 
-  let running = false;
-  const run = async () => {
-    running = true;
-    try {
-      await processDirectory(config, flags.verbose);
-    } finally {
-      running = false;
-    }
-  };
-  const unsubscribe = flags.watch
-    ? processStopSignals(() => {
-        if (running) {
-          writeErrorLine(
-            "Stopping extraction now: the documents in flight are not recorded, so the next start extracts them.",
-          );
-          process.exit(130);
-        }
-        stop.abort();
-      })
-    : () => {};
+  const run = () => processDirectory(config, flags.verbose);
   let code = 0;
   try {
     if (flags.watch) {
-      await watchExtraction({ run, signal: stop.signal });
+      await watchExtraction({ run });
       code = 130;
     } else {
       await run();
@@ -226,7 +227,6 @@ export async function runExtract(args: string[]) {
     code = 1;
     writeErrorLine(failureLine(err));
   } finally {
-    unsubscribe();
     await db.close();
   }
   if (code !== 0) process.exit(code);

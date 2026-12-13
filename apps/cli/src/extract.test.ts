@@ -5,30 +5,51 @@ import { runExtract, WATCH_PAUSE_MS, type WatchDeps, watchExtraction } from "./c
 
 const START = Date.parse("2026-12-13T00:00:00.000Z");
 
+class Exited extends Error {
+  constructor(readonly code: number) {
+    super(`exited with ${code}`);
+  }
+}
+
 function harness(runs: (() => Promise<void>)[], { stopAfterPauses = 2 } = {}) {
-  const stop = new AbortController();
   const events: string[] = [];
   const lines: string[] = [];
   let clock = START;
   let pauses = 0;
+  let stopSignal: (() => void) | undefined;
+  const sendStopSignal = () => {
+    events.push("signal");
+    if (!stopSignal) throw new Error("no stop signal handler");
+    stopSignal();
+  };
   const deps: WatchDeps = {
-    signal: stop.signal,
     run: async () => {
       events.push("run");
       const next = runs.shift();
       if (next) await next();
     },
+    onStopSignal: (stop) => {
+      stopSignal = stop;
+      return () => {
+        stopSignal = undefined;
+        events.push("unsubscribed");
+      };
+    },
+    exit: (code) => {
+      events.push(`exit ${code}`);
+      throw new Exited(code);
+    },
     sleep: async (ms) => {
       events.push(`sleep ${ms}`);
       clock += ms;
       pauses++;
-      if (pauses >= stopAfterPauses) stop.abort();
+      if (pauses >= stopAfterPauses) sendStopSignal();
     },
     now: () => clock,
     log: (line) => lines.push(line),
     logError: (line) => lines.push(line),
   };
-  return { deps, stop, events, lines };
+  return { deps, sendStopSignal, events, lines };
 }
 
 describe("watchExtraction", () => {
@@ -36,7 +57,14 @@ describe("watchExtraction", () => {
     const { deps, events, lines } = harness([]);
     await watchExtraction(deps);
     expect(WATCH_PAUSE_MS).toBe(30 * 60_000);
-    expect(events).toEqual(["run", `sleep ${WATCH_PAUSE_MS}`, "run", `sleep ${WATCH_PAUSE_MS}`]);
+    expect(events).toEqual([
+      "run",
+      `sleep ${WATCH_PAUSE_MS}`,
+      "run",
+      `sleep ${WATCH_PAUSE_MS}`,
+      "signal",
+      "unsubscribed",
+    ]);
     expect(lines).toEqual([
       "2026-12-13T00:00:00.000Z extract: run 1 starting",
       "2026-12-13T00:00:00.000Z extract: run 1 done in 0s",
@@ -78,34 +106,49 @@ describe("watchExtraction", () => {
       },
     ]);
     await expect(watchExtraction(deps)).rejects.toBe(error);
-    expect(events).toEqual(["run"]);
+    expect(events).toEqual(["run", "unsubscribed"]);
   });
 
-  test("a stop during a run ends it without pausing or starting another run", async () => {
-    const { deps, stop, events, lines } = harness([
-      async () => {
-        stop.abort();
-        throw new IncompleteExtractionError(3, 4, "the run was stopped");
-      },
-    ]);
+  test("a stop signal during a run exits 130 at once", async () => {
+    let exited: unknown;
+    const { deps, sendStopSignal, events, lines } = harness(
+      [
+        async () => {
+          try {
+            sendStopSignal();
+          } catch (err) {
+            exited = err;
+          }
+        },
+      ],
+      { stopAfterPauses: 1 },
+    );
     await watchExtraction(deps);
-    expect(events).toEqual(["run"]);
-    expect(lines.at(-1)).toBe("2026-12-13T00:00:00.000Z extract: stopped");
+    expect(exited).toEqual(new Exited(130));
+    expect(events.slice(0, 3)).toEqual(["run", "signal", "exit 130"]);
+    expect(lines[1]).toBe(
+      "2026-12-13T00:00:00.000Z extract: stopping now: " +
+        "the documents in flight are not recorded, so the next start extracts them",
+    );
   });
 
   test("the default pause wakes as soon as it is stopped", async () => {
-    const stop = new AbortController();
+    let stopSignal: (() => void) | undefined;
     let runs = 0;
     const watching = watchExtraction({
-      signal: stop.signal,
       run: async () => {
         runs++;
+      },
+      onStopSignal: (stop) => {
+        stopSignal = stop;
+        return () => {};
       },
       log: () => {},
     });
     await Bun.sleep(10);
-    stop.abort();
+    stopSignal?.();
     await watching;
+    expect(stopSignal).toBeDefined();
     expect(runs).toBe(1);
   });
 });

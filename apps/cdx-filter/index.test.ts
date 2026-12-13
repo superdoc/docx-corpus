@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { S3Client } from "@aws-sdk/client-s3";
+import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import {
+  awsDeps,
   CC_MAX_ATTEMPTS,
   CdxLineFilter,
   commonCrawlClient,
@@ -206,6 +209,79 @@ describe("CdxLineFilter", () => {
     filter.write(line.subarray(0, split));
     filter.end(line.subarray(split));
     expect(await output).toContain('"url":"https://example.at/files/ü"');
+  });
+});
+
+async function withFakeR2(run: (deps: Deps) => Promise<void>): Promise<string[]> {
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    let bytes = 0;
+    req.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+    });
+    req.on("end", () => {
+      const { searchParams } = new URL(req.url ?? "/", "http://r2");
+      const action = searchParams.has("uploads")
+        ? "create"
+        : searchParams.has("partNumber")
+          ? "part"
+          : searchParams.has("uploadId")
+            ? req.method === "DELETE"
+              ? "abort"
+              : "complete"
+            : "put";
+      requests.push(`${action} ${bytes}`);
+      res.setHeader("etag", '"etag"');
+      if (action === "create") {
+        res.end(
+          "<InitiateMultipartUploadResult><UploadId>U</UploadId></InitiateMultipartUploadResult>",
+        );
+      } else {
+        res.statusCode = action === "abort" ? 204 : 200;
+        res.end();
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("No fake R2 port");
+  const r2 = new S3Client({
+    region: "auto",
+    endpoint: `http://127.0.0.1:${address.port}`,
+    forcePathStyle: true,
+    credentials: { accessKeyId: "test", secretAccessKey: "test" },
+  });
+  try {
+    await run(awsDeps(r2, r2, "bucket"));
+  } finally {
+    server.close();
+  }
+  return requests;
+}
+
+describe("R2 upload", () => {
+  test("writes an empty object for a shard without candidates", async () => {
+    const requests = await withFakeR2(async (deps) => {
+      const handle = createHandler({ ...deps, open: async () => Readable.from([gzipSync("")]) });
+      expect((await handle(EVENT)).records).toBe(0);
+    });
+    expect(requests).toEqual(["put 0"]);
+  });
+
+  test("aborts the multipart upload, and never completes it, when the shard read fails", async () => {
+    const lines = Array.from({ length: 40_000 }, (_, n) => cdxLine(n, DOCX, DOCX));
+    const shard = gzipSync(`${lines.join("\n")}\n`);
+    const requests = await withFakeR2(async (deps) => {
+      const handle = createHandler({
+        ...deps,
+        open: async () => Readable.from([shard.subarray(0, shard.length - 100)]),
+      });
+      await expect(handle(EVENT)).rejects.toThrow("unexpected end of file");
+    });
+    expect(requests.map((r) => r.split(" ")[0]).filter((action) => action !== "part")).toEqual([
+      "create",
+      "abort",
+    ]);
   });
 });
 

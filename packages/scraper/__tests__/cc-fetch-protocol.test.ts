@@ -139,7 +139,8 @@ describe("parseCcFetchRequest", () => {
     ["no event", undefined, "crawl ID"],
     ["an event with no crawlId", { records: [] }, "crawl ID"],
     ["a numeric crawlId", { crawlId: 1, records: [] }, "crawl ID"],
-    ["a crawlId that would escape the prefix", { crawlId: "../C", records: [] }, "crawl ID"],
+    ["a crawlId that is a path", { crawlId: "../C", records: [] }, "crawl ID"],
+    ["a crawlId of only dots", { crawlId: "..", records: [] }, "crawl ID"],
     ["an event with no records", { crawlId: "C" }, "records must be an array"],
     ["records that are not an array", { crawlId: "C", records: {} }, "records must be an array"],
     [

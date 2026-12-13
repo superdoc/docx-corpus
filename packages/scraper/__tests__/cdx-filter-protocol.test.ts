@@ -232,7 +232,7 @@ describe("isCrawlId", () => {
     },
   );
 
-  test.each(["", "../C", "CC-MAIN-2026-17/", "C C"])("rejects %p", (crawlId) => {
+  test.each(["", ".", "..", "...", "../C", "CC-MAIN-2026-17/", "C C"])("rejects %p", (crawlId) => {
     expect(isCrawlId(crawlId)).toBe(false);
   });
 });
@@ -252,6 +252,9 @@ describe("filteredShardKey", () => {
       "Not a CDX shard path",
     );
     expect(() => filteredShardKey("../C", "cdx-00000.gz")).toThrow("Not a crawl ID");
+    expect(() => filteredShardKey("..", "cc-index/collections/../indexes/cdx-00000.gz")).toThrow(
+      "Not a crawl ID",
+    );
   });
 
   test("rejects a shard from another crawl, so it cannot mark that crawl's shard filtered", () => {

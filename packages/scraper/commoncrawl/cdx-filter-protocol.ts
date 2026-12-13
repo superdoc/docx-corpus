@@ -23,7 +23,7 @@ export function cdxCandidate(fields: CdxMimeFields): CdxCandidate | null {
   return typeof mime === "string" && NOT_WORD_MIME.test(mime) ? null : "ooxml";
 }
 
-const CRAWL_ID = /^[\w.-]+$/;
+const CRAWL_ID = /^(?!\.+$)[\w.-]+$/;
 
 export const isCrawlId = (crawlId: string) => CRAWL_ID.test(crawlId);
 

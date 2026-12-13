@@ -1,4 +1,4 @@
-import { psqlInvocation } from "../apps/cli/commands/db";
+import { psqlInvocation } from "@docx-corpus/shared/psql";
 
 export async function runMigration(databaseUrl: string, schema: string, file: string) {
   const { cmd, env } = psqlInvocation(

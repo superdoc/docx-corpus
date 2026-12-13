@@ -6,7 +6,7 @@ import {
   likeAnchors,
   parseExampleRows,
   publishedSlices,
-} from "../apps/site/src/lib/examples.ts";
+} from "./examples.ts";
 
 const matches = (terms: readonly string[], filename: string) =>
   new RegExp(filenamePattern(terms), "i").test(filename);

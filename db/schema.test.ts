@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { SQL } from "bun";
-import { testDatabaseUrl } from "../packages/shared/test-database";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { runMigration } from "./run-migration";
 
 const url = testDatabaseUrl();

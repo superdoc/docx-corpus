@@ -8,7 +8,7 @@ import {
   type GrowthClickListener,
   type GrowthDocument,
   type GrowthWindow,
-} from "../apps/site/src/lib/growth-attribution.ts";
+} from "./growth-attribution.ts";
 
 interface FakeWindow extends GrowthWindow {
   location: GrowthWindow["location"] & { href: string; assign(): void; replace(): void };

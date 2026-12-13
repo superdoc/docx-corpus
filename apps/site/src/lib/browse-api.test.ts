@@ -11,7 +11,7 @@ import {
   manifestFilename,
   parseDocumentsPage,
   parseStats,
-} from "../apps/site/src/lib/browse-api.ts";
+} from "./browse-api.ts";
 
 const NONE: Filters = { type: "", topic: "", lang: "", minConf: 0 };
 

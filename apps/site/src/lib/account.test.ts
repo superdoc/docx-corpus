@@ -10,7 +10,7 @@ import {
   initialsOf,
   runHeaderAccount,
   saveAccount,
-} from "../apps/site/src/lib/account.ts";
+} from "./account.ts";
 
 const OWN_COOKIE = "__client_uat_abcd1234";
 const HOUR = 60 * 60 * 1000;

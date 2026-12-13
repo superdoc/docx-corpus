@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { BrowseApi, DocumentsPage, Facets, Filters } from "../apps/site/src/lib/browse-api.ts";
-import { type BrowseView, createBrowse } from "../apps/site/src/lib/browse.ts";
+import type { BrowseApi, DocumentsPage, Facets, Filters } from "./browse-api.ts";
+import { type BrowseView, createBrowse } from "./browse.ts";
 
 const NONE: Filters = { type: "", topic: "", lang: "", minConf: 0 };
 

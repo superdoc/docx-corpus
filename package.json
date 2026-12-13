@@ -14,17 +14,17 @@
   ],
   "scripts": {
     "corpus": "bun run apps/cli/index.ts",
-    "find-corpus-users": "bun scripts/find-corpus-users.ts",
+    "find-corpus-users": "bun apps/site/scripts/find-corpus-users.ts",
     "dev:site": "secretspec run --profile development -- bun run --cwd apps/site dev",
     "dev:api": "secretspec run --profile development -- bun run --cwd apps/api dev",
     "dev:files": "secretspec run --profile development -- bun run --cwd apps/files dev",
-    "lint": "sh scripts/check-suppressions.sh && sh scripts/check-markdown.sh && bun scripts/check-astro-comments.ts && vp check",
+    "lint": "sh scripts/check-suppressions.sh && sh scripts/check-markdown.sh && bun scripts/check-astro-comments.ts && bun scripts/check-imports.ts && vp check",
     "typecheck": "tsc && bun run --filter '*' typecheck",
     "test": "bun test",
     "build": "bun run --cwd apps/cli build",
     "setup:extractor": "bun run --cwd packages/extractor setup",
     "prepare": "vp config",
-    "test:growth": "node --test tests/growth-attribution.test.ts",
+    "test:growth": "node --test apps/site/src/lib/growth-attribution.test.ts",
     "check:python": "sh scripts/check-python.sh"
   },
   "devDependencies": {

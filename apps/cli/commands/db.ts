@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
+import { psqlInvocation } from "@docx-corpus/shared/psql";
 import { boolean, type RowOf, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
 import { parseFlags } from "../flags";
@@ -53,46 +54,6 @@ export interface DbDeps {
   migrationsDir: string;
   runFile: (databaseUrl: string, path: string) => Promise<void>;
   log: (line: string) => void;
-}
-
-export function psqlInvocation(
-  databaseUrl: string,
-  path: string,
-): { cmd: string[]; env: Record<string, string> } {
-  let url: URL;
-  try {
-    url = new URL(databaseUrl);
-  } catch {
-    throw new ConfigError("DATABASE_URL must be a postgres:// URL");
-  }
-  const env: Record<string, string> = {};
-  if (url.password) {
-    try {
-      env.PGPASSWORD = decodeURIComponent(url.password);
-    } catch {
-      throw new ConfigError("DATABASE_URL password is not valid percent-encoding");
-    }
-    url.password = "";
-  }
-  const queryPassword = url.searchParams.get("password");
-  if (queryPassword !== null) {
-    env.PGPASSWORD = queryPassword;
-    url.searchParams.delete("password");
-  }
-  return {
-    cmd: [
-      "psql",
-      "--no-psqlrc",
-      "--quiet",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-d",
-      url.toString(),
-      "-f",
-      path,
-    ],
-    env,
-  };
 }
 
 export async function runWithPsql(databaseUrl: string, path: string): Promise<void> {

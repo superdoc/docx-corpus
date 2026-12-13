@@ -169,7 +169,7 @@ print(ds[0])</code></pre>
         </dl>
         <div class="notes">
           <p>The ID is the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their ID but serve different bytes, so check a download against the <code>sha256</code> field from <a href={`${api}/documents`}>/documents</a>, not against the ID.</p>
-          <p>With a key, send it in the same Authorization header as the manifest request.</p>
+          <p>To download a Word file with your key, send it in the same Authorization header as the manifest request: <code class="command">curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO {docxUrl}</code></p>
         </div>
       </div>
     </section>
@@ -293,6 +293,9 @@ print(ds[0])</code></pre>
     border: none;
     font-size: 0.9em;
     color: var(--ink);
+  }
+  p code.command {
+    overflow-wrap: anywhere;
   }
   .button {
     display: inline-flex;

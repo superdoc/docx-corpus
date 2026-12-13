@@ -2,6 +2,7 @@ import {
   apiBase,
   browseApi,
   type Facets,
+  type FilterKey,
   type Filters,
   filterParams,
   filtersFromSearch,
@@ -21,6 +22,7 @@ import {
   tableHtml,
   taxonomyGridHtml,
 } from "./browse-render";
+import { track } from "./analytics";
 import { type BrowseActions, type BrowseView, createBrowse } from "./browse";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { documentUrl } from "@docx-corpus/shared/storage/keys";
@@ -121,6 +123,7 @@ async function downloadPreview(url: string): Promise<Blob | "limit"> {
 }
 
 function openPreview(docId: string, filename: string): void {
+  track("document_preview_opened");
   const url = documentUrl(docId);
   const name = filename || "unknown.docx";
   const token = ++previewToken;
@@ -189,6 +192,7 @@ async function downloadManifest(base: string, filters: Filters): Promise<void> {
     const response = await fetch(`${base}/manifest?${filterParams(filters)}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
+    track("manifest_downloaded", { filtered: hasActiveFilters(filters) });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = manifestFilename(response.headers.get("Content-Disposition"));
@@ -202,6 +206,11 @@ async function downloadManifest(base: string, filters: Filters): Promise<void> {
 
   button.textContent = "Download manifest";
   button.disabled = false;
+}
+
+function toggleFilter(actions: BrowseActions, filter: FilterKey, value: string): void {
+  track("browse_filter_changed", { filter, value });
+  actions.toggle(filter, value);
 }
 
 function scrollToExplore(): void {
@@ -264,14 +273,14 @@ function domView(actions: BrowseActions): BrowseView {
       const types = element("types-grid");
       types.innerHTML = taxonomyGridHtml(facets.types, filters.type, "data-type");
       onClick(types, ".tax-cell", (cell) => {
-        actions.toggle("type", cell.dataset.type ?? "");
+        toggleFilter(actions, "type", cell.dataset.type ?? "");
         scrollToExplore();
       });
 
       const topics = element("topics-grid");
       topics.innerHTML = taxonomyGridHtml(facets.topics, filters.topic, "data-topic");
       onClick(topics, ".tax-cell", (cell) => {
-        actions.toggle("topic", cell.dataset.topic ?? "");
+        toggleFilter(actions, "topic", cell.dataset.topic ?? "");
         scrollToExplore();
       });
 
@@ -282,7 +291,7 @@ function domView(actions: BrowseActions): BrowseView {
       languageLegend.innerHTML = legend;
       for (const root of [languageRow, languageLegend]) {
         onClick(root, "[data-lang]", (item) => {
-          actions.toggle("lang", item.dataset.lang ?? "");
+          toggleFilter(actions, "lang", item.dataset.lang ?? "");
           scrollToExplore();
         });
       }
@@ -298,6 +307,9 @@ async function start(): Promise<void> {
 
   const slider = elementOf("conf-slider", HTMLInputElement);
   slider.addEventListener("input", () => browse.setMinConfidence(Number.parseFloat(slider.value)));
+  slider.addEventListener("change", () =>
+    track("browse_filter_changed", { filter: "min_confidence", value: slider.value }),
+  );
   element("manifest-btn").addEventListener("click", () => {
     void downloadManifest(base, browse.filters());
   });

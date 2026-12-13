@@ -30,8 +30,9 @@ const help = 'mailto:help@docxcorp.us';
       <section aria-labelledby="visit-title">
         <h2 id="visit-title">When you visit</h2>
         <div class="copy">
-          <p>Every page loads Google Analytics, which counts page views and sets its own cookies.</p>
-          <p>When you click a link to superdoc.dev or its docs, the page also sends Google Analytics an event with the kind of link, such as docs or pricing, and where it was on the page. It doesn't send this event if your browser sends Global Privacy Control or Do Not Track.</p>
+          <p>Pages send PostHog, an analytics service hosted in the EU, a record of each page you view, how long you stayed and the site that linked you there. They also send events for what you do on the site: links you follow to downloads, SuperDoc, GitHub, Hugging Face or other sites, filters and previews on Browse, copying the citation, and the steps of signing in and creating, copying or revoking a key.</p>
+          <p>The site sets no cookies for this and saves nothing in your browser. Page addresses are sent without their query string, except Browse filters and campaign tags. Events never include your email address, name, answers, keys or account, so they can't be linked to you. To count unique visitors, PostHog turns your IP address and browser details into a hash that changes every day, and doesn't keep the IP address itself.</p>
+          <p>If your browser sends Global Privacy Control or Do Not Track, the site doesn't load PostHog at all.</p>
           <p>Fonts load from Google Fonts. Previewing a document on <a href={routes.browse()}>Browse</a> loads the SuperDoc viewer from jsDelivr. Like any server, they see your IP address when your browser requests these files.</p>
         </div>
       </section>
@@ -71,7 +72,8 @@ const help = 'mailto:help@docxcorp.us';
             <div><dt>Clerk</dt><dd>Sign-in, and the sign-in account with your email address and profile</dd></div>
             <div><dt>Cloudflare</dt><dd>Hosts the site, the API and the download server, stores the Word files and keeps the daily download counts</dd></div>
             <div><dt>Neon</dt><dd>Hosts the Postgres database with accounts, key hashes and per-key download counts</dd></div>
-            <div><dt>Google</dt><dd>Google Analytics and Google Fonts</dd></div>
+            <div><dt>PostHog</dt><dd>Counts page views and site events, in the EU, without cookies</dd></div>
+            <div><dt>Google</dt><dd>Google Fonts</dd></div>
             <div><dt>jsDelivr</dt><dd>Serves the document viewer on Browse</dd></div>
           </dl>
           <p>The dataset is also published on Hugging Face. Its own privacy policy applies when you use it there.</p>
@@ -97,7 +99,7 @@ const help = 'mailto:help@docxcorp.us';
             <li>Revoke a key on <a href={routes.keys()}>Download keys</a>. Downloads with it stop within a few minutes.</li>
             <li>Change your answers, or withdraw consent to be contacted, under <a href={routes.keyAnswers()}>Change your answers</a> in the account menu.</li>
             <li>To delete your account, email <a href={help}>help@docxcorp.us</a>.</li>
-            <li>Global Privacy Control or Do Not Track stops the link-click events. Page views are still counted unless your browser blocks Google Analytics.</li>
+            <li>Global Privacy Control or Do Not Track turns off analytics entirely: the site doesn't load PostHog.</li>
           </ul>
         </div>
       </section>

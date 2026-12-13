@@ -14,6 +14,7 @@ import {
   startOAuth,
 } from "./clerk";
 import { KEY_ANSWERS_HASH, KEY_ANSWERS_PARAM } from "./routes";
+import { track } from "./analytics";
 
 interface Account {
   email: string;
@@ -224,6 +225,7 @@ function renderKeys(
       revoke.disabled = true;
       try {
         await request(clerk, "DELETE", `keys/${key.prefix}`);
+        track("key_revoked");
         onRevoked(key.prefix);
         await refresh();
         element("create-key").focus();
@@ -346,9 +348,11 @@ function signIn(
         if (starting) return;
         message("signin-error", "");
         setStarting(true);
+        track("sign_in_started", { method: strategy.replace(/^oauth_/, "") });
         try {
           await startOAuth(clerk, strategy, new URL(window.location.href));
         } catch (error) {
+          track("sign_in_failed", { method: strategy.replace(/^oauth_/, ""), step: "start" });
           message("signin-error", describe(error));
           setStarting(false);
         }
@@ -367,6 +371,7 @@ function signIn(
     message("signin-error", "");
     const email = formField(emailForm, "email", HTMLInputElement).value.trim();
     setStarting(true);
+    track("sign_in_started", { method: "email" });
     try {
       verify = await sendEmailCode(clerk, email);
       element("code-email").textContent = email;
@@ -375,6 +380,7 @@ function signIn(
       syncProviders();
       formField(codeForm, "code", HTMLInputElement).focus();
     } catch (error) {
+      track("sign_in_failed", { method: "email", step: "send_code" });
       message("signin-error", describe(error));
     } finally {
       setStarting(false);
@@ -390,9 +396,11 @@ function signIn(
     if (button) button.disabled = true;
     try {
       await verify(code);
+      track("sign_in_completed", { method: "email" });
       await onSignedIn();
       focusShownState();
     } catch (error) {
+      track("sign_in_failed", { method: "email", step: "verify_code" });
       message("signin-error", describe(error));
     } finally {
       if (button) button.disabled = false;
@@ -482,6 +490,7 @@ async function start(): Promise<void> {
 
   async function createKey(): Promise<void> {
     const created = await api(clerk, "POST", "keys", isCreatedKey);
+    track("key_created", { first_key: account === null });
     shownKeyPrefix = created.prefix;
     try {
       await refresh();
@@ -532,6 +541,7 @@ async function start(): Promise<void> {
         building_note: data.get("building_note"),
         contact_opt_in: data.get("contact_opt_in") === "on",
       });
+      track("account_answers_saved", { first_time: firstTime });
       if (firstTime) await createKey();
       else {
         await refresh();
@@ -564,6 +574,7 @@ async function start(): Promise<void> {
   element("copy-key").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(element("new-key-value").textContent ?? "");
+      track("key_copied");
       message("copy-status", "Copied.");
     } catch {
       message("copy-status", "Couldn't copy. Select the key and copy it yourself.");
@@ -579,7 +590,10 @@ async function start(): Promise<void> {
   if (page.searchParams.get(OAUTH_CALLBACK_PARAM) === "callback") {
     const finished = await finishOAuth(clerk, page);
     if (finished.leaving) return;
-    if (finished.problem) message("signin-error", finished.problem);
+    if (finished.problem) {
+      track("sign_in_failed", { method: "oauth", step: "finish" });
+      message("signin-error", finished.problem);
+    } else if (clerk.user) track("sign_in_completed", { method: "oauth" });
   }
   if (clerk.user) await signedIn();
   else {

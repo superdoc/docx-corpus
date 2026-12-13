@@ -39,13 +39,6 @@ const structuredDataJson = structuredData && JSON.stringify(structuredData).repl
 <!doctype html>
 <html lang="en">
   <head>
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-C9QG5MXVL5"></script>
-    <script is:inline>
-      window.dataLayer = window.dataLayer || [];
-      function gtag() { dataLayer.push(arguments); }
-      gtag('js', new Date());
-      gtag('config', 'G-C9QG5MXVL5');
-    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <HeaderAccountScript />
@@ -77,8 +70,8 @@ const structuredDataJson = structuredData && JSON.stringify(structuredData).repl
   </head>
   <body class={bare ? 'wide home' : 'wide'}>
     <script>
-      import { installGrowthAttribution } from '../lib/growth-attribution';
-      installGrowthAttribution({ sourceProject: 'docx_corpus', measurementId: 'G-C9QG5MXVL5' });
+      import { startAnalytics } from '../lib/analytics';
+      startAnalytics();
     </script>
     <Header active={active} />
     <main>

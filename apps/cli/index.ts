@@ -30,7 +30,7 @@ Commands
   export      Export corpus metadata to HuggingFace
   status      Show corpus statistics
   takedown    Remove documents on request
-  db          Run database migrations and backfills (corpus db migrate)
+  db          Run database migrations, backfills and repairs (corpus db migrate)
   accounts    List download key sign-ups and their downloads
 
 Options

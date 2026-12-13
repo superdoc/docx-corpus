@@ -1,4 +1,8 @@
-import { type FailureReason, isFailureReason } from "@docx-corpus/shared/failure-reasons";
+import {
+  FAILURE_REASONS,
+  type FailureReason,
+  isFailureReason,
+} from "@docx-corpus/shared/failure-reasons";
 import { isCrawlId } from "./cdx-filter-protocol";
 
 export const CC_FETCH_FUNCTION = "cc-fetch";
@@ -87,8 +91,21 @@ const isSizeBytes = (value: unknown): value is number =>
 const isOptionalString = (value: unknown): value is string | undefined =>
   value === undefined || typeof value === "string";
 
-const knownReason = (value: string | undefined): FailureReason | undefined =>
-  value !== undefined && isFailureReason(value) ? value : undefined;
+const REASON_CATEGORY = {
+  invalid: "invalid",
+  fetch_failed: "fetch",
+  storage_failed: "infra",
+} as const;
+
+const reasonFor = (
+  status: keyof typeof REASON_CATEGORY,
+  value: string | undefined,
+): FailureReason | undefined =>
+  value !== undefined &&
+  isFailureReason(value) &&
+  FAILURE_REASONS[value].category === REASON_CATEGORY[status]
+    ? value
+    : undefined;
 
 const isOptionalHttpStatus = (value: unknown): value is number | undefined =>
   value === undefined ||
@@ -133,7 +150,7 @@ export function parseCcFetchResult(value: unknown): CcFetchResult | MalformedCcF
         return new MalformedCcFetchResult(value, "reason is not a string", url);
       if (!isOptionalHttpStatus(httpStatus))
         return new MalformedCcFetchResult(value, "httpStatus is not an HTTP status", url);
-      return { url, status, error, reason: knownReason(reason), httpStatus };
+      return { url, status, error, reason: reasonFor(status, reason), httpStatus };
     case "invalid":
       if (typeof error !== "string")
         return new MalformedCcFetchResult(value, "invalid has no error", url);
@@ -141,7 +158,14 @@ export function parseCcFetchResult(value: unknown): CcFetchResult | MalformedCcF
         return new MalformedCcFetchResult(value, "sizeBytes is not a byte count", url);
       if (!isOptionalString(reason))
         return new MalformedCcFetchResult(value, "reason is not a string", url);
-      return { url, status, sizeBytes, error, reason: knownReason(reason), contentDisposition };
+      return {
+        url,
+        status,
+        sizeBytes,
+        error,
+        reason: reasonFor(status, reason),
+        contentDisposition,
+      };
     case "exists":
     case "staged": {
       if (typeof sha256 !== "string" || !SHA256.test(sha256)) {

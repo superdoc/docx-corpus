@@ -86,6 +86,18 @@ describe("parseCcFetchResult", () => {
     expect(JSON.stringify(result)).toBe('{"url":"u","status":"fetch_failed","error":"e"}');
   });
 
+  test.each([
+    ["invalid", "stage_upload_failed"],
+    ["invalid", "warc_forbidden"],
+    ["fetch_failed", "invalid_not_zip"],
+    ["fetch_failed", "stage_upload_failed"],
+    ["storage_failed", "warc_network"],
+  ])("drops a reason whose category does not fit a %s result: %s", (status, reason) => {
+    const result = parseCcFetchResult({ url: "u", status, sizeBytes: 1, error: "e", reason });
+    expect(result).not.toBeInstanceOf(Error);
+    expect(result).toHaveProperty("reason", undefined);
+  });
+
   const staged = { url: "u", status: "staged", sha256: SHA, sizeBytes: 1234, stagingKey: STAGED };
   test.each([
     ["a non-object", null, "not an object"],

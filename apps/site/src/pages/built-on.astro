@@ -1,0 +1,277 @@
+---
+import WidePageLayout from '../layouts/WidePageLayout.astro';
+import PageIntro from '../components/PageIntro.astro';
+import { absoluteUrl, routes } from '../lib/routes';
+import { builtOnProjects, projectGroups } from '../lib/corpus-users';
+
+const title = 'Built on the corpus · docx-corpus';
+const description =
+  'Editors, converters, benchmarks, papers and companies that use docx-corpus as a source of real Word documents, each linked to public evidence.';
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@type': 'CollectionPage',
+  name: 'Built on the corpus',
+  description,
+  url: absoluteUrl(routes.builtOn()),
+  about: { '@type': 'Dataset', name: 'docx-corpus', url: absoluteUrl(routes.home()) },
+  mainEntity: {
+    '@type': 'ItemList',
+    numberOfItems: builtOnProjects.length,
+    itemListElement: projectGroups
+      .flatMap((group) => group.projects)
+      .map((project, index) => ({
+        '@type': 'ListItem',
+        position: index + 1,
+        name: project.title,
+        url: project.url,
+        description: project.summary,
+      })),
+  },
+};
+
+const countLabel = (count: number) => `${count} ${count === 1 ? 'project' : 'projects'}`;
+---
+
+<WidePageLayout
+  title={title}
+  description={description}
+  canonicalPath={routes.builtOn()}
+  structuredData={structuredData}
+  bare
+>
+  <div class="page">
+    <PageIntro eyebrow="In use" title="Built on the corpus">
+      Editors, converters, benchmarks, papers and companies that use docx-corpus as a source of real Word documents.
+      <p slot="action" class="total">
+        <span class="total-value">{builtOnProjects.length}</span>
+        <span class="total-label">Projects with public evidence</span>
+      </p>
+    </PageIntro>
+
+    {projectGroups.map((group) => (
+      <section class="group" aria-labelledby={`group-${group.id}`}>
+        <div class="group-head">
+          <h2 id={`group-${group.id}`}>{group.label}</h2>
+          <span class="group-count">{countLabel(group.projects.length)}</span>
+        </div>
+        <ul class="projects">
+          {group.projects.map((project) => (
+            <li>
+              <h3><a href={project.url}>{project.title}<span aria-hidden="true"> ↗</span></a></h3>
+              <div class="project-body">
+                <p>{project.summary}</p>
+                {project.related.length > 0 && (
+                  <p class="related">
+                    <span class="related-label">Related</span>
+                    {project.related.map((link) => (
+                      <a href={link.url}>{link.title}<span class="visually-hidden"> from {project.title}</span></a>
+                    ))}
+                  </p>
+                )}
+              </div>
+              <a class="evidence" href={project.evidenceUrl}>Evidence<span class="visually-hidden"> for {project.title}</span> <span aria-hidden="true">↗</span></a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+
+    <aside class="contact" aria-label="Add a project">
+      <span class="mark" aria-hidden="true"></span>
+      <p>Using docx-corpus in a project or paper? Send us the link and we'll add it here.</p>
+      <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>
+    </aside>
+  </div>
+</WidePageLayout>
+
+<style>
+  h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+  }
+  h3 {
+    margin: 0;
+  }
+  p {
+    margin: 0;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    margin: 0;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .total {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 0;
+  }
+  .total-value {
+    font-family: var(--serif);
+    font-size: 46px;
+    line-height: 1;
+    letter-spacing: -0.035em;
+    color: var(--blue);
+  }
+  .total-label {
+    max-width: 120px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .group-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 40px;
+  }
+  .group-count {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .projects {
+    border-top: 1px solid var(--rule);
+  }
+  .projects li {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 6px 40px;
+    padding: 20px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .projects h3 {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .projects h3 a {
+    color: var(--ink);
+  }
+  .projects h3 a:hover {
+    color: var(--blue);
+  }
+  .projects h3 span {
+    color: var(--blue);
+  }
+  .project-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 640px;
+  }
+  .project-body p {
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .related {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 16px;
+    font-size: 14px;
+  }
+  .related-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+  }
+  .evidence {
+    font-size: 15px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .contact {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px 18px;
+    padding: 28px 32px;
+    background: var(--tint);
+    border-radius: 6px;
+  }
+  .mark {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    background: var(--vermilion);
+  }
+  .contact p {
+    flex: 1 1 360px;
+    font-size: 17px;
+    line-height: 1.55;
+  }
+  .contact a {
+    font-size: 17px;
+    font-weight: 500;
+  }
+
+  @media (max-width: 960px) {
+    .projects li {
+      grid-template-columns: 200px minmax(0, 1fr);
+    }
+    .projects h3 {
+      grid-row: span 2;
+    }
+    .evidence {
+      grid-column: 2;
+    }
+  }
+  @media (max-width: 640px) {
+    h2 {
+      font-size: 30px;
+    }
+    .total-value {
+      font-size: 40px;
+    }
+    .total-label {
+      max-width: none;
+    }
+    .projects li {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 18px 0;
+    }
+    .projects h3 {
+      grid-row: auto;
+    }
+    .evidence {
+      grid-column: 1;
+    }
+    .contact {
+      padding: 24px 20px;
+    }
+    .contact .mark {
+      display: none;
+    }
+  }
+</style>

@@ -4,343 +4,481 @@
     "url": "https://github.com/dream-num/univer",
     "kind": "editor",
     "evidence_url": "https://github.com/dream-num/univer/issues/8564",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Univer",
+    "group": "editors",
+    "summary": "Checked its Word pagination on multi-page documents from the corpus.",
+    "featured": true
   },
   {
     "name": "eigenpal/docx-editor",
     "url": "https://github.com/eigenpal/docx-editor",
     "kind": "editor",
     "evidence_url": "https://github.com/eigenpal/docx-editor/issues/773",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "docx-editor (eigenpal)",
+    "group": "editors",
+    "summary": "Resolved an Arabic right-to-left layout bug reported with a corpus document.",
+    "featured": true
   },
   {
     "name": "openooxml/betteroffice",
     "url": "https://github.com/openooxml/betteroffice",
     "kind": "editor",
     "evidence_url": "https://github.com/openooxml/betteroffice/pull/455",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "BetterOffice",
+    "group": "editors",
+    "summary": "Fixed table cell spacing using a corpus document as the test file.",
+    "featured": true
   },
   {
     "name": "plutext/docx4j",
     "url": "https://github.com/plutext/docx4j",
     "kind": "library",
-    "evidence_url": "https://github.com/plutext/docx4j/blob/HEAD/docs/developer/change-requests/CR-076-unknown-elements-read-as-word-reads-them.md",
-    "status": "confirmed"
+    "evidence_url": "https://github.com/plutext/neurotic_docx_bench/blob/c8474b8c778a6cc6326f632fb62ae65a0aed131b/plutext/docx4j/MAC_REPORT.md",
+    "status": "confirmed",
+    "title": "docx4j (Plutext)",
+    "group": "editors",
+    "summary": "Scored its PDF output against Word on 400 neurotic_docx_bench documents."
   },
   {
     "name": "EvotecIT/OfficeIMO",
     "url": "https://github.com/EvotecIT/OfficeIMO",
     "kind": "library",
     "evidence_url": "https://github.com/EvotecIT/OfficeIMO/pull/4323",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "OfficeIMO",
+    "group": "editors",
+    "summary": "Scores its Word output against Microsoft Word on neurotic_docx_bench fixtures.",
+    "featured": true
   },
   {
     "name": "ibisjp/ibis-office",
     "url": "https://github.com/ibisjp/ibis-office",
     "kind": "editor",
     "evidence_url": "https://github.com/ibisjp/ibis-office/blob/HEAD/crates/ibis-office-app/src/tests/docx/issue400_comments_print.rs",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "ibisOffice",
+    "group": "editors",
+    "summary": "Tests comment printing against Word's PDFs of neurotic_docx_bench documents."
   },
   {
     "name": "houfu/redlines",
     "url": "https://github.com/houfu/redlines",
     "kind": "library",
     "evidence_url": "https://github.com/houfu/redlines/blob/HEAD/benchmark/fetch_neurotic.py",
-    "status": "confirmed"
+    "status": "probable"
   },
   {
     "name": "osolmaz/f-office",
     "url": "https://github.com/osolmaz/f-office",
     "kind": "editor",
     "evidence_url": "https://github.com/osolmaz/f-office/blob/HEAD/BENCHMARKING.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "F-Office",
+    "group": "editors",
+    "summary": "Benchmarks its layout against Word renders of neurotic_docx_bench documents."
   },
   {
     "name": "oxoffice-dev/oxoffice",
     "url": "https://github.com/oxoffice-dev/oxoffice",
     "kind": "library",
     "evidence_url": "https://github.com/oxoffice-dev/oxoffice/issues/965",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "OxOffice",
+    "group": "editors",
+    "summary": "Compared its DOCX-to-PDF output with Word on 1,000 neurotic_docx_bench files."
   },
   {
     "name": "docspec/docspec",
     "url": "https://github.com/docspec/docspec",
     "kind": "converter",
     "evidence_url": "https://github.com/docspec/docspec/pull/336",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "DocSpec",
+    "group": "editors",
+    "summary": "Fixed a list inside a table cell being dropped, found in a corpus document."
   },
   {
     "name": "ChristopherVR/ooxml",
     "url": "https://github.com/ChristopherVR/ooxml",
     "kind": "library",
     "evidence_url": "https://github.com/ChristopherVR/ooxml/blob/HEAD/docs/project/public-corpus.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "ooxml-core",
+    "group": "editors",
+    "summary": "Checks its PDF export against Word on 240 corpus documents across languages."
   },
   {
     "name": "Ryujiyasu/oxi",
     "url": "https://github.com/Ryujiyasu/oxi",
     "kind": "converter",
     "evidence_url": "https://github.com/Ryujiyasu/oxi/blob/HEAD/tools/metrics/fetch_docx_corpus.py",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Oxi",
+    "group": "editors",
+    "summary": "Measures its Word engine on a stratified English sample of the corpus."
   },
   {
     "name": "sverrejb/docxide-pdf",
     "url": "https://github.com/sverrejb/docxide-pdf",
     "kind": "converter",
     "evidence_url": "https://github.com/sverrejb/docxide-pdf/blob/HEAD/tools/download_corpus.py",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "docxide-pdf",
+    "group": "editors",
+    "summary": "Downloads random corpus documents as DOCX-to-PDF test fixtures."
   },
   {
     "name": "AnsonLai/docx-redline-js",
     "url": "https://github.com/AnsonLai/docx-redline-js",
     "kind": "library",
-    "evidence_url": "https://github.com/AnsonLai/docx-redline-js/blob/HEAD/docs/TESTING.md",
-    "status": "confirmed"
+    "evidence_url": "https://github.com/AnsonLai/docx-redline-js#readme",
+    "status": "confirmed",
+    "title": "docx-redline-js",
+    "group": "editors",
+    "summary": "Runs Word redline tests on reviewed legal and administrative corpus documents."
   },
   {
     "name": "UseJunior/safe-docx",
     "url": "https://github.com/UseJunior/safe-docx",
     "kind": "library",
     "evidence_url": "https://github.com/UseJunior/safe-docx/blob/HEAD/packages/docx-mcp/benchmarks/editing-cleanroom/README.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "safe-docx",
+    "group": "editors",
+    "summary": "Benchmarks its DOCX editing on 15 hand-picked corpus documents."
   },
   {
     "name": "extend-hq/duke-office",
     "url": "https://github.com/extend-hq/duke-office",
     "kind": "editor",
     "evidence_url": "https://github.com/extend-hq/duke-office/blob/HEAD/scripts/parser-benchmark/expanded_corpus.py",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Duke Office (Extend)",
+    "group": "editors",
+    "summary": "Benchmarks its DOCX parser on a sample drawn from the corpus."
   },
   {
     "name": "extend-hq/react-docx",
     "url": "https://github.com/extend-hq/react-docx",
     "kind": "editor",
     "evidence_url": "https://github.com/extend-hq/react-docx/blob/HEAD/docs/word-fidelity-roadmap.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "react-docx (Extend)",
+    "group": "editors",
+    "summary": "Tests its rendering on 1,000 corpus documents, some against Word's PDFs."
   },
   {
     "name": "moonbitlang/office.mbt",
     "url": "https://github.com/moonbitlang/office.mbt",
     "kind": "converter",
     "evidence_url": "https://github.com/moonbitlang/office.mbt/pull/437",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "office.mbt (MoonBit)",
+    "group": "editors",
+    "summary": "Vendors a covering subset of corpus documents with pinned test outcomes."
   },
   {
     "name": "bobzhang/docx2html",
     "url": "https://github.com/bobzhang/docx2html",
     "kind": "converter",
     "evidence_url": "https://github.com/bobzhang/docx2html/blob/HEAD/StressTesting.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "docx2html",
+    "group": "editors",
+    "summary": "Stress-tests DOCX to HTML conversion on large English corpus documents."
   },
   {
     "name": "apexdesk/apexdesk",
     "url": "https://github.com/apexdesk/apexdesk",
     "kind": "editor",
     "evidence_url": "https://github.com/apexdesk/apexdesk/blob/HEAD/tools/corpus/docxcorpus.sh",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "ApexDesk",
+    "group": "editors",
+    "summary": "Samples corpus documents in English and eight other languages for testing."
   },
   {
     "name": "starling-build/starling",
     "url": "https://github.com/starling-build/starling",
     "kind": "editor",
     "evidence_url": "https://github.com/starling-build/starling/blob/HEAD/docs/plans/word-corpus-curation.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Starling",
+    "group": "editors",
+    "summary": "Scores its word processor on Chinese government documents from the corpus."
   },
   {
     "name": "jandira-tech/jubarte",
     "url": "https://github.com/jandira-tech/jubarte",
     "kind": "library",
     "evidence_url": "https://github.com/jandira-tech/jubarte/blob/HEAD/docs/WORD_LAYOUT_RULES.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Jubarte",
+    "group": "editors",
+    "summary": "Tuned Word-faithful layout and redlines on 1,000 English corpus files."
   },
   {
     "name": "jandira-tech/jubarte-test-corpus",
     "url": "https://github.com/jandira-tech/jubarte-test-corpus",
     "kind": "dataset",
     "evidence_url": "https://github.com/jandira-tech/jubarte-test-corpus/blob/HEAD/PROVENANCE.txt",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Test corpus",
+    "part_of": "https://github.com/jandira-tech/jubarte"
   },
   {
     "name": "Creative-Oak/skriv",
     "url": "https://github.com/Creative-Oak/skriv",
     "kind": "editor",
     "evidence_url": "https://github.com/Creative-Oak/skriv/blob/HEAD/docs/spikes/05-docx.md",
-    "status": "confirmed"
+    "status": "probable"
   },
   {
     "name": "sontanon/docx-mcp",
     "url": "https://github.com/sontanon/docx-mcp",
     "kind": "tool",
     "evidence_url": "https://github.com/sontanon/docx-mcp/blob/HEAD/corpus/fetch_corpus.py",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "docx-mcp",
+    "group": "editors",
+    "summary": "Builds a varied set of corpus documents to test legal redlining."
   },
   {
     "name": "webfold-ai/webfold",
     "url": "https://github.com/webfold-ai/webfold",
     "kind": "converter",
     "evidence_url": "https://github.com/webfold-ai/webfold/blob/HEAD/bench/tests/formats-fidelity-v1/harness/fetch_corpus.py",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Webfold",
+    "group": "editors",
+    "summary": "Includes corpus documents in its document-to-Markdown fidelity benchmark."
   },
   {
     "name": "accretional/xmile",
     "url": "https://github.com/accretional/xmile",
     "kind": "library",
     "evidence_url": "https://github.com/accretional/xmile/blob/HEAD/testing/fetch.go",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "xmile",
+    "group": "editors",
+    "summary": "Parses real-world corpus documents to test its OOXML grammar."
   },
   {
     "name": "storytold/wordcraft",
     "url": "https://github.com/storytold/wordcraft",
     "kind": "editor",
     "evidence_url": "https://github.com/storytold/wordcraft/issues/5862",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Wordcraft",
+    "group": "editors",
+    "summary": "Measured its document compare against Word on 100 neurotic_docx_bench pairs."
   },
   {
     "name": "raphaelmansuy/edgedoc",
     "url": "https://github.com/raphaelmansuy/edgedoc",
     "kind": "converter",
     "evidence_url": "https://github.com/raphaelmansuy/edgedoc/blob/HEAD/tests/corpus/word-benchmark-manifest.json",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "EdgeDoc",
+    "group": "editors",
+    "summary": "Pins a Word benchmark manifest built on neurotic_docx_bench fixtures."
   },
   {
     "name": "nberk/llm-docx-editing",
     "url": "https://github.com/nberk/llm-docx-editing",
     "kind": "tool",
     "evidence_url": "https://github.com/nberk/llm-docx-editing/commit/2f590a72",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "llm-docx-editing",
+    "group": "editors",
+    "summary": "Added ten legal corpus documents as parser test files."
   },
   {
     "name": "tanzima-sultana/RAG-Eval",
     "url": "https://github.com/tanzima-sultana/RAG-Eval",
     "kind": "research",
     "evidence_url": "https://github.com/tanzima-sultana/RAG-Eval/commit/0cd3d6fc",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "RAG-Eval",
+    "group": "research",
+    "summary": "Adds English corpus documents to a retrieval evaluation pipeline."
   },
   {
     "name": "ajc3xc/ooxml-graph-paper",
     "url": "https://github.com/ajc3xc/ooxml-graph-paper",
     "kind": "research",
     "evidence_url": "https://github.com/ajc3xc/ooxml-graph-paper/commit/ee3ba285",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "ooxml-graph-paper",
+    "group": "research",
+    "summary": "Searched 6,433 corpus documents for real equations for a Word-editing benchmark."
   },
   {
     "name": "jandira-tech/neurotic_docx_bench",
     "url": "https://github.com/jandira-tech/neurotic_docx_bench",
     "kind": "benchmark",
     "evidence_url": "https://github.com/jandira-tech/neurotic_docx_bench/blob/HEAD/corpus/README.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "neurotic_docx_bench",
+    "group": "benchmarks",
+    "summary": "Scores DOCX converters and redline engines against Microsoft Word on corpus documents.",
+    "featured": true
   },
   {
     "name": "arthrod/neurotic_docx_bench",
     "url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench",
     "kind": "benchmark",
     "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Results",
+    "part_of": "https://github.com/jandira-tech/neurotic_docx_bench"
   },
   {
     "name": "arthrod/neurotic_docx_bench-fixtures",
     "url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-fixtures",
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-fixtures",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Fixtures",
+    "part_of": "https://github.com/jandira-tech/neurotic_docx_bench"
   },
   {
     "name": "arthrod/neurotic_docx_bench-history",
     "url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-history",
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-history",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "History archive",
+    "part_of": "https://github.com/jandira-tech/neurotic_docx_bench"
   },
   {
     "name": "osolmaz/neurotic_docx_bench-word-win",
     "url": "https://huggingface.co/datasets/osolmaz/neurotic_docx_bench-word-win",
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/osolmaz/neurotic_docx_bench-word-win",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Word for Windows renders",
+    "part_of": "https://github.com/jandira-tech/neurotic_docx_bench"
   },
   {
     "name": "arthrod/docx-corpus",
     "url": "https://huggingface.co/datasets/arthrod/docx-corpus",
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/arthrod/docx-corpus",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Corpus mirror",
+    "part_of": "https://github.com/jandira-tech/neurotic_docx_bench"
   },
   {
     "name": "happendev/office-render-corpus",
     "url": "https://huggingface.co/datasets/happendev/office-render-corpus",
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/happendev/office-render-corpus",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Office Render Corpus",
+    "group": "benchmarks",
+    "summary": "Its web-documents edition pairs corpus files with Office PDFs and page images."
   },
   {
     "name": "happendev/office-render-corpus-web",
     "url": "https://huggingface.co/datasets/happendev/office-render-corpus-web",
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/happendev/office-render-corpus",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Web documents edition",
+    "part_of": "https://huggingface.co/datasets/happendev/office-render-corpus"
   },
   {
     "name": "20AMR2007/ai-document-generator-qwen7b-lora",
     "url": "https://huggingface.co/20AMR2007/ai-document-generator-qwen7b-lora",
     "kind": "model",
     "evidence_url": "https://huggingface.co/20AMR2007/ai-document-generator-qwen7b-lora",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "AI Document Generator (Qwen 2.5 7B LoRA)",
+    "group": "research",
+    "summary": "Fine-tuned in part on corpus documents to generate document specifications."
   },
   {
     "name": "vespperhq/docx-bench",
     "url": "https://github.com/vespperhq/docx-bench",
     "kind": "benchmark",
     "evidence_url": "https://github.com/vespperhq/docx-bench/blob/HEAD/NOTICE",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "docx-bench (Vespper)",
+    "group": "benchmarks",
+    "summary": "Packages 919 document-engineering tasks drawn mainly from corpus files.",
+    "featured": true
   },
   {
     "name": "marin-community/marin",
     "url": "https://github.com/marin-community/marin",
     "kind": "research",
     "evidence_url": "https://github.com/marin-community/marin/blob/HEAD/lib/marin/src/marin/datakit/download/docx_corpus.py",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Marin",
+    "group": "research",
+    "summary": "Adds English text from the corpus to its open foundation-model data pipeline.",
+    "featured": true
   },
   {
     "name": "jandira-tech/docx-validate",
     "url": "https://github.com/jandira-tech/docx-validate",
     "kind": "tool",
     "evidence_url": "https://github.com/jandira-tech/docx-validate/commit/8c7a44b9ba430df4fd732db0777736d4e58f3791",
-    "status": "confirmed"
+    "status": "probable"
   },
   {
     "name": "AlexIvan10/docx-malware-detection",
     "url": "https://github.com/AlexIvan10/docx-malware-detection",
     "kind": "research",
     "evidence_url": "https://github.com/AlexIvan10/docx-malware-detection/blob/HEAD/dataset_collection/README.md",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "docx-malware-detection",
+    "group": "research",
+    "summary": "Uses 640 corpus documents among benign samples for malware detection."
   },
   {
     "name": "DocRog-maker/PdfQualityCompare",
     "url": "https://github.com/DocRog-maker/PdfQualityCompare",
     "kind": "tool",
     "evidence_url": "https://github.com/DocRog-maker/PdfQualityCompare/pull/2",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "PdfQualityCompare",
+    "group": "benchmarks",
+    "summary": "Compares converter PDFs of corpus documents against Office output."
   },
   {
     "name": "Cowork-Gym: Synthesizing Interactive Work Environments at Scale",
     "url": "https://arxiv.org/abs/2610.17670",
     "kind": "paper",
     "evidence_url": "https://arxiv.org/html/2610.17670",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Cowork-Gym (arXiv 2610.17670)",
+    "group": "research",
+    "summary": "Lists the corpus among the data sources for its synthesized work environments."
   },
   {
     "name": "OS-Helix: Unifying GUI Interaction and Code Execution in Native Computer-Using Agents",
     "url": "https://arxiv.org/abs/2610.22234",
     "kind": "paper",
     "evidence_url": "https://arxiv.org/html/2610.22234",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "OS-Helix (arXiv 2610.22234)",
+    "group": "research",
+    "summary": "Lists the corpus among the data sources for its computer-use agent tasks."
   },
   {
     "name": "Beyond the Editing Canvas: Evidence Divergence in OOXML-to-LLM Ingestion",
     "url": "https://arxiv.org/abs/2608.25880",
     "kind": "paper",
     "evidence_url": "https://arxiv.org/html/2608.25880",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Beyond the Editing Canvas (arXiv 2608.25880)",
+    "group": "research",
+    "summary": "Measured how often its divergence mechanisms appear in 2,000 corpus DOCX files."
   },
   {
     "name": "stemma-sh/stemma",
@@ -571,7 +709,9 @@
     "url": "https://huggingface.co/datasets/arthrod/neurotic-docx-bench-artifacts",
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic-docx-bench-artifacts",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Artifacts",
+    "part_of": "https://github.com/jandira-tech/neurotic_docx_bench"
   },
   {
     "name": "hdijkema/fltk-writer",
@@ -753,49 +893,71 @@
     "url": "https://apryse.com",
     "kind": "converter",
     "evidence_url": "https://apryse.com/blog/docx-to-pdf-conversion-apryse-vs-libreoffice",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Apryse",
+    "group": "companies",
+    "summary": "Compared its DOCX-to-PDF conversion with LibreOffice on corpus files.",
+    "featured": true
   },
   {
     "name": "Seraa-AI/Scrivr",
     "url": "https://github.com/Seraa-AI/Scrivr",
     "kind": "editor",
     "evidence_url": "https://github.com/Seraa-AI/Scrivr/commit/80e188f65565f2cbd2e411808409203e32787327",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Scrivr",
+    "group": "editors",
+    "summary": "Tests DOCX import fidelity with Word documents taken from the corpus."
   },
   {
     "name": "biejia-manus/file-materials",
     "url": "https://github.com/biejia-manus/file-materials",
     "kind": "dataset",
     "evidence_url": "https://github.com/biejia-manus/file-materials#readme",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "file-materials",
+    "group": "benchmarks",
+    "summary": "Shares right-to-left and complex-script corpus files for an office benchmark."
   },
   {
     "name": "chintagunta/docx-to-prosemirror",
     "url": "https://github.com/chintagunta/docx-to-prosemirror",
     "kind": "converter",
-    "evidence_url": "https://pypi.org/project/docx-to-prosemirror/0.1.0/",
-    "status": "confirmed"
+    "evidence_url": "https://github.com/chintagunta/docx-to-prosemirror#readme",
+    "status": "confirmed",
+    "title": "docx-to-prosemirror",
+    "group": "editors",
+    "summary": "Converted 120 sampled corpus documents to ProseMirror JSON as a test."
   },
   {
     "name": "DOCX.SH",
     "url": "https://docx.sh/",
     "kind": "converter",
     "evidence_url": "https://docx.sh/",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "DOCX.SH",
+    "group": "companies",
+    "summary": "Benchmarks DOCX conversion tools on documents from the corpus."
   },
   {
     "name": "jamalnafie/document-classifier",
     "url": "https://github.com/jamalnafie/document-classifier",
     "kind": "research",
     "evidence_url": "https://github.com/jamalnafie/document-classifier/blob/8312c168a4caf73534bdf8a52ac973499a0b70d9/docxcorp/data_docscorps/prepare_docxcorp_balanced.py",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "document-classifier",
+    "group": "research",
+    "summary": "Builds a language-balanced classifier training set from corpus labels."
   },
   {
     "name": "projeto-aemia/marked-content-text-joining",
     "url": "https://github.com/projeto-aemia/marked-content-text-joining",
     "kind": "research",
     "evidence_url": "https://github.com/projeto-aemia/marked-content-text-joining#readme",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "marked-content-text-joining",
+    "group": "research",
+    "summary": "Uses educational corpus documents to train paragraph reconstruction for PDFs."
   },
   {
     "name": "MyLabs-LLC/autoresearch",
@@ -809,7 +971,10 @@
     "url": "https://github.com/simbabanda/docx-collaboration-visualizer",
     "kind": "tool",
     "evidence_url": "https://github.com/simbabanda/docx-collaboration-visualizer#readme",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "docx-collaboration-visualizer",
+    "group": "editors",
+    "summary": "Ran its parser over 100 corpus documents during development."
   },
   {
     "name": "Lorena3227/word-dataset",
@@ -823,6 +988,9 @@
     "url": "https://github.com/happendev/Kanera-docx",
     "kind": "converter",
     "evidence_url": "https://github.com/happendev/Kanera-docx#readme",
-    "status": "confirmed"
+    "status": "confirmed",
+    "title": "Kanera",
+    "group": "editors",
+    "summary": "Scores its Word-to-PDF conversion on neurotic_docx_bench documents."
   }
 ]

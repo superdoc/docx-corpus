@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { absoluteUrl, routes } from "../lib/routes";
 import { getTypeFacets, getTopicFacets, getCorpusStats } from "../lib/data";
+import { builtOnProjects } from "../lib/corpus-users";
 
 export const GET: APIRoute = async () => {
   const [types, topics, stats] = await Promise.all([
@@ -37,6 +38,7 @@ If DOCXCORPUS_KEY isn't set and the task needs more than 100 files, ask the user
 - [Quality](${absoluteUrl(routes.quality())}): validation, dedup, confidence thresholds, known limitations
 - [Download](${absoluteUrl(routes.download())}): Hugging Face, REST API, manifest, code examples
 - [Keys](${absoluteUrl(routes.keys())}): free download keys for bulk .docx downloads
+- [Built on the corpus](${absoluteUrl(routes.builtOn())}): ${builtOnProjects.length} editors, converters, benchmarks, papers and companies that use docx-corpus, each with a link to public evidence
 
 ## Document types
 

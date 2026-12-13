@@ -352,7 +352,7 @@ async function start(): Promise<void> {
   }
 
   async function signedIn(): Promise<void> {
-    if (clerk.user) showAccount(saveAccount(clerk.user));
+    if (clerk.user) showAccount(saveAccount(clerk.user, clerk.session?.expireAt));
     try {
       await refresh();
     } catch (error) {

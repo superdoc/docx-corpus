@@ -4,7 +4,7 @@ export const ACCOUNT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export interface AccountBadge {
   initials: string;
   imageUrl: string | null;
-  savedAt: number;
+  expiresAt: number;
 }
 
 export interface BadgeSource {
@@ -39,6 +39,14 @@ function avatarUrl(user: BadgeSource): string | null {
   }
 }
 
+export async function clerkCookieSuffix(publishableKey: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(publishableKey));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .slice(0, 8);
+}
+
 function withStorage(action: (storage: Storage) => void): void {
   try {
     action(localStorage);
@@ -47,8 +55,18 @@ function withStorage(action: (storage: Storage) => void): void {
   }
 }
 
-export function saveAccount(user: BadgeSource): AccountBadge {
-  const badge = { initials: initialsOf(user), imageUrl: avatarUrl(user), savedAt: Date.now() };
+export function badgeExpiry(now: number, sessionExpiresAt: Date | undefined): number {
+  const limit = now + ACCOUNT_MAX_AGE_MS;
+  const session = sessionExpiresAt?.getTime();
+  return session !== undefined && Number.isFinite(session) ? Math.min(session, limit) : limit;
+}
+
+export function saveAccount(user: BadgeSource, sessionExpiresAt?: Date): AccountBadge {
+  const badge = {
+    initials: initialsOf(user),
+    imageUrl: avatarUrl(user),
+    expiresAt: badgeExpiry(Date.now(), sessionExpiresAt),
+  };
   withStorage((storage) => storage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(badge)));
   return badge;
 }

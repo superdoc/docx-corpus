@@ -1,7 +1,7 @@
 ---
 import Logo from './Logo.astro';
 import { routes } from '../lib/routes';
-import { ACCOUNT_MAX_AGE_MS, ACCOUNT_STORAGE_KEY } from '../lib/account';
+import { ACCOUNT_MAX_AGE_MS, ACCOUNT_STORAGE_KEY, clerkCookieSuffix } from '../lib/account';
 
 export interface Props {
   active?: 'dataset' | 'classification' | 'quality' | 'download' | null;
@@ -10,6 +10,8 @@ export interface Props {
 const { active = null } = Astro.props;
 const current = (name: Props['active']) =>
   active === name ? { class: 'active', 'aria-current': 'true' as const } : {};
+const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
+const suffixedCookie = publishableKey ? `__client_uat_${await clerkCookieSuffix(publishableKey)}` : null;
 ---
 
 <header class="site-header">
@@ -33,15 +35,15 @@ const current = (name: Props['active']) =>
     </a>
   </div>
 </header>
-<script is:inline define:vars={{ storageKey: ACCOUNT_STORAGE_KEY, maxAge: ACCOUNT_MAX_AGE_MS }}>
-  const sessionCookies = document.cookie
-    .split(';')
-    .map((part) => part.trim().split('='))
-    .filter(([name]) => name === '__client_uat' || name.startsWith('__client_uat_'));
-  const suffixed = sessionCookies.filter(([name]) => name !== '__client_uat');
-  const hasSession = (suffixed.length > 0 ? suffixed : sessionCookies).some(
-    ([, value]) => Number.parseInt(value || '0', 10) > 0,
-  );
+<script is:inline define:vars={{ storageKey: ACCOUNT_STORAGE_KEY, maxAge: ACCOUNT_MAX_AGE_MS, suffixedCookie }}>
+  const cookies = new Map();
+  for (const part of document.cookie.split(';')) {
+    const separator = part.indexOf('=');
+    const name = part.slice(0, separator).trim();
+    if (separator > 0 && !cookies.has(name)) cookies.set(name, part.slice(separator + 1).trim());
+  }
+  const clientUat = (suffixedCookie && cookies.get(suffixedCookie)) || cookies.get('__client_uat');
+  const hasSession = Number.parseInt(clientUat || '0', 10) > 0;
   let badge = null;
   try {
     badge = JSON.parse(localStorage.getItem(storageKey) || 'null');
@@ -56,8 +58,9 @@ const current = (name: Props['active']) =>
     badge.initials.length <= 4 &&
     (badge.imageUrl === null ||
       (typeof badge.imageUrl === 'string' && badge.imageUrl.startsWith('https://'))) &&
-    typeof badge.savedAt === 'number' &&
-    Date.now() - badge.savedAt < maxAge;
+    typeof badge.expiresAt === 'number' &&
+    badge.expiresAt > Date.now() &&
+    badge.expiresAt - Date.now() <= maxAge;
   if (hasSession && valid) {
     document.documentElement.classList.add('signed-in');
     for (const link of document.querySelectorAll('.account-button')) {

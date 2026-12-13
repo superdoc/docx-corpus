@@ -134,7 +134,7 @@ export async function invokeCdxFilter(
   let fatal: { error: unknown } | undefined;
 
   const filterShard = async (cdxPath: string) => {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0; !fatal; attempt++) {
       try {
         result.filtered.push(await options.invoke({ cdxPath, crawlId }));
         return;

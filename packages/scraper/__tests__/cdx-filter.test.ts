@@ -82,6 +82,23 @@ describe("invokeCdxFilter", () => {
     ).rejects.toThrow("is not filter version 2");
     expect(invoked).toEqual([shardPath(0), shardPath(1)]);
   });
+
+  test("does not retry a shard after another shard's configuration error", async () => {
+    const invoked: string[] = [];
+    const invoke: InvokeCdxShard = async ({ cdxPath }) => {
+      invoked.push(cdxPath);
+      if (cdxPath === shardPath(0)) throw new Error("Task timed out after 900.00 seconds");
+      throw new ConfigError("The cdx-filter Lambda is misconfigured: R2_BUCKET_NAME is not set");
+    };
+    await expect(
+      invokeCdxFilter("C", [0, 1].map(shardPath), {
+        invoke,
+        concurrency: 2,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
+      }),
+    ).rejects.toBeInstanceOf(ConfigError);
+    expect(invoked).toEqual([shardPath(0), shardPath(1)]);
+  });
 });
 
 describe("cdxFilterInvoker", () => {

@@ -302,6 +302,33 @@ describe.skipIf(!url)("extractions", () => {
     expect(await db.hasExtraction(attempt)).toBe(false);
   });
 
+  test("hasExtraction waits for a record still committing and finds it", async () => {
+    await db.recordExtraction(success("docxir/1.1.0", 4));
+    const attempt = { ...success("docxir/1.1.0", 4), extracted_at: "2026-12-03T00:00:00Z" };
+    let locked = () => {};
+    const lockTaken = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    let commit = () => {};
+    const committing = new Promise<void>((resolve) => {
+      commit = resolve;
+    });
+    const recording = sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM documents WHERE id = 'doc' FOR NO KEY UPDATE`;
+      await tx`UPDATE extractions SET extracted_at = ${attempt.extracted_at} WHERE document_id = 'doc'`;
+      locked();
+      await committing;
+    });
+    await lockTaken;
+
+    const check = db.hasExtraction(attempt);
+    await Bun.sleep(100);
+    commit();
+    await recording;
+
+    expect(await check).toBe(true);
+  });
+
   test("deleting a document deletes its extraction", async () => {
     await db.recordExtraction(success("docxir/1.0.0", 3));
     await sql`DELETE FROM documents WHERE id = 'doc'`;

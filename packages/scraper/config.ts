@@ -20,13 +20,21 @@ export interface Config {
 
 type Env = Record<string, string | undefined>;
 
-export function positiveIntEnv(env: Env, name: string, fallback: number): number {
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+export function positiveIntEnv(
+  env: Env,
+  name: string,
+  fallback: number,
+  max = Number.POSITIVE_INFINITY,
+): number {
   const value = env[name];
   if (value === undefined || value === "") return fallback;
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1) {
     throw new ConfigError(`${name} must be a positive integer, got "${value}"`);
   }
+  if (n > max) throw new ConfigError(`${name} must be at most ${max}, got "${value}"`);
   return n;
 }
 
@@ -39,7 +47,7 @@ export function loadConfig(): Config {
       rateLimitRps: positiveIntEnv(env, "RATE_LIMIT_RPS", 2),
       maxRps: positiveIntEnv(env, "MAX_RPS", 5),
       minRps: positiveIntEnv(env, "MIN_RPS", 1),
-      timeoutMs: positiveIntEnv(env, "TIMEOUT_MS", 45000),
+      timeoutMs: positiveIntEnv(env, "TIMEOUT_MS", 45000, MAX_TIMEOUT_MS),
     },
     storage: {
       localPath: env.STORAGE_PATH || "./corpus",

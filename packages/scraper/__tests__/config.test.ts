@@ -20,6 +20,13 @@ describe("positiveIntEnv", () => {
       );
     },
   );
+
+  test("rejects a value above the maximum it is given", () => {
+    expect(positiveIntEnv({ CONCURRENCY: "8" }, "CONCURRENCY", 1, 8)).toBe(8);
+    expect(() => positiveIntEnv({ CONCURRENCY: "9" }, "CONCURRENCY", 1, 8)).toThrow(
+      new ConfigError('CONCURRENCY must be at most 8, got "9"'),
+    );
+  });
 });
 
 describe("loadConfig", () => {
@@ -79,5 +86,14 @@ describe("loadConfig", () => {
     expect(() => loadConfig()).toThrow(ConfigError);
     setEnv({ CONCURRENCY: "two" });
     expect(() => loadConfig()).toThrow('CONCURRENCY must be a positive integer, got "two"');
+  });
+
+  test("rejects a TIMEOUT_MS too long for a timer, which would fire at once", () => {
+    setEnv({ TIMEOUT_MS: "2147483647" });
+    expect(loadConfig().crawl.timeoutMs).toBe(2147483647);
+    setEnv({ TIMEOUT_MS: "2147483648" });
+    expect(() => loadConfig()).toThrow(
+      new ConfigError('TIMEOUT_MS must be at most 2147483647, got "2147483648"'),
+    );
   });
 });

@@ -57,7 +57,7 @@ export async function runRepairExtraction(
   try {
     const byError = rows(
       "repair-extraction counts",
-      { status: text, extraction_error: text, count: integer },
+      { status: nullable(text), extraction_error: text, count: integer },
       await sql.unsafe(
         `SELECT status, extraction_error, COUNT(*)::int AS count FROM documents
          WHERE ${BOTH}
@@ -68,7 +68,9 @@ export async function runRepairExtraction(
     const total = byError.reduce((sum, row) => sum + row.count, 0);
     log(`Documents with both extracted_at and extraction_error: ${total}`);
     for (const row of byError.slice(0, ERRORS_SHOWN)) {
-      log(`  ${String(row.count).padStart(7)}  ${row.status}  ${row.extraction_error}`);
+      log(
+        `  ${String(row.count).padStart(7)}  ${row.status ?? "no status"}  ${row.extraction_error}`,
+      );
     }
     if (byError.length > ERRORS_SHOWN) {
       log(`  ... and ${byError.length - ERRORS_SHOWN} more status and error pairs`);

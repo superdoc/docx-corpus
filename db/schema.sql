@@ -4,7 +4,7 @@
 -- `corpus db migrate --baseline` with the newest file in db/migrations/ to
 -- record them all as run: 010, 014 and 015 read document_corrections, which
 -- 021_d drops. An existing one runs the files in db/migrations/ it has not run
--- yet, in order, with `corpus db migrate`; db/schema.test.ts checks that this
+-- yet, in order, with `corpus db migrate`; db/src/schema.test.ts checks that this
 -- file already contains what each does.
 
 CREATE TABLE IF NOT EXISTS documents (

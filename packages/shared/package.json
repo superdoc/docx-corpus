@@ -3,18 +3,18 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./index.ts",
-    "./document-sets": "./document-sets.ts",
-    "./download-keys": "./download-keys.ts",
-    "./is-record": "./is-record.ts",
-    "./language": "./language.ts",
-    "./taxonomy": "./taxonomy.ts",
-    "./neon": "./neon.ts",
-    "./rows": "./rows.ts",
-    "./psql": "./psql.ts",
-    "./storage/keys": "./storage/keys.ts",
-    "./worker-log": "./worker-log.ts",
-    "./test-database": "./test-database.ts"
+    ".": "./src/index.ts",
+    "./document-sets": "./src/document-sets.ts",
+    "./download-keys": "./src/download-keys.ts",
+    "./is-record": "./src/is-record.ts",
+    "./language": "./src/language.ts",
+    "./taxonomy": "./src/taxonomy.ts",
+    "./neon": "./src/neon.ts",
+    "./rows": "./src/rows.ts",
+    "./psql": "./src/psql.ts",
+    "./storage/keys": "./src/storage/keys.ts",
+    "./worker-log": "./src/worker-log.ts",
+    "./test-database": "./src/test-database.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

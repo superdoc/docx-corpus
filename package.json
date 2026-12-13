@@ -13,8 +13,8 @@
     "packages/*"
   ],
   "scripts": {
-    "corpus": "bun run apps/cli/index.ts",
-    "find-corpus-users": "bun apps/site/scripts/find-corpus-users.ts",
+    "corpus": "bun run apps/cli/src/index.ts",
+    "find-corpus-users": "bun apps/site/src/scripts/find-corpus-users.ts",
     "sync-hf-discussions": "bun scripts/sync-hf-discussions.ts",
     "dev:site": "secretspec run --profile development -- bun run --cwd apps/site dev",
     "dev:api": "secretspec run --profile development -- bun run --cwd apps/api dev",

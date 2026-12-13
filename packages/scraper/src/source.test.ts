@@ -1,0 +1,140 @@
+import { describe, expect, test } from "bun:test";
+import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
+import { CommonCrawlRefusing } from "./commoncrawl/warc";
+import type { RateLimiter } from "./rate-limiter";
+import { type FetchWarcRecord, httpsSource, SourceError } from "./source";
+import { computeHash } from "./validation";
+import { docxBytes } from "./test-zip";
+
+const DOCX = docxBytes();
+
+const record: CdxRecord = {
+  url: "https://example.com/a.docx",
+  mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  status: "200",
+  digest: "D",
+  length: 100,
+  offset: 0,
+  filename: "crawl-data/C/x.warc.gz",
+};
+
+function recordingLimiter(events: string[]): RateLimiter {
+  return {
+    acquire: async () => {
+      events.push("acquire");
+    },
+    reportSuccess: () => {},
+    reportError: () => {},
+    slowDown: () => undefined,
+    getCurrentRps: () => 1,
+    getStats: () => ({ successCount: 0, errorCount: 0 }),
+  };
+}
+
+describe("httpsSource", () => {
+  test("leaves taking rate-limiter tokens to the fetch, which takes one per attempt", async () => {
+    const events: string[] = [];
+    const rateLimiter = recordingLimiter(events);
+    const onError = () => {};
+    const fetch: FetchWarcRecord = async (_record, options) => {
+      events.push("fetch");
+      expect(options.timeoutMs).toBe(1234);
+      expect(options.rateLimiter).toBe(rateLimiter);
+      expect(options.onError).toBe(onError);
+      return { content: DOCX, contentLength: DOCX.length };
+    };
+    const source = httpsSource({ writeIfNotExists: async () => true }, 3, fetch);
+
+    expect(source.concurrency).toBe(3);
+    await source.fetch(record, { crawlId: "C", timeoutMs: 1234, rateLimiter, onError });
+    await source.fetch(record, { crawlId: "C", timeoutMs: 1234, rateLimiter, onError });
+    expect(events).toEqual(["fetch", "fetch"]);
+  });
+
+  test("stores a valid docx under its hash only when saved", async () => {
+    const writes: string[] = [];
+    const fetch: FetchWarcRecord = async () => ({
+      content: DOCX,
+      contentLength: DOCX.length,
+      contentDisposition: 'attachment; filename="a.docx"',
+    });
+    const source = httpsSource(
+      {
+        writeIfNotExists: async (key, content) => {
+          expect(content).toBe(DOCX);
+          writes.push(key);
+          return true;
+        },
+      },
+      1,
+      fetch,
+    );
+
+    const fetched = await source.fetch(record, { crawlId: "C" });
+    if (fetched.kind !== "docx") throw new Error(`expected a docx, got ${fetched.kind}`);
+    const sha256 = await computeHash(DOCX);
+    expect(fetched.sha256).toBe(sha256);
+    expect(fetched.sizeBytes).toBe(DOCX.length);
+    expect(fetched.contentDisposition).toBe('attachment; filename="a.docx"');
+
+    await fetched.discard();
+    expect(writes).toEqual([]);
+    expect(await fetched.save()).toBe(true);
+    expect(writes).toEqual([`documents/${sha256}.docx`]);
+  });
+
+  test("reports a body that is not a docx with the validator's error", async () => {
+    const body = new TextEncoder().encode("<html>not found</html>");
+    const source = httpsSource({ writeIfNotExists: async () => true }, 1, async () => ({
+      content: body,
+      contentLength: body.length,
+    }));
+
+    expect(await source.fetch(record, { crawlId: "C" })).toEqual({
+      kind: "invalid",
+      sizeBytes: body.length,
+      error: "File too small to be valid docx",
+      contentDisposition: undefined,
+    });
+  });
+
+  test("never stores a record Common Crawl marked truncated", async () => {
+    const writes: string[] = [];
+    const source = httpsSource(
+      {
+        writeIfNotExists: async (key) => {
+          writes.push(key);
+          return true;
+        },
+      },
+      1,
+      async () => ({ content: DOCX, contentLength: DOCX.length, truncated: "length" }),
+    );
+
+    expect(await source.fetch(record, { crawlId: "C" })).toMatchObject({
+      kind: "invalid",
+      error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
+    });
+    expect(writes).toEqual([]);
+  });
+
+  test("stops the scrape when Common Crawl keeps refusing every request", async () => {
+    const source = httpsSource({ writeIfNotExists: async () => true }, 1, async () => {
+      throw new CommonCrawlRefusing(403, 30 * 60_000);
+    });
+
+    const err = await source.fetch(record, { crawlId: "C" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SourceError);
+    expect(String(err)).toContain("(last HTTP 403) for 30 minutes");
+  });
+
+  test("rethrows a fetch failure unchanged", async () => {
+    const source = httpsSource({ writeIfNotExists: async () => true }, 1, async () => {
+      throw new Error("WARC fetch failed after 10 retries: 503");
+    });
+
+    await expect(source.fetch(record, { crawlId: "C" })).rejects.toThrow(
+      "WARC fetch failed after 10 retries: 503",
+    );
+  });
+});

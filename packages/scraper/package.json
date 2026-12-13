@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./index.ts",
-    "./core": "./core.ts",
-    "./test-zip": "./test-zip.ts"
+    ".": "./src/index.ts",
+    "./core": "./src/core.ts",
+    "./test-zip": "./src/test-zip.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

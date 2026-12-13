@@ -32,6 +32,9 @@ DOCUMENTS = [
     "textbox",
     "math",
     "tracked_changes",
+    "sdt_wrapped",
+    "fields",
+    "rtl",
 ]
 DOCLING_KEYS = [
     "schema_name",
@@ -61,6 +64,26 @@ def legacy_merges():
         t.tr([t.tc("Shorta")], '<w:gridAfter w:val="1"/>'),
         t.tr([t.tc("Lowa"), t.tc(t.p(""), "<w:vMerge/>")]),
         t.tr([t.tc("Wide", '<w:hMerge w:val="restart"/>'), t.tc(t.p(""), "<w:hMerge/>")]),
+    ]
+    return t.write_docx(t.doc(t.tbl(rows, 2)))
+
+
+def hmerge_only():
+    """Two cells merged with the legacy hMerge alone, without gridSpan or vMerge."""
+    t = synthetic
+    rows = [
+        t.tr([t.tc("Merged", '<w:hMerge w:val="restart"/>'), t.tc(t.p(""), "<w:hMerge/>")]),
+        t.tr([t.tc("Lefta"), t.tc("Righta")]),
+    ]
+    return t.write_docx(t.doc(t.tbl(rows, 2)))
+
+
+def lone_restart():
+    """A vMerge restart that no cell below continues, so no cells are merged."""
+    t = synthetic
+    rows = [
+        t.tr([t.tc("Alonea", '<w:vMerge w:val="restart"/>'), t.tc("Aloneb")]),
+        t.tr([t.tc("Belowa"), t.tc("Belowb")]),
     ]
     return t.write_docx(t.doc(t.tbl(rows, 2)))
 
@@ -116,6 +139,37 @@ def section_altchunk():
     )
 
 
+def protected_form():
+    """A form-protected document whose docProps name its application."""
+    t = synthetic
+    settings = '<w:documentProtection w:edit="forms" w:enforcement="1"/>'
+    return t.write_docx(
+        t.doc(t.p("Protectedbody")),
+        {
+            "word/settings.xml": t.story("settings", settings),
+            **t.doc_props(app={"Application": "Microsoft Office Word", "Pages": "1"}),
+        },
+        [("rIdS", "settings", "settings.xml", False)],
+        {"/word/settings.xml": f"{t.CT_W}.settings+xml"},
+    )
+
+
+def edit_none():
+    """Enforced protection that restricts nothing, a page count in non-ASCII digits and a
+    template path that ends in a separator: not protected, no page count and no template."""
+    t = synthetic
+    settings = '<w:documentProtection w:edit="none" w:enforcement="1"/>'
+    return t.write_docx(
+        t.doc(t.p("Unrestrictedbody")),
+        {
+            "word/settings.xml": t.story("settings", settings),
+            **t.doc_props(app={"Template": "Templates\\", "Pages": "\u00b2"}),
+        },
+        [("rIdS", "settings", "settings.xml", False)],
+        {"/word/settings.xml": f"{t.CT_W}.settings+xml"},
+    )
+
+
 def empty():
     return synthetic.write_docx(synthetic.doc(""))
 
@@ -141,9 +195,13 @@ class ExtractServerTests(unittest.TestCase):
         builds = {name: synthetic.CASES[name]["build"] for name in DOCUMENTS}
         builds["long_report"] = synthetic.long_report
         builds["legacy_merges"] = legacy_merges
+        builds["hmerge_only"] = hmerge_only
+        builds["lone_restart"] = lone_restart
         builds["cell_images"] = cell_images
         builds["textbox_images"] = textbox_images
         builds["section_altchunk"] = section_altchunk
+        builds["protected_form"] = protected_form
+        builds["edit_none"] = edit_none
         builds["empty"] = empty
         paths = []
         for name, build in builds.items():
@@ -164,7 +222,10 @@ class ExtractServerTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_the_server_signals_ready_then_initialized(self):
-        self.assertEqual(self.signals, [{"ready": True}, {"initialized": True}])
+        extractor = self.responses["empty"]["extractor"]
+        self.assertEqual(
+            self.signals, [{"ready": True}, {"initialized": True, "extractor": extractor}]
+        )
 
     def test_extracted_json_keeps_the_docling_document_shape(self):
         for name in self.documents:

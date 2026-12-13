@@ -42,19 +42,21 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
       .slice(0, limit)
       .map(([id]) => ({ id }));
 
-  const extractions: Parameters<ExtractDb["updateExtraction"]>[0][] = [];
+  const extractions: Parameters<ExtractDb["recordExtraction"]>[0][] = [];
+  const failures: Parameters<ExtractDb["recordExtractionError"]>[0][] = [];
   const db: ExtractDb = {
-    hasExtractorColumn: async () => true,
+    hasExtractionsTable: async () => true,
     getExtractionStats: async () => ({ extracted: 0, pending: 0, errors: 0 }),
     getUnextractedDocuments: async (limit) => pick((r) => !r.extracted && !r.error, limit),
     getDocumentsWithExtractionErrors: async (errs, limit) =>
       pick((r) => !r.extracted && r.error !== null && errs.includes(r.error), limit),
-    updateExtraction: async (data) => {
+    recordExtraction: async (data) => {
       extractions.push(data);
-      rows.set(data.id, { extracted: true, error: null });
+      rows.set(data.document_id, { extracted: true, error: null });
     },
-    updateExtractionError: async (id, error) => {
-      rows.set(id, { extracted: false, error });
+    recordExtractionError: async (failure) => {
+      failures.push(failure);
+      rows.set(failure.document_id, { extracted: false, error: failure.error });
     },
   };
   const storage: Storage = {
@@ -71,8 +73,7 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
   };
   const outputs = (id: string) =>
     [`extracted/${id}.txt`, `extracted/${id}.json`].filter((key) => files.has(key));
-
-  return { db, storage, rows, outputs, extractions };
+  return { db, storage, rows, outputs, extractions, failures };
 }
 
 function run(
@@ -89,9 +90,25 @@ const ok: ExtractionResponse = {
   charCount: 9,
   tableCount: 0,
   imageCount: 0,
+  pageCount: null,
+  sectionCount: 1,
   language: "en",
   languageConfidence: 1,
   extraction: {},
+  facets: {
+    hasTrackedChanges: false,
+    hasMergedCells: false,
+    hasNestedTables: false,
+    hasContentControls: false,
+    hasFields: false,
+    hasTextBoxes: false,
+    hasFootnotes: false,
+    hasComments: false,
+    hasRtl: false,
+    hasEquations: false,
+    isProtected: false,
+  },
+  docProps: {},
   extractor: "fake/1",
 };
 
@@ -114,22 +131,121 @@ afterEach(async () => {
 });
 
 describe("extraction", () => {
-  test("the text, the JSON and the extractor that wrote them are recorded", async () => {
-    const c = corpus({ a: "ok" });
+  test("the text and JSON are written, then the extraction with its facets is recorded", async () => {
+    const c = corpus({ a: "tracked" });
 
     await run(c, { startWorker: fakePython });
 
     expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
     expect(
-      c.extractions.map(({ id, word_count, extractor }) => ({ id, word_count, extractor })),
-    ).toEqual([{ id: "a", word_count: 3, extractor: "fake/1" }]);
+      c.extractions.map((e) => ({ ...e, extracted_at: Date.parse(e.extracted_at) > 0 })),
+    ).toEqual([
+      {
+        document_id: "a",
+        extracted_at: true,
+        extractor: "fake/1",
+        word_count: 3,
+        char_count: 20,
+        table_count: 0,
+        image_count: 0,
+        page_count: 2,
+        section_count: 1,
+        language: "en",
+        language_confidence: 0.9,
+        facets: {
+          has_tracked_changes: true,
+          has_merged_cells: false,
+          has_nested_tables: false,
+          has_content_controls: false,
+          has_fields: false,
+          has_text_boxes: false,
+          has_footnotes: false,
+          has_comments: false,
+          has_rtl: false,
+          has_equations: false,
+          is_protected: false,
+        },
+        doc_props: { title: "Doc" },
+      },
+    ]);
+  });
+
+  test("an undetected language is recorded as unknown, not as a language", async () => {
+    const c = corpus({ a: "ok" });
+    const worker: ExtractionWorker = {
+      extractor: "fake/1",
+      extract: async () => ({ ...ok, language: "unknown", languageConfidence: 0 }),
+      stop: async () => {},
+    };
+
+    await run(c, { startWorker: async () => worker });
+
+    expect(c.extractions.map((e) => [e.language, e.language_confidence])).toEqual([[null, null]]);
+  });
+
+  test("an error is recorded under the version of the worker that hit it", async () => {
+    const c = corpus({ a: "fail" });
+
+    await run(c, { startWorker: fakePython });
+
+    expect(c.failures.map((e) => ({ ...e, extracted_at: Date.parse(e.extracted_at) > 0 }))).toEqual(
+      [
+        {
+          document_id: "a",
+          extracted_at: true,
+          extractor: "fake/1",
+          error: "Unreadable document: not a zip",
+        },
+      ],
+    );
+    expect(c.outputs("a")).toEqual([]);
+  });
+
+  test("an error after a crash is recorded under the version of the fresh worker", async () => {
+    const c = corpus({ a: "crash" });
+    let starts = 0;
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      const worker = await fakePython();
+      const extractor = `fake/${++starts}`;
+      return {
+        extractor,
+        extract: async (path) => {
+          const result = await worker.extract(path);
+          return result.success ? { ...result, extractor } : result;
+        },
+        stop: () => worker.stop(),
+      };
+    };
+
+    await run(c, { startWorker });
+
+    expect(c.failures.map(({ extractor, error }) => ({ extractor, error }))).toEqual([
+      { extractor: "fake/2", error: WORKER_CRASHED },
+    ]);
+  });
+
+  test("a response naming another extractor than the worker's is recorded as an error", async () => {
+    const c = corpus({ a: "ok" });
+    const worker: ExtractionWorker = {
+      extractor: "fake/1",
+      extract: async () => ({ ...ok, extractor: "fake/2" }),
+      stop: async () => {},
+    };
+
+    await run(c, { startWorker: async () => worker });
+
+    expect(c.failures.map(({ extractor, error }) => ({ extractor, error }))).toEqual([
+      { extractor: "fake/1", error: "fake/2 answered for fake/1" },
+    ]);
+    expect(c.extractions).toEqual([]);
+    expect(c.outputs("a")).toEqual([]);
   });
 });
 
 describe("schema", () => {
-  test("a database without migration 017 stops the run before any document or worker", async () => {
+  test("a database without migration 019 stops the run before any document or worker", async () => {
     const c = corpus({ a: "ok" });
-    c.db.hasExtractorColumn = async () => false;
+    c.db.hasExtractionsTable = async () => false;
     let starts = 0;
     const startWorker = () => {
       starts++;
@@ -194,6 +310,18 @@ describe("worker crashes", () => {
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
   });
 
+  test("a worker that does not name its extractor when initialized fails the run", async () => {
+    const c = corpus({ a: "ok" });
+    const nameless = pythonWorkerFactory([process.execPath, SERVER, "nameless"]);
+    const reason: unknown = expect.stringContaining("did not name itself");
+
+    await expect(run(c, { startWorker: nameless })).rejects.toMatchObject({
+      unprocessed: 1,
+      reason,
+    });
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+  });
+
   test("a worker that does not finish starting within the start budget is killed", async () => {
     const c = corpus({ a: "ok" });
     const pidFile = join(scratch, "pid");
@@ -229,6 +357,7 @@ describe("malformed responses", () => {
         const id = ++starts;
         const worker = await fakePython();
         return {
+          extractor: worker.extractor,
           extract: async (path) => {
             extracts.push({ worker: id, doc: path.split("/").pop() ?? path });
             return worker.extract(path);
@@ -272,7 +401,7 @@ describe("recording errors", () => {
     ["misses its deadline", () => new Promise<void>(() => {})],
   ])("a document whose error write %s is left unprocessed and fails the run", async (_, write) => {
     const c = corpus({ a: "fail", b: "ok" });
-    c.db.updateExtractionError = write;
+    c.db.recordExtractionError = write;
 
     const result = run(c, { startWorker: fakePython, timeouts: { errorWriteMs: 50 } });
 
@@ -287,6 +416,7 @@ describe("timeouts", () => {
   test("an attempt that finishes after its timeout writes nothing", async () => {
     const c = corpus({ a: "ok" });
     const slow: ExtractionWorker = {
+      extractor: "fake/1",
       extract: () => new Promise((resolve) => setTimeout(() => resolve(ok), 100)),
       stop: async () => {},
     };
@@ -305,15 +435,16 @@ describe("timeouts", () => {
 
   test("an attempt already in its final write at the timeout counts as extracted", async () => {
     const c = corpus({ a: "ok", b: "ok" });
-    const updateExtraction = c.db.updateExtraction;
-    c.db.updateExtraction = async (data) => {
-      if (data.id === "a") await Bun.sleep(100);
-      await updateExtraction(data);
+    const recordExtraction = c.db.recordExtraction;
+    c.db.recordExtraction = async (data) => {
+      if (data.document_id === "a") await Bun.sleep(100);
+      return recordExtraction(data);
     };
     const usedAfterStop: string[] = [];
     const startWorker = async (): Promise<ExtractionWorker> => {
       let stopped = false;
       return {
+        extractor: "fake/1",
         extract: async (path) => {
           if (stopped) usedAfterStop.push(path);
           return ok;
@@ -347,7 +478,11 @@ describe("timeouts", () => {
   test("an attempt that never stops is left untouched and the run reports it", async () => {
     const c = corpus({ a: "hang-storage", b: "ok" });
 
-    const worker: ExtractionWorker = { extract: async () => ok, stop: async () => {} };
+    const worker: ExtractionWorker = {
+      extractor: "fake/1",
+      extract: async () => ok,
+      stop: async () => {},
+    };
 
     const result = run(c, {
       startWorker: async () => worker,

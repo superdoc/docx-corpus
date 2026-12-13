@@ -838,5 +838,24 @@
   "form_items": [],
   "pages": {}
  },
+ "pageCount": 3,
+ "sectionCount": 1,
+ "facets": {
+  "hasTrackedChanges": false,
+  "hasMergedCells": false,
+  "hasNestedTables": false,
+  "hasContentControls": false,
+  "hasFields": false,
+  "hasTextBoxes": false,
+  "hasFootnotes": false,
+  "hasComments": false,
+  "hasRtl": false,
+  "hasEquations": false,
+  "isProtected": false
+ },
+ "docProps": {
+  "title": "Metatitle Annual Report",
+  "template": "Report.dotx"
+ },
  "extractor": "docxir/1.0.0"
 }

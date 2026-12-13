@@ -100,5 +100,21 @@
   "form_items": [],
   "pages": {}
  },
+ "pageCount": null,
+ "sectionCount": 2,
+ "facets": {
+  "hasTrackedChanges": false,
+  "hasMergedCells": false,
+  "hasNestedTables": false,
+  "hasContentControls": false,
+  "hasFields": false,
+  "hasTextBoxes": false,
+  "hasFootnotes": false,
+  "hasComments": false,
+  "hasRtl": false,
+  "hasEquations": false,
+  "isProtected": false
+ },
+ "docProps": {},
  "extractor": "docxir/1.0.0"
 }

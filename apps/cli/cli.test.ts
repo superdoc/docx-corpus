@@ -1,11 +1,16 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { type CrawlDeps, ScrapeInterrupted, type scrape } from "@docx-corpus/scraper";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { SQL } from "bun";
 import { filterMissingShards, runCdxFilter } from "./commands/cdx-filter";
+import { runClassify } from "./commands/classify";
 import { runCrawls } from "./commands/crawls";
 import { retryKind } from "./commands/extract";
 import { parseCrawlSpec, parseFetchFlags, runScrape } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
 import { version } from "./package.json";
+
+const testUrl = testDatabaseUrl() ?? "";
 
 describe("filterMissingShards", () => {
   const shard = (n: number) => `cc-index/collections/C/indexes/cdx-0000${n}.gz`;
@@ -97,6 +102,29 @@ describe("runCrawls", () => {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
+    }
+  });
+});
+
+describe.skipIf(!testUrl)("runClassify", () => {
+  test("the header names the CLI version", async () => {
+    const sql = new SQL({ url: testUrl });
+    await sql`DELETE FROM documents`;
+    await sql.close();
+    const saved = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = testUrl;
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    try {
+      await runClassify([]);
+      expect(lines[0]).toBe(`\ndocx-corpus v${version}\n`);
+      expect(lines).toContain("All documents are already classified.");
+    } finally {
+      log.mockRestore();
+      if (saved === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = saved;
     }
   });
 });

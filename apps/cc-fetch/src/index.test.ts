@@ -6,6 +6,7 @@ import {
   isThrottleError,
   parseCcFetchResult,
 } from "@docx-corpus/scraper/core";
+import { type FailureReason, failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import { awsDeps, createHandler, type Deps } from "./index";
 import { docxBytes } from "@docx-corpus/scraper/test-zip";
 
@@ -146,6 +147,7 @@ describe("cc-fetch", () => {
         status: "invalid",
         sizeBytes: html.length,
         error: "File too small to be valid docx",
+        reason: "invalid_too_small",
       },
     ]);
     expect(calls.puts).toEqual([]);
@@ -160,6 +162,7 @@ describe("cc-fetch", () => {
         status: "invalid",
         sizeBytes: cut.length,
         error: "File is truncated: no end of central directory",
+        reason: "invalid_truncated",
       },
     ]);
     expect(calls.puts).toEqual([]);
@@ -172,6 +175,7 @@ describe("cc-fetch", () => {
     expect(first((await run(deps)).results)).toMatchObject({
       status: "invalid",
       error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
+      reason: "invalid_warc_truncated",
     });
     expect(calls.puts).toEqual([]);
   });
@@ -218,6 +222,8 @@ describe("cc-fetch", () => {
           status: "fetch_failed",
           error:
             "S3 GetObject failed after 20 attempts: SlowDown: Please reduce your request rate.",
+          reason: "warc_throttled",
+          httpStatus: 503,
         },
       ],
       throttles: 20,
@@ -242,16 +248,22 @@ describe("cc-fetch", () => {
     expect(response.throttles).toBe(1);
   });
 
-  test.each([
-    [503, undefined, "S3 GetObject failed after 20 attempts: Unknown: UnknownError (HTTP 503)"],
+  test.each<[number, number | undefined, string, FailureReason]>([
+    [
+      503,
+      undefined,
+      "S3 GetObject failed after 20 attempts: Unknown: UnknownError (HTTP 503)",
+      "warc_throttled",
+    ],
     [
       429,
       35_000,
       "S3 GetObject failed after 3 attempts, with no time left to retry: Unknown: UnknownError (HTTP 429)",
+      "deadline_exceeded",
     ],
   ])(
     "keeps the status of a nameless %d in the record's error so clients see the throttling",
-    async (status, remainingMs, error) => {
+    async (status, remainingMs, error, reason) => {
       const { deps } = fakeDeps({
         getRange: async () => {
           throw Object.assign(new Error("UnknownError"), {
@@ -262,7 +274,13 @@ describe("cc-fetch", () => {
       });
       const response = await run(deps, [record()], remainingMs);
       const result = first(response.results);
-      expect(result).toEqual({ url: record().url, status: "fetch_failed", error });
+      expect(result).toEqual({
+        url: record().url,
+        status: "fetch_failed",
+        error,
+        reason,
+        httpStatus: status,
+      });
       expect(isThrottleError(errorOf(result) ?? "")).toBe(true);
       expect(response.throttles).toBeGreaterThan(0);
     },
@@ -348,6 +366,8 @@ describe("cc-fetch", () => {
         status: "fetch_failed",
         error:
           "S3 GetObject failed after 3 attempts, with no time left to retry: SlowDown: Please reduce your request rate.",
+        reason: "deadline_exceeded",
+        httpStatus: 503,
       });
       expect(calls.clock).toBeLessThan(5_000);
     });
@@ -358,6 +378,7 @@ describe("cc-fetch", () => {
         url: record().url,
         status: "fetch_failed",
         error: "The invocation ran out of time before this record",
+        reason: "deadline_exceeded",
       });
       expect(calls.gets).toEqual([]);
     });
@@ -371,6 +392,8 @@ describe("cc-fetch", () => {
             status: "fetch_failed",
             error:
               "S3 GetObject failed after 13 attempts, with no time left to retry: SlowDown: Please reduce your request rate.",
+            reason: "deadline_exceeded",
+            httpStatus: 503,
           },
         ],
         throttles: 13,
@@ -412,6 +435,35 @@ describe("cc-fetch", () => {
     });
   });
 
+  test.each<[string, number | undefined, number, FailureReason]>([
+    ["NoSuchKey", 404, 1, "warc_not_found"],
+    ["InvalidRange", 416, 1, "warc_not_found"],
+    ["AccessDenied", 403, 1, "warc_forbidden"],
+    ["Unknown", 403, 1, "warc_forbidden"],
+    ["InternalError", 500, 20, "warc_http_error"],
+    ["TimeoutError", undefined, 20, "warc_network"],
+  ])(
+    "reports a %s read error (HTTP %p) after %d attempts as %s, as the CLI would classify its message",
+    async (name, httpStatusCode, attempts, reason) => {
+      const { deps } = fakeDeps({
+        getRange: async () => {
+          throw Object.assign(new Error("failed"), { name, $metadata: { httpStatusCode } });
+        },
+      });
+      const result = first((await run(deps)).results);
+      expect(result).toEqual({
+        url: record().url,
+        status: "fetch_failed",
+        error: `S3 GetObject failed after ${attempts} attempts: ${name === "Unknown" ? "Forbidden" : name}: failed`,
+        reason,
+        httpStatus: httpStatusCode,
+      });
+      expect<string>(
+        failureReasonOf(`WARC fetch via Lambda failed: ${errorOf(result)}`, null),
+      ).toBe(reason);
+    },
+  );
+
   test("does not retry a missing WARC file", async () => {
     let attempts = 0;
     const { deps } = fakeDeps({
@@ -432,7 +484,7 @@ describe("cc-fetch", () => {
   test("fails a record with a bad byte range without reading S3", async () => {
     const { deps, calls } = fakeDeps();
     const { results } = await run(deps, [record({ length: 0 })]);
-    expect(first(results)).toMatchObject({ status: "fetch_failed" });
+    expect(first(results)).toMatchObject({ status: "fetch_failed", reason: "warc_unparseable" });
     expect(errorOf(first(results))).toContain("Invalid WARC byte range");
     expect(calls.gets).toEqual([]);
   });
@@ -443,9 +495,11 @@ describe("cc-fetch", () => {
         throw new Error("socket hang up");
       },
     });
-    expect(first((await run(deps)).results)).toMatchObject({
+    expect(first((await run(deps)).results)).toEqual({
+      url: record().url,
       status: "storage_failed",
       error: "R2 upload failed: socket hang up",
+      reason: "stage_upload_failed",
     });
   });
 
@@ -461,6 +515,8 @@ describe("cc-fetch", () => {
     expect(first((await run(deps)).results)).toMatchObject({
       status: "storage_failed",
       error: "R2 upload failed: Forbidden: UnknownError",
+      reason: "stage_upload_failed",
+      httpStatus: 403,
     });
   });
 

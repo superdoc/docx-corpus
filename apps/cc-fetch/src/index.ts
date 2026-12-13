@@ -22,6 +22,7 @@ import {
   THROTTLE_ERROR_NAMES,
   warcRange,
 } from "@docx-corpus/scraper/core";
+import { type FailureReason, reasonForHttpStatus } from "@docx-corpus/shared/failure-reasons";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { logLambda } from "./lambda-log";
 
@@ -100,6 +101,29 @@ function readFailureText(err: unknown): string {
   return isThrottle(err) && !isThrottleError(text) ? `${text} (HTTP ${httpStatusCode})` : text;
 }
 
+function readReason(err: unknown): FailureReason {
+  const { name, httpStatusCode } = awsError(err);
+  if (isThrottle(err)) return "warc_throttled";
+  if (name === "NoSuchKey" || name === "InvalidRange") return "warc_not_found";
+  return httpStatusCode === undefined ? "warc_network" : reasonForHttpStatus(httpStatusCode);
+}
+
+class ReadFailed extends Error {
+  readonly httpStatus: number | undefined;
+
+  constructor(
+    message: string,
+    readonly reason: FailureReason,
+    err?: unknown,
+  ) {
+    super(message);
+    this.httpStatus = awsError(err).httpStatusCode;
+  }
+}
+
+const withStatus = (httpStatus: number | undefined) =>
+  httpStatus === undefined ? {} : { httpStatus };
+
 function isRetryable(err: unknown): boolean {
   const { httpStatusCode: status } = awsError(err);
   return isThrottle(err) || status === undefined || status >= 500;
@@ -124,11 +148,15 @@ async function getWithRetry(
       if (isThrottle(err)) tally.throttles++;
       const failed = `S3 GetObject failed after ${attempt + 1} attempts`;
       if (attempt + 1 >= MAX_ATTEMPTS || !isRetryable(err)) {
-        throw new Error(`${failed}: ${readFailureText(err)}`);
+        throw new ReadFailed(`${failed}: ${readFailureText(err)}`, readReason(err), err);
       }
       const delay = jitteredBackoff(attempt, BACKOFF, deps.random);
       if (deps.now() + delay >= deadline) {
-        throw new Error(`${failed}, with no time left to retry: ${readFailureText(err)}`);
+        throw new ReadFailed(
+          `${failed}, with no time left to retry: ${readFailureText(err)}`,
+          "deadline_exceeded",
+          err,
+        );
       }
       await deps.sleep(delay);
     }
@@ -170,12 +198,22 @@ async function stageRecord(
   let contentDisposition: string | undefined;
   let truncated: string | undefined;
   try {
-    if (deps.now() >= deadline) throw new Error(OUT_OF_TIME);
+    if (deps.now() >= deadline) throw new ReadFailed(OUT_OF_TIME, "deadline_exceeded");
     const range = warcRange(record.offset, record.length);
     const body = await getWithRetry(record.warcFilename, range, deps, deadline, tally);
     ({ content, contentDisposition, truncated } = parseWarcRecord(decodeWarcBytes(body)));
   } catch (err) {
-    return { url, status: "fetch_failed", error: errorText(err) };
+    const error = errorText(err);
+    if (!(err instanceof ReadFailed)) {
+      return { url, status: "fetch_failed", error, reason: "warc_unparseable" };
+    }
+    return {
+      url,
+      status: "fetch_failed",
+      error,
+      reason: err.reason,
+      ...withStatus(err.httpStatus),
+    };
   }
 
   const check = await inspectDocx(content, { warcTruncated: truncated });
@@ -185,6 +223,7 @@ async function stageRecord(
       status: "invalid",
       sizeBytes: check.sizeBytes,
       error: check.error,
+      reason: check.code,
       contentDisposition,
     };
   }
@@ -198,7 +237,13 @@ async function stageRecord(
     }
     await deps.put(staged, content, storageMs());
   } catch (err) {
-    return { url, status: "storage_failed", error: `R2 upload failed: ${errorText(err)}` };
+    return {
+      url,
+      status: "storage_failed",
+      error: `R2 upload failed: ${errorText(err)}`,
+      reason: "stage_upload_failed",
+      ...withStatus(awsError(err).httpStatusCode),
+    };
   }
   return { url, status: "staged", sha256, sizeBytes, stagingKey: staged, contentDisposition };
 }

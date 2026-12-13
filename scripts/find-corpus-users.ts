@@ -1,15 +1,4 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
-type Status = "confirmed" | "probable" | "scored" | "mention" | "ignored";
-
-type KnownUser = {
-  name: string;
-  url: string;
-  kind: string;
-  evidence_url: string;
-  status: Status;
-};
+import { corpusUsers } from "../apps/site/src/lib/corpus-users";
 
 type Hit = {
   source: string;
@@ -30,11 +19,9 @@ type Candidate = {
 type Json = Record<string, unknown>;
 
 const EXCLUDED_OWNERS = new Set(["superdoc", "superdoc-dev", "harbour-enterprises"]);
-const STATUSES: readonly Status[] = ["confirmed", "probable", "scored", "mention", "ignored"];
 const TERMS =
   /docxcorp|docx-corpus|docx_corpus|neurotic_docx_bench|superdoc-dev|huggingface\.co\/datasets\/superdoc/i;
 const USER_AGENT = "docx-corpus-user-finder (+https://github.com/superdoc/docx-corpus)";
-const KNOWN_PATH = join(import.meta.dir, "data", "corpus-users.json");
 
 const GITHUB_CODE_QUERIES = [
   '"docxcorp.us"',
@@ -119,22 +106,6 @@ function keyFor(url: string): string {
   const arxiv = /^arxiv\.org\/(?:abs|html|pdf)\/(\d{4}\.\d{4,5})/i.exec(clean);
   if (arxiv) return `arxiv.org/abs/${arxiv[1]}`;
   return clean.toLowerCase();
-}
-
-function readKnown(): KnownUser[] {
-  const parsed: unknown = JSON.parse(readFileSync(KNOWN_PATH, "utf8"));
-  return list(parsed).map((entry, index) => {
-    const status = STATUSES.find((s) => s === str(entry, "status"));
-    const url = str(entry, "url");
-    if (!status || !url) throw new Error(`${KNOWN_PATH}: entry ${index} needs a url and a status`);
-    return {
-      name: str(entry, "name"),
-      url,
-      kind: str(entry, "kind"),
-      evidence_url: str(entry, "evidence_url"),
-      status,
-    };
-  });
 }
 
 async function githubToken(): Promise<string> {
@@ -468,7 +439,7 @@ function markdown(candidates: Candidate[]): string {
     return `| [${cell(c.name)}](${c.url}) | ${c.kind} | ${c.stars ?? ""} | ${sources} (${c.hits.length}) | [evidence](${first?.evidenceUrl ?? c.url}) | ${cell(first?.snippet ?? "")} |`;
   });
   return [
-    `${candidates.length} new candidate(s). Check each, then add it to scripts/data/corpus-users.json with a status.`,
+    `${candidates.length} new candidate(s). Check each, then add it to apps/site/src/data/corpus-users.json with a status.`,
     "",
     "| Candidate | Kind | Stars/likes | Sources (hits) | Evidence | Snippet |",
     "| --- | --- | ---: | --- | --- | --- |",
@@ -483,8 +454,7 @@ async function main(): Promise<void> {
   const pagesArg = process.argv.find((a) => a.startsWith("--pages="));
   const pages = Math.max(1, Number(pagesArg?.split("=")[1] ?? "2") || 2);
 
-  const known = readKnown();
-  const knownKeys = new Set(known.map((k) => keyFor(k.url)));
+  const knownKeys = new Set(corpusUsers.map((k) => keyFor(k.url)));
   const collector = new Collector();
   const github = new GitHub(await githubToken());
 

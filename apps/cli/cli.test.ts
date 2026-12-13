@@ -195,8 +195,8 @@ describe("parseFetchFlags", () => {
     expect(parseFetchFlags({ fetch: "https" })).toBeUndefined();
   });
 
-  test("--fetch lambda defaults to us-east-1 and 10 invocations", () => {
-    expect(parseFetchFlags({ fetch: "lambda" })).toEqual({ region: "us-east-1", invocations: 10 });
+  test("--fetch lambda defaults to us-east-1 and 5 invocations", () => {
+    expect(parseFetchFlags({ fetch: "lambda" })).toEqual({ region: "us-east-1", invocations: 5 });
     expect(
       parseFetchFlags({ fetch: "lambda", region: "us-west-2", "lambda-concurrency": "4" }),
     ).toEqual({ region: "us-west-2", invocations: 4 });

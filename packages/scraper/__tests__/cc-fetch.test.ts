@@ -325,13 +325,21 @@ describe("lambdaSource", () => {
     });
   });
 
-  test("runs fewer invocations at once after one reports throttling, and recovers slowly", async () => {
-    const admission = createAdmission({ max: 4 });
-    let throttled = true;
+  test("runs fewer invocations at once after records fail under throttling, and recovers slowly", async () => {
+    const admission = createAdmission({ max: 4, backOffOn: "overloaded" });
+    let failing = true;
     const source = lambdaSource({
       invoke: async (request) => {
         await Bun.sleep(1);
-        return { ...existsAll(request), throttles: throttled ? 3 : 0 };
+        if (!failing) return existsAll(request);
+        return {
+          results: request.records.map(({ url }) => ({
+            url,
+            status: "fetch_failed",
+            error: "S3 GetObject failed after 13 attempts, with no time left to retry: SlowDown",
+          })),
+          throttles: 13,
+        };
       },
       staging,
       invocations: 4,
@@ -340,16 +348,43 @@ describe("lambdaSource", () => {
       admission,
     });
     const fetchAll = (n: number) =>
-      Promise.all(
+      Promise.allSettled(
         Array.from({ length: n }, (_, i) =>
           source.fetch(record(`https://a.example/${i}.docx`), fetchOptions),
         ),
       );
     await fetchAll(4);
     expect(admission.state().limit).toBe(2);
-    throttled = false;
+    failing = false;
     await fetchAll(2);
     expect(admission.state().limit).toBe(3);
+  });
+
+  test("keeps every invocation in flight when the Lambda retried past throttling", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const source = lambdaSource({
+      invoke: async (request) => {
+        maxInFlight = Math.max(maxInFlight, ++inFlight);
+        await Bun.sleep(5);
+        inFlight--;
+        return { ...existsAll(request), throttles: 18 };
+      },
+      staging,
+      invocations: 4,
+      batchSize: 1,
+      lingerMs: 1,
+    });
+    const fetchAll = async () => {
+      maxInFlight = 0;
+      await Promise.all(
+        Array.from({ length: 4 }, (_, i) =>
+          source.fetch(record(`https://a.example/${i}.docx`), fetchOptions),
+        ),
+      );
+      return maxInFlight;
+    };
+    expect([await fetchAll(), await fetchAll()]).toEqual([4, 4]);
   });
 
   test("pauses every invocation after records fail under throttling", async () => {

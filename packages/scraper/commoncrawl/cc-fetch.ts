@@ -224,6 +224,7 @@ export function lambdaSource({
   lingerMs = 200,
   admission = createAdmission({
     max: invocations,
+    backOffOn: "overloaded",
     pauseMs: INVOCATION_PAUSE_MS,
     maxPauseMs: MAX_INVOCATION_PAUSE_MS,
   }),

@@ -1,5 +1,6 @@
 export const SITE = "https://docxcorp.us";
 export const KEY_ANSWERS_HASH = "#answers";
+export const KEY_ANSWERS_PARAM = "answers";
 
 export const routes = {
   home: () => "/",

@@ -16,21 +16,42 @@ from psycopg2.extras import Json, execute_values
 # The taxonomy documents' label columns and their CHECK constraints hold.
 COMPAT_TAXONOMY_VERSION = "2.0.0"
 
-# Classifiers share the lock that serving takes exclusively. Discover the
-# rows in a separate statement so a wait sees newly committed corrections.
 # A label can retire a clean copy outside the batch, so lock those copies too.
 LOCK_LABEL_ROWS = """
-    SELECT pg_advisory_xact_lock_shared(hashtextextended('docx-corpus:serving', 0));
     WITH batch AS (SELECT unnest(%s::text[]) AS id)
     SELECT id FROM documents
     WHERE status = 'uploaded' AND id IN (
         SELECT id FROM batch
         UNION
-        SELECT corrected_id FROM document_corrections
-        JOIN batch ON raw_id = batch.id
-        WHERE status = 'corrected'
+        SELECT d.served_sha256 FROM documents d JOIN batch ON d.id = batch.id
+        WHERE d.served_sha256 <> d.id
     )
     ORDER BY id FOR NO KEY UPDATE
+"""
+
+# Keep the published raw ID and retire a listed clean copy of the same bytes,
+# but only when that leaves a classified document in the catalog if there was
+# one before. The lowest uploaded raw ID serving the copy's bytes is kept.
+RETIRE_SERVED_COPIES = """
+    WITH batch AS (SELECT unnest(%s::text[]) AS id),
+    copies AS (
+        SELECT id FROM batch
+        UNION
+        SELECT d.served_sha256 FROM documents d JOIN batch ON d.id = batch.id
+        WHERE d.served_sha256 <> d.id
+    ),
+    kept AS (
+        SELECT DISTINCT ON (raw.served_sha256)
+               raw.served_sha256 AS copy_id, raw.id, raw.document_type
+        FROM documents raw JOIN copies ON raw.served_sha256 = copies.id
+        WHERE raw.status = 'uploaded' AND raw.id <> raw.served_sha256
+        ORDER BY raw.served_sha256, raw.id
+    )
+    UPDATE documents AS copy
+    SET status = 'duplicate', error_message = 'duplicate content of ' || kept.id
+    FROM kept
+    WHERE copy.id = kept.copy_id AND copy.status = 'uploaded'
+      AND (kept.document_type IS NOT NULL OR copy.document_type IS NULL)
 """
 
 UPLOADED = "SELECT id FROM documents WHERE status = 'uploaded' AND id = ANY(%s)"
@@ -127,6 +148,7 @@ def write_labels(cur, labeler: Labeler, labels: list[dict], current: bool) -> in
             )
         # A label can retire another document of the batch, before or after
         # that document's own update.
+        cur.execute(RETIRE_SERVED_COPIES, ([label["id"] for label in labels],))
         cur.execute(UPLOADED, ([label["id"] for label in labels],))
         uploaded = {row[0] for row in cur.fetchall()}
         labels = [label for label in labels if label["id"] in uploaded]

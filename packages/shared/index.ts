@@ -9,8 +9,10 @@ export {
   type ExtractionFacets,
   type FailedExtraction,
   INTERRUPTED_PREFIX,
+  LEGACY_EXTRACTOR,
   type SuccessfulExtraction,
   type TakedownPlan,
+  type UnrecordedCounts,
 } from "./db";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {

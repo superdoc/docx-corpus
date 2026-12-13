@@ -20,20 +20,23 @@ DECLARE
   unserved bigint;
   stale bigint;
 BEGIN
-  SELECT count(*) INTO unserved FROM document_corrections
-  WHERE status = 'corrected' AND served_at IS NULL;
-  IF unserved > 0 THEN
-    RAISE EXCEPTION '% corrections are stored but not served; serve or skip them first', unserved;
-  END IF;
+  -- A later migration drops document_corrections; replaying this file after it skips the checks.
+  IF to_regclass('document_corrections') IS NOT NULL THEN
+    SELECT count(*) INTO unserved FROM document_corrections
+    WHERE status = 'corrected' AND served_at IS NULL;
+    IF unserved > 0 THEN
+      RAISE EXCEPTION '% corrections are stored but not served; serve or skip them first', unserved;
+    END IF;
 
-  SELECT count(*) INTO stale
-  FROM documents d
-  LEFT JOIN document_corrections c
-    ON c.raw_id = d.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
-  WHERE d.served_sha256 IS DISTINCT FROM
-        CASE WHEN d.id ~ '^[0-9a-f]{64}$' THEN COALESCE(c.corrected_id, d.id) END;
-  IF stale > 0 THEN
-    RAISE EXCEPTION '% documents lack the right served_sha256; run corpus db backfill-served-sha256 --apply first', stale;
+    SELECT count(*) INTO stale
+    FROM documents d
+    LEFT JOIN document_corrections c
+      ON c.raw_id = d.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
+    WHERE d.served_sha256 IS DISTINCT FROM
+          CASE WHEN d.id ~ '^[0-9a-f]{64}$' THEN COALESCE(c.corrected_id, d.id) END;
+    IF stale > 0 THEN
+      RAISE EXCEPTION '% documents lack the right served_sha256; run corpus db backfill-served-sha256 --apply first', stale;
+    END IF;
   END IF;
 
   IF NOT EXISTS (

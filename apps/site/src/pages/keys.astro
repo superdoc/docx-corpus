@@ -17,7 +17,7 @@ const BUILDING = [
 const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=keys';
 ---
 
-<WidePageLayout title={title} description={description} canonicalPath={routes.keys()} bare>
+<WidePageLayout title={title} description={description} canonicalPath={routes.keys()} active="download" bare>
   <div class="page">
     <section class="keys-app" aria-label="Download keys">
       <div class="intro">
@@ -311,7 +311,7 @@ const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referr
     resize: vertical;
   }
   input::placeholder {
-    color: #7d8597;
+    color: #697184;
   }
   input:not([type='radio']):not([type='checkbox']):focus,
   textarea:focus {
@@ -701,7 +701,7 @@ const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referr
     color: var(--muted);
   }
   .copy-status:empty {
-    display: none;
+    position: absolute;
   }
   .export {
     margin: 0;
@@ -749,9 +749,6 @@ const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referr
     color: var(--ink);
     vertical-align: middle;
     white-space: nowrap;
-  }
-  .key-table :global(tr:last-child td) {
-    border-bottom: 1px solid var(--border);
   }
   .key-table :global(td:first-child) {
     width: 42%;

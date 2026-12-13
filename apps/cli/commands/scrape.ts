@@ -48,13 +48,21 @@ scanning, so if AWS refuses the credentials or cannot find the function, the
 run stops before fetching any record. If R2 refuses its keys, the run stops
 with an error without marking the refused records failed; other records in
 flight can still be marked failed for their own errors.
+A failed or timed-out Lambda invocation fails only its batch: the run goes
+on and exits non-zero at the end. Five failed invocations in a row stop it.
 Rerun the same command to retry interrupted uploads and Lambda requests.
+
+When the Lambda reports that Common Crawl's bucket is throttling it (S3
+SlowDown), the run halves the invocations in flight, and when records still
+failed it also pauses new invocations, for 7.5 seconds up to 5 minutes.
+It adds an invocation back after each round of unthrottled ones.
 
 Ctrl-C stops starting new records and waits up to 5.5 minutes, the
 Lambda's timeout plus a margin, for records in flight to finish and be
-recorded, then exits without regenerating the manifest. Press Ctrl-C
-again to quit at once. Staged files a stopped scrape leaves in incoming/
-can be deleted later with 'corpus incoming'.
+recorded, then exits without regenerating the manifest. Records whose
+invocation had not started are left to the rerun. Press Ctrl-C again to
+quit at once. Staged files a stopped scrape or a failed invocation leaves
+in incoming/ can be deleted later with 'corpus incoming'.
 Use --retry-failed to also retry ordinary download failures, such as
 network errors, throttling and Lambda errors. A URL whose every capture was
 not a docx, or was truncated or corrupt, is never retried.

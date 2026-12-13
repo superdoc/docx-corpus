@@ -6,7 +6,7 @@ import {
   isMissingObjectError,
   type R2Config,
 } from "@docx-corpus/shared";
-import pLimit from "p-limit";
+import { type Admission, type Congestion, createAdmission } from "../admission";
 import { documentKey, isStagingKeyFor } from "../core";
 import { isAuthError, lambdaAuthError, lambdaConfigError, r2AuthError } from "../fatal-errors";
 import { type FetchedRecord, SourceError, type WarcSource } from "../source";
@@ -18,6 +18,8 @@ import {
   type CcFetchResult,
   isCcFetchPayload,
   isCcFetchResult,
+  isThrottleError,
+  throttleCount,
 } from "./cc-fetch-protocol";
 import type { CdxRecord } from "./cdx-r2";
 
@@ -177,6 +179,22 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
   };
 }
 
+export const INVOCATION_PAUSE_MS = 15_000;
+export const MAX_INVOCATION_PAUSE_MS = 300_000;
+export const FAILED_INVOCATIONS_BEFORE_STOPPING = 5;
+
+export function congestionOf(payload: CcFetchPayload): Congestion {
+  const throttledFailure = payload.results.some(
+    (result) =>
+      isCcFetchResult(result) &&
+      result.status === "fetch_failed" &&
+      result.error !== undefined &&
+      isThrottleError(result.error),
+  );
+  if (throttledFailure) return "overloaded";
+  return throttleCount(payload) > 0 ? "congested" : "clear";
+}
+
 interface Pending {
   record: CdxRecord;
   resolve: (fetched: FetchedRecord) => void;
@@ -189,7 +207,10 @@ export interface LambdaSourceOptions {
   invocations: number;
   batchSize?: number;
   lingerMs?: number;
+  admission?: Admission;
 }
+
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function lambdaSource({
   invoke,
@@ -197,24 +218,78 @@ export function lambdaSource({
   invocations,
   batchSize = CC_FETCH_MAX_RECORDS,
   lingerMs = 200,
+  admission = createAdmission({
+    max: invocations,
+    pauseMs: INVOCATION_PAUSE_MS,
+    maxPauseMs: MAX_INVOCATION_PAUSE_MS,
+  }),
 }: LambdaSourceOptions): WarcSource {
-  const limit = pLimit(invocations);
   let batch: Pending[] = [];
   let batchCrawlId = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let fatal: ConfigError | undefined;
+  let fatal: ConfigError | SourceError | undefined;
+  let stopped: SourceError | undefined;
+  let failedInARow = 0;
 
   const stopOn = (err: unknown) => {
     if (err instanceof ConfigError) fatal ??= err;
   };
 
-  async function run(crawlId: string, items: Pending[]) {
-    if (fatal) {
-      for (const item of items) item.reject(fatal);
+  const refusal = () => fatal ?? stopped;
+
+  function settle(items: Pending[], results: readonly unknown[]) {
+    if (results.length !== items.length) {
+      const failure = new SourceError(
+        `cc-fetch returned ${results.length} results for ${items.length} records`,
+      );
+      for (const item of items) item.reject(failure);
       return;
     }
+    items.forEach((item, i) => {
+      try {
+        const result: unknown = results[i];
+        if (!isCcFetchResult(result)) {
+          throw new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
+        }
+        if (result.url !== item.record.url) {
+          throw new SourceError(
+            `cc-fetch result ${i} is for ${result.url}, not ${item.record.url}`,
+          );
+        }
+        item.resolve(toFetchedRecord(result, staging));
+      } catch (err) {
+        stopOn(err);
+        item.reject(err);
+      }
+    });
+  }
+
+  function invocationFailed(err: unknown): ConfigError | SourceError {
+    stopOn(err);
+    if (err instanceof ConfigError) return err;
+    failedInARow++;
+    if (failedInARow < FAILED_INVOCATIONS_BEFORE_STOPPING) {
+      return new SourceError(errorMessage(err), { cause: err, deferred: true });
+    }
+    fatal ??= new SourceError(
+      `${failedInARow} cc-fetch invocations in a row failed, the last with: ${errorMessage(err)}`,
+      { cause: err },
+    );
+    return fatal;
+  }
+
+  async function run(crawlId: string, items: Pending[]) {
+    const ticket = refusal() ? undefined : await admission.acquire();
+    const refused = refusal();
+    if (!ticket || refused) {
+      ticket?.release();
+      const failure = refused ?? stopping();
+      for (const item of items) item.reject(failure);
+      return;
+    }
+    let congestion: Congestion | undefined = "overloaded";
     try {
-      const { results } = await invoke({
+      const response = await invoke({
         crawlId,
         records: items.map(({ record }) => ({
           url: record.url,
@@ -223,34 +298,23 @@ export function lambdaSource({
           length: Number(record.length),
         })),
       });
-      if (results.length !== items.length) {
-        throw new Error(`cc-fetch returned ${results.length} results for ${items.length} records`);
-      }
-      items.forEach((item, i) => {
-        try {
-          const result: unknown = results[i];
-          if (!isCcFetchResult(result)) {
-            throw new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
-          }
-          if (result.url !== item.record.url) {
-            throw new SourceError(
-              `cc-fetch result ${i} is for ${result.url}, not ${item.record.url}`,
-            );
-          }
-          item.resolve(toFetchedRecord(result, staging));
-        } catch (err) {
-          stopOn(err);
-          item.reject(err);
-        }
-      });
+      failedInARow = 0;
+      congestion = congestionOf(response);
+      settle(items, response.results);
     } catch (err) {
-      stopOn(err);
-      const failure =
-        err instanceof ConfigError
-          ? err
-          : new SourceError(err instanceof Error ? err.message : String(err), { cause: err });
+      if (err instanceof ConfigError) congestion = undefined;
+      const failure = invocationFailed(err);
       for (const item of items) item.reject(failure);
+    } finally {
+      ticket.release(congestion);
     }
+  }
+
+  function stopping(): SourceError {
+    stopped ??= new SourceError("The scrape stopped before this record's cc-fetch invocation", {
+      deferred: true,
+    });
+    return stopped;
   }
 
   function flush() {
@@ -259,7 +323,7 @@ export function lambdaSource({
     const items = batch;
     const crawlId = batchCrawlId;
     batch = [];
-    if (items.length > 0) void limit(() => run(crawlId, items));
+    if (items.length > 0) void run(crawlId, items);
   }
 
   return {
@@ -272,10 +336,16 @@ export function lambdaSource({
         throw err;
       }
     },
+    stop() {
+      stopping();
+      admission.close();
+      flush();
+    },
     fetch(record, { crawlId }) {
       return new Promise((resolve, reject) => {
-        if (fatal) {
-          reject(fatal);
+        const refused = refusal();
+        if (refused) {
+          reject(refused);
           return;
         }
         if (batch.length > 0 && crawlId !== batchCrawlId) flush();

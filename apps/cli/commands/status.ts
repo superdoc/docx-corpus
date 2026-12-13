@@ -9,7 +9,7 @@ import {
   section,
 } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
-import { version } from "../package.json";
+import { version } from "../../../package.json";
 
 const HELP = `
 corpus status - Show pipeline stats

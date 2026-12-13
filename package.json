@@ -1,5 +1,6 @@
 {
   "name": "docx-corpus",
+  "version": "0.17.0",
   "private": true,
   "workspaces": [
     "apps/api",

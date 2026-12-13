@@ -1,6 +1,5 @@
 {
   "name": "@docx-corpus/cdx-filter",
-  "version": "0.26.1",
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",

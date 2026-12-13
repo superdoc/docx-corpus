@@ -439,7 +439,7 @@ function markdown(candidates: Candidate[]): string {
     return `| [${cell(c.name)}](${c.url}) | ${c.kind} | ${c.stars ?? ""} | ${sources} (${c.hits.length}) | [evidence](${first?.evidenceUrl ?? c.url}) | ${cell(first?.snippet ?? "")} |`;
   });
   return [
-    `${candidates.length} new candidate(s). Check each, then add it to apps/site/src/data/corpus-users.json with a status.`,
+    `${candidates.length} new candidate(s). Check each, then add it to apps/site/src/data/corpus-users.json with a status. Confirmed entries also need a title, plus either part_of or a group, summary and evidence_url.`,
     "",
     "| Candidate | Kind | Stars/likes | Sources (hits) | Evidence | Snippet |",
     "| --- | --- | ---: | --- | --- | --- |",

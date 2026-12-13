@@ -47,11 +47,19 @@ function text(entry: Record<string, unknown>, key: string): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
+function isWebUrl(value: string): boolean {
+  return /^https?:\/\/[^/\s]+/.test(value);
+}
+
 function parseEntry(entry: unknown, index: number): CorpusUser {
   if (!isRecord(entry)) throw new Error(`${SOURCE}: entry ${index} must be an object`);
   const status = STATUSES.find((s) => s === entry.status);
   const url = text(entry, "url");
   if (!status || !url) throw new Error(`${SOURCE}: entry ${index} needs a url and a status`);
+  const evidenceUrl = text(entry, "evidence_url");
+  if (!isWebUrl(url) || (evidenceUrl !== undefined && !isWebUrl(evidenceUrl))) {
+    throw new Error(`${SOURCE}: entry ${index} needs absolute http(s) urls`);
+  }
   const group = GROUPS.find((g) => g.id === entry.group)?.id;
   if (entry.group !== undefined && !group) {
     throw new Error(`${SOURCE}: entry ${index} has an unknown group`);
@@ -60,7 +68,7 @@ function parseEntry(entry: unknown, index: number): CorpusUser {
     name: text(entry, "name") ?? url,
     url,
     kind: text(entry, "kind") ?? "",
-    evidence_url: text(entry, "evidence_url") ?? "",
+    evidence_url: evidenceUrl ?? "",
     status,
     title: text(entry, "title"),
     group,
@@ -73,7 +81,13 @@ function parseEntry(entry: unknown, index: number): CorpusUser {
 function parse(value: unknown): CorpusUser[] {
   if (!Array.isArray(value)) throw new Error(`${SOURCE} must hold an array`);
   const list: unknown[] = value;
-  return list.map(parseEntry);
+  const users = list.map(parseEntry);
+  const seen = new Set<string>();
+  for (const user of users) {
+    if (seen.has(user.url)) throw new Error(`${SOURCE}: ${user.url} is listed twice`);
+    seen.add(user.url);
+  }
+  return users;
 }
 
 function buildProjects(users: CorpusUser[]): BuiltOnProject[] {

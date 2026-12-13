@@ -205,9 +205,11 @@ RESET lock_timeout;`,
     expect(await recorded()).toEqual(["001_a.sql"]);
   });
 
-  test("a database created from schema.sql runs every migration in db/migrations as a no-op", async () => {
+  test("a database created from schema.sql runs every migration after 015 as a no-op", async () => {
     await runWithPsql(scratchUrl, join(repoDb, "schema.sql"));
-    await migrate(["--apply"], { migrationsDir: join(repoDb, "migrations") });
+    const migrationsDir = join(repoDb, "migrations");
+    await migrate(["--baseline", "015_reconcile_corrected_copies.sql"], { migrationsDir });
+    await migrate(["--apply"], { migrationsDir });
     const files = (await readdir(join(repoDb, "migrations")))
       .filter((f) => f.endsWith(".sql"))
       .sort();

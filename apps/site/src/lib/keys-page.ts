@@ -266,36 +266,6 @@ function providerButtons(): HTMLButtonElement[] {
   return Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-strategy]"));
 }
 
-function offerProviders(clerk: Clerk, providers: OAuthStrategy[]): void {
-  element("oauth").hidden = providers.length === 0;
-  element("oauth-note").hidden = providers.length === 0;
-  element("email-intro").hidden = providers.length > 0;
-  element("oauth-names").textContent = providers
-    .map((strategy) => OAUTH_PROVIDERS[strategy])
-    .join(" or ");
-  const setDisabled = (disabled: boolean): void => {
-    for (const button of providerButtons()) button.disabled = disabled;
-  };
-  for (const strategy of providers) {
-    const button = providerButtons().find((found) => found.dataset.strategy === strategy);
-    if (!button) continue;
-    button.hidden = false;
-    button.addEventListener("click", async () => {
-      message("signin-error", "");
-      setDisabled(true);
-      try {
-        await startOAuth(clerk, strategy, new URL(window.location.href));
-      } catch (error) {
-        message("signin-error", describe(error));
-        setDisabled(false);
-      }
-    });
-  }
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) setDisabled(false);
-  });
-}
-
 async function finishOAuth(clerk: Clerk, page: URL): Promise<string | null> {
   message("loading-text", "Finishing sign-in…");
   const captcha = element("clerk-captcha");
@@ -335,28 +305,66 @@ async function finishOAuth(clerk: Clerk, page: URL): Promise<string | null> {
   return problem;
 }
 
-async function signIn(
+function signIn(
   clerk: Clerk,
-  providers: OAuthStrategy[],
+  discovery: Promise<OAuthStrategy[]>,
   onSignedIn: () => Promise<void>,
-): Promise<void> {
+): void {
   const emailForm = elementOf("email-form", HTMLFormElement);
   const codeForm = elementOf("code-form", HTMLFormElement);
   let verify: ((code: string) => Promise<void>) | undefined;
-  offerProviders(clerk, providers);
+  let providers: OAuthStrategy[] = [];
+
+  const setDisabled = (disabled: boolean): void => {
+    for (const button of providerButtons()) button.disabled = disabled;
+  };
+
+  const syncProviders = (): void => {
+    const offered = providers.length > 0 && codeForm.hidden;
+    element("oauth").hidden = !offered;
+    element("oauth-note").hidden = !offered;
+    element("email-intro").hidden = offered;
+  };
+
+  void discovery.then((found) => {
+    providers = found;
+    element("oauth-names").textContent = found
+      .map((strategy) => OAUTH_PROVIDERS[strategy])
+      .join(" or ");
+    for (const strategy of found) {
+      const button = providerButtons().find((candidate) => candidate.dataset.strategy === strategy);
+      if (!button) continue;
+      button.hidden = false;
+      button.addEventListener("click", async () => {
+        message("signin-error", "");
+        setDisabled(true);
+        try {
+          await startOAuth(clerk, strategy, new URL(window.location.href));
+        } catch (error) {
+          message("signin-error", describe(error));
+          setDisabled(false);
+        }
+      });
+    }
+    syncProviders();
+  });
+
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) setDisabled(false);
+  });
 
   emailForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     message("signin-error", "");
     const email = formField(emailForm, "email", HTMLInputElement).value.trim();
-    const button = emailForm.querySelector("button");
+    const button = submitButton(emailForm);
     if (button) button.disabled = true;
     try {
       verify = await sendEmailCode(clerk, email);
       element("code-email").textContent = email;
-      element("oauth").hidden = true;
       emailForm.hidden = true;
       codeForm.hidden = false;
+      syncProviders();
       formField(codeForm, "code", HTMLInputElement).focus();
     } catch (error) {
       message("signin-error", describe(error));
@@ -386,7 +394,7 @@ async function signIn(
   element("change-email").addEventListener("click", () => {
     codeForm.hidden = true;
     emailForm.hidden = false;
-    element("oauth").hidden = providers.length === 0;
+    syncProviders();
     message("signin-error", "");
   });
 }
@@ -518,7 +526,7 @@ async function start(): Promise<void> {
     window.location.reload();
   });
 
-  await signIn(clerk, await providers, signedIn);
+  signIn(clerk, providers, signedIn);
   const page = new URL(window.location.href);
   if (page.searchParams.get(OAUTH_CALLBACK_PARAM) === "callback") {
     const problem = await finishOAuth(clerk, page);

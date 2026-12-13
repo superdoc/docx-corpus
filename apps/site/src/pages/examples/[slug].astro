@@ -1,0 +1,769 @@
+---
+import type { InferGetStaticPropsType } from 'astro';
+import WidePageLayout from '../../layouts/WidePageLayout.astro';
+import PageIntro from '../../components/PageIntro.astro';
+import { absoluteUrl, routes } from '../../lib/routes';
+import { getPublishedExampleSlices, isDocumentType, isTopic, TOPIC_LABELS, TYPE_LABELS } from '../../lib/data';
+import { documentUrl, languageName, lengthHistogram, textUrl } from '../../lib/examples';
+
+export async function getStaticPaths() {
+  const slices = await getPublishedExampleSlices();
+  const published = new Map(slices.map((s) => [s.type.slug, s]));
+  return slices.map((slice) => ({
+    params: { slug: slice.type.slug },
+    props: {
+      slice,
+      related: slice.type.related.flatMap((slug) => {
+        const other = published.get(slug);
+        return other ? [{ slug, name: other.type.name, total: other.total }] : [];
+      }),
+    },
+  }));
+}
+
+type Props = InferGetStaticPropsType<typeof getStaticPaths>;
+const { slice, related } = Astro.props;
+const { type } = slice;
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+const percent = (part: number, whole: number) => `${Math.round((100 * part) / Math.max(whole, 1))}%`;
+const today = new Date();
+const isoDate = today.toISOString().split('T')[0] ?? '';
+const longDate = today.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+
+const heading = `${type.name} examples`;
+const lede = `${fmt(slice.total)} real ${type.plural} from the public web, in ${slice.languageCount} ${slice.languageCount === 1 ? 'language' : 'languages'}.`;
+const count = fmt(slice.total);
+const englishShare = percent(slice.english, slice.total);
+const quartiles = slice.quartiles;
+
+function comparison(median: number, corpus: number | null) {
+  if (!corpus) return '';
+  const ratio = median / corpus;
+  if (ratio >= 1.15) return `, longer than the corpus-wide median of ${fmt(corpus)} words`;
+  if (ratio <= 0.87) return `, shorter than the corpus-wide median of ${fmt(corpus)} words`;
+  return `, close to the corpus-wide median of ${fmt(corpus)} words`;
+}
+
+const answer = quartiles
+  ? `Across ${count} real ${type.plural} in docx-corpus, the median length is ${fmt(quartiles[1])} words${comparison(quartiles[1], slice.corpusMedianWords)}. The middle half run from ${fmt(quartiles[0])} to ${fmt(quartiles[2])} words, and ${englishShare} are in English. Data as of ${longDate}.`
+  : `docx-corpus holds ${count} real ${type.plural}, ${englishShare} of them in English. Data as of ${longDate}.`;
+
+const histogram = lengthHistogram(slice);
+const histogramMax = Math.max(...histogram.map((b) => b.share), 0.01);
+
+const LANGUAGE_ROWS = 5;
+const topLanguages = slice.languages.slice(0, LANGUAGE_ROWS);
+const otherLanguages = slice.languages.slice(LANGUAGE_ROWS);
+const otherLanguageCount = otherLanguages.reduce((sum, l) => sum + l.count, 0);
+const languageRows = [
+  ...topLanguages.map((l) => ({ label: languageName(l.id), count: l.count })),
+  ...(otherLanguages.length > 0
+    ? [{ label: `${otherLanguages.length} other languages`, count: otherLanguageCount }]
+    : []),
+];
+
+const MIX_ROWS = 5;
+function topRows(rows: { label: string; count: number }[], otherLabel: string) {
+  const rest = rows.slice(MIX_ROWS).reduce((sum, r) => sum + r.count, 0);
+  return rest > 0 ? [...rows.slice(0, MIX_ROWS), { label: otherLabel, count: rest }] : rows.slice(0, MIX_ROWS);
+}
+const topicRows = topRows(
+  slice.topics.map((t) => ({ label: isTopic(t.id) ? TOPIC_LABELS[t.id] : t.id, count: t.count })),
+  'Other topics',
+);
+const typeRows = topRows(
+  slice.types.map((t) => ({ label: isDocumentType(t.id) ? TYPE_LABELS[t.id] : t.id, count: t.count })),
+  'Other types',
+);
+const mixes = [
+  { id: 'languages', title: 'Languages', rows: languageRows },
+  { id: 'topics', title: 'Topics', rows: topicRows },
+  { id: 'types', title: 'Classifier types', rows: typeRows },
+];
+
+const leadType = slice.types[0]?.id;
+const browseType = leadType && isDocumentType(leadType) ? leadType : null;
+const browseHref = browseType ? `${routes.browse()}?type=${browseType}` : routes.browse();
+const browseLabel = browseType ? `Browse all ${TYPE_LABELS[browseType].toLowerCase()} documents` : 'Browse all documents';
+
+const csvPath = routes.exampleCsv(type.slug);
+const csvRows = slice.rows.length;
+const csvNote =
+  slice.total > csvRows
+    ? `The ${fmt(csvRows)} highest-confidence of ${count} matches`
+    : `All ${count} matches`;
+
+const termList = type.match.include.slice(0, 8).map((t) => `“${t.replace(/\*/g, '')}”`).join(', ');
+const typeLimit = type.match.types?.map((t) => TYPE_LABELS[t].toLowerCase()).join(' or ');
+
+const title = `${heading}: ${count} real Word documents | docx-corpus`;
+const description = `${count} real ${type.plural} in Word format from the public web, in ${slice.languageCount} languages${quartiles ? `, median ${fmt(quartiles[1])} words` : ''}. See ${slice.samples.length} examples and download the list.`;
+const pageUrl = absoluteUrl(routes.example(type.slug));
+const license = 'https://opendatacommons.org/licenses/by/1-0/';
+const superdoc = { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' };
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Dataset',
+      '@id': `${pageUrl}#dataset`,
+      name: `${heading} from docx-corpus`,
+      description: `${answer} ${type.summary}`,
+      url: pageUrl,
+      license,
+      creator: superdoc,
+      publisher: superdoc,
+      isPartOf: { '@type': 'Dataset', name: 'docx-corpus', url: absoluteUrl(routes.dataset()) },
+      keywords: [type.name, ...type.aliases, 'Word document', 'docx'],
+      dateModified: isoDate,
+      measurementTechnique: 'Filename pattern matching over classified document metadata',
+      variableMeasured: ['word count', 'language', 'topic', 'document type'],
+      distribution: [
+        {
+          '@type': 'DataDownload',
+          name: `${heading} (CSV)`,
+          encodingFormat: 'text/csv',
+          contentUrl: absoluteUrl(csvPath),
+        },
+      ],
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'docx-corpus', item: absoluteUrl(routes.home()) },
+        { '@type': 'ListItem', position: 2, name: 'Document examples', item: absoluteUrl(routes.examplesIndex()) },
+        { '@type': 'ListItem', position: 3, name: heading, item: pageUrl },
+      ],
+    },
+  ],
+};
+---
+
+<WidePageLayout
+  title={title}
+  description={description}
+  canonicalPath={routes.example(type.slug)}
+  structuredData={structuredData}
+  bare
+>
+  <div class="page">
+    <div class="intro">
+      <nav class="trail" aria-label="Breadcrumb">
+        <ol>
+          <li><a href={routes.home()}>docx-corpus</a></li>
+          <li><a href={routes.examplesIndex()}>Document examples</a></li>
+          <li aria-current="page">{type.name}</li>
+        </ol>
+      </nav>
+      <PageIntro eyebrow="Real document examples" title={heading}>
+        {`${lede} ${type.summary}`}
+        <a slot="action" class="button" href={csvPath} download>Download CSV <span aria-hidden="true">↓</span></a>
+      </PageIntro>
+    </div>
+
+    <section class="answer" aria-labelledby="answer-title">
+      <h2 id="answer-title" class="label">In one sentence</h2>
+      <p class="answer-text">{answer}</p>
+    </section>
+
+    <dl class="stats">
+      <div class="accent"><dt>Documents</dt><dd>{count}</dd></div>
+      <div><dt>Languages</dt><dd>{slice.languageCount}</dd></div>
+      <div><dt>Median words</dt><dd>{quartiles ? fmt(quartiles[1]) : '–'}</dd></div>
+      <div><dt>In English</dt><dd>{englishShare}</dd></div>
+    </dl>
+
+    <section class="facts" aria-labelledby="facts-title">
+      <div class="heading">
+        <span class="label">Measured facts</span>
+        <h2 id="facts-title">What real {type.plural} look like</h2>
+      </div>
+      <div class="facts-body">
+        <figure class="lengths">
+          <figcaption>
+            <h3>Length in words</h3>
+            <p>{fmt(slice.measured)} documents with extracted text{quartiles && <>. Quartiles: {fmt(quartiles[0])}, {fmt(quartiles[1])} and {fmt(quartiles[2])} words</>}.</p>
+          </figcaption>
+          <ul class="bars">
+            {histogram.map((b) => (
+              <li class="bar-row">
+                <span class="bar-label">{b.label}<span class="visually-hidden"> words:</span></span>
+                <span class="track" aria-hidden="true"><span class="fill" style={`width:${((100 * b.share) / histogramMax).toFixed(1)}%`}></span></span>
+                <span class="bar-value">{fmt(b.count)} <span class="muted">({Math.round(100 * b.share)}%)</span></span>
+              </li>
+            ))}
+          </ul>
+        </figure>
+        <div class="mixes">
+          {mixes.map((mix) => (
+            <div class="mix">
+              <h3 id={`mix-${mix.id}`}>{mix.title}</h3>
+              <ul class="mix-rows" aria-labelledby={`mix-${mix.id}`}>
+                {mix.rows.map((row) => (
+                  <li>
+                    <span class="mix-label">{row.label}</span>
+                    <span class="mix-value">{percent(row.count, slice.total)}<span class="visually-hidden"> ({fmt(row.count)} documents)</span></span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="examples" aria-labelledby="examples-title">
+      <div class="examples-head">
+        <div class="heading">
+          <span class="label">Sample</span>
+          <h2 id="examples-title">{slice.samples.length} real examples</h2>
+        </div>
+        <p>A varied, high-confidence selection across languages and topics. Filenames are shown as published.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="docs">
+          <thead>
+            <tr>
+              <th scope="col">Filename</th>
+              <th scope="col">Language</th>
+              <th scope="col" class="num">Words</th>
+              <th scope="col">Topic</th>
+              <th scope="col">Files</th>
+            </tr>
+          </thead>
+          <tbody>
+            {slice.samples.map((doc) => (
+              <tr>
+                <th scope="row" class="doc-name">{doc.filename}</th>
+                <td class="doc-lang">{languageName(doc.language)}</td>
+                <td class="num doc-words">{doc.words === null ? '–' : fmt(doc.words)}<span class="visually-hidden"> words</span></td>
+                <td class="doc-topic">{doc.topic ? TOPIC_LABELS[doc.topic] : '–'}</td>
+                <td class="doc-files">
+                  <a href={documentUrl(doc.id)}>Word<span class="visually-hidden"> file of {doc.filename}</span></a>
+                  <a href={textUrl(doc.id)}>Text<span class="visually-hidden"> of {doc.filename}</span></a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">Word files are served from docxcorp.us. Without a key, downloads are limited to 100 a day; <a href={routes.keys()}>get a free key</a> for more.</p>
+    </section>
+
+    <section class="use" aria-labelledby="use-title">
+      <h2 id="use-title" class="visually-hidden">Use the full set</h2>
+      <div class="use-card">
+        <h3>Download the list</h3>
+        <p>{csvNote}, with filename, type, topic, language, word count, confidence and file links.</p>
+        <a href={csvPath} download>{type.slug}.csv <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="use-card">
+        <h3>Browse the corpus</h3>
+        <p>Filter all labeled documents by type, topic, language and confidence, and preview them in the browser.</p>
+        <a href={browseHref}>{browseLabel} <span aria-hidden="true">→</span></a>
+      </div>
+      {related.length > 0 && (
+        <div class="use-card">
+          <h3>Related document types</h3>
+          <ul class="related">
+            {related.map((r) => (
+              <li><a href={routes.example(r.slug)}>{r.name} examples</a> <span class="muted">{fmt(r.total)}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+
+    <section class="method" aria-labelledby="method-title">
+      <div class="heading">
+        <span class="label">Method</span>
+        <h2 id="method-title">How these documents were matched</h2>
+      </div>
+      <div class="method-body">
+        <div class="method-text">
+          <p>A document counts as one of the {type.plural} when its original filename contains a matching word, such as {termList}, in any of several languages{typeLimit && <>, and the classifier labeled it {typeLimit}</>}. Only labeled documents are counted, and every number on this page is recomputed from the corpus each time the site is built.</p>
+          <p class="caution"><span class="mark" aria-hidden="true"></span>Filename matching misses documents with generic names such as download.docx, and it includes some files that only mention the term. Treat counts as estimates.</p>
+          <a href={routes.quality()}>Quality &amp; limitations <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="cite">
+          <h3>Cite as</h3>
+          <p class="cite-line">docx-corpus by SuperDoc (https://docxcorp.us), “{heading}”, {pageUrl}, accessed {longDate}.</p>
+          <p>Metadata is licensed under <a href={license}>ODC-BY 1.0</a>. Each document remains under its author’s copyright.</p>
+          <a href={`${routes.home()}#citation`}>Attribution &amp; BibTeX <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </section>
+  </div>
+</WidePageLayout>
+
+<style>
+  h2,
+  h3,
+  p,
+  ul,
+  ol,
+  dl,
+  dd,
+  figure {
+    margin: 0;
+  }
+  ul,
+  ol {
+    list-style: none;
+    padding: 0;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .label {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 400;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  .heading {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .heading h2 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+  }
+  .mark {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    margin-top: 8px;
+    background: var(--vermilion);
+  }
+
+  .intro {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .trail ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 0;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .trail li + li::before {
+    content: '/';
+    margin: 0 10px;
+    color: var(--rule);
+  }
+  .trail a {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 20px;
+    padding: 13px 20px;
+    background: var(--blue);
+    color: #fff;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .button:hover {
+    text-decoration: none;
+    background: #102d8f;
+  }
+
+  .answer {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 30px 34px;
+    background: var(--tint);
+    border-radius: 6px;
+  }
+  .answer .label {
+    font-size: 11px;
+  }
+  .answer-text {
+    max-width: 880px;
+    font-family: var(--serif);
+    font-size: 25px;
+    line-height: 1.45;
+    letter-spacing: -0.015em;
+  }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 25px 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+  .stats div {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 5px;
+    padding-left: 32px;
+    border-left: 1px solid var(--border);
+  }
+  .stats div:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+  .stats dt {
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .stats dd {
+    font-family: var(--serif);
+    font-size: 38px;
+    line-height: 1.15;
+    letter-spacing: -0.035em;
+    font-variant-numeric: lining-nums;
+  }
+  .stats .accent dd {
+    color: var(--blue);
+  }
+
+  .facts {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .facts-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 56px;
+    align-items: start;
+  }
+  .lengths {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding-top: 20px;
+    border-top: 1px solid var(--rule);
+  }
+  figcaption {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .facts h3,
+  .use h3,
+  .cite h3 {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  figcaption p {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr) 104px;
+    align-items: center;
+    gap: 16px;
+  }
+  .bar-label {
+    font-family: var(--mono);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .track {
+    display: block;
+    height: 12px;
+    background: #cfd8f6;
+  }
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--blue);
+  }
+  .bar-value {
+    font-family: var(--mono);
+    font-size: 13px;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .mixes {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .mix {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 20px;
+    border-top: 1px solid var(--rule);
+  }
+  .mix-rows {
+    display: flex;
+    flex-direction: column;
+  }
+  .mix-rows li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 15px;
+  }
+  .mix-value {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--blue);
+  }
+
+  .examples {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .examples-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px 40px;
+  }
+  .examples-head p {
+    max-width: 440px;
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .docs {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .docs thead th {
+    padding: 0 16px 12px 0;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-align: left;
+    color: var(--muted);
+  }
+  .docs tbody th,
+  .docs tbody td {
+    padding: 13px 16px 13px 0;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: baseline;
+    font-size: 15px;
+  }
+  .docs .num {
+    text-align: right;
+  }
+  .doc-name {
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
+  .doc-words {
+    font-family: var(--mono);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .doc-lang,
+  .doc-topic {
+    white-space: nowrap;
+  }
+  .doc-files {
+    white-space: nowrap;
+  }
+  .doc-files a + a {
+    margin-left: 14px;
+  }
+  .table-note {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
+  .use {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px;
+  }
+  .use-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    padding-top: 22px;
+    border-top: 1px solid var(--rule);
+  }
+  .use-card p {
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .use-card > a {
+    font-size: 15px;
+  }
+  .related {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 15px;
+  }
+  .related .muted {
+    margin-left: 6px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .method {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .method-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 56px;
+    align-items: start;
+  }
+  .method-text,
+  .cite {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .method-text p,
+  .cite p {
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--muted);
+  }
+  .method-text .caution {
+    display: flex;
+    gap: 10px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .method-text > a,
+  .cite > a {
+    font-size: 15px;
+  }
+  .cite {
+    padding: 24px;
+    background: var(--tint);
+    border-radius: 6px;
+  }
+  .cite .cite-line {
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 960px) {
+    .facts-body,
+    .method-body {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 40px;
+    }
+    .use {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 32px;
+    }
+  }
+  @media (max-width: 720px) {
+    .stats {
+      grid-template-columns: 1fr 1fr;
+      gap: 20px 0;
+    }
+    .stats div,
+    .stats div:first-child {
+      padding: 0 0 0 16px;
+      border-left: 1px solid var(--border);
+    }
+    .stats div:nth-child(odd) {
+      padding-left: 0;
+      border-left: none;
+    }
+  }
+  @media (max-width: 640px) {
+    .heading h2 {
+      font-size: 30px;
+    }
+    .answer {
+      padding: 24px 20px;
+    }
+    .answer-text {
+      font-size: 21px;
+    }
+    .stats dd {
+      font-size: 30px;
+    }
+    .bar-row {
+      grid-template-columns: 88px minmax(0, 1fr) 92px;
+      gap: 10px;
+    }
+    .docs thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .docs tbody tr {
+      display: grid;
+      grid-template-columns: auto auto 1fr;
+      align-items: baseline;
+      gap: 6px 14px;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .docs tbody th,
+    .docs tbody td {
+      padding: 0;
+      border-bottom: none;
+      font-size: 14px;
+    }
+    .docs tbody .doc-name {
+      grid-column: 1 / -1;
+      font-size: 15px;
+    }
+    .docs .num {
+      text-align: left;
+    }
+    .docs .doc-files {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

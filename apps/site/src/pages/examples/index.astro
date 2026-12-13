@@ -1,0 +1,227 @@
+---
+import WidePageLayout from '../../layouts/WidePageLayout.astro';
+import PageIntro from '../../components/PageIntro.astro';
+import { absoluteUrl, routes } from '../../lib/routes';
+import { getPublishedExampleSlices } from '../../lib/data';
+import { MIN_EXAMPLES } from '../../lib/examples';
+
+const slices = await getPublishedExampleSlices();
+const ranked = [...slices].sort((a, b) => b.total - a.total);
+const fmt = (n: number) => n.toLocaleString('en-US');
+const documents = new Set(slices.flatMap((s) => s.rows.map((r) => r.id))).size;
+const largest = ranked[0];
+
+const title = `Real Word document examples by type: ${slices.length} kinds | docx-corpus`;
+const description = `Real examples of ${slices.length} kinds of Word documents from the public web, from meeting minutes to contracts, with measured lengths, languages and downloadable lists.`;
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'CollectionPage',
+      name: 'Real document examples',
+      description,
+      url: absoluteUrl(routes.examplesIndex()),
+      isPartOf: { '@type': 'WebSite', name: 'docx-corpus', url: absoluteUrl(routes.home()) },
+      hasPart: ranked.map((s) => ({
+        '@type': 'Dataset',
+        name: `${s.type.name} examples from docx-corpus`,
+        url: absoluteUrl(routes.example(s.type.slug)),
+      })),
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'docx-corpus', item: absoluteUrl(routes.home()) },
+        { '@type': 'ListItem', position: 2, name: 'Document examples', item: absoluteUrl(routes.examplesIndex()) },
+      ],
+    },
+  ],
+};
+---
+
+<WidePageLayout
+  title={title}
+  description={description}
+  canonicalPath={routes.examplesIndex()}
+  structuredData={structuredData}
+  bare
+>
+  <div class="page">
+    <PageIntro eyebrow="Real document examples" title="Document examples">
+      Real Word documents from the public web, grouped by what they are. Each page measures the documents of one kind and lists examples you can open.
+      <a slot="action" class="button" href={routes.browse()}>Browse documents <span aria-hidden="true">→</span></a>
+    </PageIntro>
+
+    <section class="list" aria-labelledby="list-title">
+      <div class="list-head">
+        <h2 id="list-title">{slices.length} document types</h2>
+        {largest && <p>{`From ${fmt(largest.total)} ${largest.type.plural} down to the ${MIN_EXAMPLES}-document minimum a page needs.`}</p>}
+      </div>
+      <div class="table-wrap">
+        <table class="types">
+          <thead>
+            <tr>
+              <th scope="col">Document type</th>
+              <th scope="col" class="num">Documents</th>
+              <th scope="col" class="num">Languages</th>
+              <th scope="col" class="num">Median words</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ranked.map((s) => (
+              <tr>
+                <th scope="row"><a href={routes.example(s.type.slug)}>{s.type.name} examples</a></th>
+                <td class="num">{fmt(s.total)}<span class="visually-hidden"> documents</span></td>
+                <td class="num">{s.languageCount}<span class="visually-hidden"> languages</span></td>
+                <td class="num">{s.quartiles ? fmt(s.quartiles[1]) : '–'}<span class="visually-hidden"> median words</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="note" aria-labelledby="note-title">
+      <h2 id="note-title"><span class="mark" aria-hidden="true"></span>How the pages are built</h2>
+      <p>Documents are matched to a type by words in their original filenames, in several languages, and counted only if the classifier labeled them. Counts are recomputed at every site build, and a type gets a page only once it has at least {MIN_EXAMPLES} documents. Filename matching misses generically named files and includes some false hits, so treat the numbers as estimates. The downloadable lists cover {fmt(documents)} distinct documents.</p>
+      <a href={routes.quality()}>Quality &amp; limitations <span aria-hidden="true">→</span></a>
+    </section>
+  </div>
+</WidePageLayout>
+
+<style>
+  h2,
+  p {
+    margin: 0;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 20px;
+    padding: 13px 20px;
+    background: var(--blue);
+    color: #fff;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .button:hover {
+    text-decoration: none;
+    background: #102d8f;
+  }
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .list-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 40px;
+  }
+  .list-head h2 {
+    font-family: var(--serif);
+    font-size: 34px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  .list-head p {
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .types {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .types thead th {
+    padding: 0 0 12px 16px;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-align: left;
+    color: var(--muted);
+  }
+  .types thead th:first-child {
+    padding-left: 0;
+  }
+  .types tbody th,
+  .types tbody td {
+    padding: 12px 0 12px 16px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    font-size: 16px;
+    font-weight: 400;
+  }
+  .types tbody th {
+    padding-left: 0;
+  }
+  .types thead .num,
+  .types tbody .num {
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .types thead .num {
+    font-size: 11px;
+  }
+  .note {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    max-width: 760px;
+    padding-top: 24px;
+    border-top: 1px solid var(--rule);
+  }
+  .note h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .mark {
+    width: 8px;
+    height: 8px;
+    background: var(--vermilion);
+  }
+  .note p {
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--muted);
+  }
+  .note a {
+    font-size: 15px;
+  }
+  @media (max-width: 640px) {
+    .list-head h2 {
+      font-size: 30px;
+    }
+    .types thead th:nth-child(3),
+    .types tbody td:nth-child(3) {
+      display: none;
+    }
+    .types tbody th,
+    .types tbody td {
+      font-size: 15px;
+    }
+  }
+</style>

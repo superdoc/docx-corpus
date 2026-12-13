@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc && cp -r node_modules dist/ && cd dist && zip -r ../function.zip .",
+    "build": "rm -rf dist function.zip && bun build index.ts --target node --format cjs --outfile dist/index.js && cd dist && zip -qr ../function.zip .",
     "deploy": "bun run build && aws lambda update-function-code --function-name cdx-filter --region us-east-1 --zip-file fileb://function.zip"
   },
   "dependencies": {

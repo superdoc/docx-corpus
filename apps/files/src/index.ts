@@ -57,7 +57,7 @@ export class UsageCounter extends DurableObject<Env> {
     return this.store.usage();
   }
 
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     try {
       this.store.close(new Date());
       await this.ctx.storage.setAlarm(nextClose(new Date()));
@@ -83,7 +83,7 @@ export class KeyCounter extends DurableObject<Env> {
     }
   }
 
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     const usage = this.store.unflushed();
     if (usage.length === 0) return;
     try {

@@ -54,7 +54,7 @@ test.each([
 test("deploy-site.yml deploys on a change to any shared file the site imports", async () => {
   const site = join(ROOT, "apps/site");
   const specifiers = new Set<string>();
-  const sources = [...new Bun.Glob("src/**/*.{ts,astro}").scanSync(site), "astro.config.mjs"];
+  const sources = [...new Bun.Glob("src/**/*.{ts,astro}").scanSync(site), "astro.config.ts"];
   for (const file of sources) {
     if (file.endsWith(".test.ts")) continue;
     const source = readFileSync(join(site, file), "utf8");

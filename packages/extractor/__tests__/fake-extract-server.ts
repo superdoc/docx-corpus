@@ -13,7 +13,8 @@ if (process.argv[2] === "hang-on-start") {
 }
 
 out({ ready: true });
-out({ initialized: true, extractor: "fake/1" });
+if (process.argv[2] === "nameless") out({ initialized: true, extractor: "" });
+else out({ initialized: true, extractor: "fake/1" });
 
 for await (const line of console) {
   const path = line.trim();

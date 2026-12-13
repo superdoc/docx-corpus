@@ -200,6 +200,46 @@ describe("extraction", () => {
     );
     expect(c.outputs("a")).toEqual([]);
   });
+
+  test("an error after a crash is recorded under the version of the fresh worker", async () => {
+    const c = corpus({ a: "crash" });
+    let starts = 0;
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      const worker = await fakePython();
+      const extractor = `fake/${++starts}`;
+      return {
+        extractor,
+        extract: async (path) => {
+          const result = await worker.extract(path);
+          return result.success ? { ...result, extractor } : result;
+        },
+        stop: () => worker.stop(),
+      };
+    };
+
+    await run(c, { startWorker });
+
+    expect(c.failures.map(({ extractor, error }) => ({ extractor, error }))).toEqual([
+      { extractor: "fake/2", error: WORKER_CRASHED },
+    ]);
+  });
+
+  test("a response naming another extractor than the worker's is recorded as an error", async () => {
+    const c = corpus({ a: "ok" });
+    const worker: ExtractionWorker = {
+      extractor: "fake/1",
+      extract: async () => ({ ...ok, extractor: "fake/2" }),
+      stop: async () => {},
+    };
+
+    await run(c, { startWorker: async () => worker });
+
+    expect(c.failures.map(({ extractor, error }) => ({ extractor, error }))).toEqual([
+      { extractor: "fake/1", error: "fake/2 answered for fake/1" },
+    ]);
+    expect(c.extractions).toEqual([]);
+    expect(c.outputs("a")).toEqual([]);
+  });
 });
 
 describe("schema", () => {
@@ -265,6 +305,18 @@ describe("worker crashes", () => {
 
     await expect(run(c, { startWorker: deadPython, workers: 2 })).rejects.toMatchObject({
       unprocessed: 2,
+      reason,
+    });
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+  });
+
+  test("a worker that does not name its extractor when initialized fails the run", async () => {
+    const c = corpus({ a: "ok" });
+    const nameless = pythonWorkerFactory([process.execPath, SERVER, "nameless"]);
+    const reason: unknown = expect.stringContaining("did not name itself");
+
+    await expect(run(c, { startWorker: nameless })).rejects.toMatchObject({
+      unprocessed: 1,
       reason,
     });
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });

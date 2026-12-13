@@ -365,13 +365,14 @@ async function processBatch(
       while (worker && !fatal) {
         const doc = queue.shift();
         if (!doc) break;
-        const { extractor } = worker;
+        let { extractor } = worker;
 
         let outcome = await attempt(doc, worker);
         if (outcome.kind === "worker-failed") {
           if (verbose) writeErrorLine(`  Worker failed on ${doc.id}: ${outcome.error}, retrying`);
           worker = await replace(worker);
           if (!worker) break;
+          extractor = worker.extractor;
           outcome = await attempt(doc, worker);
         }
         const workerUsable =

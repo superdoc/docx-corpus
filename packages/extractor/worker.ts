@@ -209,7 +209,7 @@ class PythonWorker implements ExtractionWorker {
     if (signal.initialized !== true) {
       throw new WorkerError("Python extractor did not signal initialized");
     }
-    if (typeof signal.extractor !== "string") {
+    if (typeof signal.extractor !== "string" || signal.extractor === "") {
       throw new WorkerError("Python extractor did not name itself when initialized");
     }
     return signal.extractor;

@@ -28,8 +28,7 @@
     "status": "confirmed",
     "title": "BetterOffice",
     "group": "editors",
-    "summary": "Fixed table cell spacing using a corpus document as the test file.",
-    "featured": true
+    "summary": "Fixed table cell spacing using a corpus document as the test file."
   },
   {
     "name": "plutext/docx4j",
@@ -39,7 +38,8 @@
     "status": "confirmed",
     "title": "docx4j (Plutext)",
     "group": "editors",
-    "summary": "Scored its PDF output against Word on 400 neurotic_docx_bench documents."
+    "summary": "Scored its PDF output against Word on 400 neurotic_docx_bench documents.",
+    "featured": true
   },
   {
     "name": "EvotecIT/OfficeIMO",
@@ -273,7 +273,8 @@
     "status": "confirmed",
     "title": "Wordcraft",
     "group": "editors",
-    "summary": "Measured its document compare against Word on 100 neurotic_docx_bench pairs."
+    "summary": "Measured its document compare against Word on 100 neurotic_docx_bench pairs.",
+    "featured": true
   },
   {
     "name": "raphaelmansuy/edgedoc",
@@ -323,8 +324,7 @@
     "status": "confirmed",
     "title": "neurotic_docx_bench",
     "group": "benchmarks",
-    "summary": "Scores DOCX converters and redline engines against Microsoft Word on corpus documents.",
-    "featured": true
+    "summary": "Scores DOCX converters and redline engines against Microsoft Word on corpus documents."
   },
   {
     "name": "arthrod/neurotic_docx_bench",
@@ -408,8 +408,7 @@
     "status": "confirmed",
     "title": "docx-bench (Vespper)",
     "group": "benchmarks",
-    "summary": "Packages 919 document-engineering tasks drawn mainly from corpus files.",
-    "featured": true
+    "summary": "Packages 919 document-engineering tasks drawn mainly from corpus files."
   },
   {
     "name": "marin-community/marin",
@@ -457,7 +456,8 @@
     "status": "confirmed",
     "title": "Cowork-Gym (arXiv 2610.17670)",
     "group": "research",
-    "summary": "Lists the corpus among the data sources for its synthesized work environments."
+    "summary": "Lists the corpus among the data sources for its synthesized work environments.",
+    "featured": true
   },
   {
     "name": "OS-Helix: Unifying GUI Interaction and Code Execution in Native Computer-Using Agents",
@@ -467,7 +467,8 @@
     "status": "confirmed",
     "title": "OS-Helix (arXiv 2610.22234)",
     "group": "research",
-    "summary": "Lists the corpus among the data sources for its computer-use agent tasks."
+    "summary": "Lists the corpus among the data sources for its computer-use agent tasks.",
+    "featured": true
   },
   {
     "name": "Beyond the Editing Canvas: Evidence Divergence in OOXML-to-LLM Ingestion",

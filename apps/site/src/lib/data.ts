@@ -287,7 +287,7 @@ export interface SampleDocument {
   filename: string | null;
   type: string;
   topic: string;
-  language: string | null;
+  language: string;
   confidence: number;
 }
 
@@ -298,7 +298,7 @@ function isSampleDocument(value: unknown): value is SampleDocument {
     isStringOrNull(value.filename) &&
     typeof value.type === "string" &&
     typeof value.topic === "string" &&
-    isStringOrNull(value.language) &&
+    typeof value.language === "string" &&
     typeof value.confidence === "number"
   );
 }
@@ -306,7 +306,8 @@ function isSampleDocument(value: unknown): value is SampleDocument {
 async function getSamples(column: FacetColumn, value: string, limit: number) {
   const rows = await sql`
     SELECT id, original_filename AS filename, document_type AS type,
-           document_topic AS topic, language, classification_confidence AS confidence
+           document_topic AS topic, ${languageCode} AS language,
+           classification_confidence AS confidence
     FROM documents
     WHERE status = 'uploaded' AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
     ORDER BY classification_confidence DESC NULLS LAST

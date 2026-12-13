@@ -4,6 +4,7 @@ import WidePageLayout from '../../layouts/WidePageLayout.astro';
 import StatsRow from '../../components/StatsRow.astro';
 import SamplesTable from '../../components/SamplesTable.astro';
 import SeeAlso from '../../components/SeeAlso.astro';
+import { UNKNOWN_LANGUAGE } from '@docx-corpus/shared/language';
 import { absoluteUrl, routes } from '../../lib/routes';
 import {
   getTopicFacets, getTypesForTopic, getLanguagesForTopic, getSamplesByTopic,
@@ -27,7 +28,11 @@ const [types, langs, samples] = await Promise.all([
 
 const label = topicFacet.label;
 const count = topicFacet.count;
-const topLangCodes = langs.languages.slice(0, 5).map(l => l.code).join(', ');
+const topLangCodes = langs.languages
+  .filter(l => l.code !== UNKNOWN_LANGUAGE)
+  .slice(0, 5)
+  .map(l => l.code)
+  .join(', ');
 const copy = TOPIC_COPY[topic];
 
 const title = `${label} Word documents: ${count.toLocaleString()} classified .docx files`;
@@ -135,7 +140,7 @@ const structuredData = {
           id: s.id,
           filename: s.filename ?? 'unknown',
           otherLabel: isDocumentType(s.type) ? TYPE_LABELS[s.type] : s.type,
-          language: s.language ?? '',
+          language: s.language,
           confidence: s.confidence,
         }))}
       />

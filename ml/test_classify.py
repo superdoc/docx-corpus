@@ -62,8 +62,11 @@ TEST_DATABASE_URL = database_url_for_tests()
 
 
 class DatabaseUrlForTestsTests(unittest.TestCase):
-    def url_for(self, value):
-        with mock.patch.dict(os.environ, {"TEST_DATABASE_URL": value}):
+    def url_for(self, value, env=None):
+        with mock.patch.dict(os.environ):
+            for key in TARGET_OVERRIDES:
+                os.environ.pop(f"PG{key.upper()}", None)
+            os.environ.update({"TEST_DATABASE_URL": value, **(env or {})})
             return database_url_for_tests()
 
     def test_unset_skips_the_database_tests(self):
@@ -97,6 +100,11 @@ class DatabaseUrlForTestsTests(unittest.TestCase):
         ]:
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self.url_for(url)
+
+    def test_libpq_environment_overrides_disqualify_a_local_host(self):
+        for env in [{"PGHOSTADDR": "192.0.2.1"}, {"PGSERVICE": "production"}]:
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                self.url_for("postgres://localhost/docx_corpus", env)
 
     def test_the_refusal_does_not_echo_credentials(self):
         for url in [

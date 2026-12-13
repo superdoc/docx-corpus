@@ -42,10 +42,55 @@ const accountScript = `(${runHeaderAccount.toString()})(${accountConfig});`;
       <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5"></circle><path d="M11.5 11.5L21 21M16 16L19 13M19 19L22 16"></path></svg>
       Sign in for a key
     </a>
-    <a class="account-button" href={routes.keys()}>
-      <span class="account-avatar" aria-hidden="true"><span class="account-initials"></span><img alt="" width="30" height="30" referrerpolicy="no-referrer" decoding="async" /></span>
-      <span class="account-label">Your keys</span>
-    </a>
+    <div class="account-menu">
+      <button type="button" class="account-button" aria-expanded="false" aria-controls="account-menu" aria-label="Your account">
+        <span class="account-avatar" aria-hidden="true"><span class="account-initials"></span><img alt="" width="30" height="30" referrerpolicy="no-referrer" decoding="async" /></span>
+        <span class="account-label">Your keys</span>
+      </button>
+      <div id="account-menu" class="account-panel" hidden>
+        <ul class="account-items">
+          <li><a href={routes.keys()}>Your keys</a></li>
+          <li><a href={routes.keyAnswers()}>Change your answers</a></li>
+          <li class="account-sign-out"><button type="button">Sign out</button></li>
+        </ul>
+        <p class="account-status" role="status"></p>
+      </div>
+    </div>
   </div>
 </header>
 <script is:inline set:html={accountScript}></script>
+<script>
+  import { setupAccountMenu, signOutEverywhere } from '../lib/account-menu';
+
+  const root = document.querySelector('.account-menu');
+  const button = root?.querySelector('.account-button');
+  const panel = root?.querySelector('.account-panel');
+  const signOut = root?.querySelector('.account-sign-out button');
+  const status = root?.querySelector('.account-status');
+  const signInLink = document.querySelector<HTMLElement>('.key-button');
+  if (
+    root instanceof HTMLElement &&
+    button instanceof HTMLButtonElement &&
+    panel instanceof HTMLElement &&
+    signOut instanceof HTMLButtonElement &&
+    status instanceof HTMLElement
+  ) {
+    setupAccountMenu(
+      {
+        root,
+        button,
+        panel,
+        links: root.querySelectorAll('.account-items a'),
+        signOut,
+        status,
+        signedIn: () => document.documentElement.classList.contains('signed-in'),
+        afterSignOut: () => signInLink?.focus(),
+      },
+      () =>
+        signOutEverywhere(import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY, async (key) => {
+          const { loadClerk } = await import('../lib/clerk');
+          return loadClerk(key);
+        }),
+    );
+  }
+</script>

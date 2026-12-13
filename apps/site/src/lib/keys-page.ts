@@ -498,7 +498,7 @@ async function start(): Promise<void> {
       if (firstTime) await createKey();
       else {
         await refresh();
-        element("edit-answers").focus();
+        element("keys-title").focus();
       }
     } catch (error) {
       message("answers-error", describe(error));
@@ -509,12 +509,7 @@ async function start(): Promise<void> {
 
   element("answers-cancel").addEventListener("click", () => {
     show("keys");
-    element("edit-answers").focus();
-  });
-
-  element("edit-answers").addEventListener("click", () => {
-    editAnswers(true);
-    element("name").focus();
+    element("keys-title").focus();
   });
 
   const createButton = elementOf("create-key", HTMLButtonElement);
@@ -536,12 +531,6 @@ async function start(): Promise<void> {
     } catch {
       message("copy-status", "Couldn't copy. Select the key and copy it yourself.");
     }
-  });
-
-  element("sign-out").addEventListener("click", async () => {
-    clearAccount();
-    await clerk.signOut();
-    window.location.reload();
   });
 
   window.addEventListener(ACCOUNT_CHANGE_EVENT, () => {

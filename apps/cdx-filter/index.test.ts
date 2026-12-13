@@ -10,6 +10,7 @@ import {
   commonCrawlClient,
   createHandler,
   type Deps,
+  envDeps,
 } from "./index";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -232,9 +233,17 @@ describe("CdxLineFilter", () => {
   });
 });
 
-async function withFakeR2(run: (deps: Deps) => Promise<void>): Promise<string[]> {
+async function withFakeR2(
+  run: (deps: Deps) => Promise<void>,
+  shard: Buffer = gzipSync(""),
+): Promise<string[]> {
   const requests: string[] = [];
   const server = createServer((req, res) => {
+    if (req.method === "GET") {
+      requests.push(`get ${req.url ?? ""}`);
+      res.end(shard);
+      return;
+    }
     let bytes = 0;
     req.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
@@ -280,6 +289,17 @@ async function withFakeR2(run: (deps: Deps) => Promise<void>): Promise<string[]>
 }
 
 describe("R2 upload", () => {
+  test("reads the shard from the commoncrawl bucket and uploads its candidates", async () => {
+    const shard = gzipMembers([cdxLine(1, DOCX, DOCX), cdxLine(2, "text/html", "text/html")], 1);
+    const requests = await withFakeR2(async (deps) => {
+      expect((await createHandler(deps)(EVENT)).records).toBe(1);
+    }, shard);
+    const [get, put, ...rest] = requests;
+    expect(get).toBe(`get /commoncrawl/${SHARD}?x-id=GetObject`);
+    expect(put).toMatch(/^put [1-9]\d*$/);
+    expect(rest).toEqual([]);
+  });
+
   test("writes an empty object for a shard without candidates", async () => {
     const requests = await withFakeR2(async (deps) => {
       const handle = createHandler({ ...deps, open: async () => Readable.from([gzipSync("")]) });
@@ -302,6 +322,19 @@ describe("R2 upload", () => {
       "create",
       "abort",
     ]);
+  });
+});
+
+describe("Lambda configuration", () => {
+  test("names the first missing R2 setting the way the CLI recognizes it", () => {
+    const env = {
+      R2_ACCOUNT_ID: "account",
+      R2_ACCESS_KEY_ID: "key",
+      R2_SECRET_ACCESS_KEY: "secret",
+    };
+    expect(() => envDeps({})).toThrow(/^R2_ACCOUNT_ID is not set$/);
+    expect(() => envDeps(env)).toThrow(/^R2_BUCKET_NAME is not set$/);
+    expect(Object.keys(envDeps({ ...env, R2_BUCKET_NAME: "bucket" }))).toEqual(["open", "upload"]);
   });
 });
 

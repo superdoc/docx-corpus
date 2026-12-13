@@ -121,28 +121,29 @@ export function awsDeps(commoncrawl: S3Client, r2: S3Client, bucket: string): De
 export const commonCrawlClient = () =>
   new S3Client({ region: "us-east-1", retryMode: "adaptive", maxAttempts: CC_MAX_ATTEMPTS });
 
-function requiredEnv(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is not set`);
-  return value;
+export function envDeps(env: Record<string, string | undefined>): Deps {
+  const required = (name: string): string => {
+    const value = env[name];
+    if (!value) throw new Error(`${name} is not set`);
+    return value;
+  };
+  return awsDeps(
+    commonCrawlClient(),
+    new S3Client({
+      region: "auto",
+      endpoint: `https://${required("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
+      credentials: {
+        accessKeyId: required("R2_ACCESS_KEY_ID"),
+        secretAccessKey: required("R2_SECRET_ACCESS_KEY"),
+      },
+    }),
+    required("R2_BUCKET_NAME"),
+  );
 }
 
 let handle: ReturnType<typeof createHandler> | undefined;
 
 export async function handler(event: unknown): Promise<CdxFilterResponse> {
-  handle ??= createHandler(
-    awsDeps(
-      commonCrawlClient(),
-      new S3Client({
-        region: "auto",
-        endpoint: `https://${requiredEnv("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
-        credentials: {
-          accessKeyId: requiredEnv("R2_ACCESS_KEY_ID"),
-          secretAccessKey: requiredEnv("R2_SECRET_ACCESS_KEY"),
-        },
-      }),
-      requiredEnv("R2_BUCKET_NAME"),
-    ),
-  );
+  handle ??= createHandler(envDeps(process.env));
   return handle(event);
 }

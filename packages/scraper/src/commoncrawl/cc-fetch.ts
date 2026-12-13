@@ -7,7 +7,7 @@ import {
   type R2Config,
 } from "@docx-corpus/shared";
 import { type Admission, type Congestion, createAdmission } from "../admission";
-import { documentKey } from "../core";
+import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { isAuthError, lambdaAuthError, lambdaConfigError, r2AuthError } from "../fatal-errors";
 import { type FetchedRecord, SourceError, type WarcSource } from "../source";
 import {

@@ -24,6 +24,7 @@ import {
   type Topic,
   TYPE_LABELS,
 } from "@docx-corpus/shared/taxonomy";
+import { documentUrl } from "@docx-corpus/shared/storage/keys";
 import { logWorkerError } from "@docx-corpus/shared/worker-log";
 
 export type Row = Record<string, unknown>;
@@ -170,7 +171,6 @@ const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
 const LANG_PATTERN = new RegExp(`^(?:[a-z]{2}|${UNKNOWN_LANGUAGE})$`);
 const MAX_PAGE = 100_000;
 const MAX_LIMIT = 100;
-const R2_BASE = "https://docxcorp.us/documents/";
 const MANIFEST_MAX_URLS = 2_000_000;
 const IDS_PER_QUERY_UNDER_NEON_64MB_RESPONSE_CAP = 50_000;
 
@@ -371,11 +371,7 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
         return handleSignedManifest(authorization, deps, filters, isHead);
       }
       if (isHead) return new Response(null, { status: 200, headers: manifestHeaders(filters) });
-      return streamManifestInKeysetPages(
-        deps.query,
-        filters,
-        async (id) => `${R2_BASE}${id}.docx\n`,
-      );
+      return streamManifestInKeysetPages(deps.query, filters, async (id) => `${documentUrl(id)}\n`);
     }
     default:
       return json({ error: "Not found" }, 404);
@@ -609,7 +605,7 @@ async function handleSignedManifest(
   return streamManifestInKeysetPages(
     deps.query,
     filters,
-    async (id) => `${R2_BASE}${id}.docx?${await signDocumentQuery(signingKey, id, exp, kid)}\n`,
+    async (id) => `${documentUrl(id)}?${await signDocumentQuery(signingKey, id, exp, kid)}\n`,
     headers,
   );
 }

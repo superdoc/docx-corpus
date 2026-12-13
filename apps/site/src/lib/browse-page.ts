@@ -23,6 +23,7 @@ import {
 } from "./browse-render";
 import { type BrowseActions, type BrowseView, createBrowse } from "./browse";
 import { isRecord } from "@docx-corpus/shared/is-record";
+import { documentUrl } from "@docx-corpus/shared/storage/keys";
 
 declare global {
   interface Window {
@@ -50,7 +51,6 @@ type Kind<T> = abstract new (...args: never[]) => T;
 
 const SUPERDOC_CSS = "https://cdn.jsdelivr.net/npm/superdoc/dist/style.css";
 const SUPERDOC_JS = "https://cdn.jsdelivr.net/npm/superdoc/dist/superdoc.umd.js";
-const DOCUMENTS_BASE = "https://docxcorp.us/documents/";
 
 function element(id: string): HTMLElement {
   const found = document.getElementById(id);
@@ -121,7 +121,7 @@ async function downloadPreview(url: string): Promise<Blob | "limit"> {
 }
 
 function openPreview(docId: string, filename: string): void {
-  const url = `${DOCUMENTS_BASE}${docId}.docx`;
+  const url = documentUrl(docId);
   const name = filename || "unknown.docx";
   const token = ++previewToken;
   const loading = element("preview-loading");

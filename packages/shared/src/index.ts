@@ -17,8 +17,6 @@ export {
   createLocalStorage,
   createR2Client,
   createR2Storage,
-  DOCUMENTS_PREFIX,
-  EXTRACTED_PREFIX,
   isMissingObjectError,
   type R2Config,
   type Storage,

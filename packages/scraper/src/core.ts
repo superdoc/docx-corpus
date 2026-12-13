@@ -1,5 +1,3 @@
-import { DOCUMENTS_PREFIX } from "@docx-corpus/shared/storage/keys";
-
 export {
   CC_FETCH_FUNCTION,
   CC_FETCH_MAX_RECORDS,
@@ -46,5 +44,3 @@ export {
   inspectDocx,
   validateDocx,
 } from "./validation";
-
-export const documentKey = (sha256: string) => `${DOCUMENTS_PREFIX}/${sha256}.docx`;

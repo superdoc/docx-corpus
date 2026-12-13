@@ -12,6 +12,7 @@ on:
       - "packages/shared/src/taxonomy.ts"
       - "packages/shared/src/is-record.ts"
       - "packages/shared/src/neon.ts"
+      - "packages/shared/src/storage/keys.ts"
       - "packages/shared/package.json"
       - "bun.lock"
 

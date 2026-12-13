@@ -12,7 +12,6 @@ import {
   type Congestion,
   createAdmission,
   decodeWarcBytes,
-  documentKey,
   inspectDocx,
   isThrottleError,
   jitteredBackoff,
@@ -23,6 +22,7 @@ import {
   THROTTLE_ERROR_NAMES,
   warcRange,
 } from "@docx-corpus/scraper/core";
+import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { logLambda } from "./lambda-log";
 
 const COMMONCRAWL_BUCKET = "commoncrawl";

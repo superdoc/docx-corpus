@@ -11,6 +11,7 @@ import {
   isTopic,
   type Topic,
 } from "@docx-corpus/shared/taxonomy";
+import { documentUrl, extractedTextUrl } from "@docx-corpus/shared/storage/keys";
 
 export interface FilenameMatch {
   include: readonly string[];
@@ -1442,14 +1443,6 @@ function csvField(value: string | number | null): string {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-export function documentUrl(id: string): string {
-  return `https://docxcorp.us/documents/${id}.docx`;
-}
-
-export function textUrl(id: string): string {
-  return `https://docxcorp.us/extracted/${id}.txt`;
-}
-
 export function examplesCsv(rows: readonly ExampleDocument[]): string {
   const lines = rows.map((r) =>
     [
@@ -1461,7 +1454,7 @@ export function examplesCsv(rows: readonly ExampleDocument[]): string {
       r.words,
       r.confidence,
       documentUrl(r.id),
-      textUrl(r.id),
+      extractedTextUrl(r.id),
     ]
       .map(csvField)
       .join(","),

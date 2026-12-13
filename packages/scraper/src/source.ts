@@ -2,7 +2,7 @@ import type { Storage } from "@docx-corpus/shared";
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
 import type { WarcResult } from "./commoncrawl/warc-record";
-import { documentKey } from "./core";
+import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { inspectDocx } from "./validation";
 
 export type FetchWarcRecord = (record: CdxRecord, options: FetchOptions) => Promise<WarcResult>;

@@ -1,6 +1,7 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
 import CodeCard from '../components/CodeCard.astro';
+import { documentUrl } from '@docx-corpus/shared/storage/keys';
 import { routes } from '../lib/routes';
 
 const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=keys';
@@ -186,7 +187,7 @@ const BUILDING = [
           <div class="use-code">
             <CodeCard label="One file" tool="curl">
               <pre><code><span class="cmd">curl</span> -H <span class="str">"Authorization: Bearer $DOCXCORPUS_KEY"</span> \
-  -fO <span class="str">"https://docxcorp.us/documents/&#123;id&#125;.docx"</span></code></pre>
+  -fO <span class="str">"{documentUrl('{id}')}"</span></code></pre>
             </CodeCard>
             <p>Signed manifest URLs count as your downloads, so keep them private. If a key or manifest leaks, revoke the key here. Downloads stop within a few minutes.</p>
           </div>

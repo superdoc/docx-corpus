@@ -321,14 +321,9 @@ describe.skipIf(!url)("processRecord outcomes", () => {
 
     beforeEach(async () => {
       correctedId = await computeHash(DOCX);
-      await sql`DELETE FROM document_corrections`;
       await sql`
-        INSERT INTO documents (id, source_url, crawl_id, status)
-        VALUES (${RAW_ID}, ${URL_A}, 'C0', 'uploaded')
-      `;
-      await sql`
-        INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)
-        VALUES (${RAW_ID}, ${correctedId}, 'corrected', NOW())
+        INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+        VALUES (${RAW_ID}, ${URL_A}, 'C0', 'uploaded', ${correctedId})
       `;
     });
 
@@ -366,14 +361,8 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       ]);
     });
 
-    test("count as new while the original URL still serves the uncorrected bytes", async () => {
-      await sql`UPDATE document_corrections SET served_at = NULL`;
-      await run(URL_B, "C1", returns(DOCX));
-      expect(await outcomes()).toEqual(["uploaded"]);
-    });
-
-    test("count as new when the correction was not made", async () => {
-      await sql`UPDATE document_corrections SET status = 'skipped', corrected_id = NULL`;
+    test("count as new while the original URL serves other bytes", async () => {
+      await sql`UPDATE documents SET served_sha256 = NULL WHERE id = ${RAW_ID}`;
       await run(URL_B, "C1", returns(DOCX));
       expect(await outcomes()).toEqual(["uploaded"]);
     });
@@ -385,7 +374,6 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     beforeEach(async () => {
       removedId = await computeHash(DOCX);
       stored.length = 0;
-      await sql`DELETE FROM document_corrections`;
       await sql`
         INSERT INTO documents (id, source_url, crawl_id, status, removed_at, removal_reason, served_sha256)
         VALUES (${removedId}, ${URL_A}, 'C0', 'removed', NOW(), 'Owner request', ${removedId})
@@ -432,10 +420,6 @@ describe.skipIf(!url)("processRecord outcomes", () => {
 
     test("is not stored again as the corrected bytes it served", async () => {
       await sql`UPDATE documents SET id = 'raw-id', source_url = ${URL_C} WHERE id = ${removedId}`;
-      await sql`
-        INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)
-        VALUES ('raw-id', ${removedId}, 'corrected', NOW())
-      `;
       await run(URL_B, "C1", returns(DOCX));
       expect(stored).toEqual([]);
       const [row] = rows(

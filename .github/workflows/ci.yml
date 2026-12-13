@@ -116,9 +116,6 @@ jobs:
       - name: Test (label records)
         run: uv run --locked python -I ml/test_label_records.py
 
-      - name: Test (Hugging Face card)
-        run: uv run --locked python -I ml/test_export_hf.py
-
       - name: Load schema
         run: psql -v ON_ERROR_STOP=1 postgres://postgres:postgres@localhost:5432/docx_corpus -f db/schema.sql
 
@@ -136,6 +133,11 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
         run: uv run --locked python -I ml/test_backfill_labels.py
+
+      - name: Test (Hugging Face export)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
+        run: uv run --locked python -I ml/test_export_hf.py
 
       # The fixer is stdlib-only, so run it on the runner's Python, outside the ml environment.
       - name: Test (WARC fixer)

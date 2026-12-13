@@ -1,4 +1,5 @@
 import { loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
+import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
 import { parseFlags, positiveInt } from "../flags";
 
@@ -54,11 +55,15 @@ export async function runRepairExtraction(
   const { log } = deps;
   const sql = new SQL({ url: deps.databaseUrl(), max: 1 });
   try {
-    const byError = await sql.unsafe<{ status: string; extraction_error: string; count: number }[]>(
-      `SELECT status, extraction_error, COUNT(*)::int AS count FROM documents
-       WHERE ${BOTH}
-       GROUP BY status, extraction_error
-       ORDER BY count DESC, status, extraction_error`,
+    const byError = rows(
+      "repair-extraction counts",
+      { status: text, extraction_error: text, count: integer },
+      await sql.unsafe(
+        `SELECT status, extraction_error, COUNT(*)::int AS count FROM documents
+         WHERE ${BOTH}
+         GROUP BY status, extraction_error
+         ORDER BY count DESC, status, extraction_error`,
+      ),
     );
     const total = byError.reduce((sum, row) => sum + row.count, 0);
     log(`Documents with both extracted_at and extraction_error: ${total}`);
@@ -76,21 +81,25 @@ export async function runRepairExtraction(
     let after = "";
     let cleared = 0;
     for (;;) {
-      const [result] = await sql.unsafe<{ cleared: number; last: string | null }[]>(
-        `WITH batch AS (
-           SELECT id FROM documents
-           WHERE ${BOTH} AND id > $1
-           ORDER BY id
-           LIMIT $2
-           FOR UPDATE
-         ),
-         cleared AS (
-           UPDATE documents AS d SET extraction_error = NULL
-           FROM batch WHERE d.id = batch.id
-           RETURNING d.id
-         )
-         SELECT (SELECT COUNT(*)::int FROM cleared) AS cleared, (SELECT MAX(id) FROM batch) AS last`,
-        [after, batch],
+      const [result] = rows(
+        "repair-extraction batch",
+        { cleared: integer, last: nullable(text) },
+        await sql.unsafe(
+          `WITH batch AS (
+             SELECT id FROM documents
+             WHERE ${BOTH} AND id > $1
+             ORDER BY id
+             LIMIT $2
+             FOR UPDATE
+           ),
+           cleared AS (
+             UPDATE documents AS d SET extraction_error = NULL
+             FROM batch WHERE d.id = batch.id
+             RETURNING d.id
+           )
+           SELECT (SELECT COUNT(*)::int FROM cleared) AS cleared, (SELECT MAX(id) FROM batch) AS last`,
+          [after, batch],
+        ),
       );
       if (!result?.last) break;
       cleared += result.cleared;

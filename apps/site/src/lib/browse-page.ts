@@ -208,9 +208,13 @@ function scrollToExplore(): void {
   element("explore").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function onClick(root: ParentNode, selector: string, handle: (target: HTMLElement) => void): void {
+function onClick(
+  root: ParentNode,
+  selector: string,
+  handle: (target: HTMLElement, event: MouseEvent) => void,
+): void {
   for (const target of root.querySelectorAll<HTMLElement>(selector)) {
-    target.addEventListener("click", () => handle(target));
+    target.addEventListener("click", (event) => handle(target, event));
   }
 }
 
@@ -241,7 +245,8 @@ function domView(actions: BrowseActions): BrowseView {
     showDocuments(result) {
       element("explore-count").textContent = `${fmt(result.total)} results`;
       tbody.innerHTML = tableHtml(result.documents);
-      onClick(tbody, ".doc-link[data-doc-id]", (link) => {
+      onClick(tbody, ".doc-link[data-doc-id]", (link, event) => {
+        event.preventDefault();
         openPreview(link.dataset.docId ?? "", link.dataset.docName ?? "");
       });
       pager.innerHTML = paginationHtml(result.total, result.page);

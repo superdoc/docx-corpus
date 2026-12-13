@@ -506,6 +506,8 @@ describe("caching", () => {
 });
 
 describe.skipIf(!testDatabaseUrl())("published documents", () => {
+  const CLEAN = "c".repeat(64);
+  const OTHER = "0".repeat(64);
   let sql: SQL;
   let query: HandlerDeps["query"];
 
@@ -515,24 +517,18 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
     sql = new SQL({ url });
     query = (text, params) => sql.unsafe(text, params);
     await sql`DELETE FROM documents`;
-    await sql`DELETE FROM document_corrections`;
     await sql`
       INSERT INTO documents (id, source_url, crawl_id, status, document_type, document_topic,
-                             language, classification_confidence) VALUES
-        ('raw', 'https://a.example/1.docx', 'C1', 'uploaded', 'legal', 'finance', 'en', 0.9),
-        ('clean', 'https://b.example/1.docx', 'C2', 'duplicate', 'legal', 'finance', 'en', 0.8),
-        ('other', 'https://c.example/2.docx', 'C1', 'uploaded', 'forms', 'finance', 'en', 0.7)
+                             language, classification_confidence, served_sha256) VALUES
+        ('raw', 'https://a.example/1.docx', 'C1', 'uploaded', 'legal', 'finance', 'en', 0.9, ${CLEAN}),
+        ('clean', 'https://b.example/1.docx', 'C2', 'duplicate', 'legal', 'finance', 'en', 0.8, ${CLEAN}),
+        ('other', 'https://c.example/2.docx', 'C1', 'uploaded', 'forms', 'finance', 'en', 0.7, ${OTHER})
     `;
     await sql`
       INSERT INTO documents (id, source_url, crawl_id, status, document_type, document_topic,
                              language, classification_confidence, removed_at, removal_reason) VALUES
         ('gone', 'https://d.example/3.docx', 'C1', 'removed', 'reports', 'healthcare', 'de', 0.95,
          NOW(), 'Owner request')
-    `;
-    await sql`
-      INSERT INTO document_corrections (raw_id, corrected_id, status, served_at) VALUES
-        ('raw', 'clean', 'corrected', NOW()),
-        ('other', 'other-corrected', 'corrected', NULL)
     `;
   });
 
@@ -560,8 +556,10 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
 
   test("/documents breaks confidence ties by id across pages", async () => {
     await sql`
-      INSERT INTO documents (id, source_url, crawl_id, status, document_type, classification_confidence)
-      SELECT 'tie-' || n, 'https://example.org/' || n || '.docx', 'ties', 'uploaded', 'reports', 0.9
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, classification_confidence,
+                             served_sha256)
+      SELECT 'tie-' || n, 'https://example.org/' || n || '.docx', 'ties', 'uploaded', 'reports', 0.9,
+             repeat(n::text, 64)
       FROM generate_series(9, 1, -1) AS n
     `;
     try {
@@ -580,15 +578,15 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
   test("/documents gives the SHA-256 of the bytes each download serves", async () => {
     const body = await jsonBody(await get("/documents"));
     expect(body.documents).toMatchObject([
-      { id: "raw", sha256: "clean" },
-      { id: "other", sha256: "other" },
+      { id: "raw", sha256: CLEAN },
+      { id: "other", sha256: OTHER },
     ]);
   });
 
   test("/documents leaves documents without a topic out of the topic facet", async () => {
     await sql`
-      INSERT INTO documents (id, source_url, crawl_id, status, document_type, language)
-      VALUES ('no-topic', 'https://d.example/3.docx', 'C1', 'uploaded', 'forms', 'en')
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, language, served_sha256)
+      VALUES ('no-topic', 'https://d.example/3.docx', 'C1', 'uploaded', 'forms', 'en', ${OTHER})
     `;
     try {
       const body = await jsonBody(await get("/documents"));

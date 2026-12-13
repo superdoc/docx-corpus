@@ -1,4 +1,12 @@
-import type { BrowseApi, ClearKey, DocumentsPage, Facets, FilterKey, Filters } from "./browse-api";
+import {
+  type BrowseApi,
+  type ClearKey,
+  type DocumentsPage,
+  type Facets,
+  type FilterKey,
+  type Filters,
+  hasActiveFilters,
+} from "./browse-api";
 
 export interface BrowseView {
   showSkeletons(): void;
@@ -29,16 +37,31 @@ export function createBrowse(
 ): Browse {
   let filters: Filters = { ...initial };
   let currentPage = 1;
+  let latestRequest = 0;
+  let latestFailed = false;
+  let facetsDrawn = false;
+  let corpusFacets: Facets | null = null;
+
+  function showCorpusFacetsIfNoneDrawn(): void {
+    if (corpusFacets && latestFailed && !facetsDrawn) view.showFacets(corpusFacets, filters);
+  }
 
   async function loadDocuments(): Promise<void> {
+    const request = ++latestRequest;
     view.showLoading();
     view.showFilters(filters);
     try {
       const result = await api.documents(filters, currentPage);
+      if (request !== latestRequest) return;
+      latestFailed = false;
       view.showDocuments(result);
       view.showFacets(result.facets, filters);
+      facetsDrawn = true;
     } catch {
+      if (request !== latestRequest) return;
+      latestFailed = true;
       view.showDocumentsError();
+      showCorpusFacetsIfNoneDrawn();
     }
   }
 
@@ -73,8 +96,9 @@ export function createBrowse(
     async start() {
       view.showSkeletons();
       view.showLoading();
-      const [stats] = await Promise.all([api.stats(), loadDocuments()]);
-      if (stats) view.showFacets(stats, filters);
+      [corpusFacets] = await Promise.all([api.stats(), loadDocuments()]);
+      if (corpusFacets && !hasActiveFilters(filters)) view.showFacets(corpusFacets, filters);
+      else showCorpusFacetsIfNoneDrawn();
     },
   };
 }

@@ -107,3 +107,122 @@ test("changing a filter toggles it, resets to page 1 and refetches", async () =>
   expect(browse.filters()).toEqual({ ...NONE, lang: "en" });
   expect(browse.page()).toBe(1);
 });
+
+test("with a filter in the URL, facets come from the filtered /documents response, not /stats", async () => {
+  const { api } = fakeApi(Promise.resolve(CORPUS), async () => page(30));
+  const view = recordingView();
+  await createBrowse(api, view.view, { ...NONE, type: "legal" }).start();
+  expect(view.shownFacets).toEqual([FILTERED]);
+});
+
+test("a filter chosen before /stats arrives keeps the filtered facets", async () => {
+  const { promise: stats, resolve: resolveStats } = Promise.withResolvers<Facets>();
+  const { api } = fakeApi(stats, async ({ filters }) => ({
+    ...page(filters.type ? 30 : 120),
+    facets: filters.type ? FILTERED : CORPUS,
+  }));
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, NONE);
+  const started = browse.start();
+  await Promise.resolve();
+  browse.toggle("type", "legal");
+  await Promise.resolve();
+  resolveStats(CORPUS);
+  await started;
+  expect(view.shownFacets.at(-1)).toBe(FILTERED);
+});
+
+test("a slow response for filters the reader has left does not overwrite the current ones", async () => {
+  const { promise: unfiltered, resolve: resolveUnfiltered } =
+    Promise.withResolvers<DocumentsPage>();
+  const { api } = fakeApi(Promise.resolve(null), ({ filters }) =>
+    filters.type ? Promise.resolve(page(30)) : unfiltered,
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, NONE);
+  const started = browse.start();
+  browse.toggle("type", "legal");
+  await Promise.resolve();
+  resolveUnfiltered({ ...page(120), facets: CORPUS });
+  await started;
+  expect(view.calls.filter((call) => call.startsWith("documents"))).toEqual(["documents 30"]);
+  expect(view.shownFacets).toEqual([FILTERED]);
+});
+
+test("a failure for filters the reader has left does not replace the current results", async () => {
+  const { promise: unfiltered, reject: rejectUnfiltered } = Promise.withResolvers<DocumentsPage>();
+  const { api } = fakeApi(Promise.resolve(null), ({ filters }) =>
+    filters.type ? Promise.resolve(page(30)) : unfiltered,
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, NONE);
+  const started = browse.start();
+  browse.toggle("type", "legal");
+  await Promise.resolve();
+  rejectUnfiltered(new Error("HTTP 500"));
+  await started;
+  expect(view.calls).not.toContain("error");
+  expect(view.calls).toContain("documents 30");
+});
+
+test("filters cleared back to none before /stats arrives show the corpus-wide facets", async () => {
+  const { promise: stats, resolve: resolveStats } = Promise.withResolvers<Facets>();
+  const { api } = fakeApi(stats, async ({ filters }) => ({
+    ...page(filters.type ? 30 : 120),
+    facets: filters.type ? FILTERED : CORPUS,
+  }));
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, { ...NONE, type: "legal" });
+  const started = browse.start();
+  browse.clear("type");
+  await Promise.resolve();
+  const corpus = facets(120);
+  resolveStats(corpus);
+  await started;
+  expect(view.shownFacets).toContain(corpus);
+});
+
+test("with a filter in the URL and /documents down, /stats still replaces the skeleton facets", async () => {
+  const { api } = fakeApi(Promise.resolve(CORPUS), () => Promise.reject(new Error("HTTP 500")));
+  const view = recordingView();
+  await createBrowse(api, view.view, { ...NONE, type: "legal" }).start();
+  expect(view.calls).toContain("error");
+  expect(view.shownFacets).toEqual([CORPUS]);
+});
+
+test("/stats does not replace facets an earlier filtered response drew when a later one fails", async () => {
+  const { promise: stats, resolve: resolveStats } = Promise.withResolvers<Facets>();
+  const { api } = fakeApi(stats, ({ filters }) =>
+    filters.topic ? Promise.reject(new Error("HTTP 500")) : Promise.resolve(page(30)),
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, { ...NONE, type: "legal" });
+  const started = browse.start();
+  await Bun.sleep(0);
+  browse.toggle("topic", "finance");
+  await Bun.sleep(0);
+  resolveStats(CORPUS);
+  await started;
+  expect(view.calls).toContain("error");
+  expect(view.shownFacets).toEqual([FILTERED]);
+});
+
+test("a replacement request that fails after /stats arrived still replaces the skeleton facets", async () => {
+  const { promise: original, resolve: resolveOriginal } = Promise.withResolvers<DocumentsPage>();
+  const { promise: replacement, reject: rejectReplacement } =
+    Promise.withResolvers<DocumentsPage>();
+  const { api } = fakeApi(Promise.resolve(CORPUS), ({ filters }) =>
+    filters.topic ? original : replacement,
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, { ...NONE, type: "legal", topic: "finance" });
+  const started = browse.start();
+  browse.clear("topic");
+  resolveOriginal(page(30));
+  await started;
+  expect(view.shownFacets).toEqual([]);
+  rejectReplacement(new Error("HTTP 500"));
+  await Bun.sleep(0);
+  expect(view.calls).toContain("error");
+  expect(view.shownFacets).toEqual([CORPUS]);
+});

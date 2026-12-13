@@ -10,6 +10,7 @@ import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { publicUrl } from "@docx-corpus/shared/storage/keys";
 
 const URL_A = "https://a.example/1.docx";
 const URL_B = "https://b.example/1.docx";
@@ -158,7 +159,7 @@ describe("corpus takedown", () => {
   });
 
   test("--sweep --delete deletes the files of removed documents and changes no rows", async () => {
-    const { deps, calls } = fakeDeps(plan);
+    const { deps, calls, output } = fakeDeps(plan);
     await runTakedown(["--sweep", "--delete"], deps);
     expect(calls).toEqual([
       "delete documents/gone.docx",
@@ -166,6 +167,11 @@ describe("corpus takedown", () => {
       "delete extracted/gone.json",
       "close",
     ]);
+    expect(output.slice(output.indexOf("Purge these URLs from the CDN cache:") + 1)).toEqual(
+      ["documents/gone.docx", "extracted/gone.txt", "extracted/gone.json"].map(
+        (key) => `  ${publicUrl(key)}`,
+      ),
+    );
   });
 
   test("--sweep takes no target", async () => {

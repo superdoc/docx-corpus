@@ -188,6 +188,8 @@ async function sweep(apply: boolean, deps: TakedownDeps) {
     }
     for (const key of keys) await storage.delete(key);
     log(`Deleted ${keys.length} files.`);
+    log("Purge these URLs from the CDN cache:");
+    for (const key of keys) log(`  ${publicUrl(key)}`);
   } finally {
     await db.close();
   }

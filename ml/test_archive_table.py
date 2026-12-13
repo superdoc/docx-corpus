@@ -1,6 +1,6 @@
 """
-stdlib unittest tests for archive-table.py. They need TEST_DATABASE_URL and replace the rows of
-document_corrections and document_fonts there.
+stdlib unittest tests for archive-table.py. They need TEST_DATABASE_URL, where they create the
+tables they archive in a schema of their own.
 
 Run with:
   uv run --project ml python -I ml/test_archive_table.py
@@ -18,6 +18,7 @@ from unittest import mock
 
 import psycopg2
 import pyarrow.parquet as pq
+from psycopg2.extensions import make_dsn
 
 spec = importlib.util.spec_from_file_location(
     "archive_table", Path(__file__).resolve().parent / "archive-table.py"
@@ -28,18 +29,46 @@ spec.loader.exec_module(archive_table)
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 SERVED_AT = datetime(2026, 5, 20, 12, 30, 15, 123456, tzinfo=UTC)
+SCHEMA = f"archive_test_{os.getpid()}"
+
+TABLES = """
+CREATE TABLE document_corrections (
+    raw_id TEXT PRIMARY KEY,
+    corrected_id TEXT,
+    status TEXT NOT NULL,
+    reason TEXT,
+    raw_file_size_bytes BIGINT,
+    corrected_file_size_bytes BIGINT,
+    correction_type TEXT NOT NULL DEFAULT 'warc_trailing_crlf',
+    inspected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    corrected_at TIMESTAMPTZ,
+    served_at TIMESTAMPTZ
+);
+CREATE TABLE document_fonts (
+    document_id VARCHAR(255) PRIMARY KEY,
+    primary_font TEXT,
+    theme_minor_font TEXT,
+    theme_major_font TEXT,
+    declared_fonts TEXT[],
+    scan_status TEXT NOT NULL,
+    scan_error TEXT,
+    scanned_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class ArchiveTableTest(unittest.TestCase):
     def setUp(self):
-        self.conn = psycopg2.connect(TEST_DATABASE_URL)
+        self.dsn = make_dsn(TEST_DATABASE_URL, options=f"-c search_path={SCHEMA}")
+        self.conn = psycopg2.connect(self.dsn)
         self.conn.autocommit = True
         self.dir = tempfile.TemporaryDirectory()
         self.path = Path(self.dir.name) / "archive" / "corrections.parquet"
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM document_corrections")
-            cur.execute("DELETE FROM document_fonts")
+            cur.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
+            cur.execute(f"CREATE SCHEMA {SCHEMA}")
+            cur.execute(TABLES)
             for n in range(5):
                 cur.execute(
                     "INSERT INTO document_corrections (raw_id, corrected_id, status, reason,"
@@ -63,15 +92,14 @@ class ArchiveTableTest(unittest.TestCase):
 
     def tearDown(self):
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM document_corrections")
-            cur.execute("DELETE FROM document_fonts")
+            cur.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
         self.conn.close()
         self.dir.cleanup()
 
     def run_script(self, *args: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with (
-            mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}),
+            mock.patch.dict(os.environ, {"DATABASE_URL": self.dsn}),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):

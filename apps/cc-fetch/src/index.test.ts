@@ -568,6 +568,15 @@ describe("cc-fetch's event", () => {
       { getRange: async () => gzippedWarc(html) },
       { getRange: async () => Promise.reject(new Error("socket hang up")) },
       {
+        getRange: async () =>
+          Promise.reject(
+            Object.assign(new Error("Access Denied"), {
+              name: "AccessDenied",
+              $metadata: { httpStatusCode: 403 },
+            }),
+          ),
+      },
+      {
         put: async () => {
           throw new Error("socket hang up");
         },
@@ -582,10 +591,12 @@ describe("cc-fetch's event", () => {
       "exists",
       "invalid",
       "fetch_failed",
+      "fetch_failed",
       "storage_failed",
     ]);
     for (const result of results) {
-      expect(parseCcFetchResult(JSON.parse(JSON.stringify(result)))).toEqual(result);
+      const wire = JSON.stringify(result);
+      expect(JSON.stringify(parseCcFetchResult(JSON.parse(wire)))).toBe(wire);
     }
   });
 });

@@ -87,11 +87,12 @@ const isSizeBytes = (value: unknown): value is number =>
 const isOptionalString = (value: unknown): value is string | undefined =>
   value === undefined || typeof value === "string";
 
-const isOptionalReason = (value: unknown): value is FailureReason | undefined =>
-  value === undefined || (typeof value === "string" && isFailureReason(value));
+const knownReason = (value: string | undefined): FailureReason | undefined =>
+  value !== undefined && isFailureReason(value) ? value : undefined;
 
 const isOptionalHttpStatus = (value: unknown): value is number | undefined =>
-  value === undefined || (Number.isInteger(value) && Number(value) >= 100 && Number(value) <= 599);
+  value === undefined ||
+  (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599);
 
 function fieldsOf(value: unknown): Map<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -123,24 +124,24 @@ export function parseCcFetchResult(value: unknown): CcFetchResult | MalformedCcF
   if (!isOptionalString(contentDisposition)) {
     return new MalformedCcFetchResult(value, "contentDisposition is not a string", url);
   }
-  if (!isOptionalReason(reason)) {
-    return new MalformedCcFetchResult(value, "reason is not a failure reason code", url);
-  }
-  if (!isOptionalHttpStatus(httpStatus)) {
-    return new MalformedCcFetchResult(value, "httpStatus is not an HTTP status", url);
-  }
   switch (status) {
     case "fetch_failed":
     case "storage_failed":
       if (typeof error !== "string")
         return new MalformedCcFetchResult(value, `${status} has no error`, url);
-      return { url, status, error, reason, httpStatus };
+      if (!isOptionalString(reason))
+        return new MalformedCcFetchResult(value, "reason is not a string", url);
+      if (!isOptionalHttpStatus(httpStatus))
+        return new MalformedCcFetchResult(value, "httpStatus is not an HTTP status", url);
+      return { url, status, error, reason: knownReason(reason), httpStatus };
     case "invalid":
       if (typeof error !== "string")
         return new MalformedCcFetchResult(value, "invalid has no error", url);
       if (!isSizeBytes(sizeBytes))
         return new MalformedCcFetchResult(value, "sizeBytes is not a byte count", url);
-      return { url, status, sizeBytes, error, reason, contentDisposition };
+      if (!isOptionalString(reason))
+        return new MalformedCcFetchResult(value, "reason is not a string", url);
+      return { url, status, sizeBytes, error, reason: knownReason(reason), contentDisposition };
     case "exists":
     case "staged": {
       if (typeof sha256 !== "string" || !SHA256.test(sha256)) {

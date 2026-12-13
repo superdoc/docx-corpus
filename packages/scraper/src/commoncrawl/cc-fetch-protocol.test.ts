@@ -76,6 +76,16 @@ describe("parseCcFetchResult", () => {
     ).toEqual({ url: "u", status: "fetch_failed", error: "e" });
   });
 
+  test("drops a reason code it does not know, so a newer Lambda's codes cannot fail a record", () => {
+    const result = parseCcFetchResult({
+      url: "u",
+      status: "fetch_failed",
+      error: "e",
+      reason: "x",
+    });
+    expect(JSON.stringify(result)).toBe('{"url":"u","status":"fetch_failed","error":"e"}');
+  });
+
   const staged = { url: "u", status: "staged", sha256: SHA, sizeBytes: 1234, stagingKey: STAGED };
   test.each([
     ["a non-object", null, "not an object"],
@@ -117,7 +127,6 @@ describe("parseCcFetchResult", () => {
       { ...staged, contentDisposition: 1 },
       "contentDisposition",
     ],
-    ["an unknown reason", { url: "u", status: "fetch_failed", error: "e", reason: "x" }, "reason"],
     [
       "a numeric reason",
       { url: "u", status: "invalid", sizeBytes: 1, error: "e", reason: 1 },

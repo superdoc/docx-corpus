@@ -108,7 +108,7 @@ function readReason(err: unknown): FailureReason {
   return httpStatusCode === undefined ? "warc_network" : reasonForHttpStatus(httpStatusCode);
 }
 
-class ReadFailed extends Error {
+class FetchFailed extends Error {
   readonly httpStatus: number | undefined;
 
   constructor(
@@ -148,11 +148,11 @@ async function getWithRetry(
       if (isThrottle(err)) tally.throttles++;
       const failed = `S3 GetObject failed after ${attempt + 1} attempts`;
       if (attempt + 1 >= MAX_ATTEMPTS || !isRetryable(err)) {
-        throw new ReadFailed(`${failed}: ${readFailureText(err)}`, readReason(err), err);
+        throw new FetchFailed(`${failed}: ${readFailureText(err)}`, readReason(err), err);
       }
       const delay = jitteredBackoff(attempt, BACKOFF, deps.random);
       if (deps.now() + delay >= deadline) {
-        throw new ReadFailed(
+        throw new FetchFailed(
           `${failed}, with no time left to retry: ${readFailureText(err)}`,
           "deadline_exceeded",
           err,
@@ -198,13 +198,13 @@ async function stageRecord(
   let contentDisposition: string | undefined;
   let truncated: string | undefined;
   try {
-    if (deps.now() >= deadline) throw new ReadFailed(OUT_OF_TIME, "deadline_exceeded");
+    if (deps.now() >= deadline) throw new FetchFailed(OUT_OF_TIME, "deadline_exceeded");
     const range = warcRange(record.offset, record.length);
     const body = await getWithRetry(record.warcFilename, range, deps, deadline, tally);
     ({ content, contentDisposition, truncated } = parseWarcRecord(decodeWarcBytes(body)));
   } catch (err) {
     const error = errorText(err);
-    if (!(err instanceof ReadFailed)) {
+    if (!(err instanceof FetchFailed)) {
       return { url, status: "fetch_failed", error, reason: "warc_unparseable" };
     }
     return {

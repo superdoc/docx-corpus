@@ -1,3 +1,5 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
+
 export interface ClerkErrorItem {
   code: string;
   message: string;
@@ -130,10 +132,6 @@ export function loadClerk(publishableKey: string): Promise<Clerk> {
   loading.set(publishableKey, started);
   started.catch(() => loading.delete(publishableKey));
   return started;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 export async function enabledOAuthStrategies(publishableKey: string): Promise<OAuthStrategy[]> {

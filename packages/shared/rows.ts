@@ -1,3 +1,5 @@
+import { isRecord } from "./is-record";
+
 export interface Column<T> {
   readonly expected: string;
   readonly is: (value: unknown) => value is T;
@@ -42,10 +44,6 @@ function describe(value: unknown): string {
   if (value instanceof Date) return "a Date";
   if (typeof value === "number" && !Number.isInteger(value)) return "a fractional number";
   return typeof value === "object" ? "an object" : `a ${typeof value}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function assertRow<C extends Columns>(

@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { CATALOG } from "@docx-corpus/shared/document-sets";
 import {
   KNOWN_LANGUAGE_SQL,
@@ -1276,10 +1277,6 @@ export interface ExampleSlice {
   lengths: FacetCount[];
   samples: ExampleDocument[];
   rows: ExampleDocument[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isNumberOrNull(value: unknown): value is number | null {

@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { dirname, join } from "node:path";
 
 const PYTHON_DIR = join(dirname(import.meta.path), "python");
@@ -61,10 +62,6 @@ export interface ExtractionWorker {
 }
 
 export type WorkerFactory = (signal?: AbortSignal) => Promise<ExtractionWorker>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function parseFacets(value: unknown): Facets | undefined {
   if (!isRecord(value)) return undefined;

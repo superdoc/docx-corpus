@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { existsSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 import { convertToTSX } from "@astrojs/compiler";
@@ -11,9 +12,6 @@ const LIBRARY = /^(packages\/[^/]+|db)$/;
 const APP = /^apps\/[^/]+$/;
 
 type Workspace = { dir: string; name: string };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];

@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { CATALOG, UPLOADED } from "@docx-corpus/shared/document-sets";
 import {
   bearerToken,
@@ -66,10 +67,6 @@ interface HeroRow {
   total: number;
   languages: number;
   avg_confidence: number | null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 function isStringOrNull(value: unknown): value is string | null {

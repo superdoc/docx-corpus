@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { displayPrefix, generateKey, hashKey } from "@docx-corpus/shared/download-keys";
 import {
   type Account,
@@ -63,10 +64,6 @@ function keyJson(key: KeySummary) {
     last_used_on: key.lastUsedOn,
     revoked_at: key.revokedAt,
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function optionalText(body: Record<string, unknown>, field: keyof typeof LIMITS): string | null {

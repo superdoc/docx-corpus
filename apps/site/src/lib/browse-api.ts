@@ -1,4 +1,4 @@
-import { isRecord } from "./clerk";
+import { isRecord } from "@docx-corpus/shared/is-record";
 
 export const PAGE_SIZE = 25;
 

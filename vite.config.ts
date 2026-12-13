@@ -26,6 +26,7 @@ export default defineConfig({
           "apps/cc-fetch/index.ts",
           "apps/cc-fetch/lambda-log.ts",
           "apps/cdx-filter/*.ts",
+          "packages/scraper/admission.ts",
           "packages/scraper/commoncrawl/cc-fetch-protocol.ts",
           "packages/scraper/commoncrawl/warc-record.ts",
           "packages/scraper/core.ts",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type CcFetchRecord, computeHash } from "@docx-corpus/scraper/core";
+import { type CcFetchRecord, computeHash, isThrottleError } from "@docx-corpus/scraper/core";
 import { awsDeps, createHandler, type Deps } from "./index";
 import { docxBytes } from "@docx-corpus/scraper/test-zip";
 
@@ -42,11 +42,13 @@ function fakeDeps(overrides: Partial<Deps> = {}) {
     gets: string[];
     puts: { key: string; body: Uint8Array }[];
     sleeps: number;
+    delays: number[];
     clock: number;
   } = {
     gets: [],
     puts: [],
     sleeps: 0,
+    delays: [],
     clock: 0,
   };
   const deps: Deps = {
@@ -60,9 +62,11 @@ function fakeDeps(overrides: Partial<Deps> = {}) {
     },
     sleep: async (ms) => {
       calls.sleeps++;
+      calls.delays.push(ms);
       calls.clock += ms;
     },
     now: () => calls.clock,
+    random: () => 0,
     ...overrides,
   };
   return { deps, calls };
@@ -174,7 +178,22 @@ describe("cc-fetch", () => {
     expect(calls.sleeps).toBe(2);
   });
 
-  test("gives up after five retries and reports why", async () => {
+  test("backs off exponentially from 1-2 s, with jitter, up to a 30-60 s cap", async () => {
+    const delays = async (random: number) => {
+      const { deps, calls } = fakeDeps({
+        getRange: async () => {
+          throw slowDown();
+        },
+        random: () => random,
+      });
+      await run(deps);
+      return calls.delays.slice(0, 8);
+    };
+    expect(await delays(0)).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000]);
+    expect(await delays(1)).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]);
+  });
+
+  test("without a deadline, gives up after 20 attempts and reports why", async () => {
     let attempts = 0;
     const { deps } = fakeDeps({
       getRange: async () => {
@@ -182,12 +201,129 @@ describe("cc-fetch", () => {
         throw slowDown();
       },
     });
-    expect(first((await run(deps)).results)).toEqual({
-      url: record().url,
-      status: "fetch_failed",
-      error: "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
+    expect(await run(deps)).toEqual({
+      results: [
+        {
+          url: record().url,
+          status: "fetch_failed",
+          error:
+            "S3 GetObject failed after 20 attempts: SlowDown: Please reduce your request rate.",
+        },
+      ],
+      throttles: 20,
     });
-    expect(attempts).toBe(6);
+    expect(attempts).toBe(20);
+  });
+
+  test.each([
+    ["a 503 with no error name", { name: "Unknown", $metadata: { httpStatusCode: 503 } }],
+    ["a 429", { name: "TooManyRequests", $metadata: { httpStatusCode: 429 } }],
+    ["ThrottlingException", { name: "ThrottlingException", $metadata: { httpStatusCode: 400 } }],
+  ])("counts %s as throttling and retries it", async (_, shape) => {
+    let attempts = 0;
+    const { deps } = fakeDeps({
+      getRange: async () => {
+        if (++attempts === 1) throw Object.assign(new Error("throttled"), shape);
+        return gzippedWarc(DOCX);
+      },
+    });
+    const response = await run(deps);
+    expect(first(response.results).status).toBe("staged");
+    expect(response.throttles).toBe(1);
+  });
+
+  test.each([
+    [503, undefined, "S3 GetObject failed after 20 attempts: Unknown: UnknownError (HTTP 503)"],
+    [
+      429,
+      35_000,
+      "S3 GetObject failed after 3 attempts, with no time left to retry: Unknown: UnknownError (HTTP 429)",
+    ],
+  ])(
+    "keeps the status of a nameless %d in the record's error so clients see the throttling",
+    async (status, remainingMs, error) => {
+      const { deps } = fakeDeps({
+        getRange: async () => {
+          throw Object.assign(new Error("UnknownError"), {
+            name: "Unknown",
+            $metadata: { httpStatusCode: status },
+          });
+        },
+      });
+      const response = await run(deps, [record()], remainingMs);
+      const result = first(response.results);
+      expect(result).toEqual({ url: record().url, status: "fetch_failed", error });
+      expect(isThrottleError(result.error ?? "")).toBe(true);
+      expect(response.throttles).toBeGreaterThan(0);
+    },
+  );
+
+  test("adds no status to a read error that already names its throttling", async () => {
+    const { deps } = fakeDeps({
+      getRange: async () => {
+        throw Object.assign(new Error("Service Unavailable"), {
+          name: "ServiceUnavailable",
+          $metadata: { httpStatusCode: 503 },
+        });
+      },
+    });
+    expect(first((await run(deps)).results).error).toBe(
+      "S3 GetObject failed after 20 attempts: ServiceUnavailable: Service Unavailable",
+    );
+  });
+
+  test("retries a timed-out read without counting it as throttling", async () => {
+    let attempts = 0;
+    const { deps } = fakeDeps({
+      getRange: async () => {
+        if (++attempts === 1) {
+          throw Object.assign(new Error("The operation was aborted due to timeout"), {
+            name: "TimeoutError",
+          });
+        }
+        return gzippedWarc(DOCX);
+      },
+    });
+    const response = await run(deps);
+    expect(first(response.results).status).toBe("staged");
+    expect(response.throttles).toBe(0);
+  });
+
+  test("bounds each read by the time left before the deadline, at most 60 s", async () => {
+    const timeouts: number[] = [];
+    const { deps } = fakeDeps({
+      getRange: async (_key, _range, timeoutMs) => {
+        timeouts.push(timeoutMs);
+        return gzippedWarc(DOCX);
+      },
+    });
+    await run(deps, [record()], 300_000);
+    await run(deps, [record()], 70_000);
+    expect(timeouts).toEqual([60_000, 40_000]);
+  });
+
+  test("bounds each R2 call by the time left in the invocation, at most 60 s", async () => {
+    const storageTimeouts = async (remainingMs: number) => {
+      const timeouts: number[] = [];
+      const { deps, calls } = fakeDeps({
+        getRange: async () => {
+          calls.clock += 15_000;
+          return gzippedWarc(DOCX);
+        },
+        exists: async (_key, timeoutMs) => {
+          timeouts.push(timeoutMs);
+          calls.clock += 5_000;
+          return false;
+        },
+        put: async (_key, _body, timeoutMs) => {
+          timeouts.push(timeoutMs);
+        },
+      });
+      await run(deps, [record()], remainingMs);
+      return timeouts;
+    };
+    expect(await storageTimeouts(300_000)).toEqual([60_000, 60_000]);
+    expect(await storageTimeouts(50_000)).toEqual([30_000, 25_000]);
   });
 
   describe("with the invocation's remaining time", () => {
@@ -214,6 +350,45 @@ describe("cc-fetch", () => {
         error: "The invocation ran out of time before this record",
       });
       expect(calls.gets).toEqual([]);
+    });
+
+    test("keeps retrying a throttled read for most of a 300-second invocation", async () => {
+      const { deps, calls } = fakeDeps({ getRange: alwaysSlowDown });
+      expect(await run(deps, [record()], 300_000)).toEqual({
+        results: [
+          {
+            url: record().url,
+            status: "fetch_failed",
+            error:
+              "S3 GetObject failed after 13 attempts, with no time left to retry: SlowDown: Please reduce your request rate.",
+          },
+        ],
+        throttles: 13,
+      });
+      expect(calls.clock).toBe(241_000);
+    });
+
+    test("records that ran out of time do not lower the next invocation's parallelism", async () => {
+      const { deps } = fakeDeps();
+      const handle = createHandler(deps);
+      const late = Array.from({ length: 20 }, (_, i) => record({ url: `https://a.example/${i}` }));
+      const { results } = await handle(
+        { crawlId: "C", records: late },
+        { getRemainingTimeInMillis: () => 30_000 },
+      );
+      expect(new Set(results.map((r) => r.error))).toEqual(
+        new Set(["The invocation ran out of time before this record"]),
+      );
+      let inFlight = 0;
+      let peak = 0;
+      deps.getRange = async () => {
+        peak = Math.max(peak, ++inFlight);
+        await Bun.sleep(1);
+        inFlight--;
+        return gzippedWarc(DOCX);
+      };
+      await handle({ crawlId: "C", records: late });
+      expect(peak).toBe(8);
     });
 
     test("returns a result for every record of a fully throttled batch inside a 300-second timeout", async () => {
@@ -296,19 +471,61 @@ describe("cc-fetch", () => {
   });
 });
 
+describe("cc-fetch under sustained throttling", () => {
+  function concurrentReads(throttleFirst: number) {
+    let reads = 0;
+    let inFlight = 0;
+    let peak = 0;
+    const getRange = async () => {
+      const read = ++reads;
+      peak = Math.max(peak, ++inFlight);
+      await Bun.sleep(1);
+      inFlight--;
+      if (read <= throttleFirst) throw slowDown();
+      return gzippedWarc(DOCX);
+    };
+    return { getRange, peak: () => peak, resetPeak: () => (peak = 0) };
+  }
+
+  const records = (n: number) =>
+    Array.from({ length: n }, (_, i) => record({ url: `https://a.example/${i}` }));
+
+  test("reads at most 8 records at once", async () => {
+    const reads = concurrentReads(0);
+    const { deps } = fakeDeps({ getRange: reads.getRange });
+    await run(deps, records(30));
+    expect(reads.peak()).toBe(8);
+  });
+
+  test("after throttling, the same container reads fewer records at once and recovers slowly", async () => {
+    const reads = concurrentReads(8);
+    const { deps } = fakeDeps({ getRange: reads.getRange });
+    const handle = createHandler(deps);
+    const first = await handle({ crawlId: "C", records: records(8) });
+    expect(first.throttles).toBe(8);
+    expect(first.results.map((r) => r.status)).toEqual(records(8).map(() => "staged"));
+    reads.resetPeak();
+    await handle({ crawlId: "C", records: records(8) });
+    expect(reads.peak()).toBe(4);
+  });
+});
+
 describe("awsDeps", () => {
   function client(
-    send: (command: {
-      input: unknown;
-    }) => Promise<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>,
+    send: (
+      command: { input: unknown },
+      options?: { abortSignal?: AbortSignal },
+    ) => Promise<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>,
   ) {
     return { send };
   }
 
-  test("reads ranges from the commoncrawl bucket", async () => {
+  test("reads ranges from the commoncrawl bucket, aborting a read that outlives its timeout", async () => {
     const inputs: unknown[] = [];
-    const commoncrawl = client(async (command) => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const commoncrawl = client(async (command, options) => {
       inputs.push(command.input);
+      signals.push(options?.abortSignal);
       return { Body: { transformToByteArray: async () => new Uint8Array([1, 2]) } };
     });
     const deps = awsDeps(
@@ -316,12 +533,31 @@ describe("awsDeps", () => {
       client(async () => ({})),
       "bucket",
     );
-    expect(await deps.getRange("crawl-data/f.warc.gz", "bytes=0-1")).toEqual(
+    expect(await deps.getRange("crawl-data/f.warc.gz", "bytes=0-1", 1)).toEqual(
       new Uint8Array([1, 2]),
     );
     expect(inputs).toEqual([
       { Bucket: "commoncrawl", Key: "crawl-data/f.warc.gz", Range: "bytes=0-1" },
     ]);
+    await Bun.sleep(5);
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  test("aborts an R2 call that outlives its timeout", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const r2 = client(async (_command, options) => {
+      signals.push(options?.abortSignal);
+      return {};
+    });
+    const deps = awsDeps(
+      client(async () => ({})),
+      r2,
+      "bucket",
+    );
+    await deps.exists("documents/x.docx", 1);
+    await deps.put("incoming/x.docx", new Uint8Array([1]), 60_000);
+    await Bun.sleep(5);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true, false]);
   });
 
   test("treats a 404 from R2's HeadObject as absent and rethrows anything else", async () => {
@@ -334,14 +570,14 @@ describe("awsDeps", () => {
       client(async () => Promise.reject(notFound)),
       "b",
     );
-    expect(await absent.exists("documents/x.docx")).toBe(false);
+    expect(await absent.exists("documents/x.docx", 1_000)).toBe(false);
 
     const present = awsDeps(
       client(async () => ({})),
       client(async () => ({})),
       "b",
     );
-    expect(await present.exists("documents/x.docx")).toBe(true);
+    expect(await present.exists("documents/x.docx", 1_000)).toBe(true);
 
     const denied = Object.assign(new Error("Forbidden"), { $metadata: { httpStatusCode: 403 } });
     const broken = awsDeps(
@@ -349,6 +585,6 @@ describe("awsDeps", () => {
       client(async () => Promise.reject(denied)),
       "b",
     );
-    await expect(broken.exists("documents/x.docx")).rejects.toThrow("Forbidden");
+    await expect(broken.exists("documents/x.docx", 1_000)).rejects.toThrow("Forbidden");
   });
 });

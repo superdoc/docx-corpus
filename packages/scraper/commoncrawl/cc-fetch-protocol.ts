@@ -35,6 +35,23 @@ export interface CcFetchResult {
 
 export interface CcFetchResponse {
   results: CcFetchResult[];
+  throttles?: number;
+}
+
+export const THROTTLE_ERROR_NAMES: ReadonlySet<string> = new Set([
+  "SlowDown",
+  "Throttling",
+  "ThrottlingException",
+  "TooManyRequestsException",
+  "RequestLimitExceeded",
+  "ServiceUnavailable",
+]);
+
+const THROTTLE_ERROR =
+  /\bSlowDown\b|\bSlow Down\b|\b503\b|\b429\b|Throttl|TooManyRequests|RequestLimitExceeded|ServiceUnavailable|Rate exceeded|reduce your request rate|ran out of time/i;
+
+export function isThrottleError(message: string): boolean {
+  return THROTTLE_ERROR.test(message);
 }
 
 const optional = (value: unknown, type: "string" | "number") =>
@@ -57,6 +74,14 @@ export function isCcFetchResult(value: unknown): value is CcFetchResult {
 
 export interface CcFetchPayload {
   results: readonly unknown[];
+  throttles?: unknown;
+}
+
+export function throttleCount(payload: CcFetchPayload): number {
+  const { throttles } = payload;
+  return typeof throttles === "number" && Number.isFinite(throttles) && throttles > 0
+    ? throttles
+    : 0;
 }
 
 export function isCcFetchPayload(value: unknown): value is CcFetchPayload {

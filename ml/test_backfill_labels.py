@@ -1,6 +1,6 @@
 """
 stdlib unittest tests for backfill_labels.py. They run only when
-TEST_DATABASE_URL is set; they insert and delete their own rows.
+TEST_DATABASE_URL is set, in a schema of their own that they drop.
 
 Run with:
   uv run --project ml --locked python -I ml/test_backfill_labels.py
@@ -14,6 +14,7 @@ from pathlib import Path
 import psycopg2
 
 HERE = Path(__file__).resolve().parent
+SCHEMA_SQL = HERE.parent / "db" / "schema.sql"
 sys.path.insert(0, str(HERE))
 import backfill_labels  # noqa: E402
 import label_store  # noqa: E402
@@ -27,17 +28,40 @@ IMPORTED = {"imported_from": "documents"}
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class BackfillTests(unittest.TestCase):
-    def setUp(self):
-        self.conn = psycopg2.connect(TEST_DATABASE_URL)
-        self.conn.autocommit = True
-        self.clear()
+    SCHEMA = f"test_backfill_{os.getpid()}"
 
-    def clear(self):
-        with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM documents WHERE id LIKE %s", (PREFIX + "%",))
+    @classmethod
+    def connect(cls):
+        return psycopg2.connect(TEST_DATABASE_URL, options=f"-c search_path={cls.SCHEMA}")
+
+    @classmethod
+    def setUpClass(cls):
+        conn = cls.connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"CREATE SCHEMA {cls.SCHEMA}")
+                cur.execute(SCHEMA_SQL.read_text())
+            conn.commit()
+        finally:
+            conn.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        conn = psycopg2.connect(TEST_DATABASE_URL)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"DROP SCHEMA IF EXISTS {cls.SCHEMA} CASCADE")
+            conn.commit()
+        finally:
+            conn.close()
+
+    def setUp(self):
+        self.conn = self.connect()
+        self.conn.autocommit = True
 
     def tearDown(self):
-        self.clear()
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM documents")
         self.conn.close()
 
     def document(
@@ -96,7 +120,7 @@ class BackfillTests(unittest.TestCase):
 
     def backfill(self, apply, after=""):
         lines: list[str] = []
-        conn = psycopg2.connect(TEST_DATABASE_URL)
+        conn = self.connect()
         try:
             imported = backfill_labels.backfill(conn, apply, 2, after, out=lines.append)
         finally:
@@ -157,6 +181,8 @@ class BackfillTests(unittest.TestCase):
 
     def test_after_skips_documents_up_to_that_id(self):
         old, timed, *_ = self.fixtures()
+        _, printed = self.backfill(apply=False, after=old)
+        self.assertIn("would import 2 labels", printed)
         self.backfill(apply=True, after=old)
         imported = [row[0] for row in self.labels() if row[7]]
         self.assertNotIn(old, imported)

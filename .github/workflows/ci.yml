@@ -132,6 +132,11 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
         run: uv run --locked python -I ml/test_label.py
 
+      - name: Test (label backfill)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
+        run: uv run --locked python -I ml/test_backfill_labels.py
+
       # The fixer is stdlib-only, so run it on the runner's Python, outside the ml environment.
       - name: Test (WARC fixer)
         run: python3 -I scripts/test_fix_trailing_warc_bytes.py

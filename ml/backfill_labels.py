@@ -55,7 +55,7 @@ SURVEY = f"""
            COUNT(*) FILTER (WHERE NOT ({VALID}))::int,
            COUNT(*) FILTER (WHERE {VALID} AND {NOT_IMPORTED})::int
     FROM documents d
-    WHERE {LABELED}
+    WHERE d.id > %(after)s AND {LABELED}
     GROUP BY d.classification_model
     ORDER BY d.classification_model
 """
@@ -85,7 +85,7 @@ def backfill(conn, apply: bool, batch_size: int, after: str = "", out=print) -> 
     """Import documents' labels into labels; returns how many were imported."""
     params = {"taxonomy": COMPAT_TAXONOMY_VERSION}
     with conn.cursor() as cur:
-        cur.execute(SURVEY, params)
+        cur.execute(SURVEY, {**params, "after": after})
         survey = cur.fetchall()
     conn.rollback()
 

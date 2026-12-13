@@ -1,6 +1,6 @@
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import { isSlowDown } from "../rate-limiter";
@@ -26,7 +26,8 @@ export interface CrawlDeps {
 const PUBLISHED_CRAWL_ID = /^CC-MAIN-\d{4}-\d{2}$/;
 
 export function defaultShardPathsCacheDir(): string {
-  const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  const xdg = process.env.XDG_CACHE_HOME;
+  const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".cache");
   return join(base, "docx-corpus", "cc-index-paths");
 }
 
@@ -37,16 +38,22 @@ export function fileShardPathsCache(dir: string): ShardPathsCache {
       if (!PUBLISHED_CRAWL_ID.test(crawlId)) return undefined;
       const file = Bun.file(fileFor(crawlId));
       if (!(await file.exists())) return undefined;
-      const paths = shardPathsIn(await file.text());
-      return paths.length > 0 ? paths : undefined;
+      const lines = (await file.text()).split("\n");
+      if (lines.pop() !== "" || lines.length === 0) return undefined;
+      return lines.every((l) => CDX_SHARD_PATH.test(l)) ? lines : undefined;
     },
     async write(crawlId, paths) {
       if (!PUBLISHED_CRAWL_ID.test(crawlId)) return;
       const target = fileFor(crawlId);
       const partial = `${target}.${process.pid}.partial`;
       await mkdir(dir, { recursive: true });
-      await Bun.write(partial, `${paths.join("\n")}\n`);
-      await rename(partial, target);
+      try {
+        await Bun.write(partial, `${paths.join("\n")}\n`);
+        await rename(partial, target);
+      } catch (err) {
+        await rm(partial, { force: true });
+        throw err;
+      }
     },
   };
 }

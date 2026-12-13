@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { invokeCdxFilter } from "../commoncrawl/cdx-filter";
 import {
   type CrawlDeps,
+  defaultShardPathsCacheDir,
   fileShardPathsCache,
   getCrawlCompleteness,
   listFilteredCrawls,
@@ -248,6 +249,34 @@ describe("shard paths cache", () => {
     expect(fetched).toEqual([ID, "other", "other"]);
   });
 
+  test("refetches a cache file that was cut short or holds anything but shard paths", async () => {
+    const { deps, fetched } = countingDeps([]);
+    for (const text of [
+      shardPath(ID, 0),
+      `${shardPath(ID, 0)}\ncc-index/coll`,
+      `${shardPath(ID, 0)}\nnot a shard\n`,
+    ]) {
+      await Bun.write(join(dir, `${ID}.txt`), text);
+      expect((await getCrawlCompleteness(ID, deps)).expected).toEqual(["cdx-00000", "cdx-00001"]);
+    }
+    expect(fetched).toEqual([ID, ID, ID]);
+  });
+
+  test("keeps the cache under XDG_CACHE_HOME only when it is an absolute path", () => {
+    const saved = process.env.XDG_CACHE_HOME;
+    try {
+      process.env.XDG_CACHE_HOME = dir;
+      expect(defaultShardPathsCacheDir()).toBe(join(dir, "docx-corpus", "cc-index-paths"));
+      process.env.XDG_CACHE_HOME = "relative";
+      expect(defaultShardPathsCacheDir()).toBe(
+        join(homedir(), ".cache", "docx-corpus", "cc-index-paths"),
+      );
+    } finally {
+      if (saved === undefined) delete process.env.XDG_CACHE_HOME;
+      else process.env.XDG_CACHE_HOME = saved;
+    }
+  });
+
   test("still answers when the cache cannot be written", async () => {
     const { deps } = countingDeps([]);
     const unwritable: CrawlDeps = {
@@ -256,6 +285,12 @@ describe("shard paths cache", () => {
     };
     await Bun.write(join(dir, "file"), "not a directory");
     expect((await getCrawlCompleteness(ID, unwritable)).status).toBe("unfiltered");
+  });
+
+  test("leaves no partial file behind when the cache file cannot be replaced", async () => {
+    await mkdir(join(dir, `${ID}.txt`, "in-the-way"), { recursive: true });
+    await expect(fileShardPathsCache(dir).write(ID, [shardPath(ID, 0)])).rejects.toThrow();
+    expect((await readdir(dir)).sort()).toEqual([`${ID}.txt`]);
   });
 });
 

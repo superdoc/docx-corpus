@@ -10,6 +10,7 @@ import {
 } from "@docx-corpus/scraper/core";
 import { Readable, Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { StringDecoder } from "node:string_decoder";
 import { createGunzip } from "node:zlib";
 import { logLambda } from "./lambda-log";
 
@@ -19,6 +20,7 @@ const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
 
 export class CdxLineFilter extends Transform {
   private buffer = "";
+  private readonly decoder = new StringDecoder("utf8");
   readonly counts = { docx: 0, ooxml: 0, invalid: 0 };
 
   private accept(line: string) {
@@ -29,7 +31,7 @@ export class CdxLineFilter extends Transform {
   }
 
   override _transform(chunk: Buffer, _: BufferEncoding, cb: TransformCallback) {
-    this.buffer += chunk.toString("utf8");
+    this.buffer += this.decoder.write(chunk);
     const lines = this.buffer.split("\n");
     this.buffer = lines.pop() ?? "";
     for (const line of lines) this.accept(line);
@@ -37,7 +39,7 @@ export class CdxLineFilter extends Transform {
   }
 
   override _flush(cb: TransformCallback) {
-    this.accept(this.buffer);
+    this.accept(this.buffer + this.decoder.end());
     this.buffer = "";
     cb();
   }

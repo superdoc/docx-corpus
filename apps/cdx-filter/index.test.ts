@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
-import { CC_MAX_ATTEMPTS, commonCrawlClient, createHandler, type Deps } from "./index";
+import {
+  CC_MAX_ATTEMPTS,
+  CdxLineFilter,
+  commonCrawlClient,
+  createHandler,
+  type Deps,
+} from "./index";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const OOXML = "application/x-tika-ooxml";
@@ -188,6 +194,18 @@ describe("cdx-filter handler", () => {
     await expect(handle({ cdxPath: "cluster.idx", crawlId: "C" })).rejects.toThrow(
       "Expected an event with a CDX shard",
     );
+  });
+});
+
+describe("CdxLineFilter", () => {
+  test("keeps a character whose bytes arrive in different chunks", async () => {
+    const line = Buffer.from(`${cdxLine(1, DOCX, DOCX).replaceAll("files/1", "files/ü")}\n`);
+    const split = line.lastIndexOf(Buffer.from("ü")) + 1;
+    const filter = new CdxLineFilter();
+    const output = collect(filter);
+    filter.write(line.subarray(0, split));
+    filter.end(line.subarray(split));
+    expect(await output).toContain('"url":"https://example.at/files/ü"');
   });
 });
 

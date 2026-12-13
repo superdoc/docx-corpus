@@ -31,7 +31,7 @@ from label_store import COMPAT_TAXONOMY_VERSION
 
 DEFAULT_BATCH_SIZE = 5000
 
-LABELED = "d.classification_model IS NOT NULL"
+LABELED = "d.classification_model IS NOT NULL AND d.status IS DISTINCT FROM 'removed'"
 VALID = """
     d.classification_model <> ''
     AND (d.document_type IS NOT NULL OR d.document_topic IS NOT NULL)

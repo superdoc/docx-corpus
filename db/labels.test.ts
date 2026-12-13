@@ -63,6 +63,26 @@ describe.skipIf(!url)("labels", () => {
     await expect(sql`DELETE FROM labels`).rejects.toThrow(/append-only/);
   });
 
+  test("allow deleting the labels of a removed document only", async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status)
+      VALUES ('doc-2', 'https://a.example/2.docx', 'C1', 'uploaded')
+    `;
+    await insert("llm", "legal", 0.9);
+    await sql`
+      INSERT INTO labels (document_id, labeler, taxonomy_version, type)
+      VALUES ('doc-2', 'llm', '2.0.0', 'forms')
+    `;
+    await sql`
+      UPDATE documents SET status = 'removed', removed_at = now(), removal_reason = 'Owner request'
+      WHERE id = 'doc-1'
+    `;
+    await expect(sql`DELETE FROM labels`).rejects.toThrow(/append-only/);
+    await sql`DELETE FROM labels WHERE document_id = 'doc-1'`;
+    const left: unknown = await sql`SELECT document_id FROM labels`;
+    expect(left).toEqual([{ document_id: "doc-2" }]);
+  });
+
   const insertRow = (columns: Record<string, string | number | null>) => {
     const row = { document_id: "doc-1", labeler: "x", taxonomy_version: "2.0.0", ...columns };
     return sql`INSERT INTO labels ${sql(row)}`;

@@ -188,6 +188,19 @@ class BackfillTests(unittest.TestCase):
         self.assertNotIn(old, imported)
         self.assertIn(timed, imported)
 
+    def test_removed_documents_are_not_imported(self):
+        kept = self.document("a-kept", CLASSIFIER)
+        removed = self.document("b-removed", CLASSIFIER)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "UPDATE documents SET status = 'removed', removed_at = now(),"
+                " removal_reason = 'Owner request' WHERE id = %s",
+                (removed,),
+            )
+        imported, _ = self.backfill(apply=True)
+        self.assertEqual(imported, 1)
+        self.assertEqual([row[0] for row in self.labels()], [kept])
+
 
 if __name__ == "__main__":
     unittest.main()

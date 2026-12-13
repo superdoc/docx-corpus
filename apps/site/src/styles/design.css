@@ -272,39 +272,6 @@ section li {
   padding: 0;
 }
 
-/* Confidence histogram */
-.histo {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.histo-row {
-  display: grid;
-  grid-template-columns: 70px 1fr 70px;
-  gap: 12px;
-  align-items: center;
-  font-size: 12.5px;
-}
-.histo-row .range {
-  font-family: var(--mono);
-  color: var(--muted);
-}
-.histo-row .barwrap {
-  height: 6px;
-  background: #e5e8ef;
-  border-radius: 1px;
-  overflow: hidden;
-}
-.histo-row .barwrap div {
-  height: 100%;
-  background: var(--blue);
-}
-.histo-row .pct {
-  font-family: var(--mono);
-  text-align: right;
-  color: var(--muted);
-}
-
 /* Table */
 table {
   width: 100%;
@@ -482,36 +449,6 @@ pre .c {
   width: 8px;
   height: 8px;
   background: var(--vermilion);
-}
-
-/* Limitations list - numbered, bullet-free */
-.limits {
-  padding-left: 0;
-  list-style: none;
-  counter-reset: lim;
-}
-.limits li {
-  counter-increment: lim;
-  padding: 8px 0 8px 32px;
-  border-bottom: 1px solid var(--border);
-  position: relative;
-  font-size: 13px;
-}
-.limits li::before {
-  content: counter(lim, decimal-leading-zero);
-  position: absolute;
-  left: 0;
-  top: 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--muted);
-}
-.limits li:last-child {
-  border-bottom: none;
-}
-.limits li strong {
-  color: var(--text);
-  font-weight: 600;
 }
 
 /* Wide variant for data-dense pages (document browser).

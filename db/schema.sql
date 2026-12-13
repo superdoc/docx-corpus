@@ -278,3 +278,11 @@ CREATE TABLE IF NOT EXISTS download_key_usage (
     downloads INTEGER NOT NULL CHECK (downloads >= 0),
     PRIMARY KEY (key_prefix, day)
 );
+
+-- The number of uploaded documents, once per UTC day (migration 024). The owner
+-- role writes it; the API reads two rows to report growth over the last 7 days.
+CREATE TABLE IF NOT EXISTS corpus_daily_totals (
+    day DATE PRIMARY KEY,
+    uploaded_documents INTEGER NOT NULL CHECK (uploaded_documents >= 0),
+    recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);

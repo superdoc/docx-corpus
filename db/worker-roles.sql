@@ -18,8 +18,8 @@
 -- and the same for docx_corpus_api_b, docx_corpus_files_a and docx_corpus_files_b.
 --
 -- api_role is the read-only DATABASE_URL of the docx-corpus-api Worker and of
--- the site build: it reads documents, and a key's prefix, hash and revocation
--- time to sign manifests, and nothing about accounts. files_role is the docx-corpus-files
+-- the site build: it reads documents, the daily corpus totals, and a key's
+-- prefix, hash and revocation time to sign manifests, and nothing about accounts. files_role is the docx-corpus-files
 -- Worker's FILES_DATABASE_URL: it records accounts and keys, revokes keys and
 -- writes download counts, and reads nothing else.
 --
@@ -59,6 +59,7 @@ GRANT USAGE ON SCHEMA public TO :"api_role", :"files_role";
 
 GRANT SELECT ON documents TO :"api_role";
 GRANT SELECT (prefix, key_hash, revoked_at) ON download_keys TO :"api_role";
+GRANT SELECT ON corpus_daily_totals TO :"api_role";
 
 GRANT SELECT, INSERT, UPDATE ON download_accounts TO :"files_role";
 GRANT SELECT, INSERT ON download_keys TO :"files_role";

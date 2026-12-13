@@ -17,7 +17,7 @@ const { active = null } = Astro.props;
     <a href={routes.download()} class={active === 'download' ? 'active' : undefined}>Download</a>
   </nav>
   <div class="header-actions">
-    <a href="https://github.com/superdoc/docx-corpus">GitHub ↗</a>
+    <a href="https://github.com/superdoc/docx-corpus">GitHub <span aria-hidden="true">↗</span></a>
     <a class="key-button" href={routes.keys()}>Sign in for a key</a>
   </div>
 </header>

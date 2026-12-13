@@ -588,6 +588,7 @@ async function start(): Promise<void> {
     show("signin");
   }
   window.addEventListener("hashchange", openRequestedAnswers);
+  openRequestedAnswers();
   document.addEventListener("click", (event) => {
     if (!account || !isAnswersLinkOnThisPage(event)) return;
     event.preventDefault();

@@ -312,11 +312,15 @@ function signIn(
 ): void {
   const emailForm = elementOf("email-form", HTMLFormElement);
   const codeForm = elementOf("code-form", HTMLFormElement);
+  const emailButton = submitButton(emailForm);
   let verify: ((code: string) => Promise<void>) | undefined;
   let providers: OAuthStrategy[] = [];
+  let starting = false;
 
-  const setDisabled = (disabled: boolean): void => {
-    for (const button of providerButtons()) button.disabled = disabled;
+  const setStarting = (value: boolean): void => {
+    starting = value;
+    for (const button of providerButtons()) button.disabled = value;
+    if (emailButton) emailButton.disabled = value;
   };
 
   const syncProviders = (): void => {
@@ -335,14 +339,16 @@ function signIn(
       const button = providerButtons().find((candidate) => candidate.dataset.strategy === strategy);
       if (!button) continue;
       button.hidden = false;
+      button.disabled = starting;
       button.addEventListener("click", async () => {
+        if (starting) return;
         message("signin-error", "");
-        setDisabled(true);
+        setStarting(true);
         try {
           await startOAuth(clerk, strategy, new URL(window.location.href));
         } catch (error) {
           message("signin-error", describe(error));
-          setDisabled(false);
+          setStarting(false);
         }
       });
     }
@@ -350,15 +356,15 @@ function signIn(
   });
 
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) setDisabled(false);
+    if (event.persisted) setStarting(false);
   });
 
   emailForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (starting) return;
     message("signin-error", "");
     const email = formField(emailForm, "email", HTMLInputElement).value.trim();
-    const button = submitButton(emailForm);
-    if (button) button.disabled = true;
+    setStarting(true);
     try {
       verify = await sendEmailCode(clerk, email);
       element("code-email").textContent = email;
@@ -369,7 +375,7 @@ function signIn(
     } catch (error) {
       message("signin-error", describe(error));
     } finally {
-      if (button) button.disabled = false;
+      setStarting(false);
     }
   });
 

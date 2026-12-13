@@ -3,13 +3,15 @@ import { join, resolve } from "node:path";
 import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
 import { boolean, type RowOf, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
-import { parseFlags } from "../flags";
+import { parseFlags, positiveInt } from "../flags";
+import { backfillServedSha256 } from "./served-sha256";
 
 const HELP = `
 corpus db migrate - Bring the database up to db/schema.sql
 
 Usage
   corpus db migrate [--apply | --baseline <file>]
+  corpus db backfill-served-sha256 [--apply] [--batch-size <n>] [--after <id>]
 
 Lists the files in db/migrations/ that the database has not run, in order.
 schema_migrations records each file run and its SHA-256. The command refuses to
@@ -27,6 +29,17 @@ Options
                       without running it, for a database migrated by hand
   --help, -h          Show this help
 
+backfill-served-sha256 sets documents.served_sha256 for migration 021_a: the
+corrected bytes' hash where a served correction exists, else the id, and NULL
+for dup-/failed-/removed- ids. It walks documents in id order, one batch per
+transaction, and only writes rows whose value is missing or wrong, so it can
+be stopped and rerun. Without --apply it only counts them.
+
+Options for backfill-served-sha256
+  --apply             Write the values
+  --batch-size <n>    Documents per batch (default 5000)
+  --after <id>        Start after this id, to resume a stopped run
+
 Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)
 
@@ -34,9 +47,12 @@ Examples
   corpus db migrate                                     # List pending files
   corpus db migrate --apply                             # Run them
   corpus db migrate --baseline 012_removed_status.sql   # Record 001-012 as run
+  corpus db backfill-served-sha256 --apply              # Fill documents.served_sha256
 `;
 
-const USAGE = "usage: corpus db migrate [--apply | --baseline <file>]";
+const USAGE =
+  "usage: corpus db migrate [--apply | --baseline <file>] | corpus db backfill-served-sha256 [--apply]";
+const DEFAULT_BATCH_SIZE = 5000;
 const MIGRATION_FILE = /^\d+_.+\.sql$/;
 
 export interface Migration {
@@ -184,7 +200,27 @@ async function record(sql: SQL, file: Migration): Promise<void> {
   await sql`INSERT INTO schema_migrations (name, sha256) VALUES (${file.name}, ${file.sha256})`;
 }
 
+async function runBackfill(args: string[], deps: DbDeps) {
+  const flags = parseFlags(args, HELP, {
+    apply: { type: "boolean", default: false },
+    "batch-size": { type: "string" },
+    after: { type: "string" },
+  });
+  const sql = new SQL({ url: deps.databaseUrl(), max: 1 });
+  try {
+    await backfillServedSha256(sql, {
+      apply: flags.apply,
+      batchSize: positiveInt(flags["batch-size"], "--batch-size") ?? DEFAULT_BATCH_SIZE,
+      after: flags.after,
+      log: deps.log,
+    });
+  } finally {
+    await sql.close();
+  }
+}
+
 export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
+  if (args[0] === "backfill-served-sha256") return runBackfill(args.slice(1), deps);
   if (args[0] !== "migrate") {
     if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
       writeLine(HELP);

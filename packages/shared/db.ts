@@ -229,17 +229,23 @@ function hasCount(result: unknown): result is { count: number } {
   );
 }
 
+const STORED_FILE_ID = /^[0-9a-f]{64}$/;
+
 async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
   const entries: [string, unknown][] = Object.entries(doc).filter(
     ([, value]) => value !== undefined,
   );
   const columns = entries.map(([column]) => column);
   const values = entries.map(([, value]) => value);
-  const placeholders = columns.map((_, i) => `$${i + 1}`).join(", ");
   const updateClauses = columns
     .filter((k) => k !== "id")
     .map((key) => `${key} = EXCLUDED.${key}`)
     .join(", ");
+  if (STORED_FILE_ID.test(doc.id)) {
+    columns.push("served_sha256");
+    values.push(doc.id);
+  }
+  const placeholders = columns.map((_, i) => `$${i + 1}`).join(", ");
 
   await sql.unsafe(
     `INSERT INTO documents (${columns.join(", ")}) VALUES (${placeholders})

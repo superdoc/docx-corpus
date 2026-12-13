@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { SQL } from "bun";
 import { testDatabaseUrl } from "../packages/shared/test-database";
+import { runMigration } from "./run-migration";
 
 const url = testDatabaseUrl();
 const dbDir = new URL("./", import.meta.url);
@@ -74,7 +75,7 @@ test.skipIf(!url)("db/schema.sql already contains every migration", async () => 
     expect(fromSchema.relations).not.toHaveLength(0);
 
     for (const file of migrations) {
-      await sql.unsafe(await read(`migrations/${file}`));
+      await runMigration(url, schema, file);
     }
     expect(await snapshot(sql, schema)).toEqual(fromSchema);
   } finally {

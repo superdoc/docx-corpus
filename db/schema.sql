@@ -40,12 +40,15 @@ CREATE TABLE IF NOT EXISTS documents (
 
     classified_at TIMESTAMP WITH TIME ZONE,            -- set by ml/classify.py; NULL for rows labeled before migration 013
     extractor TEXT,                                    -- name/version that wrote extracted/{id}.txt; NULL for rows Docling extracted before migration 017
+    served_sha256 TEXT,                                -- SHA-256 of the bytes documents/{id}.docx serves: id, or the corrected bytes' hash (migration 021_a); NULL without a stored file
 
     CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate', 'removed')),
     CONSTRAINT removal_recorded CHECK (
       status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)
     ),
     CONSTRAINT short_removal_reason CHECK (char_length(removal_reason) <= 200),
+    CONSTRAINT valid_served_sha256 CHECK (served_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT served_sha256_recorded CHECK (served_sha256 IS NOT NULL OR id !~ '^[0-9a-f]{64}$'),
     -- The IDs in ml/taxonomy.json (see migration 011).
     CONSTRAINT valid_document_type CHECK (
       document_type IS NULL OR document_type IN (
@@ -74,6 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_documents_language ON documents(language) WHERE l
 CREATE INDEX IF NOT EXISTS idx_documents_doc_type ON documents(document_type) WHERE document_type IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_topic ON documents(document_topic) WHERE document_topic IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, document_topic) WHERE document_type IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_served_sha256 ON documents(served_sha256) WHERE served_sha256 IS NOT NULL;
 
 -- Each uploaded document's latest extraction, written by `corpus extract`, which
 -- also copies the counts, language and extractor to documents. Facets are NULL

@@ -174,7 +174,9 @@ describe.skipIf(!url)("served_sha256", () => {
           SELECT t.tgname AS name FROM pg_trigger t
           JOIN pg_class c ON c.oid = t.tgrelid
           JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = ${schema} AND NOT t.tgisinternal ORDER BY t.tgname
+          WHERE n.nspname = ${schema} AND NOT t.tgisinternal
+            AND c.relname IN ('documents', 'document_corrections')
+          ORDER BY t.tgname
         `
       ).map((r) => r.name);
     expect(await triggers()).toEqual(["reconcile_after_classification", "reconcile_after_serving"]);

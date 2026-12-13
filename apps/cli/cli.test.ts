@@ -8,7 +8,7 @@ import { runCrawls } from "./commands/crawls";
 import { retryKind } from "./commands/extract";
 import { parseCrawlSpec, parseFetchFlags, runScrape } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
-import { version } from "./package.json";
+import { version } from "../../package.json";
 
 const testUrl = testDatabaseUrl() ?? "";
 

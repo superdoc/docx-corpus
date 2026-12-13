@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { IncomingBucket } from "@docx-corpus/scraper";
 import { cleanIncoming, parseOlderThan, runIncoming } from "./commands/incoming";
-import { version } from "./package.json";
+import { version } from "../../package.json";
 
 const NOW = new Date("2026-12-12T12:00:00Z");
 const key = `incoming/${"b".repeat(64)}/00000000-0000-0000-0000-000000000001.docx`;

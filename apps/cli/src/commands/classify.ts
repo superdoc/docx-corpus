@@ -1,3 +1,4 @@
+import { REPO_ROOT } from "../repo-root";
 import { resolve } from "node:path";
 import {
   blank,
@@ -110,7 +111,7 @@ export async function runClassify(args: string[]) {
       return;
     }
 
-    const scriptDir = resolve(import.meta.dir, "../../../../ml");
+    const scriptDir = resolve(REPO_ROOT, "ml");
     const scriptPath = resolve(scriptDir, "classify.py");
 
     const pythonArgs = [

@@ -1,3 +1,4 @@
+import { REPO_ROOT } from "../repo-root";
 import { resolve } from "node:path";
 import { writeErrorLine, writeLine } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
@@ -34,7 +35,7 @@ export async function runExport(args: string[]) {
     private: { type: "boolean", default: false },
     output: { type: "string", short: "o", default: "docx-corpus.parquet" },
   });
-  const projectDir = resolve(import.meta.dir, "../../../../ml");
+  const projectDir = resolve(REPO_ROOT, "ml");
   const scriptPath = resolve(projectDir, "export-hf.py");
 
   const uvArgs = ["uv", "run", "--project", projectDir, "--no-default-groups", scriptPath];
@@ -51,7 +52,7 @@ export async function runExport(args: string[]) {
   writeLine("");
 
   const proc = Bun.spawn(uvArgs, {
-    cwd: resolve(import.meta.dir, "../../../.."),
+    cwd: REPO_ROOT,
     stdio: ["inherit", "inherit", "inherit"],
   });
 

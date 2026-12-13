@@ -1,3 +1,4 @@
+import { REPO_ROOT } from "../repo-root";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
@@ -74,7 +75,7 @@ export async function runWithPsql(databaseUrl: string, path: string): Promise<vo
 
 const defaultDeps: DbDeps = {
   databaseUrl: loadDatabaseUrl,
-  migrationsDir: resolve(import.meta.dir, "../../../../db/migrations"),
+  migrationsDir: resolve(REPO_ROOT, "db/migrations"),
   runFile: runWithPsql,
   log: (line) => writeLine(line),
 };

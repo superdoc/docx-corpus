@@ -8,7 +8,12 @@ export {
   type CcFetchResponse,
   type CcFetchResult,
   type CcFetchStatus,
+  isStagingKeyFor,
   isThrottleError,
+  parseCcFetchRequest,
+  parseCcFetchResult,
+  STAGING_KEY,
+  stagingKey,
   THROTTLE_ERROR_NAMES,
 } from "./commoncrawl/cc-fetch-protocol";
 export {
@@ -43,10 +48,3 @@ export {
 } from "./validation";
 
 export const documentKey = (sha256: string) => `${DOCUMENTS_PREFIX}/${sha256}.docx`;
-
-export const stagingKey = (sha256: string, id: string) => `incoming/${sha256}/${id}.docx`;
-
-export const STAGING_KEY = /^incoming\/[0-9a-f]{64}\/[0-9a-z-]+\.docx$/;
-
-export const isStagingKeyFor = (key: string, sha256: string) =>
-  STAGING_KEY.test(key) && key.startsWith(`incoming/${sha256}/`);

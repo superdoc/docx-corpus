@@ -6,9 +6,7 @@ import {
 } from "@aws-sdk/client-s3";
 import {
   type Admission,
-  CC_FETCH_MAX_RECORDS,
   type CcFetchRecord,
-  type CcFetchRequest,
   type CcFetchResponse,
   type CcFetchResult,
   type Congestion,
@@ -18,6 +16,7 @@ import {
   inspectDocx,
   isThrottleError,
   jitteredBackoff,
+  parseCcFetchRequest,
   parseWarcRecord,
   sleep,
   stagingKey,
@@ -150,7 +149,9 @@ async function fetchRecord(
     const result = await stageRecord(record, deps, deadline, tally);
     if (tally.throttles > 0) {
       congestion = result.status === "fetch_failed" ? "overloaded" : "congested";
-    } else if (result.error !== OUT_OF_TIME) congestion = "clear";
+    } else if (!(result.status === "fetch_failed" && result.error === OUT_OF_TIME)) {
+      congestion = "clear";
+    }
     return result;
   } finally {
     invocation.throttles += tally.throttles;
@@ -170,9 +171,6 @@ async function stageRecord(
   let truncated: string | undefined;
   try {
     if (deps.now() >= deadline) throw new Error(OUT_OF_TIME);
-    if (typeof record.warcFilename !== "string" || !record.warcFilename) {
-      throw new Error("Record has no warcFilename");
-    }
     const range = warcRange(record.offset, record.length);
     const body = await getWithRetry(record.warcFilename, range, deps, deadline, tally);
     ({ content, contentDisposition, truncated } = parseWarcRecord(decodeWarcBytes(body)));
@@ -212,11 +210,8 @@ export function createHandler(deps: Deps) {
     sleep: deps.sleep,
     random: deps.random,
   });
-  return async (event: CcFetchRequest, context?: LambdaContext): Promise<CcFetchResponse> => {
-    const records = event?.records;
-    if (!Array.isArray(records) || records.length > CC_FETCH_MAX_RECORDS) {
-      throw new Error(`records must be an array of at most ${CC_FETCH_MAX_RECORDS} records`);
-    }
+  return async (event: unknown, context?: LambdaContext): Promise<CcFetchResponse> => {
+    const { crawlId, records } = parseCcFetchRequest(event);
     const deadline = context
       ? deps.now() + context.getRemainingTimeInMillis() - RESERVE_MS
       : Number.POSITIVE_INFINITY;
@@ -231,7 +226,7 @@ export function createHandler(deps: Deps) {
     const { limit } = admission.state();
     logLambda(
       JSON.stringify({
-        crawlId: event.crawlId,
+        crawlId,
         records: records.length,
         ...counts,
         throttles,
@@ -284,10 +279,7 @@ export function awsDeps(commoncrawl: CommonCrawlClient, r2: R2Client, bucket: st
 
 let handle: ReturnType<typeof createHandler> | undefined;
 
-export async function handler(
-  event: CcFetchRequest,
-  context: LambdaContext,
-): Promise<CcFetchResponse> {
+export async function handler(event: unknown, context: LambdaContext): Promise<CcFetchResponse> {
   handle ??= createHandler(
     awsDeps(
       new S3Client({ region: "us-east-1", maxAttempts: 1 }),

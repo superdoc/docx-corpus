@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { type CcFetchRecord, computeHash, isThrottleError } from "@docx-corpus/scraper/core";
+import {
+  type CcFetchRecord,
+  type CcFetchResult,
+  computeHash,
+  isThrottleError,
+  parseCcFetchResult,
+} from "@docx-corpus/scraper/core";
 import { awsDeps, createHandler, type Deps } from "./index";
 import { docxBytes } from "@docx-corpus/scraper/test-zip";
 
@@ -10,6 +16,8 @@ function first<T>(items: T[]): T {
 }
 
 const DOCX = docxBytes();
+
+const errorOf = (result: CcFetchResult) => ("error" in result ? result.error : undefined);
 
 function gzippedWarc(body: Uint8Array, httpHeaders = "", warcHeaders = "") {
   const http = new Uint8Array([
@@ -109,7 +117,9 @@ describe("cc-fetch", () => {
     const { deps, calls } = fakeDeps();
     const { results } = await run(deps, [record(), record({ url: "https://b.example/x.docx" })]);
     expect(results.map((r) => r.status)).toEqual(["staged", "staged"]);
-    expect(new Set(results.map((r) => r.stagingKey)).size).toBe(2);
+    expect(new Set(results.map((r) => ("stagingKey" in r ? r.stagingKey : undefined))).size).toBe(
+      2,
+    );
     expect(calls.puts.every((p) => p.key.startsWith("incoming/"))).toBe(true);
   });
 
@@ -117,7 +127,7 @@ describe("cc-fetch", () => {
     const header = 'Content-Disposition: attachment; filename="a.docx"\r\n';
     const { deps } = fakeDeps({ getRange: async () => gzippedWarc(DOCX, header) });
     const { results } = await run(deps);
-    expect(first(results).contentDisposition).toBe('attachment; filename="a.docx"');
+    expect(first(results)).toMatchObject({ contentDisposition: 'attachment; filename="a.docx"' });
   });
 
   test("does not upload a document R2 already has", async () => {
@@ -253,7 +263,7 @@ describe("cc-fetch", () => {
       const response = await run(deps, [record()], remainingMs);
       const result = first(response.results);
       expect(result).toEqual({ url: record().url, status: "fetch_failed", error });
-      expect(isThrottleError(result.error ?? "")).toBe(true);
+      expect(isThrottleError(errorOf(result) ?? "")).toBe(true);
       expect(response.throttles).toBeGreaterThan(0);
     },
   );
@@ -267,7 +277,7 @@ describe("cc-fetch", () => {
         });
       },
     });
-    expect(first((await run(deps)).results).error).toBe(
+    expect(errorOf(first((await run(deps)).results))).toBe(
       "S3 GetObject failed after 20 attempts: ServiceUnavailable: Service Unavailable",
     );
   });
@@ -376,7 +386,7 @@ describe("cc-fetch", () => {
         { crawlId: "C", records: late },
         { getRemainingTimeInMillis: () => 30_000 },
       );
-      expect(new Set(results.map((r) => r.error))).toEqual(
+      expect(new Set(results.map(errorOf))).toEqual(
         new Set(["The invocation ran out of time before this record"]),
       );
       let inFlight = 0;
@@ -413,7 +423,7 @@ describe("cc-fetch", () => {
         });
       },
     });
-    expect(first((await run(deps)).results).error).toBe(
+    expect(errorOf(first((await run(deps)).results))).toBe(
       "S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.",
     );
     expect(attempts).toBe(1);
@@ -423,7 +433,7 @@ describe("cc-fetch", () => {
     const { deps, calls } = fakeDeps();
     const { results } = await run(deps, [record({ length: 0 })]);
     expect(first(results)).toMatchObject({ status: "fetch_failed" });
-    expect(first(results).error).toContain("Invalid WARC byte range");
+    expect(errorOf(first(results))).toContain("Invalid WARC byte range");
     expect(calls.gets).toEqual([]);
   });
 
@@ -468,6 +478,50 @@ describe("cc-fetch", () => {
         Array.from({ length: 51 }, () => record()),
       ),
     ).rejects.toThrow("at most 50 records");
+  });
+});
+
+describe("cc-fetch's event", () => {
+  test.each([
+    ["no event", null],
+    ["an event with no crawlId", { records: [record()] }],
+    ["a record with no warcFilename", { crawlId: "C", records: [record(), { url: "u" }] }],
+    ["a record with a string offset", { crawlId: "C", records: [{ ...record(), offset: "1000" }] }],
+  ])("rejects %s before reading anything", async (_, event) => {
+    const { deps, calls } = fakeDeps();
+    await expect(createHandler(deps)(event)).rejects.toThrow();
+    expect(calls.gets).toEqual([]);
+    expect(calls.puts).toEqual([]);
+  });
+
+  test("returns only results the CLI reads back unchanged", async () => {
+    const html = new TextEncoder().encode("<html>Not found</html>");
+    const header = 'Content-Disposition: attachment; filename="a.docx"\r\n';
+    const scenarios: Partial<Deps>[] = [
+      { getRange: async () => gzippedWarc(DOCX, header) },
+      { exists: async () => true },
+      { getRange: async () => gzippedWarc(html) },
+      { getRange: async () => Promise.reject(new Error("socket hang up")) },
+      {
+        put: async () => {
+          throw new Error("socket hang up");
+        },
+      },
+    ];
+    const results: CcFetchResult[] = [];
+    for (const overrides of scenarios) {
+      results.push(...(await run(fakeDeps(overrides).deps)).results);
+    }
+    expect(results.map((r) => r.status)).toEqual([
+      "staged",
+      "exists",
+      "invalid",
+      "fetch_failed",
+      "storage_failed",
+    ]);
+    for (const result of results) {
+      expect(parseCcFetchResult(JSON.parse(JSON.stringify(result)))).toEqual(result);
+    }
   });
 });
 

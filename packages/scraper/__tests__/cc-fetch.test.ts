@@ -16,7 +16,11 @@ import {
   type SendR2,
   type Staging,
 } from "../commoncrawl/cc-fetch";
-import type { CcFetchRequest, CcFetchResult } from "../commoncrawl/cc-fetch-protocol";
+import {
+  type CcFetchRequest,
+  type CcFetchResult,
+  parseCcFetchResult,
+} from "../commoncrawl/cc-fetch-protocol";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
@@ -509,7 +513,7 @@ describe("lambdaSource", () => {
   test("rejects results that do not line up with the records sent", async () => {
     const source = lambdaSource({
       invoke: async () => ({
-        results: [{ url: "https://other.example/", status: "exists", sha256: SHA }],
+        results: [{ url: "https://other.example/", status: "exists", sha256: SHA, sizeBytes: 10 }],
       }),
       staging,
       invocations: 1,
@@ -572,7 +576,7 @@ describe("processRecord with cc-fetch results", () => {
 
   function run(
     url: string,
-    result: Omit<CcFetchResult, "url">,
+    result: object,
     staging: Staging,
     db: Partial<Pick<DbClient, "getDocument" | "findRemoved">> = {},
     onOutcome: (doc: Outcome) => void = () => {},
@@ -1168,26 +1172,30 @@ describe("scrape --fetch lambda stopped mid-batch", () => {
 });
 
 describe("congestionOf", () => {
-  const failed = (error: string) => ({ results: [{ url: "u", status: "fetch_failed", error }] });
+  const failed = (error: string) => [
+    parseCcFetchResult({ url: "u", status: "fetch_failed", error }),
+  ];
 
   test.each([
     "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
     "S3 GetObject failed after 3 attempts, with no time left to retry: Unknown: 503",
     "The invocation ran out of time before this record",
   ])("a record that failed under throttling overloads: %s", (error) => {
-    expect(congestionOf(failed(error))).toBe("overloaded");
+    expect(congestionOf(failed(error), 0)).toBe("overloaded");
   });
 
   test("throttled reads that were retried successfully only congest", () => {
-    expect(congestionOf({ results: [], throttles: 2 })).toBe("congested");
+    expect(congestionOf([], 2)).toBe("congested");
   });
 
-  test("other failures, and a missing or malformed throttle count, are clear", () => {
+  test("other failures, and results that do not parse, are clear", () => {
     const missing =
       "S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.";
-    expect(congestionOf(failed(missing))).toBe("clear");
-    expect(congestionOf({ results: [], throttles: "3" })).toBe("clear");
-    expect(congestionOf({ results: [] })).toBe("clear");
+    expect(congestionOf(failed(missing), 0)).toBe("clear");
+    expect(congestionOf([parseCcFetchResult({ url: "u", status: "fetch_failed" })], 0)).toBe(
+      "clear",
+    );
+    expect(congestionOf([], 0)).toBe("clear");
   });
 });
 

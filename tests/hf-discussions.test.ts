@@ -16,7 +16,7 @@ import {
   quote,
   readMirrorState,
   sanitize,
-} from "../scripts/hf-discussions.ts";
+} from "../scripts/hf-discussions";
 
 const person: HfAuthor = { name: "huu-ontocord", fullname: "Huu Nguyen", type: "user" };
 const converter: HfAuthor = {

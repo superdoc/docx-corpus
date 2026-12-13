@@ -6,12 +6,13 @@
 --
 --   psql "$DATABASE_URL" -X -f db/explain-index-drops.sql > index-drops.txt
 --
--- Without the hypopg extension it shows only the current plans and the index
--- usage counts. With it, it also hides idx_documents_doc_type from the
--- planner for this session only and shows the plans the planner picks
--- instead. hypopg hides indexes only from EXPLAIN without ANALYZE, so those
--- plans show estimated costs, not timings. Installing hypopg
--- (CREATE EXTENSION hypopg) is a separate, optional step.
+-- Without the hypopg extension, version 1.4 or later, it shows only the
+-- current plans and the index usage counts, as it does once the index is
+-- gone. With it, it also hides idx_documents_doc_type from the planner for
+-- this session only and shows the plans the planner picks instead. hypopg
+-- hides indexes only from EXPLAIN without ANALYZE, so those plans show
+-- estimated costs, not timings. Installing hypopg (CREATE EXTENSION hypopg)
+-- is a separate, optional step.
 --
 -- Drop it if, with it hidden, every query uses idx_documents_type_topic in
 -- the same way, at about the same estimated total cost as with it.
@@ -50,8 +51,13 @@ EXPLAIN (ANALYZE, BUFFERS) :type_manifest;
 \echo '-- Site: languages of a type'
 EXPLAIN (ANALYZE, BUFFERS) :site_languages;
 
-SELECT EXISTS (SELECT FROM pg_extension WHERE extname = 'hypopg') AS has_hypopg \gset
-\if :has_hypopg
+SELECT to_regclass('idx_documents_doc_type') IS NULL AS index_gone,
+       to_regprocedure('hypopg_hide_index(oid)') IS NULL AS no_hypopg \gset
+\if :index_gone
+  \echo '== idx_documents_doc_type does not exist, so there is nothing to compare.'
+\elif :no_hypopg
+  \echo '== hypopg 1.4 or later is not installed, so the plans without idx_documents_doc_type are not shown.'
+\else
   SELECT hypopg_hide_index('idx_documents_doc_type'::regclass) AS hid_idx_documents_doc_type;
 
   \echo '== Estimated plans with idx_documents_doc_type hidden'
@@ -67,8 +73,6 @@ SELECT EXISTS (SELECT FROM pg_extension WHERE extname = 'hypopg') AS has_hypopg 
   EXPLAIN :site_languages;
 
   SELECT hypopg_unhide_all_indexes() AS unhid;
-\else
-  \echo '== hypopg is not installed, so the plans without idx_documents_doc_type are not shown.'
 \endif
 
 ROLLBACK;

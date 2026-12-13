@@ -5,7 +5,7 @@
 <h1 align="center">docx-corpus</h1>
 
 <p align="center">
-  736K+ real Word documents from the public web, classified and open.
+  1.1M+ real Word documents from the public web, classified and open.
   <br>
   Built by <a href="https://superdoc.dev">SuperDoc</a> · <a href="https://docxcorp.us">docxcorp.us</a> · <a href="https://huggingface.co/datasets/superdoc-dev/docx-corpus">Hugging Face</a> · <a href="https://api.docxcorp.us/stats">API</a>
 </p>
@@ -25,6 +25,20 @@ wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
 Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, file downloads are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests.
+
+## Used by
+
+<!-- used-by:start -->
+- [Apryse](https://apryse.com): compared its DOCX-to-PDF conversion with LibreOffice on corpus files.
+- [BetterOffice](https://github.com/openooxml/betteroffice): fixed table cell spacing using a corpus document as the test file.
+- [docx-bench (Vespper)](https://github.com/vespperhq/docx-bench): packages 919 document-engineering tasks drawn mainly from corpus files.
+- [Marin](https://github.com/marin-community/marin): adds English text from the corpus to its open foundation-model data pipeline.
+- [neurotic_docx_bench](https://github.com/jandira-tech/neurotic_docx_bench): scores DOCX converters and redline engines against Microsoft Word on corpus documents.
+- [OfficeIMO](https://github.com/EvotecIT/OfficeIMO): scores its Word output against Microsoft Word on neurotic_docx_bench fixtures.
+- [Univer](https://github.com/dream-num/univer): checked its Word pagination on multi-page documents from the corpus.
+
+[See all 48 projects built on the corpus](https://docxcorp.us/built-on).
+<!-- used-by:end -->
 
 ## Verify the work
 

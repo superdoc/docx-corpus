@@ -36,8 +36,11 @@
     "name": "plutext/docx4j",
     "url": "https://github.com/plutext/docx4j",
     "kind": "library",
-    "evidence_url": "https://github.com/plutext/docx4j/blob/HEAD/docs/developer/change-requests/CR-076-unknown-elements-read-as-word-reads-them.md",
-    "status": "probable"
+    "evidence_url": "https://github.com/plutext/neurotic_docx_bench/blob/c8474b8c778a6cc6326f632fb62ae65a0aed131b/plutext/docx4j/MAC_REPORT.md",
+    "status": "confirmed",
+    "title": "docx4j (Plutext)",
+    "group": "editors",
+    "summary": "Ran 400 Word conversions and redline checks on corpus documents."
   },
   {
     "name": "EvotecIT/OfficeIMO",

@@ -75,6 +75,59 @@ CREATE INDEX IF NOT EXISTS idx_documents_doc_type ON documents(document_type) WH
 CREATE INDEX IF NOT EXISTS idx_documents_topic ON documents(document_topic) WHERE document_topic IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, document_topic) WHERE document_type IS NOT NULL;
 
+-- Each uploaded document's latest extraction, written by `corpus extract`, which
+-- also copies the counts, language and extractor to documents. Facets are NULL
+-- where the extractor did not report them, which is different from false.
+CREATE TABLE IF NOT EXISTS extractions (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    extractor TEXT NOT NULL,                           -- name/version, such as docxir/1.0.0; docling/legacy for backfilled rows
+    status TEXT NOT NULL,                              -- ok | error
+    error TEXT,
+    extracted_at TIMESTAMPTZ,                          -- NULL only for backfilled errors, whose time was not kept
+    word_count INTEGER,
+    char_count INTEGER,
+    table_count INTEGER,
+    image_count INTEGER,
+    page_count INTEGER,                                -- as saved in docProps/app.xml, not laid out
+    section_count INTEGER,
+    language TEXT,                                     -- NULL when too little text to tell
+    language_confidence REAL,
+    has_tracked_changes BOOLEAN,                       -- inserted, deleted or moved content
+    has_merged_cells BOOLEAN,
+    has_nested_tables BOOLEAN,
+    has_content_controls BOOLEAN,
+    has_fields BOOLEAN,
+    has_text_boxes BOOLEAN,
+    has_footnotes BOOLEAN,                             -- footnotes or endnotes
+    has_comments BOOLEAN,
+    has_rtl BOOLEAN,                                   -- right-to-left paragraphs
+    has_equations BOOLEAN,
+    is_protected BOOLEAN,                              -- editing restrictions enforced
+    doc_props JSONB,                                   -- title, application, template when present
+    CONSTRAINT valid_extraction_status CHECK (status IN ('ok', 'error')),
+    CONSTRAINT extraction_outcome CHECK (
+      (status = 'ok' AND error IS NULL AND extracted_at IS NOT NULL AND word_count IS NOT NULL)
+      OR (status = 'error' AND error IS NOT NULL AND num_nonnulls(
+        word_count, char_count, table_count, image_count, page_count, section_count,
+        language, language_confidence,
+        has_tracked_changes, has_merged_cells, has_nested_tables, has_content_controls,
+        has_fields, has_text_boxes, has_footnotes, has_comments, has_rtl, has_equations,
+        is_protected, doc_props
+      ) = 0)
+    ),
+    CONSTRAINT valid_extractor CHECK (char_length(extractor) <= 100),
+    CONSTRAINT valid_extraction_counts CHECK (
+      LEAST(word_count, char_count, table_count, image_count, page_count, section_count) >= 0
+    ),
+    CONSTRAINT valid_extraction_language CHECK (
+      char_length(language) <= 10 AND language_confidence BETWEEN 0 AND 1
+    ),
+    CONSTRAINT valid_doc_props CHECK (jsonb_typeof(doc_props) = 'object')
+);
+
+CREATE INDEX IF NOT EXISTS idx_extractions_extractor_document_id
+  ON extractions(extractor, document_id) WHERE status = 'error';
+
 -- One row per inspected documents/{raw_id}.docx for the pre-477d1b9 WARC
 -- trailing-bytes bug. The corrected bytes were stored at
 -- documents/{corrected_id}.docx and then copied over documents/{raw_id}.docx,

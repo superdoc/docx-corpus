@@ -6,7 +6,10 @@ export {
   type DbClient,
   DEFAULT_MIN_WORDS,
   type DownloadAccount,
+  type ExtractionFacets,
+  type FailedExtraction,
   INTERRUPTED_PREFIX,
+  type SuccessfulExtraction,
   type TakedownPlan,
 } from "./db";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";

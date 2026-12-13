@@ -69,6 +69,43 @@ interface ExtractionData {
 
 const TAKEDOWN_ROW = { id: text, source_url: text, status: nullable(oneOf(DOCUMENT_STATUSES)) };
 
+export interface ExtractionFacets {
+  has_tracked_changes: boolean | null;
+  has_merged_cells: boolean | null;
+  has_nested_tables: boolean | null;
+  has_content_controls: boolean | null;
+  has_fields: boolean | null;
+  has_text_boxes: boolean | null;
+  has_footnotes: boolean | null;
+  has_comments: boolean | null;
+  has_rtl: boolean | null;
+  has_equations: boolean | null;
+  is_protected: boolean | null;
+}
+
+export interface SuccessfulExtraction {
+  document_id: string;
+  extractor: string;
+  extracted_at: string;
+  word_count: number;
+  char_count: number;
+  table_count: number;
+  image_count: number;
+  page_count: number | null;
+  section_count: number | null;
+  language: string | null;
+  language_confidence: number | null;
+  facets: ExtractionFacets;
+  doc_props: Record<string, string> | null;
+}
+
+export interface FailedExtraction {
+  document_id: string;
+  extractor: string;
+  extracted_at: string;
+  error: string;
+}
+
 export interface TakedownPlan {
   rows: RowOf<typeof TAKEDOWN_ROW>[];
   fileIds: string[];
@@ -138,6 +175,9 @@ export interface DbClient {
   getTakedownPlan(target: { ids: string[]; urls: string[] }): Promise<TakedownPlan>;
   markRemoved(ids: string[], reason: string): Promise<number>;
 
+  recordExtraction(extraction: SuccessfulExtraction): Promise<void>;
+  recordExtractionError(failure: FailedExtraction): Promise<void>;
+  hasExtractionsTable(): Promise<boolean>;
   updateExtraction(data: ExtractionData): Promise<void>;
   updateExtractionError(id: string, error: string): Promise<void>;
   getUnextractedDocuments(limit?: number): Promise<{ id: string }[]>;
@@ -191,6 +231,16 @@ async function upsert(sql: SQL, doc: Partial<DocumentRecord> & OutcomeKey) {
                 AND documents.error_message IN (${QUARANTINE_LIST}))`,
     values,
   );
+}
+
+async function lockUploadedDocument(tx: SQL, id: string): Promise<boolean> {
+  const [locked] = rows(
+    "lockUploadedDocument",
+    { status: nullable(oneOf(DOCUMENT_STATUSES)) },
+    await tx`SELECT status FROM documents WHERE id = ${id} FOR NO KEY UPDATE`,
+  );
+  if (!locked) throw new Error(`no document ${id}`);
+  return locked.status === "uploaded";
 }
 
 export async function createDb(databaseUrl: string): Promise<DbClient> {
@@ -411,13 +461,101 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async markRemoved(ids: string[], reason: string) {
-      const changed: unknown = await sql`
-        UPDATE documents
-        SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
-        WHERE id = ANY(${sql.array(ids, "TEXT")}) AND status IS DISTINCT FROM 'removed'
-      `;
-      if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
-      return changed.count;
+      return sql.begin(async (tx) => {
+        const changed: unknown = await tx`
+          UPDATE documents
+          SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
+          WHERE id = ANY(${sql.array(ids, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+        `;
+        if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
+        await tx`DELETE FROM extractions WHERE document_id = ANY(${sql.array(ids, "TEXT")})`;
+        return changed.count;
+      });
+    },
+
+    async recordExtraction(e) {
+      const f = e.facets;
+      await sql.begin(async (tx) => {
+        if (!(await lockUploadedDocument(tx, e.document_id))) return;
+        await tx`
+          INSERT INTO extractions (
+            document_id, extractor, status, error, extracted_at,
+            word_count, char_count, table_count, image_count, page_count, section_count,
+            language, language_confidence,
+            has_tracked_changes, has_merged_cells, has_nested_tables, has_content_controls,
+            has_fields, has_text_boxes, has_footnotes, has_comments, has_rtl, has_equations,
+            is_protected, doc_props
+          ) VALUES (
+            ${e.document_id}, ${e.extractor}, 'ok', NULL, ${e.extracted_at},
+            ${e.word_count}, ${e.char_count}, ${e.table_count}, ${e.image_count},
+            ${e.page_count}, ${e.section_count}, ${e.language}, ${e.language_confidence},
+            ${f.has_tracked_changes}, ${f.has_merged_cells}, ${f.has_nested_tables},
+            ${f.has_content_controls}, ${f.has_fields}, ${f.has_text_boxes}, ${f.has_footnotes},
+            ${f.has_comments}, ${f.has_rtl}, ${f.has_equations}, ${f.is_protected},
+            ${e.doc_props}::jsonb
+          )
+          ON CONFLICT (document_id) DO UPDATE SET
+            extractor = EXCLUDED.extractor, status = EXCLUDED.status, error = NULL,
+            extracted_at = EXCLUDED.extracted_at, word_count = EXCLUDED.word_count,
+            char_count = EXCLUDED.char_count, table_count = EXCLUDED.table_count,
+            image_count = EXCLUDED.image_count, page_count = EXCLUDED.page_count,
+            section_count = EXCLUDED.section_count, language = EXCLUDED.language,
+            language_confidence = EXCLUDED.language_confidence,
+            has_tracked_changes = EXCLUDED.has_tracked_changes,
+            has_merged_cells = EXCLUDED.has_merged_cells,
+            has_nested_tables = EXCLUDED.has_nested_tables,
+            has_content_controls = EXCLUDED.has_content_controls,
+            has_fields = EXCLUDED.has_fields, has_text_boxes = EXCLUDED.has_text_boxes,
+            has_footnotes = EXCLUDED.has_footnotes, has_comments = EXCLUDED.has_comments,
+            has_rtl = EXCLUDED.has_rtl, has_equations = EXCLUDED.has_equations,
+            is_protected = EXCLUDED.is_protected, doc_props = EXCLUDED.doc_props
+        `;
+        await tx`
+          UPDATE documents SET
+            extracted_at = ${e.extracted_at},
+            word_count = ${e.word_count},
+            char_count = ${e.char_count},
+            table_count = ${e.table_count},
+            image_count = ${e.image_count},
+            language = ${e.language ?? "unknown"},
+            language_confidence = ${e.language_confidence ?? 0},
+            extractor = ${e.extractor},
+            extraction_error = NULL
+          WHERE id = ${e.document_id}
+        `;
+      });
+    },
+
+    async recordExtractionError(e) {
+      await sql.begin(async (tx) => {
+        if (!(await lockUploadedDocument(tx, e.document_id))) return;
+        await tx`
+          INSERT INTO extractions (document_id, extractor, status, error, extracted_at)
+          VALUES (${e.document_id}, ${e.extractor}, 'error', ${e.error}, ${e.extracted_at})
+          ON CONFLICT (document_id) DO UPDATE SET
+            extractor = EXCLUDED.extractor, status = EXCLUDED.status, error = EXCLUDED.error,
+            extracted_at = EXCLUDED.extracted_at, word_count = NULL, char_count = NULL,
+            table_count = NULL, image_count = NULL, page_count = NULL, section_count = NULL,
+            language = NULL, language_confidence = NULL, has_tracked_changes = NULL,
+            has_merged_cells = NULL, has_nested_tables = NULL, has_content_controls = NULL,
+            has_fields = NULL, has_text_boxes = NULL, has_footnotes = NULL, has_comments = NULL,
+            has_rtl = NULL, has_equations = NULL, is_protected = NULL, doc_props = NULL
+        `;
+        await tx`
+          UPDATE documents SET extraction_error = ${e.error}
+          WHERE id = ${e.document_id} AND extracted_at IS NULL
+        `;
+      });
+    },
+
+    async hasExtractionsTable() {
+      const [row] = rows(
+        "hasExtractionsTable",
+        { present: boolean },
+        await sql`SELECT to_regclass('extractions') IS NOT NULL AS present`,
+      );
+      if (!row) throw new Error("Extractions table query returned no row");
+      return row.present;
     },
 
     async updateExtraction(data: ExtractionData) {

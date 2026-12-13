@@ -239,6 +239,25 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     );
   });
 
+  test("removing a document deletes its extraction", async () => {
+    await sql`
+      INSERT INTO extractions (document_id, extractor, status, extracted_at, word_count, doc_props)
+      VALUES ('raw', 'docxir/1.0.0', 'ok', NOW(), 3, '{"title": "A title"}'),
+             ('other', 'docxir/1.0.0', 'ok', NOW(), 3, '{"title": "Another"}')
+    `;
+    await db.markRemoved(
+      ids(await db.getTakedownPlan({ ids: ["raw"], urls: [] })),
+      "Owner request",
+    );
+
+    const left = rows(
+      "extractions",
+      { document_id: text },
+      await sql`SELECT document_id FROM extractions`,
+    );
+    expect(left.map((r) => r.document_id)).toEqual(["other"]);
+  });
+
   test("the manifest stops listing removed documents", async () => {
     expect(await manifestIds(url)).toEqual(["other", "raw", "sibling"]);
     const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });

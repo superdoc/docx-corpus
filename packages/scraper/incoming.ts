@@ -3,7 +3,7 @@ import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { STAGING_KEY } from "./core";
 
-export const INCOMING_PREFIX = "incoming/";
+const INCOMING_PREFIX = "incoming/";
 export const MIN_ORPHAN_AGE_HOURS = 1;
 
 const PARALLEL_DELETES = 16;

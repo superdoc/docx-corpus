@@ -14,14 +14,12 @@ import {
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
-import { runExtractBackfill } from "./extract-backfill";
 
 const HELP = `
 corpus extract - Extract text from DOCX files with docxir
 
 Usage
   corpus extract [options]
-  corpus extract backfill [--apply]   Record extractions from before migration 019
 
 Storage is auto-selected based on environment:
   - With R2 credentials: reads from r2://documents/, writes to r2://extracted/
@@ -77,7 +75,6 @@ Examples
 `;
 
 export async function runExtract(args: string[]) {
-  if (args[0] === "backfill") return runExtractBackfill(args.slice(1));
   const flags = parseFlags(args, HELP, {
     batch: { type: "string", short: "b" },
     workers: { type: "string", short: "w" },

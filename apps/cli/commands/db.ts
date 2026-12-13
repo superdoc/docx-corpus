@@ -124,7 +124,7 @@ const defaultDeps: DbDeps = {
   log: (line) => writeLine(line),
 };
 
-export async function readMigrations(dir: string): Promise<Migration[]> {
+async function readMigrations(dir: string): Promise<Migration[]> {
   const names = (await readdir(dir)).filter((name) => MIGRATION_FILE.test(name)).sort();
   return Promise.all(
     names.map(async (name) => {
@@ -135,7 +135,7 @@ export async function readMigrations(dir: string): Promise<Migration[]> {
   );
 }
 
-export function pendingMigrations(files: Migration[], applied: Applied[]): Migration[] {
+function pendingMigrations(files: Migration[], applied: Applied[]): Migration[] {
   const byName = new Map(files.map((f) => [f.name, f]));
   const problems: string[] = [];
   for (const row of applied) {

@@ -89,7 +89,7 @@ declare global {
   }
 }
 
-export function frontendApi(publishableKey: string): string {
+function frontendApi(publishableKey: string): string {
   const encoded = publishableKey.split("_")[2] ?? "";
   const host = atob(encoded).replace(/\$$/, "");
   if (!/^[a-z0-9.-]+$/i.test(host)) throw new Error("Invalid Clerk publishable key");

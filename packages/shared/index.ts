@@ -8,12 +8,9 @@ export {
   type DownloadAccount,
   type ExtractionFacets,
   type ExtractionTarget,
-  type FailedExtraction,
   INTERRUPTED_PREFIX,
-  LEGACY_PREFIX,
   type SuccessfulExtraction,
   type TakedownPlan,
-  type UnrecordedCounts,
 } from "./db";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {

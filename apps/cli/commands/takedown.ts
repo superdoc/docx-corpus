@@ -85,7 +85,7 @@ const defaultDeps: TakedownDeps = {
   log: (line) => writeLine(line),
 };
 
-export function publishedKeys(fileId: string): string[] {
+function publishedKeys(fileId: string): string[] {
   return [
     `${DOCUMENTS_PREFIX}/${fileId}.docx`,
     `${EXTRACTED_PREFIX}/${fileId}.txt`,

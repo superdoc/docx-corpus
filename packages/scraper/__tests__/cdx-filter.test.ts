@@ -132,6 +132,13 @@ describe("cdxFilterInvoker", () => {
     await expect(cdxFilterInvoker(elsewhere)(request)).rejects.toThrow(
       "wrote cdx-filtered/C/cdx-00004.jsonl",
     );
+    const text: SendCdxInvoke = async () => ({
+      StatusCode: 200,
+      Payload: new TextEncoder().encode("Queued shard"),
+    });
+    const notJson = cdxFilterInvoker(text)(request);
+    await expect(notJson).rejects.toBeInstanceOf(ConfigError);
+    await expect(notJson).rejects.toThrow("it returned Queued shard");
   });
 
   test("surfaces Lambda errors so the shard is retried, and stops on missing configuration", async () => {

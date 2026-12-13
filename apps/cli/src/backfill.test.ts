@@ -1,9 +1,10 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CDX_FILTER_VERSION,
+  type CrawlDeps,
   lambdaSource,
   ScrapeInterrupted,
   type ScrapeResult,
@@ -16,11 +17,13 @@ import {
   type BackfillDeps,
   type BackfillOptions,
   type BackfillScrapeDeps,
+  type BackfillState,
   closingWhatItOpens,
   FAILURE_BACKOFF_MS,
   type FilterResult,
   failureBackoff,
   fileStateStore,
+  filterCrawl,
   MAX_FAILURE_BACKOFF_MS,
   memoryStateStore,
   PASS_INTERVAL_MS,
@@ -436,6 +439,14 @@ describe("fileStateStore", () => {
     expect(await store.load()).toEqual({ completed: {} });
   });
 
+  test("a save that cannot replace the file leaves no partial file behind", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "state.json");
+    await mkdir(join(path, "in-the-way"), { recursive: true });
+    await expect(fileStateStore(path).save({ completed: {} })).rejects.toThrow();
+    expect(await readdir(dir)).toEqual(["state.json"]);
+  });
+
   test("refuses a file that is not a backfill state file", async () => {
     const dir = await tempDir();
     for (const [name, text] of [
@@ -449,29 +460,133 @@ describe("fileStateStore", () => {
 });
 
 describe("runBackfill", () => {
-  test("refuses an R2_ENDPOINT, since the Lambdas write to their own bucket", async () => {
-    const env = {
-      DATABASE_URL: "postgres://unused",
-      R2_ACCESS_KEY_ID: "key",
-      R2_SECRET_ACCESS_KEY: "secret",
-      R2_ENDPOINT: "http://localhost:9000",
-    };
-    const saved = Object.entries(env).map(([k]) => [k, process.env[k]] as const);
-    Object.assign(process.env, env);
+  async function withEnv(env: Record<string, string | undefined>, run: () => Promise<void>) {
+    const saved = Object.keys(env).map((k) => [k, process.env[k]] as const);
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
     try {
-      await expect(runBackfill(["--once"])).rejects.toThrow("unset R2_ENDPOINT to backfill");
+      await run();
     } finally {
       for (const [k, v] of saved) {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
     }
+  }
+
+  test("refuses an R2_ENDPOINT, since the Lambdas write to their own bucket", async () => {
+    await withEnv(
+      {
+        DATABASE_URL: "postgres://unused",
+        R2_ACCESS_KEY_ID: "key",
+        R2_SECRET_ACCESS_KEY: "secret",
+        R2_ENDPOINT: "http://localhost:9000",
+      },
+      async () => {
+        await expect(runBackfill(["--once"])).rejects.toThrow("unset R2_ENDPOINT to backfill");
+      },
+    );
+  });
+
+  test("refuses to start without R2 credentials", async () => {
+    await withEnv(
+      {
+        DATABASE_URL: "postgres://unused",
+        CLOUDFLARE_ACCOUNT_ID: undefined,
+        R2_ACCESS_KEY_ID: undefined,
+        R2_SECRET_ACCESS_KEY: undefined,
+        R2_ENDPOINT: undefined,
+      },
+      async () => {
+        await expect(runBackfill(["--once"])).rejects.toThrow("backfill needs R2 credentials");
+      },
+    );
+  });
+
+  test.each([
+    ["complete", 0],
+    ["failed", 1],
+    ["stopped", 130],
+  ] as const)("runs the loop with the flags given and exits for a %s run", async (result, code) => {
+    const path = join(await tempDir(), "state.json");
+    const runs: { options: BackfillOptions; state: BackfillState }[] = [];
+    class Exited extends Error {}
+    await withEnv(
+      {
+        DATABASE_URL: "postgres://unused",
+        CLOUDFLARE_ACCOUNT_ID: "account",
+        R2_ACCESS_KEY_ID: "key",
+        R2_SECRET_ACCESS_KEY: "secret",
+        R2_ENDPOINT: undefined,
+      },
+      async () => {
+        const exited = await runBackfill(["--once", "--from", NEWEST, "--state", path], {
+          loop: async (options, deps) => {
+            await deps.state.save({
+              completed: { [NEWEST]: { filterVersion: 1, completedAt: "2026-12-13T00:00:00Z" } },
+            });
+            runs.push({ options, state: await fileStateStore(path).load() });
+            return result;
+          },
+          exit: (exitCode) => {
+            throw new Exited(String(exitCode));
+          },
+        }).catch((e: unknown) => e);
+        expect(exited).toEqual(new Exited(String(code)));
+      },
+    );
+    expect(runs).toEqual([
+      {
+        options: { from: NEWEST, once: true },
+        state: {
+          completed: { [NEWEST]: { filterVersion: 1, completedAt: "2026-12-13T00:00:00Z" } },
+        },
+      },
+    ]);
   });
 
   test("rejects a concurrency that is not a positive integer", async () => {
     await expect(runBackfill(["--filter-concurrency", "0"])).rejects.toThrow(
       "--filter-concurrency must be a positive integer",
     );
+  });
+});
+
+describe("filterCrawl", () => {
+  const shard = (n: number) => `cc-index/collections/C/indexes/cdx-0000${n}.gz`;
+
+  test("filters the missing shards and reports how many are still missing", async () => {
+    const present = new Set(["cdx-filtered/v2/C/cdx-00001.jsonl"]);
+    const deps: CrawlDeps = {
+      fetch: async () =>
+        new Response(Bun.gzipSync(new TextEncoder().encode([0, 1, 2].map(shard).join("\n")))),
+      listObjects: async () => [...present].map((key) => ({ key, size: 1 })),
+    };
+    const invoked: string[] = [];
+    const filter = filterCrawl(
+      deps,
+      async ({ cdxPath, crawlId }) => {
+        invoked.push(cdxPath);
+        if (cdxPath === shard(2)) throw new Error("throttled");
+        const outputKey = `cdx-filtered/v2/${crawlId}/cdx-00000.jsonl`;
+        present.add(outputKey);
+        return {
+          filterVersion: CDX_FILTER_VERSION,
+          cdxPath,
+          outputKey,
+          records: 2,
+          docx: 1,
+          ooxml: 1,
+          invalid: 0,
+        };
+      },
+      2,
+    );
+    expect(await filter("C")).toEqual({ shards: 3, missing: 1 });
+    expect(invoked).toContain(shard(0));
+    expect(invoked).not.toContain(shard(1));
   });
 });
 

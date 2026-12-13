@@ -480,7 +480,10 @@ export function scrapeCrawl(
 
 export async function runBackfill(
   args: string[],
-  { exit = (code) => process.exit(code) }: { exit?: (code: number) => never } = {},
+  {
+    loop = runBackfillLoop,
+    exit = (code) => process.exit(code),
+  }: { loop?: typeof runBackfillLoop; exit?: (code: number) => never } = {},
 ) {
   const flags = parseFlags(args, HELP, {
     from: { type: "string" },
@@ -517,7 +520,7 @@ export async function runBackfill(
     stop.stop();
   });
   try {
-    const result = await runBackfillLoop(
+    const result = await loop(
       { from: flags.from, once: flags.once },
       {
         listCrawls: getAllCrawlIds,

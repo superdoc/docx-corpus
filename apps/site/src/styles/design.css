@@ -64,6 +64,7 @@ pre {
   font-size: 21px;
   font-weight: 600;
   letter-spacing: -0.04em;
+  white-space: nowrap;
 }
 .brand:hover {
   text-decoration: none;
@@ -76,6 +77,7 @@ pre {
 .site-nav a {
   color: var(--ink);
   font-weight: 500;
+  white-space: nowrap;
 }
 .site-nav a.active {
   color: var(--blue);
@@ -88,6 +90,7 @@ pre {
 }
 .header-actions a {
   color: var(--ink);
+  white-space: nowrap;
 }
 .header-actions a.key-button {
   padding: 9px 16px;
@@ -528,13 +531,7 @@ table.sample th {
 /* Mobile rules. The 640px max-width fits 320px viewports because of
    the 32px page padding. These rules tighten the chrome and let
    tables/code overflow gracefully. */
-@media (max-width: 640px) {
-  .site-header,
-  main,
-  .site-footer {
-    padding-left: 20px;
-    padding-right: 20px;
-  }
+@media (max-width: 800px) {
   .site-header {
     flex-wrap: wrap;
     gap: 12px 16px;
@@ -548,6 +545,14 @@ table.sample th {
   .header-actions {
     gap: 16px;
     font-size: 14px;
+  }
+}
+@media (max-width: 640px) {
+  .site-header,
+  main,
+  .site-footer {
+    padding-left: 20px;
+    padding-right: 20px;
   }
   .footer-links {
     gap: 16px;

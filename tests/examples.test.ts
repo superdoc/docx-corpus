@@ -5,6 +5,7 @@ import {
   filenamePattern,
   likeAnchors,
   parseExampleRows,
+  publishedSlices,
 } from "../apps/site/src/lib/examples.ts";
 
 const matches = (terms: readonly string[], filename: string) =>
@@ -95,6 +96,27 @@ describe("query results", () => {
     expect(csv.split("\r\n")[1]).toStartWith(
       'a,"Staff ""memo"", June.docx",correspondence,,en,150,0.9,',
     );
+  });
+
+  test("CSV cells that a spreadsheet would run as formulas are neutralised", () => {
+    const [slice] = parseExampleRows([row]);
+    const doc = slice?.samples[0];
+    if (!doc) throw new Error("missing sample");
+    const csv = examplesCsv([
+      { ...doc, filename: "-084-Complaint-Form.docx" },
+      { ...doc, filename: '=HYPERLINK("x"),1' },
+      { ...doc, filename: "@SUM(A1)", confidence: null },
+    ]);
+    expect(csv.split("\r\n").slice(1, 4)).toEqual([
+      `a,'-084-Complaint-Form.docx,correspondence,education,en,150,0.9,https://docxcorp.us/documents/a.docx,https://docxcorp.us/extracted/a.txt`,
+      `a,"'=HYPERLINK(""x""),1",correspondence,education,en,150,0.9,https://docxcorp.us/documents/a.docx,https://docxcorp.us/extracted/a.txt`,
+      `a,'@SUM(A1),correspondence,education,en,150,,https://docxcorp.us/documents/a.docx,https://docxcorp.us/extracted/a.txt`,
+    ]);
+  });
+
+  test("publishing nothing fails the build", () => {
+    const [slice] = parseExampleRows([row]);
+    expect(() => publishedSlices(slice ? [slice] : [])).toThrow();
   });
 
   test("unknown slugs and malformed rows are rejected", () => {

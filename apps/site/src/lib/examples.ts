@@ -598,7 +598,7 @@ export const EXAMPLE_TYPES: readonly ExampleType[] = [
         "handleiding",
         "*anleitung",
       ],
-      exclude: ["handbook"],
+      exclude: ["handbook", "manual handling"],
     },
     related: ["handbook", "standard-operating-procedure", "policy", "checklist"],
   },
@@ -1196,12 +1196,12 @@ distinct_names AS (
   SELECT DISTINCT ON (slug, lower(filename)) *
   FROM matched
   WHERE word_count >= $4
-  ORDER BY slug, lower(filename), confidence DESC, id
+  ORDER BY slug, lower(filename), confidence DESC NULLS LAST, id
 ),
 picks AS (
-  SELECT *, row_number() OVER (PARTITION BY slug ORDER BY variety, confidence DESC, id) AS pick
+  SELECT *, row_number() OVER (PARTITION BY slug ORDER BY variety, confidence DESC NULLS LAST, id) AS pick
   FROM (
-    SELECT *, row_number() OVER (PARTITION BY slug, language, topic ORDER BY confidence DESC, id) AS variety
+    SELECT *, row_number() OVER (PARTITION BY slug, language, topic ORDER BY confidence DESC NULLS LAST, id) AS variety
     FROM distinct_names
   ) ranked
 ),
@@ -1216,9 +1216,9 @@ samples AS (
 ),
 listed AS (
   SELECT slug, jsonb_agg(jsonb_build_array(id, filename, type, topic, language, word_count, confidence)
-           ORDER BY confidence DESC, id) AS rows
+           ORDER BY confidence DESC NULLS LAST, id) AS rows
   FROM (
-    SELECT *, row_number() OVER (PARTITION BY slug ORDER BY confidence DESC, id) AS n
+    SELECT *, row_number() OVER (PARTITION BY slug ORDER BY confidence DESC NULLS LAST, id) AS n
     FROM matched
   ) ordered
   WHERE n <= $3
@@ -1253,7 +1253,7 @@ export interface ExampleDocument {
   topic: Topic | null;
   language: string;
   words: number | null;
-  confidence: number;
+  confidence: number | null;
 }
 
 export interface ExampleSlice {
@@ -1300,7 +1300,7 @@ function asDocument(fields: readonly unknown[]): ExampleDocument {
     (topic === null || isTopic(topic)) &&
     typeof language === "string" &&
     isNumberOrNull(words) &&
-    typeof confidence === "number"
+    isNumberOrNull(confidence)
   ) {
     return { id, filename, type, topic, language, words, confidence };
   }
@@ -1382,7 +1382,13 @@ export function parseExampleRows(rows: readonly unknown[]): ExampleSlice[] {
 }
 
 export function publishedSlices(slices: readonly ExampleSlice[]): ExampleSlice[] {
-  return slices.filter((s) => s.total >= MIN_EXAMPLES);
+  const published = slices.filter((s) => s.total >= MIN_EXAMPLES);
+  if (published.length === 0) {
+    throw new Error(
+      `No example type has ${MIN_EXAMPLES} matching documents; refusing to build empty pages`,
+    );
+  }
+  return published;
 }
 
 const LANGUAGE_NAMES = new Intl.DisplayNames(["en"], { type: "language" });
@@ -1428,7 +1434,8 @@ export const CSV_COLUMNS = [
 
 function csvField(value: string | number | null): string {
   if (value === null) return "";
-  const text = String(value);
+  const text =
+    typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

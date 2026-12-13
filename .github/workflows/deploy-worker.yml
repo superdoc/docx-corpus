@@ -7,9 +7,12 @@ on:
     paths:
       - ".github/workflows/deploy-worker.yml"
       - "apps/api/**"
+      - "packages/shared/document-sets.ts"
+      - "packages/shared/language.ts"
       - "packages/shared/taxonomy.ts"
       - "packages/shared/download-keys.ts"
       - "packages/shared/neon.ts"
+      - "packages/shared/worker-log.ts"
       - "packages/shared/package.json"
       - "bun.lock"
 

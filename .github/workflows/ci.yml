@@ -97,59 +97,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: |
-            ml/uv.lock
-            packages/extractor/docxir/uv.lock
-            packages/extractor/python/uv.lock
+          cache-dependency-glob: "**/uv.lock"
 
       - run: uv sync --locked
-
-      - name: Lint
-        run: uv run --locked ruff check
-
-      - name: Format
-        run: uv run --locked ruff format --check
-
-      - name: Type check
-        run: uv run --locked pyright
-
-      - name: Test (label records)
-        run: uv run --locked python -I ml/test_label_records.py
 
       - name: Load schema
         run: psql -v ON_ERROR_STOP=1 postgres://postgres:postgres@localhost:5432/docx_corpus -f db/schema.sql
 
-      - name: Test (classify)
+      - name: Lint, type check and test
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
-        run: uv run --locked python -I ml/test_classify.py
-
-      - name: Test (LLM labels)
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
-        run: uv run --locked python -I ml/test_label.py
-
-      - name: Test (label backfill)
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
-        run: uv run --locked python -I ml/test_backfill_labels.py
-
-      - name: Test (Hugging Face export)
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
-        run: uv run --locked python -I ml/test_export_hf.py
-
-      - name: Test (table archive)
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
-        run: uv run --locked python -I ml/test_archive_table.py
-
-      # The fixer is stdlib-only, so run it on the runner's Python, outside the ml environment.
-      - name: Test (WARC fixer)
-        run: python3 -I scripts/test_fix_trailing_warc_bytes.py
-
-      - name: Test (docxir)
-        run: uv run --project packages/extractor/docxir --locked python -I packages/extractor/docxir/tests/test_docxir.py
-
-      - name: Test (extract server)
-        run: uv run --project packages/extractor/python --locked python -I packages/extractor/python/test_extract_server.py
+        run: sh scripts/check-python.sh

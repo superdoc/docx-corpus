@@ -10,6 +10,7 @@ on:
       - "packages/shared/download-keys.ts"
       - "packages/shared/neon.ts"
       - "packages/shared/storage/keys.ts"
+      - "packages/shared/worker-log.ts"
       - "packages/shared/package.json"
       - "bun.lock"
 

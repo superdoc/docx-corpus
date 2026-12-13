@@ -1,11 +1,8 @@
-node_modules
-dist
+**/node_modules
+**/dist
 .git
 *.log
 .env*
 corpus/
-packages/extractor/python/.venv
-ml/.venv
-scripts/classification/.venv
-packages/extractor/docxir/.venv
+**/.venv
 **/__pycache__

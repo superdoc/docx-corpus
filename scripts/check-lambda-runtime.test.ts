@@ -1,6 +1,6 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { expect, test } from "bun:test";
-import { declaredRuntime, runtimeMismatch } from "./check-lambda-runtime";
+import { REGION, declaredRuntime, runtimeMismatch } from "./check-lambda-runtime";
 
 test("a matching runtime passes", () => {
   expect(runtimeMismatch("cc-fetch", "nodejs22.x", "nodejs22.x")).toBeUndefined();
@@ -46,9 +46,13 @@ for (const { path, manifest, deploy } of lambdas) {
     expect(runtimeMajor).toBe(typesMajor);
   });
 
-  test(`${path} checks the live runtime before it uploads code`, () => {
-    const check = deploy.indexOf("check-lambda-runtime.ts");
-    expect(check).toBeGreaterThan(-1);
-    expect(check).toBeLessThan(deploy.indexOf("update-function-code"));
+  test(`${path} uploads code only after the live runtime of the same function passes`, () => {
+    const [, checked, uploaded, region] =
+      /check-lambda-runtime\.ts (\S+) && aws lambda update-function-code --function-name (\S+) --region (\S+) /.exec(
+        deploy,
+      ) ?? [];
+    expect(checked).toBeDefined();
+    expect(uploaded).toBe(checked);
+    expect(region).toBe(REGION);
   });
 }

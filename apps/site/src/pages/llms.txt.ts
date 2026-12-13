@@ -49,6 +49,7 @@ ${topics.map((t) => `- [${t.label}](${absoluteUrl(routes.topic(t.id))}): ${t.cou
 ## Links
 
 - Homepage: ${absoluteUrl(routes.home())}
+- Browse documents: ${absoluteUrl(routes.browse())}
 - GitHub: https://github.com/superdoc/docx-corpus
 - HuggingFace: https://huggingface.co/datasets/superdoc-dev/docx-corpus
 - API: https://api.docxcorp.us

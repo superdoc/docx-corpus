@@ -84,7 +84,7 @@ text = requests.get(f<span class="c">"https://docxcorp.us/extracted/&#123;doc_id
   <section class="prose">
     <div class="section-label">Rate limits</div>
     <p>Metadata, the API and the HuggingFace Parquet are open. Without a key, .docx downloads are limited to 100 <code>GET</code> requests per client per UTC day, where a client is an IPv4 address or an IPv6 /64, and failed or partial requests count too. Over the limit, a request returns 429 with a <code>Retry-After</code> header. A <a href={routes.keys()}>free key</a> lifts the limit, and tells SuperDoc who uses the corpus. For full-corpus pulls, prefer the HuggingFace Parquet for metadata. For scheduled pipelines that fetch heavily, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> first so we can plan capacity.</p>
-    <p>For interactive browsing (clicking through types/topics/filters in your browser), use the <a href={routes.home()}>homepage explorer</a>, which is backed by the same data.</p>
+    <p>For interactive browsing (clicking through types/topics/filters in your browser), use the <a href={routes.browse()}>document browser</a>, which is backed by the same data.</p>
   </section>
 
   <SeeAlso links={[

@@ -261,4 +261,21 @@ describe.skipIf(!url)("readers of served_sha256 match the document_corrections j
       SHARED_COPY,
     ]);
   });
+
+  test("the API gives the same sha256 for every listed document", async () => {
+    const before = await sql<{ id: string; sha256: string }[]>`
+      SELECT id, COALESCE((
+        SELECT c.corrected_id FROM document_corrections c
+        WHERE c.raw_id = documents.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
+      ), documents.id) AS sha256
+      FROM documents WHERE status = 'uploaded' ORDER BY id
+    `;
+    const after = await sql<{ id: string; sha256: string }[]>`
+      SELECT id, served_sha256 AS sha256 FROM documents WHERE status = 'uploaded' ORDER BY id
+    `;
+    expect(after).toEqual(before);
+    expect(after.filter((r) => r.sha256 !== r.id).map((r) => r.id)).toEqual(
+      [SHARED_A, SHARED_B, RAW, LISTED_RAW].sort(),
+    );
+  });
 });

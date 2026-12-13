@@ -486,11 +486,6 @@ function buildFilters(
   return { where: conditions.join(" AND "), params, paramIndex: params.length + 1 };
 }
 
-const SERVED_SHA256 = `COALESCE((
-  SELECT c.corrected_id FROM document_corrections c
-  WHERE c.raw_id = documents.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
-), documents.id)`;
-
 async function handleDocuments(
   query: QueryFn,
   filters: Filters,
@@ -505,7 +500,7 @@ async function handleDocuments(
   const [countResult, rows, typeCounts, topicCounts, langCounts] = await Promise.all([
     query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
     query(
-      `SELECT id, ${SERVED_SHA256} AS sha256, original_filename AS filename, document_type,
+      `SELECT id, served_sha256 AS sha256, original_filename AS filename, document_type,
               document_topic, language, word_count, classification_confidence
        FROM documents WHERE ${where}
        ORDER BY classification_confidence DESC NULLS LAST, id

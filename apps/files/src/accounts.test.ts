@@ -248,10 +248,9 @@ describe.skipIf(!url)("download key tables", () => {
     ]);
   });
 
-  test("the API role reads documents and served corrections, and writes nothing", async () => {
-    await api`SELECT id, source_url, removal_reason FROM documents LIMIT 1`;
-    await api`SELECT raw_id, corrected_id, status, served_at FROM document_corrections LIMIT 1`;
-    await expect(api`SELECT reason FROM document_corrections`).rejects.toThrow(/permission denied/);
+  test("the API role reads documents, and writes nothing", async () => {
+    await api`SELECT id, source_url, removal_reason, served_sha256 FROM documents LIMIT 1`;
+    await expect(api`SELECT raw_id FROM document_corrections`).rejects.toThrow(/permission denied/);
     await expect(api`SELECT 1 FROM document_fonts`).rejects.toThrow(/permission denied/);
     await expect(api`DELETE FROM documents`).rejects.toThrow(/permission denied/);
     await expect(api`CREATE TABLE api_test_table (id int)`).rejects.toThrow(/permission denied/);
@@ -300,7 +299,7 @@ describe.skipIf(!url)("download key tables", () => {
     [API_ROLE, "SELECT (email) ON download_accounts", "SELECT download_accounts.email"],
     [API_ROLE, "SELECT (clerk_user_id) ON download_keys", "SELECT download_keys.clerk_user_id"],
     [API_ROLE, "SELECT ON download_key_usage", "SELECT download_key_usage.key_prefix"],
-    [API_ROLE, "SELECT (reason) ON document_corrections", "SELECT document_corrections.reason"],
+    [API_ROLE, "SELECT (raw_id) ON document_corrections", "SELECT document_corrections.raw_id"],
     [FILES_ROLE, "SELECT (id) ON documents", "SELECT documents.id"],
     [FILES_ROLE, "SELECT (raw_id) ON document_corrections", "SELECT document_corrections.raw_id"],
     [FILES_ROLE, "DELETE ON download_keys", "DELETE download_keys"],

@@ -10,7 +10,7 @@ const files = (
 const found: string[] = [];
 
 for (const file of files) {
-  const tsx = await convertToTSX(await Bun.file(file).text(), { filename: file });
+  const tsx = await convertToTSX(await Bun.file(file).text());
   const source = ts.createSourceFile(
     file,
     tsx.code,

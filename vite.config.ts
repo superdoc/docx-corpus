@@ -30,7 +30,7 @@ export default defineConfig({
         rules: { "no-console": "off" },
       },
       {
-        files: ["**/*.test.ts", "**/__tests__/**"],
+        files: ["**/*.test.ts"],
         rules: { "typescript/await-thenable": "off", "typescript/unbound-method": "off" },
       },
     ],

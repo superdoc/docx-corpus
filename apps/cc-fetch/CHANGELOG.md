@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/superdoc/docx-corpus/compare/cc-fetch-v0.1.0...cc-fetch-v0.1.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **scraper:** reject truncated and corrupt ZIPs before storing them ([#82](https://github.com/superdoc/docx-corpus/issues/82)) ([30ffc47](https://github.com/superdoc/docx-corpus/commit/30ffc470f87a7438811c12824aa61341d0ba0061))
+* **scraper:** stop the scrape on credentials AWS or R2 refuses ([#83](https://github.com/superdoc/docx-corpus/issues/83)) ([a382b6f](https://github.com/superdoc/docx-corpus/commit/a382b6fa82cc81dffe87320d73be89df2e29bc98))
+
 ## 0.1.0 (2026-12-12)
 
 

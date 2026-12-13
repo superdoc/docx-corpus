@@ -90,7 +90,7 @@ export function cdxFilterLambdaClient(
   requestTimeout = LAMBDA_REQUEST_TIMEOUT_MS,
 ): LambdaClient {
   return new LambdaClient({
-    maxAttempts: 3,
+    maxAttempts: 1,
     ...config,
     requestHandler: {
       requestTimeout,

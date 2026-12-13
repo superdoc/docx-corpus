@@ -161,6 +161,47 @@ describe("cdxFilterInvoker", () => {
 });
 
 describe("cdxFilterLambdaClient", () => {
+  const localClient = (server: { url: URL }, requestTimeout?: number) =>
+    cdxFilterLambdaClient(
+      {
+        region: "us-east-1",
+        endpoint: server.url.origin,
+        credentials: { accessKeyId: "key", secretAccessKey: "secret" },
+      },
+      requestTimeout,
+    );
+
+  test("leaves retries to the shard's attempts, so a throttled shard is invoked once per attempt", async () => {
+    let requests = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => {
+        requests++;
+        return Response.json(
+          { message: "Rate Exceeded.", Reason: "ConcurrentInvocationLimitExceeded" },
+          { status: 429, headers: { "x-amzn-errortype": "TooManyRequestsException" } },
+        );
+      },
+    });
+    try {
+      const client = localClient(server);
+      const invoke = cdxFilterInvoker((command) => client.send(command));
+      const run = (attempts?: number) =>
+        invokeCdxFilter("C", [shardPath(4)], { invoke, attempts, sleep: noSleep });
+
+      const byDefault = await run();
+      expect(requests).toBe(3);
+      expect(byDefault.failed.map((f) => f.path)).toEqual([shardPath(4)]);
+
+      requests = 0;
+      const once = await run(1);
+      expect(requests).toBe(1);
+      expect(once.failed.map((f) => f.path)).toEqual([shardPath(4)]);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   test("fails an invocation that outlasts the request timeout instead of only warning", async () => {
     const server = Bun.serve({
       port: 0,
@@ -170,15 +211,7 @@ describe("cdxFilterLambdaClient", () => {
       },
     });
     try {
-      const client = cdxFilterLambdaClient(
-        {
-          region: "us-east-1",
-          endpoint: `http://localhost:${server.port}`,
-          credentials: { accessKeyId: "key", secretAccessKey: "secret" },
-          maxAttempts: 1,
-        },
-        100,
-      );
+      const client = localClient(server, 100);
       const sent = client.send(new InvokeCommand({ FunctionName: "cdx-filter", Payload: "{}" }));
       await expect(sent).rejects.toThrow("exceeded the configured 100 ms requestTimeout");
     } finally {

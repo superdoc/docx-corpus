@@ -394,6 +394,12 @@ class SaveLabelsTests(unittest.TestCase):
         )
 
     def test_a_copy_retired_by_its_raw_document_in_the_same_batch_is_not_labeled(self):
+        self.assert_only_raw_document_labeled([self.IDS[0], self.COPY])
+
+    def test_a_copy_labeled_before_its_raw_document_retires_it_is_not_labeled(self):
+        self.assert_only_raw_document_labeled([self.COPY, self.IDS[0]])
+
+    def assert_only_raw_document_labeled(self, batch: list[str]):
         with self.conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO documents (id, source_url, crawl_id, status, document_type)"
@@ -405,7 +411,7 @@ class SaveLabelsTests(unittest.TestCase):
                 " VALUES (%s, %s, 'corrected', NOW())",
                 (self.IDS[0], self.COPY),
             )
-        self.assertEqual(self.save([self.label(self.IDS[0]), self.label(self.COPY)]), 1)
+        self.assertEqual(self.save([self.label(doc_id) for doc_id in batch]), 1)
         self.assertEqual(
             self.query(
                 "SELECT document_id FROM labels WHERE document_id IN %s",

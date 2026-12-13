@@ -53,12 +53,12 @@ class LabelerTests(unittest.TestCase):
         self.assertRegex(labeler.config["prompt_sha256"], "^[0-9a-f]{64}$")
 
     def test_only_the_models_labels_are_recorded(self):
-        results = {
-            "a": record("a", "claude-haiku-4-5"),
-            "b": record("b", "claude-sonnet-4", reasoning=""),
-            "c": record("c", "claude-haiku-4-5", prompt_sha256="0" * 64),
-            "d": record("d", "claude-haiku-4-5", taxonomy_version="1.0.0"),
-        }
+        results = [
+            record("a", "claude-haiku-4-5"),
+            record("b", "claude-sonnet-4", reasoning=""),
+            record("c", "claude-haiku-4-5", prompt_sha256="0" * 64),
+            record("d", "claude-haiku-4-5", taxonomy_version="1.0.0"),
+        ]
         self.assertEqual(
             label.db_labels(results, label.llm_labeler(TAXONOMY, "claude-haiku-4-5")),
             [
@@ -75,6 +75,15 @@ class LabelerTests(unittest.TestCase):
         )
         sonnet = label.llm_labeler(TAXONOMY, "claude-sonnet-4")
         self.assertIsNone(label.db_labels(results, sonnet)[0]["rationale"])
+
+    def test_another_models_later_label_does_not_hide_the_models_label(self):
+        results = [
+            record("a", "claude-haiku-4-5", document_type="forms"),
+            record("a", "claude-haiku-4-5"),
+            record("a", "claude-sonnet-4", document_type="forms"),
+        ]
+        labels = label.db_labels(results, label.llm_labeler(TAXONOMY, "claude-haiku-4-5"))
+        self.assertEqual([(lb["id"], lb["document_type"]) for lb in labels], [("a", "legal")])
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")

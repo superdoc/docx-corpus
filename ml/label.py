@@ -32,6 +32,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import anthropic
@@ -99,10 +100,17 @@ def llm_labeler(taxonomy: dict, model: str) -> Labeler:
     )
 
 
-def db_labels(results: dict[str, dict], labeler: Labeler) -> list[dict]:
-    """The labels labeler wrote with its taxonomy and prompt, as label_store
-    takes them."""
+def db_labels(results: Iterable[dict], labeler: Labeler) -> list[dict]:
+    """The last label per document labeler wrote with its taxonomy and prompt,
+    as label_store takes them."""
     prompt = (labeler.config or {}).get("prompt_sha256")
+    latest = {
+        r["id"]: r
+        for r in results
+        if r.get("model") == labeler.name
+        and r.get("taxonomy_version") == labeler.taxonomy_version
+        and r.get("prompt_sha256") == prompt
+    }
     return [
         {
             "id": r["id"],
@@ -113,17 +121,14 @@ def db_labels(results: dict[str, dict], labeler: Labeler) -> list[dict]:
             "confidence": r.get("confidence"),
             "rationale": r.get("reasoning") or None,
         }
-        for r in results.values()
-        if r.get("model") == labeler.name
-        and r.get("taxonomy_version") == labeler.taxonomy_version
-        and r.get("prompt_sha256") == prompt
+        for r in latest.values()
     ]
 
 
 def save_to_db(taxonomy: dict, model: str, output_path: str) -> int:
     """Record model's labels in output_path that the database lacks."""
     labeler = llm_labeler(taxonomy, model)
-    labels = db_labels(load_existing_results(output_path), labeler)
+    labels = db_labels(read_results(output_path), labeler)
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -135,18 +140,21 @@ def save_to_db(taxonomy: dict, model: str, output_path: str) -> int:
     return recorded
 
 
-def load_existing_results(output_path: str) -> dict[str, dict]:
-    """Load already-labeled documents for resume support. Failure records are
-    left out, so those documents are labeled again."""
-    results = {}
+def read_results(output_path: str) -> Iterator[dict]:
+    """Every label in output_path, in order, leaving out failure records."""
     if os.path.exists(output_path):
         with open(output_path) as f:
             for line in f:
                 if line.strip():
                     entry = json.loads(line)
                     if not is_failure(entry):
-                        results[entry["id"]] = entry
-    return results
+                        yield entry
+
+
+def load_existing_results(output_path: str) -> dict[str, dict]:
+    """Load already-labeled documents for resume support. Failure records are
+    left out, so those documents are labeled again."""
+    return {entry["id"]: entry for entry in read_results(output_path)}
 
 
 def default_failures_path(output_path: str) -> str:

@@ -114,7 +114,6 @@ def write_labels(cur, labeler: Labeler, labels: list[dict], current: bool) -> in
     uploaded = {row[0] for row in cur.fetchall()}
     labels = [label for label in labels if label["id"] in uploaded]
     if current:
-        written = []
         for label in labels:
             cur.execute(
                 UPDATE_CURRENT,
@@ -126,9 +125,11 @@ def write_labels(cur, labeler: Labeler, labels: list[dict], current: bool) -> in
                     label["id"],
                 ),
             )
-            if cur.rowcount:
-                written.append(label)
-        labels = written
+        # A label can retire another document of the batch, before or after
+        # that document's own update.
+        cur.execute(UPLOADED, ([label["id"] for label in labels],))
+        uploaded = {row[0] for row in cur.fetchall()}
+        labels = [label for label in labels if label["id"] in uploaded]
     if not labels:
         return 0
     execute_values(cur, INSERT_LABELS, [label_row(labeler, label) for label in labels])

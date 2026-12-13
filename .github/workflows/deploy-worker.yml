@@ -11,6 +11,7 @@ on:
       - "packages/shared/language.ts"
       - "packages/shared/taxonomy.ts"
       - "packages/shared/download-keys.ts"
+      - "packages/shared/is-record.ts"
       - "packages/shared/neon.ts"
       - "packages/shared/worker-log.ts"
       - "packages/shared/package.json"

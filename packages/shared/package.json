@@ -6,6 +6,7 @@
     ".": "./index.ts",
     "./document-sets": "./document-sets.ts",
     "./download-keys": "./download-keys.ts",
+    "./is-record": "./is-record.ts",
     "./language": "./language.ts",
     "./taxonomy": "./taxonomy.ts",
     "./neon": "./neon.ts",

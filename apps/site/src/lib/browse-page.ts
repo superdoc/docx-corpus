@@ -22,7 +22,7 @@ import {
   taxonomyGridHtml,
 } from "./browse-render";
 import { type BrowseActions, type BrowseView, createBrowse } from "./browse";
-import { isRecord } from "./clerk";
+import { isRecord } from "@docx-corpus/shared/is-record";
 
 declare global {
   interface Window {

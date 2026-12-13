@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import entries from "../data/corpus-users.json";
 
 const STATUSES = ["confirmed", "probable", "scored", "mention", "ignored"] as const;
@@ -37,10 +38,6 @@ export type BuiltOnProject = {
 };
 
 const SOURCE = "apps/site/src/data/corpus-users.json";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function text(entry: Record<string, unknown>, key: string): string | undefined {
   const value = entry[key];

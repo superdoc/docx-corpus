@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { CATALOG, UPLOADED } from "@docx-corpus/shared/document-sets";
 import { KNOWN_LANGUAGE_SQL, LANGUAGE_CODE_SQL } from "@docx-corpus/shared/language";
 import { routeLocalNeon } from "@docx-corpus/shared/neon";
@@ -167,10 +168,6 @@ export const TOPIC_COPY: Record<Topic, FacetCopy> = {
       "Useful for: general-purpose text classification, cross-sector retrieval, fall-back analysis when domain is unknown.",
   },
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";

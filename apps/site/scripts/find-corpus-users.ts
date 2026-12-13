@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { corpusUsers } from "../src/lib/corpus-users";
 
 type Hit = {
@@ -40,10 +41,6 @@ const GITHUB_COMMIT_QUERIES = ["docxcorp", '"superdoc-dev/docx-corpus"', "neurot
 const HF_QUERIES = ["superdoc-dev/docx-corpus", "docxcorp.us", "neurotic_docx_bench"];
 const OPENALEX_QUERIES = ["superdoc-dev", "docxcorp"];
 const HN_QUERIES = ["docxcorp.us", "docxcorp", "superdoc-dev/docx-corpus"];
-
-function isRecord(value: unknown): value is Json {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function obj(value: unknown, key: string): Json {
   const child = isRecord(value) ? value[key] : undefined;

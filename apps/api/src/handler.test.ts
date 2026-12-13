@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   EXPIRED_LINK_MESSAGE,
@@ -33,10 +34,6 @@ const LINK =
 interface Call {
   text: string;
   params: unknown[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function record(value: unknown): Record<string, unknown> {

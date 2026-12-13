@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { ACCOUNT_CHANGE_EVENT, clearAccount, saveAccount } from "./account";
 import {
   type Clerk,
@@ -45,10 +46,6 @@ const STATES = ["loading", "unavailable", "signin", "answers", "keys"] as const;
 type State = (typeof STATES)[number];
 
 type Kind<T> = abstract new (...args: never[]) => T;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";

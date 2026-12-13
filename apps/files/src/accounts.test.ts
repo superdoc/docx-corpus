@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 import {
@@ -28,10 +29,6 @@ const hash = (n: number) => n.toString(16).padStart(64, "0");
 function databaseUrl(): string {
   if (!url) throw new Error("TEST_DATABASE_URL is not set");
   return url;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 describe.skipIf(!url)("download key tables", () => {

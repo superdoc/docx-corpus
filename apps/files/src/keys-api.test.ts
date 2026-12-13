@@ -1,3 +1,4 @@
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { describe, expect, test } from "bun:test";
 import { hashKey, keyPrefix } from "@docx-corpus/shared/download-keys";
 import type { Account, AccountAnswers, AccountStore, KeySummary } from "./accounts";
@@ -58,10 +59,6 @@ function setup(overrides: Partial<KeysApiDeps> = {}) {
     return handleKeysApi(new Request(`https://docxcorp.us${path}`, init), deps);
   }
   return { call, deps, accounts, keys, forgotten };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function jsonBody(response: Response): Promise<Record<string, unknown>> {

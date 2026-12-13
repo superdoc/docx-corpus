@@ -60,6 +60,9 @@ const { label, tool } = Astro.props;
     font-size: 14px;
     line-height: 1.8;
   }
+  .code-card :global(pre code) {
+    font-size: inherit;
+  }
   .code-card :global(.cmd) {
     color: #ffaa90;
   }

@@ -11,7 +11,10 @@
 -- nullable. The check is added NOT VALID and then validated, so the table lock
 -- is held only briefly. The index is built CONCURRENTLY, outside a
 -- transaction, so it blocks no writes; an invalid one left by an interrupted
--- build is dropped and rebuilt. Rerunning this file is safe.
+-- build is dropped and rebuilt. The build waits for every older transaction in
+-- the database to finish, so lock_timeout is reset before it: the timeout
+-- would cancel the build whenever any transaction ran longer than 5 seconds.
+-- Rerunning this file is safe.
 
 SET lock_timeout = '5s';
 
@@ -51,6 +54,8 @@ $$;
 
 ALTER TABLE documents VALIDATE CONSTRAINT served_sha256_recorded;
 
+RESET lock_timeout;
+
 SELECT EXISTS (
   SELECT FROM pg_index
   WHERE indexrelid = to_regclass('idx_documents_served_sha256') AND NOT indisvalid
@@ -61,5 +66,3 @@ DROP INDEX CONCURRENTLY idx_documents_served_sha256;
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_served_sha256
   ON documents (served_sha256) WHERE served_sha256 IS NOT NULL;
-
-RESET lock_timeout;

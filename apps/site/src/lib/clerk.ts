@@ -12,6 +12,7 @@ interface Factor {
 export const OAUTH_PROVIDERS = { oauth_github: "GitHub", oauth_google: "Google" } as const;
 export type OAuthStrategy = keyof typeof OAUTH_PROVIDERS;
 const OAUTH_STRATEGIES: OAuthStrategy[] = ["oauth_github", "oauth_google"];
+const ENVIRONMENT_TIMEOUT_MS = 4000;
 
 interface Verification {
   status: string | null;
@@ -118,7 +119,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export async function enabledOAuthStrategies(publishableKey: string): Promise<OAuthStrategy[]> {
   try {
-    const response = await fetch(`https://${frontendApi(publishableKey)}/v1/environment`);
+    const response = await fetch(`https://${frontendApi(publishableKey)}/v1/environment`, {
+      signal: AbortSignal.timeout(ENVIRONMENT_TIMEOUT_MS),
+    });
     if (!response.ok) return [];
     const environment: unknown = await response.json();
     const settings = isRecord(environment) ? environment.user_settings : undefined;

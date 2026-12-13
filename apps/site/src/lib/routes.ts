@@ -1,4 +1,5 @@
 export const SITE = "https://docxcorp.us";
+export const KEY_ANSWERS_HASH = "#answers";
 
 export const routes = {
   home: () => "/",
@@ -8,6 +9,7 @@ export const routes = {
   quality: () => "/quality",
   download: () => "/download",
   keys: () => "/keys",
+  keyAnswers: () => `/keys${KEY_ANSWERS_HASH}`,
   builtOn: () => "/built-on",
   privacy: () => "/privacy",
   typesIndex: () => "/types",

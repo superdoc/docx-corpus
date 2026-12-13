@@ -1,4 +1,4 @@
-import { clearAccount, saveAccount } from "./account";
+import { ACCOUNT_CHANGE_EVENT, clearAccount, saveAccount } from "./account";
 import {
   type Clerk,
   clerkErrors,
@@ -11,6 +11,7 @@ import {
   sendEmailCode,
   startOAuth,
 } from "./clerk";
+import { KEY_ANSWERS_HASH } from "./routes";
 
 interface Account {
   email: string;
@@ -422,6 +423,7 @@ async function start(): Promise<void> {
 
   let account: Account | null = null;
   let shownKeyPrefix: string | null = null;
+  let signedInShown = false;
 
   function editAnswers(editing: boolean): void {
     fillAnswers(clerk, account);
@@ -457,7 +459,17 @@ async function start(): Promise<void> {
     showNewKey(created.key);
   }
 
+  function openRequestedAnswers(): void {
+    if (window.location.hash !== KEY_ANSWERS_HASH) return;
+    const { pathname, search } = window.location;
+    window.history.replaceState(window.history.state, "", pathname + search);
+    if (!account) return;
+    editAnswers(true);
+    element("name").focus();
+  }
+
   async function signedIn(): Promise<void> {
+    signedInShown = true;
     if (clerk.user) saveAccount(clerk.user, clerk.session?.expireAt);
     try {
       await refresh();
@@ -532,6 +544,10 @@ async function start(): Promise<void> {
     window.location.reload();
   });
 
+  window.addEventListener(ACCOUNT_CHANGE_EVENT, () => {
+    if (signedInShown && !clerk.user) window.location.reload();
+  });
+
   signIn(clerk, providers, signedIn);
   const page = new URL(window.location.href);
   if (page.searchParams.get(OAUTH_CALLBACK_PARAM) === "callback") {
@@ -543,6 +559,8 @@ async function start(): Promise<void> {
     clearAccount();
     show("signin");
   }
+  openRequestedAnswers();
+  window.addEventListener("hashchange", openRequestedAnswers);
 }
 
 void start();

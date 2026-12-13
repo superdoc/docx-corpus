@@ -1,3 +1,5 @@
+import { isCrawlId } from "./cdx-filter-protocol";
+
 export const CC_FETCH_FUNCTION = "cc-fetch";
 export const CC_FETCH_MAX_RECORDS = 50;
 
@@ -160,7 +162,9 @@ export function parseCcFetchRequest(event: unknown): CcFetchRequest {
   const fields = fieldsOf(event);
   const crawlId = fields?.get("crawlId");
   const records = fields?.get("records");
-  if (typeof crawlId !== "string") throw new Error("Expected an event with a string crawlId");
+  if (typeof crawlId !== "string" || !isCrawlId(crawlId)) {
+    throw new Error(`Expected an event with a crawl ID, not ${JSON.stringify(crawlId)}`);
+  }
   if (!Array.isArray(records) || records.length > CC_FETCH_MAX_RECORDS) {
     throw new Error(`records must be an array of at most ${CC_FETCH_MAX_RECORDS} records`);
   }

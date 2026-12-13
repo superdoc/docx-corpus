@@ -21,7 +21,7 @@ import {
   type CcFetchResult,
   parseCcFetchResult,
 } from "../commoncrawl/cc-fetch-protocol";
-import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import type { CdxRecord } from "../commoncrawl/cdx-filter-protocol";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { processRecord, type ScrapeDeps, ScrapeInterrupted, scrape } from "../scraper";
@@ -35,7 +35,7 @@ const config = {
   r2: { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" },
 } satisfies Config;
 
-const record = (url: string, offset = "100", length = "50"): CdxRecord => ({
+const record = (url: string, offset = 100, length = 50): CdxRecord => ({
   url,
   mime: "",
   status: "200",

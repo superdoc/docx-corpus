@@ -136,9 +136,11 @@ describe("parseCcFetchRequest", () => {
 
   const record = { url: "u", warcFilename: "f.warc.gz", offset: 0, length: 1 };
   test.each([
-    ["no event", undefined, "crawlId"],
-    ["an event with no crawlId", { records: [] }, "crawlId"],
-    ["a numeric crawlId", { crawlId: 1, records: [] }, "crawlId"],
+    ["no event", undefined, "crawl ID"],
+    ["an event with no crawlId", { records: [] }, "crawl ID"],
+    ["a numeric crawlId", { crawlId: 1, records: [] }, "crawl ID"],
+    ["a crawlId that is a path", { crawlId: "../C", records: [] }, "crawl ID"],
+    ["a crawlId of only dots", { crawlId: "..", records: [] }, "crawl ID"],
     ["an event with no records", { crawlId: "C" }, "records must be an array"],
     ["records that are not an array", { crawlId: "C", records: {} }, "records must be an array"],
     [

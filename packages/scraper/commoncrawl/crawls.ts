@@ -5,7 +5,7 @@ import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import { isSlowDown } from "../rate-limiter";
 import { backoffDelay, sleep } from "../retry";
-import { CDX_FILTERED_PREFIX, cdxShardName } from "./cdx-filter-protocol";
+import { CDX_FILTERED_PREFIX, cdxShardName, isCrawlId } from "./cdx-filter-protocol";
 
 export interface R2Object {
   key: string;
@@ -24,8 +24,6 @@ export interface CrawlDeps {
   shardPathsCache?: ShardPathsCache;
 }
 
-const PUBLISHED_CRAWL_ID = /^CC-MAIN-\d{4}-\d{2}$/;
-
 export function defaultShardPathsCacheDir(): string {
   const xdg = process.env.XDG_CACHE_HOME;
   const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".cache");
@@ -36,7 +34,7 @@ export function fileShardPathsCache(dir: string): ShardPathsCache {
   const fileFor = (crawlId: string) => join(dir, `${crawlId}.txt`);
   return {
     async read(crawlId) {
-      if (!PUBLISHED_CRAWL_ID.test(crawlId)) return undefined;
+      if (!isCrawlId(crawlId)) return undefined;
       const file = Bun.file(fileFor(crawlId));
       if (!(await file.exists())) return undefined;
       const [count, ...lines] = (await file.text()).split("\n");
@@ -46,7 +44,7 @@ export function fileShardPathsCache(dir: string): ShardPathsCache {
       return lines.every((l) => cdxShardName(l) !== null) ? lines : undefined;
     },
     async write(crawlId, paths) {
-      if (!PUBLISHED_CRAWL_ID.test(crawlId)) return;
+      if (!isCrawlId(crawlId)) return;
       const target = fileFor(crawlId);
       const partial = `${target}.${process.pid}.partial`;
       await mkdir(dir, { recursive: true });

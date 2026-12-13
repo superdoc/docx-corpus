@@ -1,5 +1,5 @@
 import type { Storage } from "@docx-corpus/shared";
-import type { CdxRecord } from "./commoncrawl/cdx-r2";
+import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
 import type { WarcResult } from "./commoncrawl/warc-record";
 import { documentKey } from "./core";

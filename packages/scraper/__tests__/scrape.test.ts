@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { ConfigError, createDb, type DbClient } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "../commoncrawl/cc-fetch";
-import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import type { CdxRecord } from "../commoncrawl/cdx-filter-protocol";
 import type { CrawlCompleteness } from "../commoncrawl/crawls";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
@@ -31,8 +31,8 @@ const record = (url: string): CdxRecord => ({
   mime: "",
   status: "200",
   digest: "",
-  length: "1",
-  offset: "0",
+  length: 1,
+  offset: 0,
   filename: "f",
 });
 
@@ -294,7 +294,7 @@ describe("scrape", () => {
           },
         }),
         streamCdx: async function* () {
-          const invalid = { ...record(url), offset: "1" };
+          const invalid = { ...record(url), offset: 1 };
           if (++attempt === 2) {
             yield invalid;
             throw new Error("CDX unavailable");
@@ -309,7 +309,7 @@ describe("scrape", () => {
         createSource: () => ({
           concurrency: 1,
           fetch: async (item) => {
-            if (item.offset === "1") {
+            if (item.offset === 1) {
               events.push("invalid");
               return { kind: "invalid", sizeBytes: 1, error: "too small" };
             }
@@ -387,12 +387,12 @@ describe("scrape", () => {
     const { deps, calls } = fakeDeps({
       streamCdx: async function* () {
         yield record(url);
-        yield { ...record(url), offset: "1" };
+        yield { ...record(url), offset: 1 };
       },
       createSource: () => ({
         concurrency: 2,
         fetch: async ({ offset }) => {
-          if (offset === "0") {
+          if (offset === 0) {
             await otherStarted.promise;
             throw new SourceError("Lambda unavailable");
           }

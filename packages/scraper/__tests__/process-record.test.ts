@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient, type Storage } from "@docx-corpus/shared";
 import { SQL } from "bun";
-import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import type { CdxRecord } from "../commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, HttpError } from "../commoncrawl/warc";
 import type { WarcResult } from "../commoncrawl/warc-record";
 import type { Config } from "../config";
@@ -74,8 +74,8 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       mime: "",
       status: "200",
       digest: "",
-      length: "1",
-      offset: "0",
+      length: 1,
+      offset: 0,
       filename: "f",
     };
     return processRecord(record, {
@@ -506,8 +506,8 @@ describe("a fetched duplicate", () => {
       mime: "",
       status: "200",
       digest: "",
-      length: "1",
-      offset: "0",
+      length: 1,
+      offset: 0,
       filename: "f",
     };
     await processRecord(record, {

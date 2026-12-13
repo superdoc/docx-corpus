@@ -7,17 +7,11 @@ export interface WarcResult {
   truncated?: string;
 }
 
-export function warcRange(offset: number | string, length: number | string): string {
-  const start = byteCount(offset);
-  const size = byteCount(length);
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(size) || size < 1) {
+export function warcRange(offset: number, length: number): string {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1) {
     throw new Error(`Invalid WARC byte range: offset ${offset}, length ${length}`);
   }
-  return `bytes=${start}-${start + size - 1}`;
-}
-
-function byteCount(value: number | string): number {
-  return /^\d+$/.test(String(value)) ? Number(value) : Number.NaN;
+  return `bytes=${offset}-${offset + length - 1}`;
 }
 
 export function decodeWarcBytes(data: Uint8Array): Uint8Array {

@@ -1,7 +1,7 @@
 import { getCrawlIds, loadConfig, ScrapeInterrupted, scrape } from "@docx-corpus/scraper";
 import { ConfigError, writeErrorLine } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
-import { version } from "../package.json";
+import { version } from "../../../package.json";
 
 export type CrawlSpec = { count: number } | { ids: string[] };
 

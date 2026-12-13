@@ -12,7 +12,7 @@ import { runIncoming } from "./commands/incoming";
 import { runScrape } from "./commands/scrape";
 import { runStatus } from "./commands/status";
 import { runTakedown } from "./commands/takedown";
-import { version as VERSION } from "./package.json";
+import { version as VERSION } from "../../package.json";
 
 const HELP = `
 corpus v${VERSION}

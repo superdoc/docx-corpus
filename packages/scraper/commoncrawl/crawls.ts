@@ -1,6 +1,9 @@
+import { mkdir, rename } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
-import pLimit from "p-limit";
+import { isSlowDown } from "../rate-limiter";
 import { backoffDelay, sleep } from "../retry";
 
 export interface R2Object {
@@ -8,16 +11,51 @@ export interface R2Object {
   size: number;
 }
 
+export interface ShardPathsCache {
+  read(crawlId: string): Promise<string[] | undefined>;
+  write(crawlId: string, paths: string[]): Promise<void>;
+}
+
 export interface CrawlDeps {
   listObjects: (prefix: string) => Promise<R2Object[]>;
   fetch: (url: string) => Promise<Response>;
   sleep?: (ms: number) => Promise<void>;
+  shardPathsCache?: ShardPathsCache;
+}
+
+const PUBLISHED_CRAWL_ID = /^CC-MAIN-\d{4}-\d{2}$/;
+
+export function defaultShardPathsCacheDir(): string {
+  const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  return join(base, "docx-corpus", "cc-index-paths");
+}
+
+export function fileShardPathsCache(dir: string): ShardPathsCache {
+  const fileFor = (crawlId: string) => join(dir, `${crawlId}.txt`);
+  return {
+    async read(crawlId) {
+      if (!PUBLISHED_CRAWL_ID.test(crawlId)) return undefined;
+      const file = Bun.file(fileFor(crawlId));
+      if (!(await file.exists())) return undefined;
+      const paths = shardPathsIn(await file.text());
+      return paths.length > 0 ? paths : undefined;
+    },
+    async write(crawlId, paths) {
+      if (!PUBLISHED_CRAWL_ID.test(crawlId)) return;
+      const target = fileFor(crawlId);
+      const partial = `${target}.${process.pid}.partial`;
+      await mkdir(dir, { recursive: true });
+      await Bun.write(partial, `${paths.join("\n")}\n`);
+      await rename(partial, target);
+    },
+  };
 }
 
 export function r2CrawlDeps(r2: R2Config): CrawlDeps {
   const client = createR2Client(r2);
   return {
     fetch: (url) => fetch(url),
+    shardPathsCache: fileShardPathsCache(defaultShardPathsCacheDir()),
     async listObjects(prefix) {
       const objects: R2Object[] = [];
       let continuationToken: string | undefined;
@@ -47,8 +85,15 @@ const cdxPathsUrl = (crawlId: string) =>
 const CDX_SHARD_PATH = /(?:^|\/)(cdx-\d+)\.gz$/;
 const FILTERED_SHARD_KEY = /^cdx-filtered\/[^/]+\/(cdx-\d+)\.jsonl$/;
 
-const PATHS_MAX_RETRIES = 5;
-const PATHS_MAX_BACKOFF_MS = 30_000;
+const PATHS_MAX_RETRIES = 8;
+const PATHS_MAX_BACKOFF_MS = 60_000;
+
+function shardPathsIn(text: string): string[] {
+  return text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => CDX_SHARD_PATH.test(l));
+}
 
 async function fetchBodyWithRetry(
   url: string,
@@ -60,7 +105,7 @@ async function fetchBodyWithRetry(
       const res = await deps.fetch(url);
       if (res.ok) return { status: res.status, body: await res.arrayBuffer() };
       await res.body?.cancel();
-      if (final || (res.status !== 429 && res.status < 500)) {
+      if (final || !(isSlowDown(res.status) || res.status >= 500)) {
         return { status: res.status, body: null };
       }
     } catch (err) {
@@ -72,18 +117,18 @@ async function fetchBodyWithRetry(
 
 export async function fetchCdxShardPaths(
   crawlId: string,
-  deps: Pick<CrawlDeps, "fetch" | "sleep">,
+  deps: Pick<CrawlDeps, "fetch" | "sleep" | "shardPathsCache">,
 ): Promise<string[]> {
+  const cached = await deps.shardPathsCache?.read(crawlId).catch(() => undefined);
+  if (cached) return cached;
+
   const url = cdxPathsUrl(crawlId);
   const { status, body } = await fetchBodyWithRetry(url, deps);
   if (!body) throw new Error(`Failed to fetch CDX paths for ${crawlId}: ${status}`);
 
-  const text = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(body)));
-  const paths = text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => CDX_SHARD_PATH.test(l));
+  const paths = shardPathsIn(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(body))));
   if (paths.length === 0) throw new Error(`No CDX shards listed in ${url}`);
+  await deps.shardPathsCache?.write(crawlId, paths).catch(() => {});
   return paths;
 }
 
@@ -158,20 +203,18 @@ export async function listFilteredCrawls(deps: CrawlDeps): Promise<FilteredCrawl
     byCrawl.set(crawlId, objects);
   }
 
-  const limit = pLimit(8);
-  const crawls = await Promise.all(
-    [...byCrawl].map(([id, objects]) =>
-      limit(async () => ({
+  const crawls: FilteredCrawl[] = [];
+  for (const [id, objects] of byCrawl) {
+    crawls.push({
+      id,
+      files: objects.length,
+      totalSize: objects.reduce((sum, o) => sum + o.size, 0),
+      completeness: computeCompleteness(
         id,
-        files: objects.length,
-        totalSize: objects.reduce((sum, o) => sum + o.size, 0),
-        completeness: computeCompleteness(
-          id,
-          await fetchCdxShardPaths(id, deps),
-          objects.map((o) => o.key),
-        ),
-      })),
-    ),
-  );
+        await fetchCdxShardPaths(id, deps),
+        objects.map((o) => o.key),
+      ),
+    });
+  }
   return crawls.sort((a, b) => b.id.localeCompare(a.id));
 }

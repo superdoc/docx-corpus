@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { invokeCdxFilter } from "../commoncrawl/cdx-filter";
 import {
   type CrawlDeps,
+  fileShardPathsCache,
   getCrawlCompleteness,
   listFilteredCrawls,
   planCdxFilter,
@@ -130,7 +134,59 @@ describe("crawl completeness", () => {
     await expect(getCrawlCompleteness("C", deps)).rejects.toThrow(
       "Failed to fetch CDX paths for C: 503",
     );
-    expect(calls).toBe(6);
+    expect(calls).toBe(9);
+  });
+
+  test("treats a 403 or 429 from Common Crawl as a request to slow down, not a refusal", async () => {
+    const delays: number[] = [];
+    const replies = [403, 429, 200];
+    const deps: CrawlDeps = {
+      ...fakeDeps({}, ["cdx-filtered/C/cdx-00000.jsonl"]),
+      fetch: async () => {
+        const status = replies.shift() ?? 200;
+        return status === 200 ? new Response(pathsFile("C", 1)) : new Response(null, { status });
+      },
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    };
+    expect((await getCrawlCompleteness("C", deps)).status).toBe("complete");
+    expect(delays).toHaveLength(2);
+  });
+
+  test("does not retry a paths file Common Crawl does not have", async () => {
+    let calls = 0;
+    const deps = fakeDeps({}, []);
+    const counting: CrawlDeps = {
+      ...deps,
+      fetch: (url) => {
+        calls++;
+        return deps.fetch(url);
+      },
+    };
+    await expect(getCrawlCompleteness("X", counting)).rejects.toThrow("404");
+    expect(calls).toBe(1);
+  });
+
+  test("listFilteredCrawls fetches one paths file at a time", async () => {
+    const ids = ["A", "B", "C", "D"];
+    const deps = fakeDeps(
+      Object.fromEntries(ids.map((id) => [id, 1])),
+      ids.map((id) => `cdx-filtered/${id}/cdx-00000.jsonl`),
+    );
+    let inFlight = 0;
+    let most = 0;
+    const crawls = await listFilteredCrawls({
+      ...deps,
+      fetch: async (url) => {
+        most = Math.max(most, ++inFlight);
+        await Bun.sleep(1);
+        inFlight--;
+        return deps.fetch(url);
+      },
+    });
+    expect(crawls.map((c) => c.id)).toEqual(["D", "C", "B", "A"]);
+    expect(most).toBe(1);
   });
 
   test("listFilteredCrawls reports each crawl in R2 with its completeness, newest first", async () => {
@@ -143,6 +199,63 @@ describe("crawl completeness", () => {
       ["B", 1, 10, "partial"],
       ["A", 1, 10, "complete"],
     ]);
+  });
+});
+
+describe("shard paths cache", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cc-index-paths-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const ID = "CC-MAIN-2026-17";
+
+  function countingDeps(keys: string[]) {
+    const deps = fakeDeps({ [ID]: 2, other: 1 }, keys);
+    const fetched: string[] = [];
+    const counting: CrawlDeps = {
+      ...deps,
+      shardPathsCache: fileShardPathsCache(dir),
+      fetch: (url) => {
+        fetched.push(url.split("/").at(-2) ?? "");
+        return deps.fetch(url);
+      },
+    };
+    return { deps: counting, fetched };
+  }
+
+  test("fetches a published crawl's paths file once, then reads it from disk", async () => {
+    const { deps, fetched } = countingDeps([`cdx-filtered/${ID}/cdx-00000.jsonl`]);
+    const first = await getCrawlCompleteness(ID, deps);
+    const second = await getCrawlCompleteness(ID, deps);
+    expect(second).toEqual(first);
+    expect(first.missing).toEqual(["cdx-00001"]);
+    expect(fetched).toEqual([ID]);
+    expect(await Bun.file(join(dir, `${ID}.txt`)).text()).toBe(
+      `${shardPath(ID, 0)}\n${shardPath(ID, 1)}\n`,
+    );
+  });
+
+  test("ignores an empty cache file, and never caches an id that is not a published crawl", async () => {
+    await Bun.write(join(dir, `${ID}.txt`), "");
+    const { deps, fetched } = countingDeps([]);
+    await getCrawlCompleteness(ID, deps);
+    await getCrawlCompleteness("other", deps);
+    await getCrawlCompleteness("other", deps);
+    expect(fetched).toEqual([ID, "other", "other"]);
+  });
+
+  test("still answers when the cache cannot be written", async () => {
+    const { deps } = countingDeps([]);
+    const unwritable: CrawlDeps = {
+      ...deps,
+      shardPathsCache: fileShardPathsCache(join(dir, "file", "below")),
+    };
+    await Bun.write(join(dir, "file"), "not a directory");
+    expect((await getCrawlCompleteness(ID, unwritable)).status).toBe("unfiltered");
   });
 });
 

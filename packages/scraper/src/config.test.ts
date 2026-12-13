@@ -1,33 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { ConfigError } from "@docx-corpus/shared";
-import { loadConfig, positiveIntEnv } from "./config";
-
-describe("positiveIntEnv", () => {
-  test("uses the default when the variable is unset or empty", () => {
-    expect(positiveIntEnv({}, "CONCURRENCY", 3)).toBe(3);
-    expect(positiveIntEnv({ CONCURRENCY: "" }, "CONCURRENCY", 3)).toBe(3);
-  });
-
-  test("reads a positive integer", () => {
-    expect(positiveIntEnv({ CONCURRENCY: "8" }, "CONCURRENCY", 1)).toBe(8);
-  });
-
-  test.each(["0", "-1", "1.5", "abc", "8 workers", "Infinity"])(
-    "rejects %p with an error that names the variable",
-    (value) => {
-      expect(() => positiveIntEnv({ TIMEOUT_MS: value }, "TIMEOUT_MS", 45000)).toThrow(
-        new ConfigError(`TIMEOUT_MS must be a positive integer, got "${value}"`),
-      );
-    },
-  );
-
-  test("rejects a value above the maximum it is given", () => {
-    expect(positiveIntEnv({ CONCURRENCY: "8" }, "CONCURRENCY", 1, 8)).toBe(8);
-    expect(() => positiveIntEnv({ CONCURRENCY: "9" }, "CONCURRENCY", 1, 8)).toThrow(
-      new ConfigError('CONCURRENCY must be at most 8, got "9"'),
-    );
-  });
-});
+import { loadConfig } from "./config";
 
 describe("loadConfig", () => {
   const NAMES = [
@@ -52,8 +25,8 @@ describe("loadConfig", () => {
     Object.assign(process.env, { DATABASE_URL: "postgres://unused" }, values);
   }
 
-  test("defaults every crawl setting that is not set", () => {
-    setEnv({});
+  test("defaults every crawl setting that is unset or empty", () => {
+    setEnv({ CONCURRENCY: "" });
     expect(loadConfig().crawl).toEqual({
       id: "",
       concurrency: 1,

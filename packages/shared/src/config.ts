@@ -4,6 +4,20 @@ import type { R2Config, Storage } from "./storage/types";
 
 export class ConfigError extends Error {}
 
+export function positiveInt(
+  value: string | undefined,
+  name: string,
+  max = Number.POSITIVE_INFINITY,
+): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new ConfigError(`${name} must be a positive integer, got "${value}"`);
+  }
+  if (n > max) throw new ConfigError(`${name} must be at most ${max}, got "${value}"`);
+  return n;
+}
+
 export function loadDatabaseUrl(): string {
   const url = process.env.DATABASE_URL;
   if (!url) throw new ConfigError("DATABASE_URL is not set (see .env.example)");

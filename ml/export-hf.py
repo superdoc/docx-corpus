@@ -245,7 +245,7 @@ def export_parquet(output_path: str) -> tuple[int, int]:
         )
 
         pq.write_table(table, output_path, compression="zstd")
-        return len(ids), len(set(languages) - {None, "unknown"})
+        return len(ids), len(set(languages) - {None, "", "unknown"})
     finally:
         conn.close()
 

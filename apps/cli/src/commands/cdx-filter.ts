@@ -2,6 +2,7 @@ import {
   type CrawlCompleteness,
   type CrawlDeps,
   getAllCrawlIds,
+  isCrawlId,
   type InvokeCdxShard,
   invokeCdxFilter,
   lambdaInvoker,
@@ -18,8 +19,9 @@ import {
   section,
   writeErrorLine,
   writeLine,
+  positiveInt,
 } from "@docx-corpus/shared";
-import { parseFlags, positiveInt } from "../flags";
+import { parseFlags } from "../flags";
 import { version } from "../../../../package.json";
 
 const HELP = `
@@ -123,6 +125,9 @@ export async function runCdxFilter(args: string[]) {
     attempts: { type: "string", default: "3" },
   });
   const { crawl: crawlId, all: filterAll, region } = flags;
+  if (crawlId !== undefined && !isCrawlId(crawlId)) {
+    throw new ConfigError(`--crawl got an invalid crawl ID "${crawlId}"`);
+  }
   const latest = positiveInt(flags.latest, "--latest");
   const concurrency = positiveInt(flags.concurrency, "--concurrency") ?? 10;
   const attempts = positiveInt(flags.attempts, "--attempts") ?? 3;

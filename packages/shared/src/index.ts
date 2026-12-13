@@ -1,4 +1,11 @@
-export { ConfigError, describeR2, loadDatabaseUrl, loadR2Config, loadStorage } from "./config";
+export {
+  ConfigError,
+  describeR2,
+  loadDatabaseUrl,
+  loadR2Config,
+  loadStorage,
+  positiveInt,
+} from "./config";
 export {
   CHARS_PER_WORD,
   classificationPendingWhere,

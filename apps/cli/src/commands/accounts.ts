@@ -1,5 +1,11 @@
-import { createDb, type DownloadAccount, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
-import { parseFlags, positiveInt } from "../flags";
+import {
+  createDb,
+  type DownloadAccount,
+  loadDatabaseUrl,
+  writeLine,
+  positiveInt,
+} from "@docx-corpus/shared";
+import { parseFlags } from "../flags";
 
 const HELP = `
 corpus accounts - List the people who signed up for download keys

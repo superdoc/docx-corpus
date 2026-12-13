@@ -12,6 +12,7 @@ import {
   writeLine,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
+import { UNKNOWN_LANGUAGE } from "@docx-corpus/shared/language";
 import { documentKey, extractedJsonKey, extractedTextKey } from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
@@ -258,8 +259,6 @@ function facetColumns({ facets: f }: Success): ExtractionFacets {
     is_protected: f.isProtected,
   };
 }
-
-const UNKNOWN_LANGUAGE = "unknown";
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 

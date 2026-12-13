@@ -50,10 +50,6 @@ async function jsonBody(res: Response): Promise<Record<string, unknown>> {
   return record(await res.json());
 }
 
-function byId(a: Record<string, unknown>, b: Record<string, unknown>): number {
-  return String(a.id).localeCompare(String(b.id));
-}
-
 function fakeQuery(respond: (text: string, params: unknown[]) => Row[] = () => []) {
   const calls: Call[] = [];
   const query = async (text: string, params: unknown[] = []) => {
@@ -400,7 +396,7 @@ describe("attribution", () => {
     test(`${method} ${path} links the dataset, publisher, and license`, async () => {
       const res = await handleRequest(request(path, { method }), deps());
       expect(res.headers.get("Link")).toBe(LINK);
-      expect(res.headers.get("Access-Control-Expose-Headers")).toBe("Link");
+      expect(res.headers.get("Access-Control-Expose-Headers")).toBe("Link, Content-Disposition");
     });
   }
 
@@ -539,11 +535,7 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
     const body = await jsonBody(await get("/documents"));
     expect(records(body.documents).map((d) => d.id)).toEqual(["raw", "other"]);
     expect(body.total).toBe(2);
-    expect(
-      records(record(body.facets).types)
-        .sort(byId)
-        .map((t) => [t.id, t.count]),
-    ).toEqual([
+    expect(records(record(body.facets).types).map((t) => [t.id, t.count])).toEqual([
       ["forms", 1],
       ["legal", 1],
     ]);
@@ -595,11 +587,7 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
   test("/stats counts only uploaded documents", async () => {
     const body = await jsonBody(await get("/stats"));
     expect(body.hero).toMatchObject({ total_documents: 2, languages: 1 });
-    expect(
-      records(body.types)
-        .sort(byId)
-        .map((t) => [t.id, t.count]),
-    ).toEqual([
+    expect(records(body.types).map((t) => [t.id, t.count])).toEqual([
       ["forms", 1],
       ["legal", 1],
     ]);

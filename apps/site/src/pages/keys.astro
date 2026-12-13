@@ -81,6 +81,19 @@ const BUILDING = [
         </div>
       </div>
 
+      <div class="restoring">
+        <div class="manage-head">
+          <div class="manage-title">
+            <h1>Your download keys</h1>
+            <p class="status-line"><span class="pulse" aria-hidden="true"></span>Loading your keys…</p>
+          </div>
+        </div>
+        <div class="restoring-rows" aria-hidden="true">
+          <span></span>
+          <span></span>
+        </div>
+      </div>
+
       <div id="keys-answers" class="wide answers" hidden>
         <div class="answers-aside">
           <span class="label">Account details</span>
@@ -370,6 +383,31 @@ const BUILDING = [
   }
   .wide {
     grid-column: 1 / -1;
+  }
+  :global(html.signed-in) .keys-app:has(#keys-loading:not([hidden])) > .intro,
+  :global(html.signed-in) .keys-app:has(#keys-loading:not([hidden])) > .signin-card {
+    display: none;
+  }
+  .restoring {
+    display: none;
+    grid-column: 1 / -1;
+    flex-direction: column;
+    gap: 34px;
+  }
+  :global(html.signed-in) .keys-app:has(#keys-loading:not([hidden])) > .restoring {
+    display: flex;
+  }
+  .restoring .status-line {
+    padding-top: 0;
+    border-top: 0;
+  }
+  .restoring-rows {
+    border-top: 1px solid var(--rule);
+  }
+  .restoring-rows span {
+    display: block;
+    height: 74px;
+    border-bottom: 1px solid var(--border);
   }
 
   .intro {

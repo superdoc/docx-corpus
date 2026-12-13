@@ -30,12 +30,13 @@ Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets
 
 <!-- used-by:start -->
 - [Apryse](https://apryse.com): compared its DOCX-to-PDF conversion with LibreOffice on corpus files.
-- [BetterOffice](https://github.com/openooxml/betteroffice): fixed table cell spacing using a corpus document as the test file.
-- [docx-bench (Vespper)](https://github.com/vespperhq/docx-bench): packages 919 document-engineering tasks drawn mainly from corpus files.
+- [Cowork-Gym (arXiv 2610.17670)](https://arxiv.org/abs/2610.17670): lists the corpus among the data sources for its synthesized work environments.
+- [docx4j (Plutext)](https://github.com/plutext/docx4j): scored its PDF output against Word on 400 neurotic_docx_bench documents.
 - [Marin](https://github.com/marin-community/marin): adds English text from the corpus to its open foundation-model data pipeline.
-- [neurotic_docx_bench](https://github.com/jandira-tech/neurotic_docx_bench): scores DOCX converters and redline engines against Microsoft Word on corpus documents.
 - [OfficeIMO](https://github.com/EvotecIT/OfficeIMO): scores its Word output against Microsoft Word on neurotic_docx_bench fixtures.
+- [OS-Helix (arXiv 2610.22234)](https://arxiv.org/abs/2610.22234): lists the corpus among the data sources for its computer-use agent tasks.
 - [Univer](https://github.com/dream-num/univer): checked its Word pagination on multi-page documents from the corpus.
+- [Wordcraft](https://github.com/storytold/wordcraft): measured its document compare against Word on 100 neurotic_docx_bench pairs.
 
 [See all 48 projects built on the corpus](https://docxcorp.us/built-on).
 <!-- used-by:end -->

@@ -28,15 +28,21 @@ const COMMONCRAWL_BUCKET = "commoncrawl";
 const MAX_ATTEMPTS = 20;
 const BACKOFF = { baseMs: 2_000, maxMs: 60_000 };
 const REQUEST_TIMEOUT_MS = 60_000;
-const R2_TIMEOUTS = { connectionTimeout: 10_000, requestTimeout: 20_000 };
+const R2_TIMEOUTS = {
+  connectionTimeout: 10_000,
+  requestTimeout: 20_000,
+  throwOnRequestTimeout: true,
+};
+const STORAGE_TIMEOUT_MS = 60_000;
 const PARALLEL_RECORDS = 8;
 const RESERVE_MS = 30_000;
+const FINISH_MS = 5_000;
 const OUT_OF_TIME = "The invocation ran out of time before this record";
 
 export interface Deps {
   getRange: (key: string, range: string, timeoutMs: number) => Promise<Uint8Array>;
-  exists: (key: string) => Promise<boolean>;
-  put: (key: string, body: Uint8Array) => Promise<void>;
+  exists: (key: string, timeoutMs: number) => Promise<boolean>;
+  put: (key: string, body: Uint8Array, timeoutMs: number) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
   random: () => number;
@@ -54,8 +60,8 @@ export interface CommonCrawlClient {
 }
 
 export interface R2Client {
-  send(command: HeadObjectCommand): Promise<unknown>;
-  send(command: PutObjectCommand): Promise<unknown>;
+  send(command: HeadObjectCommand, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
+  send(command: PutObjectCommand, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
 }
 
 type AwsError = { name?: string; message?: string; httpStatusCode?: number };
@@ -187,11 +193,13 @@ async function stageRecord(
   }
   const { sha256, sizeBytes } = check;
   const staged = stagingKey(sha256, crypto.randomUUID());
+  const storageMs = () =>
+    Math.max(1, Math.min(STORAGE_TIMEOUT_MS, deadline + RESERVE_MS - FINISH_MS - deps.now()));
   try {
-    if (await deps.exists(documentKey(sha256))) {
+    if (await deps.exists(documentKey(sha256), storageMs())) {
       return { url, status: "exists", sha256, sizeBytes, contentDisposition };
     }
-    await deps.put(staged, content);
+    await deps.put(staged, content, storageMs());
   } catch (err) {
     return { url, status: "storage_failed", error: `R2 upload failed: ${errorText(err)}` };
   }
@@ -251,9 +259,11 @@ export function awsDeps(commoncrawl: CommonCrawlClient, r2: R2Client, bucket: st
       if (!Body) throw new Error("S3 returned no body");
       return Body.transformToByteArray();
     },
-    async exists(key) {
+    async exists(key, timeoutMs) {
       try {
-        await r2.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+        await r2.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), {
+          abortSignal: AbortSignal.timeout(timeoutMs),
+        });
         return true;
       } catch (err) {
         const { name, httpStatusCode } = awsError(err);
@@ -261,9 +271,10 @@ export function awsDeps(commoncrawl: CommonCrawlClient, r2: R2Client, bucket: st
         throw err;
       }
     },
-    async put(key, body) {
+    async put(key, body, timeoutMs) {
       await r2.send(
         new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentLength: body.length }),
+        { abortSignal: AbortSignal.timeout(timeoutMs) },
       );
     },
     sleep,

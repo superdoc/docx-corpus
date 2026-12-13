@@ -262,6 +262,30 @@ describe("cc-fetch", () => {
     expect(timeouts).toEqual([60_000, 40_000]);
   });
 
+  test("bounds each R2 call by the time left in the invocation, at most 60 s", async () => {
+    const storageTimeouts = async (remainingMs: number) => {
+      const timeouts: number[] = [];
+      const { deps, calls } = fakeDeps({
+        getRange: async () => {
+          calls.clock += 15_000;
+          return gzippedWarc(DOCX);
+        },
+        exists: async (_key, timeoutMs) => {
+          timeouts.push(timeoutMs);
+          calls.clock += 5_000;
+          return false;
+        },
+        put: async (_key, _body, timeoutMs) => {
+          timeouts.push(timeoutMs);
+        },
+      });
+      await run(deps, [record()], remainingMs);
+      return timeouts;
+    };
+    expect(await storageTimeouts(300_000)).toEqual([60_000, 60_000]);
+    expect(await storageTimeouts(50_000)).toEqual([30_000, 25_000]);
+  });
+
   describe("with the invocation's remaining time", () => {
     const alwaysSlowDown = async () => {
       throw slowDown();
@@ -479,6 +503,23 @@ describe("awsDeps", () => {
     expect(signals[0]?.aborted).toBe(true);
   });
 
+  test("aborts an R2 call that outlives its timeout", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const r2 = client(async (_command, options) => {
+      signals.push(options?.abortSignal);
+      return {};
+    });
+    const deps = awsDeps(
+      client(async () => ({})),
+      r2,
+      "bucket",
+    );
+    await deps.exists("documents/x.docx", 1);
+    await deps.put("incoming/x.docx", new Uint8Array([1]), 60_000);
+    await Bun.sleep(5);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true, false]);
+  });
+
   test("treats a 404 from R2's HeadObject as absent and rethrows anything else", async () => {
     const notFound = Object.assign(new Error("NotFound"), {
       name: "NotFound",
@@ -489,14 +530,14 @@ describe("awsDeps", () => {
       client(async () => Promise.reject(notFound)),
       "b",
     );
-    expect(await absent.exists("documents/x.docx")).toBe(false);
+    expect(await absent.exists("documents/x.docx", 1_000)).toBe(false);
 
     const present = awsDeps(
       client(async () => ({})),
       client(async () => ({})),
       "b",
     );
-    expect(await present.exists("documents/x.docx")).toBe(true);
+    expect(await present.exists("documents/x.docx", 1_000)).toBe(true);
 
     const denied = Object.assign(new Error("Forbidden"), { $metadata: { httpStatusCode: 403 } });
     const broken = awsDeps(
@@ -504,6 +545,6 @@ describe("awsDeps", () => {
       client(async () => Promise.reject(denied)),
       "b",
     );
-    await expect(broken.exists("documents/x.docx")).rejects.toThrow("Forbidden");
+    await expect(broken.exists("documents/x.docx", 1_000)).rejects.toThrow("Forbidden");
   });
 });

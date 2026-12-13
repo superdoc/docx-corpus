@@ -36,7 +36,7 @@ Options
   --region <r>      AWS region of the cc-fetch Lambda (default: us-east-1)
   --lambda-concurrency <n>
                     Maximum cc-fetch invocations in flight, 50 records each
-                    (default: 10)
+                    (default: 5)
   --verbose, -v     Show detailed logs for debugging
   --help, -h        Show this help
 
@@ -101,7 +101,7 @@ export function parseFetchFlags(flags: {
     }
     return undefined;
   }
-  return { region: flags.region ?? "us-east-1", invocations: invocations ?? 10 };
+  return { region: flags.region ?? "us-east-1", invocations: invocations ?? 5 };
 }
 
 export async function runScrape(

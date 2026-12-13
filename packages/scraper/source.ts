@@ -1,6 +1,6 @@
 import type { Storage } from "@docx-corpus/shared";
 import type { CdxRecord } from "./commoncrawl/cdx-r2";
-import { type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
+import { CommonCrawlRefusing, type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
 import type { WarcResult } from "./commoncrawl/warc-record";
 import { documentKey } from "./core";
 import { inspectDocx } from "./validation";
@@ -38,8 +38,10 @@ export function httpsSource(
   return {
     concurrency,
     async fetch(record, options) {
-      await options.rateLimiter?.acquire();
-      const result = await fetchRecord(record, options);
+      const result = await fetchRecord(record, options).catch((err: unknown) => {
+        if (err instanceof CommonCrawlRefusing) throw new SourceError(err.message, { cause: err });
+        throw err;
+      });
       const { contentDisposition } = result;
       const check = await inspectDocx(result.content, { warcTruncated: result.truncated });
       if (!check.valid) {

@@ -1,6 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { createRateLimiter } from "../rate-limiter";
 
+function fakeClock() {
+  let time = 0;
+  const sleeps: number[] = [];
+  return {
+    sleeps,
+    now: () => time,
+    sleep: async (ms: number) => {
+      sleeps.push(ms);
+      time += ms;
+    },
+  };
+}
+
 const limiterAt = (rps: number) => createRateLimiter({ initialRps: rps, minRps: rps, maxRps: rps });
 
 describe("createRateLimiter", () => {
@@ -54,21 +67,28 @@ describe("createRateLimiter", () => {
     expect(elapsed).toBeLessThan(1200);
   });
 
-  test("wait time followed by immediate due to refill", async () => {
-    const rate = 5;
-    const limiter = limiterAt(rate);
+  test("a token waited for is spent, so the next caller waits its own turn", async () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({ initialRps: 5, minRps: 5, maxRps: 5, ...clock });
 
-    for (let i = 0; i < rate; i++) {
-      await limiter.acquire();
-    }
+    for (let i = 0; i < 7; i++) await limiter.acquire();
+    expect(clock.sleeps).toEqual([200, 200]);
+  });
 
-    const start = Date.now();
-    await limiter.acquire();
-    await limiter.acquire();
-    const elapsed = Date.now() - start;
+  test("callers waiting at the same time queue behind each other instead of bursting", async () => {
+    const sleeps: number[] = [];
+    const limiter = createRateLimiter({
+      initialRps: 2,
+      minRps: 2,
+      maxRps: 2,
+      now: () => 0,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
 
-    expect(elapsed).toBeGreaterThanOrEqual(150);
-    expect(elapsed).toBeLessThan(400);
+    await Promise.all([1, 2, 3, 4].map(() => limiter.acquire()));
+    expect(sleeps).toEqual([500, 1000]);
   });
 
   test("tracks success and error stats", () => {
@@ -83,25 +103,118 @@ describe("createRateLimiter", () => {
     expect(stats.errorCount).toBe(1);
   });
 
-  test("reduces RPS on 503 errors", async () => {
+  test("reduces RPS once per slow-down pause, down to the minimum", async () => {
+    const clock = fakeClock();
     const limiter = createRateLimiter({
       initialRps: 100,
       minRps: 10,
       maxRps: 200,
       backoffFactor: 0.5,
+      ...clock,
     });
 
     expect(limiter.getCurrentRps()).toBe(100);
 
     limiter.reportError(503);
     expect(limiter.getCurrentRps()).toBe(50);
+    limiter.reportError(403);
+    expect(limiter.getCurrentRps()).toBe(50);
 
-    limiter.reportError(503);
-    expect(limiter.getCurrentRps()).toBe(25);
+    for (const status of [429, 503, 403]) {
+      await limiter.acquire();
+      limiter.reportError(status);
+    }
+    expect(limiter.getCurrentRps()).toBe(10);
+  });
 
-    limiter.reportError(503);
-    limiter.reportError(503);
-    expect(limiter.getCurrentRps()).toBeGreaterThanOrEqual(10);
+  test("a slow-down reply pauses every caller, and each later pause doubles up to the cap", async () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({
+      initialRps: 1000,
+      minRps: 1,
+      maxRps: 1000,
+      firstPauseMs: 1000,
+      maxPauseMs: 3000,
+      random: () => 1,
+      ...clock,
+    });
+
+    limiter.reportError(403);
+    await Promise.all([limiter.acquire(), limiter.acquire()]);
+    expect(clock.now()).toBe(1000);
+
+    for (const expected of [3000, 6000, 9000]) {
+      limiter.reportError(503);
+      await limiter.acquire();
+      expect(clock.now()).toBe(expected);
+    }
+  });
+
+  test("pauses are jittered between half and all of their length", async () => {
+    const pausedFor = async (random: number) => {
+      const clock = fakeClock();
+      const limiter = createRateLimiter({
+        initialRps: 1000,
+        minRps: 1,
+        maxRps: 1000,
+        firstPauseMs: 1000,
+        random: () => random,
+        ...clock,
+      });
+      limiter.reportError(429);
+      await limiter.acquire();
+      return clock.now();
+    };
+    expect(await pausedFor(0)).toBe(500);
+    expect(await pausedFor(0.5)).toBe(750);
+  });
+
+  test("slowedForMs counts from the first slow-down reply until a success", async () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000, ...clock });
+
+    expect(limiter.slowedForMs()).toBe(0);
+    limiter.reportError(500);
+    expect(limiter.slowedForMs()).toBe(0);
+    limiter.reportError(403);
+    await clock.sleep(5000);
+    limiter.reportError(403);
+    expect(limiter.slowedForMs()).toBe(5000);
+
+    limiter.reportSuccess();
+    expect(limiter.slowedForMs()).toBe(0);
+  });
+
+  test("a success restarts pauses at their first length", async () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({
+      initialRps: 1000,
+      minRps: 1,
+      maxRps: 1000,
+      firstPauseMs: 1000,
+      random: () => 1,
+      ...clock,
+    });
+    limiter.reportError(403);
+    await limiter.acquire();
+    limiter.reportError(403);
+    await limiter.acquire();
+    expect(clock.now()).toBe(3000);
+
+    limiter.reportSuccess();
+    limiter.reportError(403);
+    await limiter.acquire();
+    expect(clock.now()).toBe(4000);
+  });
+
+  test("other errors neither pause nor slow down", async () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000, ...clock });
+    limiter.reportError(500);
+    limiter.reportError(404);
+    await limiter.acquire();
+    expect(clock.now()).toBe(0);
+    expect(limiter.getCurrentRps()).toBe(1000);
   });
 
   test("increases RPS after success streak", () => {

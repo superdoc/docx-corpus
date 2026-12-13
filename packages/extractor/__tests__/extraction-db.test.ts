@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient } from "@docx-corpus/shared";
+import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 
@@ -41,9 +42,17 @@ describe.skipIf(!url)("extraction columns", () => {
       extractor: "docxir/1.0.0",
     });
 
-    const rows = await sql<
-      { extractor: string | null; extraction_error: string | null; word_count: number | null }[]
-    >`SELECT extractor, extraction_error, word_count FROM documents WHERE id = 'doc'`;
-    expect(rows).toEqual([{ extractor: "docxir/1.0.0", extraction_error: null, word_count: 3 }]);
+    const extracted = rows(
+      "extracted document",
+      {
+        extractor: nullable(text),
+        extraction_error: nullable(text),
+        word_count: nullable(integer),
+      },
+      await sql`SELECT extractor, extraction_error, word_count FROM documents WHERE id = 'doc'`,
+    );
+    expect(extracted).toEqual([
+      { extractor: "docxir/1.0.0", extraction_error: null, word_count: 3 },
+    ]);
   });
 });

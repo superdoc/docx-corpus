@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient, QUARANTINE_MESSAGES } from "../packages/shared/db";
 import { SQL } from "bun";
+import { nullable, rows, text } from "../packages/shared/rows";
 import { testDatabaseUrl } from "../packages/shared/test-database";
 
 const url = testDatabaseUrl();
@@ -87,10 +88,12 @@ describe.skipIf(!url)("migration 014", () => {
   });
 
   async function outcomes() {
-    const rows = await sql<{ id: string; status: string; error_message: string | null }[]>`
-      SELECT id, status, error_message FROM documents ORDER BY id
-    `;
-    return rows.map((r) => `${r.id} ${r.status} ${r.error_message ?? ""}`.trim());
+    const documents = rows(
+      "documents",
+      { id: text, status: text, error_message: nullable(text) },
+      await sql`SELECT id, status, error_message FROM documents ORDER BY id`,
+    );
+    return documents.map((r) => `${r.id} ${r.status} ${r.error_message ?? ""}`.trim());
   }
 
   const before = [

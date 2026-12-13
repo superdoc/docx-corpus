@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
+import { nullable, rows, text } from "../packages/shared/rows";
 import { testDatabaseUrl } from "../packages/shared/test-database";
 
 const url = testDatabaseUrl();
@@ -81,10 +82,12 @@ describe.skipIf(!url)("corrected copies", () => {
   });
 
   async function outcomes() {
-    const rows = await sql<{ id: string; status: string; error_message: string | null }[]>`
-      SELECT id, status, error_message FROM documents ORDER BY id
-    `;
-    return rows.map((r) => `${r.id} ${r.status} ${r.error_message ?? ""}`.trim());
+    const documents = rows(
+      "documents",
+      { id: text, status: text, error_message: nullable(text) },
+      await sql`SELECT id, status, error_message FROM documents ORDER BY id`,
+    );
+    return documents.map((r) => `${r.id} ${r.status} ${r.error_message ?? ""}`.trim());
   }
 
   const expected = [
@@ -120,10 +123,12 @@ describe.skipIf(!url)("corrected copies", () => {
     await sql`UPDATE document_corrections SET served_at = NOW() WHERE raw_id = 'raw-5'`;
     await sql`UPDATE documents SET document_type = 'legal' WHERE id = 'raw-6'`;
     await sql.unsafe(migration);
-    const rows = await sql<{ id: string; status: string }[]>`
-      SELECT id, status FROM documents WHERE id IN ('clean-5', 'clean-6') ORDER BY id
-    `;
-    expect(rows.map((r) => `${r.id} ${r.status}`)).toEqual([
+    const copies = rows(
+      "clean copies",
+      { id: text, status: text },
+      await sql`SELECT id, status FROM documents WHERE id IN ('clean-5', 'clean-6') ORDER BY id`,
+    );
+    expect(copies.map((r) => `${r.id} ${r.status}`)).toEqual([
       "clean-5 duplicate",
       "clean-6 duplicate",
     ]);

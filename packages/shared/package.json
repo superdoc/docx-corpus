@@ -7,6 +7,7 @@
     "./download-keys": "./download-keys.ts",
     "./taxonomy": "./taxonomy.ts",
     "./neon": "./neon.ts",
+    "./rows": "./rows.ts",
     "./storage/keys": "./storage/keys.ts",
     "./worker-log": "./worker-log.ts",
     "./test-database": "./test-database.ts"

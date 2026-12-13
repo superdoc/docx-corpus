@@ -36,7 +36,7 @@ export async function runStatus(args: string[]) {
     section("Scraping");
     let total = 0;
     for (const { status, count } of scrapingStats) {
-      keyValue(status, count);
+      keyValue(status ?? "none", count);
       total += count;
     }
     keyValue("total", total);

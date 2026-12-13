@@ -380,6 +380,25 @@ describe("fetchWarcRecord slow-down handling", () => {
     expect(clock.now()).toBeGreaterThanOrEqual(10 * 60_000);
   });
 
+  test("once the budget is spent, another worker stops at its first refusal", async () => {
+    const clock = fakeClock();
+    const options = {
+      rateLimiter: sharedLimiter(clock),
+      sleep: clock.sleep,
+      slowDownBudgetMs: 10 * 60_000,
+      maxSlowDownRetries: 1000,
+    };
+    const first = scriptedFetch([503], clock);
+    await fetchWarcRecord(record, { ...options, fetch: first.fetch }).catch(() => {});
+
+    const other = scriptedFetch([403], clock);
+    const err = await fetchWarcRecord(record, { ...options, fetch: other.fetch }).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(CommonCrawlRefusing);
+    expect(other.calls).toHaveLength(1);
+  });
+
   test("retries 5xx errors and network errors without pausing, and never retries a 404", async () => {
     const clock = fakeClock();
     const events: string[] = [];

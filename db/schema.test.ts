@@ -11,6 +11,7 @@ const READ_A_DROPPED_TABLE = new Set([
   "010_mark_corrected_copies_duplicate.sql",
   "014_quarantine_unreadable_files.sql",
   "015_reconcile_corrected_copies.sql",
+  "018_hygiene.sql",
 ]);
 const migrations = readdirSync(new URL("migrations/", dbDir))
   .filter((f) => f.endsWith(".sql") && !READ_A_DROPPED_TABLE.has(f))

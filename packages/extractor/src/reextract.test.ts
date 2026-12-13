@@ -12,7 +12,7 @@ import {
 import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { type ExtractConfig, processDirectory } from "./processor";
+import { type ExtractConfig, IncompleteExtractionError, processDirectory } from "./processor";
 import { type ExtractionWorker, pythonWorkerFactory, WORKER_CRASHED } from "./worker";
 
 const url = testDatabaseUrl() ?? "";
@@ -277,7 +277,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     expect(await history()).toEqual([]);
   });
 
-  test("a JSON upload that fails for a document still uploaded keeps both files", async () => {
+  test("a JSON upload that fails for a document still uploaded keeps its files, and the next run publishes both", async () => {
     await insert("a", "extracted");
     await storage.write("extracted/a.json", "docling json");
     await recordLegacyExtractions();
@@ -289,15 +289,21 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
       },
     };
 
-    await run({ storage: failing }).catch(() => {});
+    const result = await run({ storage: failing }).catch((err: unknown) => err);
 
     expect(await read("extracted/a.txt")).toEndWith("/a.docx");
     expect(await read("extracted/a.json")).toBe("docling json");
-    expect(await history()).not.toContainEqual({
-      document_id: "a",
-      extractor: "fake/1",
-      status: "ok",
-    });
+    expect(await db.countExtractionTargets({ extractor: "fake/1" })).toBe(1);
+    expect(result).toBeInstanceOf(IncompleteExtractionError);
+    expect(await history()).toEqual([
+      { document_id: "a", extractor: "legacy:docling", status: "ok" },
+    ]);
+
+    await run();
+
+    expect(await history()).toEqual([{ document_id: "a", extractor: "fake/1", status: "ok" }]);
+    expect(await read("extracted/a.txt")).toEndWith("/a.docx");
+    expect(await read("extracted/a.json")).toBe(JSON.stringify({ name: "doc" }));
   });
 
   test("a JSON upload that fails after a takedown during the text upload leaves neither file", async () => {

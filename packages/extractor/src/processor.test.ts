@@ -293,14 +293,15 @@ describe("publication", () => {
     };
   };
 
-  test("a JSON write that fails for a document still uploaded keeps the text", async () => {
+  test("a JSON write that fails for a document still uploaded keeps the text, records no error and is left unprocessed", async () => {
     const c = corpus({ a: "ok" });
     failingJson(c);
 
-    await run(c, { startWorker: instant });
+    await expect(run(c, { startWorker: instant })).rejects.toMatchObject({ unprocessed: 1 });
 
     expect(c.outputs("a")).toEqual(["extracted/a.txt"]);
     expect(c.extractions).toEqual([]);
+    expect(c.failures).toEqual([]);
   });
 
   test("a JSON write that fails for a document taken down meanwhile deletes the text", async () => {
@@ -308,20 +309,41 @@ describe("publication", () => {
     failingJson(c);
     c.db.checkExtraction = async () => "gone";
 
-    await run(c, { startWorker: instant });
+    await expect(run(c, { startWorker: instant })).rejects.toMatchObject({ unprocessed: 1 });
 
     expect(c.outputs("a")).toEqual([]);
+    expect(c.failures).toEqual([]);
   });
 
-  test("a record that fails for a document still uploaded keeps the files", async () => {
+  test("an attempt that times out between its writes records no error and is left unprocessed", async () => {
+    const c = corpus({ a: "ok" });
+    const write = c.storage.write;
+    c.storage.write = async (key, content) => {
+      await write(key, content);
+      await Bun.sleep(200);
+    };
+
+    const result = run(c, {
+      startWorker: instant,
+      timeouts: { documentMs: 100, settleMs: 1_000 },
+    });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
+    expect(c.outputs("a")).toEqual(["extracted/a.txt"]);
+    expect(c.failures).toEqual([]);
+  });
+
+  test("a record that fails keeps the files of a document still uploaded, records no error and leaves it unprocessed", async () => {
     const c = corpus({ a: "ok" });
     c.db.recordExtraction = async () => {
       throw new Error("connection lost");
     };
 
-    await run(c, { startWorker: instant });
+    const result = run(c, { startWorker: instant });
 
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
     expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+    expect(c.failures).toEqual([]);
   });
 
   test("a record that committed but lost its reply keeps the files and counts as extracted", async () => {
@@ -350,7 +372,7 @@ describe("publication", () => {
       throw new Error("connection lost");
     };
 
-    await run(c, { startWorker: instant });
+    await expect(run(c, { startWorker: instant })).rejects.toMatchObject({ unprocessed: 1 });
 
     expect(c.outputs("a")).toEqual([]);
   });

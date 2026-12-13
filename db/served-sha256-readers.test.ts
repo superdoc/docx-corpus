@@ -22,6 +22,8 @@ const QUARANTINED_COPY = hex("c");
 const UNKNOWN = hex("d");
 const LISTED_RAW = hex("e");
 const LISTED_COPY = hex("0");
+const TAKEN_DOWN = hex("f");
+const TAKEN_DOWN_COPY = `${"f".repeat(63)}0`;
 
 const DOCUMENTS: [string, string, string, string | null][] = [
   [RAW, "https://a.example/raw.docx", "uploaded", null],
@@ -53,6 +55,8 @@ const DOCUMENTS: [string, string, string, string | null][] = [
   ["dup-crawl", "https://a.example/raw.docx", "duplicate", "cross-crawl duplicate"],
   [LISTED_RAW, "https://i.example/raw.docx", "uploaded", null],
   [LISTED_COPY, "https://i.example/copy.docx", "uploaded", null],
+  [TAKEN_DOWN, "https://j.example/raw.docx", "removed", null],
+  [TAKEN_DOWN_COPY, "https://j.example/copy.docx", "removed", null],
 ];
 
 const CORRECTIONS: [string, string | null, string][] = [
@@ -64,6 +68,7 @@ const CORRECTIONS: [string, string | null, string][] = [
   [REMOVED, REMOVED_COPY, "corrected"],
   [QUARANTINED, QUARANTINED_COPY, "corrected"],
   [LISTED_RAW, LISTED_COPY, "corrected"],
+  [TAKEN_DOWN, TAKEN_DOWN_COPY, "corrected"],
 ];
 
 const HASHES = [...new Set([...DOCUMENTS.map(([id]) => id), REMOVED_COPY, UNKNOWN])].sort();
@@ -203,6 +208,7 @@ describe.skipIf(!url)("readers of served_sha256 match the document_corrections j
       ["9", "a"],
       ["b", "c"],
       ["e", "0"],
+      ["f", "f"],
     ]);
   });
 
@@ -229,6 +235,10 @@ describe.skipIf(!url)("readers of served_sha256 match the document_corrections j
     }
     expect(await db.findRemoved(REMOVED_COPY, "https://x.example/")).toMatchObject({
       id: REMOVED,
+      match: "content",
+    });
+    expect(await db.findRemoved(TAKEN_DOWN_COPY, "https://x.example/")).toMatchObject({
+      id: TAKEN_DOWN,
       match: "content",
     });
   });

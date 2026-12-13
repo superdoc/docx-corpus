@@ -8,6 +8,7 @@ import { createRateLimiter } from "../rate-limiter";
 import { type ProcessContext, processRecord } from "../scraper";
 import { type FetchWarcRecord, httpsSource, type WarcSource } from "../source";
 import { computeHash } from "../validation";
+import { boolean, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { docxBytes } from "../test-zip";
 
@@ -87,16 +88,18 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     });
   }
 
-  async function rows() {
-    const result = await sql<{ crawl_id: string; status: string; source_url: string }[]>`
-      SELECT crawl_id, status, source_url FROM documents
-    `;
+  async function captures() {
+    const result = rows(
+      "documents",
+      { crawl_id: text, status: text, source_url: text },
+      await sql`SELECT crawl_id, status, source_url FROM documents`,
+    );
     return result.map((r) => `${r.crawl_id} ${r.status} ${r.source_url}`).sort();
   }
 
   test("two URLs with the same new content at once keep one upload and one duplicate", async () => {
     await Promise.all([run(URL_A, "C1", returns(DOCX)), run(URL_B, "C1", returns(DOCX))]);
-    const recorded = await rows();
+    const recorded = await captures();
     expect(recorded).toHaveLength(2);
     expect(recorded.filter((r) => r.startsWith("C1 uploaded "))).toHaveLength(1);
     expect(recorded.filter((r) => r.startsWith("C1 duplicate "))).toHaveLength(1);
@@ -106,13 +109,13 @@ describe.skipIf(!url)("processRecord outcomes", () => {
   test("two URLs with the same invalid content keep one record each", async () => {
     await run(URL_A, "C1", returns(INVALID));
     await run(URL_B, "C1", returns(INVALID));
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C1 failed ${URL_B}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`, `C1 failed ${URL_B}`]);
   });
 
   test("a URL that fails in two crawls keeps one record per crawl", async () => {
     await run(URL_A, "C1", fails);
     await run(URL_A, "C2", fails);
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C2 failed ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`, `C2 failed ${URL_A}`]);
   });
 
   const urlHash = (source: string) => new Bun.CryptoHasher("md5").update(source).digest("hex");
@@ -145,7 +148,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
         filename: "x.docx",
       })),
     );
-    expect(await rows()).toEqual([
+    expect(await captures()).toEqual([
       `C1 duplicate ${URL_C}`,
       `C1 failed ${URL_A}`,
       `C1 uploaded ${URL_B}`,
@@ -166,14 +169,17 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       ]);
       const deadline = Date.now() + 2000;
       while (true) {
-        const result: unknown = await tx`
-          SELECT EXISTS (
-            SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
-          ) AS waiting
-        `;
-        const row: unknown = Array.isArray(result) ? result[0] : undefined;
-        if (typeof row === "object" && row !== null && "waiting" in row && row.waiting) break;
+        const [row] = rows(
+          "advisory lock waiters",
+          { waiting: boolean },
+          await tx`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            ) AS waiting
+          `,
+        );
+        if (row?.waiting) break;
         if (Date.now() >= deadline) throw new Error("Skip never waited for the capture");
         await Bun.sleep(5);
       }
@@ -184,7 +190,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       return { batch };
     });
     await batch;
-    expect(await rows()).toEqual([`C1 uploaded ${URL_A}`, `C2 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 uploaded ${URL_A}`, `C2 uploaded ${URL_A}`]);
   });
 
   test("an old cross-crawl duplicate allows a retry and gives way to its outcome", async () => {
@@ -198,9 +204,9 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     expect((await db.getProcessedUrlHashes({ excludeFailed: true })).has(hash)).toBe(false);
 
     await run(URL_A, "C2", fails);
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C2 failed ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`, `C2 failed ${URL_A}`]);
     await run(URL_A, "C2", returns(DOCX));
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C2 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`, `C2 uploaded ${URL_A}`]);
     expect((await db.getProcessedUrlHashes({ excludeFailed: true })).has(hash)).toBe(true);
   });
 
@@ -208,13 +214,13 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     await run(URL_A, "C1", fails);
     await run(URL_A, "C2", fails);
     await run(URL_A, "C2", returns(DOCX));
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`, `C2 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`, `C2 uploaded ${URL_A}`]);
   });
 
   test("a download failure followed by invalid content leaves one failed record", async () => {
     await run(URL_A, "C1", fails);
     await run(URL_A, "C1", returns(INVALID));
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`]);
   });
 
   test("a retry replaces failed rows written with older ID formats", async () => {
@@ -224,7 +230,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
         ('legacy-content-hash', ${URL_A}, 'C1', 'failed')
     `;
     await run(URL_A, "C1", fails);
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`]);
   });
 
   test("an earlier failure stays until the retry has an outcome", async () => {
@@ -237,10 +243,10 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       return returns(DOCX)();
     });
     await Bun.sleep(20);
-    expect(await rows()).toEqual([`C1 failed ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`]);
     release();
     await pending;
-    expect(await rows()).toEqual([`C1 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 uploaded ${URL_A}`]);
   });
 
   test("a failing capture that finishes first does not survive beside a success", async () => {
@@ -254,13 +260,13 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     await run(URL_A, "C1", fails);
     release();
     await slowSuccess;
-    expect(await rows()).toEqual([`C1 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 uploaded ${URL_A}`]);
   });
 
   test("a failing capture that finishes last does not replace a success", async () => {
     await run(URL_A, "C1", returns(DOCX));
     await run(URL_A, "C1", fails);
-    expect(await rows()).toEqual([`C1 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 uploaded ${URL_A}`]);
   });
 
   test("a later failure clears stale failed rows beside an existing success", async () => {
@@ -270,7 +276,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
         ('failed-legacy-url-hash', ${URL_A}, 'C1', 'failed')
     `;
     await run(URL_A, "C1", fails);
-    expect(await rows()).toEqual([`C1 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 uploaded ${URL_A}`]);
   });
 
   test("concurrent failures and one success leave only the success", async () => {
@@ -280,7 +286,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       run(URL_A, "C1", returns(INVALID)),
       run(URL_A, "C1", fails),
     ]);
-    expect(await rows()).toEqual([`C1 uploaded ${URL_A}`]);
+    expect(await captures()).toEqual([`C1 uploaded ${URL_A}`]);
   });
 
   describe("bytes that were served as a correction", () => {
@@ -301,9 +307,11 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     });
 
     async function outcomes() {
-      const result = await sql<{ id: string; status: string; error_message: string | null }[]>`
-        SELECT id, status, error_message FROM documents WHERE id <> ${RAW_ID}
-      `;
+      const result = rows(
+        "documents besides the raw capture",
+        { id: text, status: text, error_message: nullable(text) },
+        await sql`SELECT id, status, error_message FROM documents WHERE id <> ${RAW_ID}`,
+      );
       return result.map((r) => `${r.status} ${r.error_message ?? ""}`.trim());
     }
 
@@ -358,12 +366,14 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     });
 
     async function outcomes() {
-      const result = await sql<
-        { source_url: string; status: string; error_message: string; removal_reason: string }[]
-      >`
-        SELECT source_url, status, error_message, removal_reason FROM documents
-        WHERE id <> ${removedId} ORDER BY source_url
-      `;
+      const result = rows(
+        "documents besides the removed one",
+        { source_url: text, status: text, error_message: text, removal_reason: text },
+        await sql`
+          SELECT source_url, status, error_message, removal_reason FROM documents
+          WHERE id <> ${removedId} ORDER BY source_url
+        `,
+      );
       return result.map(
         (r) => `${r.source_url} ${r.status} (${r.removal_reason}) ${r.error_message}`,
       );
@@ -401,17 +411,21 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       `;
       await run(URL_B, "C1", returns(DOCX));
       expect(stored).toEqual([]);
-      const [row] = await sql<{ status: string; error_message: string }[]>`
-        SELECT status, error_message FROM documents WHERE source_url = ${URL_B}
-      `;
+      const [row] = rows(
+        "document at URL_B",
+        { status: text, error_message: text },
+        await sql`SELECT status, error_message FROM documents WHERE source_url = ${URL_B}`,
+      );
       expect(row).toEqual({ status: "removed", error_message: "duplicate content of raw-id" });
     });
 
     test("stays removed when a scrape that passed the removal check records it afterward", async () => {
       await run(URL_A, "C1", returns(DOCX), { ...db, findRemoved: async () => null });
-      const [row] = await sql<{ status: string; removal_reason: string }[]>`
-        SELECT status, removal_reason FROM documents WHERE id = ${removedId}
-      `;
+      const [row] = rows(
+        "removed document",
+        { status: text, removal_reason: text },
+        await sql`SELECT status, removal_reason FROM documents WHERE id = ${removedId}`,
+      );
       expect(row).toEqual({ status: "removed", removal_reason: "Owner request" });
     });
 

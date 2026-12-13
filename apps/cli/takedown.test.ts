@@ -8,6 +8,7 @@ import {
 } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
+import { nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const URL_A = "https://a.example/1.docx";
@@ -225,11 +226,15 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(await db.markRemoved(ids(before), "Another reason")).toBe(0);
     expect((await db.getTakedownPlan({ ids: ["raw"], urls: [] })).fileIds).toEqual(before.fileIds);
 
-    const rows = await sql<{ id: string; status: string; reason: string | null }[]>`
-      SELECT id, status, removal_reason AS reason FROM documents
-      WHERE removed_at IS NOT NULL ORDER BY id
-    `;
-    expect(rows.map((r) => `${r.id} ${r.status} ${r.reason}`)).toEqual(
+    const removed = rows(
+      "removed documents",
+      { id: text, status: text, reason: nullable(text) },
+      await sql`
+        SELECT id, status, removal_reason AS reason FROM documents
+        WHERE removed_at IS NOT NULL ORDER BY id
+      `,
+    );
+    expect(removed.map((r) => `${r.id} ${r.status} ${r.reason}`)).toEqual(
       sameFile.map((id) => `${id} removed Owner request`),
     );
   });

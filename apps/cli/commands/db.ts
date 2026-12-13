@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
+import { boolean, type RowOf, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
 import { parseFlags } from "../flags";
 
@@ -44,10 +45,8 @@ export interface Migration {
   sha256: string;
 }
 
-interface Applied {
-  name: string;
-  sha256: string;
-}
+const APPLIED = { name: text, sha256: text };
+type Applied = RowOf<typeof APPLIED>;
 
 export interface DbDeps {
   databaseUrl: () => string;
@@ -146,12 +145,18 @@ export function pendingMigrations(files: Migration[], applied: Applied[]): Migra
 }
 
 async function readApplied(sql: SQL): Promise<Applied[]> {
-  const [row] = await sql<{ exists: boolean }[]>`
-    SELECT to_regclass('schema_migrations') IS NOT NULL AS exists
-  `;
+  const [row] = rows(
+    "schema_migrations exists",
+    { exists: boolean },
+    await sql`SELECT to_regclass('schema_migrations') IS NOT NULL AS exists`,
+  );
   if (!row) throw new Error("SELECT to_regclass returned no row");
   if (!row.exists) return [];
-  return sql<Applied[]>`SELECT name, sha256 FROM schema_migrations ORDER BY name COLLATE "C"`;
+  return rows(
+    "schema_migrations",
+    APPLIED,
+    await sql`SELECT name, sha256 FROM schema_migrations ORDER BY name COLLATE "C"`,
+  );
 }
 
 async function ensureTable(sql: SQL): Promise<void> {
@@ -165,9 +170,11 @@ async function ensureTable(sql: SQL): Promise<void> {
 }
 
 async function lock(sql: SQL): Promise<void> {
-  const [row] = await sql<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_lock(hashtext('corpus db migrate')) AS locked
-  `;
+  const [row] = rows(
+    "migrate lock",
+    { locked: boolean },
+    await sql`SELECT pg_try_advisory_lock(hashtext('corpus db migrate')) AS locked`,
+  );
   if (!row) throw new Error("SELECT pg_try_advisory_lock returned no row");
   if (!row.locked)
     throw new ConfigError("another corpus db migrate is running against this database");

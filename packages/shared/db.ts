@@ -1,6 +1,8 @@
 import { SQL } from "bun";
+import { boolean, integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
 
-type DocumentStatus = "uploaded" | "failed" | "duplicate" | "removed";
+const DOCUMENT_STATUSES = ["uploaded", "failed", "duplicate", "removed"] as const;
+type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
 export const QUARANTINE_MESSAGES = [
   "stored file is truncated: no end of central directory",
@@ -65,24 +67,28 @@ interface ExtractionData {
   extracted_at?: string;
 }
 
+const TAKEDOWN_ROW = { id: text, source_url: text, status: nullable(oneOf(DOCUMENT_STATUSES)) };
+
 export interface TakedownPlan {
-  rows: Pick<DocumentRecord, "id" | "source_url" | "status">[];
+  rows: RowOf<typeof TAKEDOWN_ROW>[];
   fileIds: string[];
 }
 
-export interface DownloadAccount {
-  created_on: string;
-  email: string;
-  name: string | null;
-  company: string | null;
-  building: string;
-  building_note: string | null;
-  contact_opt_in_on: string | null;
-  active_keys: number;
-  downloads_recent: number;
-  downloads_total: number;
-  last_used_on: string | null;
-}
+const DOWNLOAD_ACCOUNT = {
+  created_on: text,
+  email: text,
+  name: nullable(text),
+  company: nullable(text),
+  building: text,
+  building_note: nullable(text),
+  contact_opt_in_on: nullable(text),
+  active_keys: integer,
+  downloads_recent: integer,
+  downloads_total: integer,
+  last_used_on: nullable(text),
+};
+
+export type DownloadAccount = RowOf<typeof DOWNLOAD_ACCOUNT>;
 
 interface OutcomeKey {
   id: string;
@@ -127,7 +133,7 @@ export interface DbClient {
     records: { id: string; sourceUrl: string; crawlId: string; filename: string }[],
   ): Promise<void>;
   getUrlsForCrawl(crawlId: string): Promise<Set<string>>;
-  getStats(): Promise<{ status: string; count: number }[]>;
+  getStats(): Promise<{ status: string | null; count: number }[]>;
 
   getTakedownPlan(target: { ids: string[]; urls: string[] }): Promise<TakedownPlan>;
   markRemoved(ids: string[], reason: string): Promise<number>;
@@ -155,33 +161,12 @@ export interface DbClient {
   close(): Promise<void>;
 }
 
-function isRow(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function rowsOf(result: unknown): unknown[] {
-  if (!Array.isArray(result)) throw new Error("Database query did not return rows");
-  return result;
-}
-
 function hasCount(result: unknown): result is { count: number } {
-  return isRow(result) && typeof result.count === "number";
-}
-
-interface ClassificationCounts {
-  classified: number;
-  pending: number;
-  no_text: number;
-  too_short: number;
-}
-
-function isClassificationCounts(row: unknown): row is ClassificationCounts {
   return (
-    isRow(row) &&
-    typeof row.classified === "number" &&
-    typeof row.pending === "number" &&
-    typeof row.no_text === "number" &&
-    typeof row.too_short === "number"
+    typeof result === "object" &&
+    result !== null &&
+    "count" in result &&
+    typeof result.count === "number"
   );
 }
 
@@ -226,14 +211,18 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
                  OR (status = 'duplicate' AND error_message = ${CROSS_CRAWL}))
         `;
         if (doc.status === "failed") {
-          const priorityRows: unknown = await tx`
-            SELECT 1 FROM documents
-            WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
-              AND (status <> 'failed' OR error_message = ANY(${quarantined})
-                   OR (id LIKE ${interrupted} AND id <> ${doc.id}))
-            LIMIT 1
-          `;
-          if (rowsOf(priorityRows).length > 0) {
+          const priorityRows = rows(
+            "recordOutcome priority capture",
+            {},
+            await tx`
+              SELECT 1 FROM documents
+              WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
+                AND (status <> 'failed' OR error_message = ANY(${quarantined})
+                     OR (id LIKE ${interrupted} AND id <> ${doc.id}))
+              LIMIT 1
+            `,
+          );
+          if (priorityRows.length > 0) {
             await tx`DELETE FROM documents WHERE id = ${doc.id} AND status = 'failed'`;
             return;
           }
@@ -243,7 +232,10 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getDocument(sha256: string) {
-      const rows = await sql<{ id: string; source_url: string }[]>`
+      const [row] = rows(
+        "getDocument",
+        { id: text, source_url: text },
+        await sql`
         SELECT id, source_url FROM (
           SELECT d.id, d.source_url, 0 AS rank
           FROM document_corrections c JOIN documents d ON d.id = c.raw_id
@@ -254,12 +246,16 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         ) matches
         ORDER BY rank, id
         LIMIT 1
-      `;
-      return rows[0] || null;
+      `,
+      );
+      return row ?? null;
     },
 
     async findRemoved(sha256: string, url: string) {
-      const rows = await sql<{ id: string; removal_reason: string; match: "content" | "url" }[]>`
+      const [row] = rows(
+        "findRemoved",
+        { id: text, removal_reason: text, match: oneOf(["content", "url"]) },
+        await sql`
         SELECT id, removal_reason, match FROM (
           SELECT d.id, d.removal_reason, 'content' AS match, 0 AS rank
           FROM document_corrections c JOIN documents d ON d.id = c.raw_id
@@ -273,8 +269,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         ) matches
         ORDER BY rank, id
         LIMIT 1
-      `;
-      return rows[0] || null;
+      `,
+      );
+      return row ?? null;
     },
 
     async getProcessedUrlHashes(opts?: { excludeFailed?: boolean }) {
@@ -283,20 +280,26 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         : `${SETTLED_CAPTURE} OR (status = 'failed' AND source_url NOT IN (
             SELECT source_url FROM documents WHERE status = 'failed' AND id LIKE '${INTERRUPTED_PREFIX}%'
           ))`;
-      const rows = await sql.unsafe<{ h: string }[]>(
-        `SELECT md5(source_url) AS h FROM documents WHERE ${processed}`,
+      const hashes = rows(
+        "getProcessedUrlHashes",
+        { h: text },
+        await sql.unsafe(`SELECT md5(source_url) AS h FROM documents WHERE ${processed}`),
       );
-      return new Set(rows.map((r) => r.h));
+      return new Set(hashes.map((r) => r.h));
     },
 
     async getPermanentlyFailedUrlHashes() {
-      const rows = await sql<{ h: string }[]>`
-        SELECT md5(source_url) AS h FROM documents
-        WHERE status = 'failed'
-        GROUP BY source_url
-        HAVING bool_and(is_valid_docx IS FALSE)
-      `;
-      return new Set(rows.map((r) => r.h));
+      const hashes = rows(
+        "getPermanentlyFailedUrlHashes",
+        { h: text },
+        await sql`
+          SELECT md5(source_url) AS h FROM documents
+          WHERE status = 'failed'
+          GROUP BY source_url
+          HAVING bool_and(is_valid_docx IS FALSE)
+        `,
+      );
+      return new Set(hashes.map((r) => r.h));
     },
 
     async upsertDuplicateBatch(records) {
@@ -331,22 +334,29 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getUrlsForCrawl(crawlId: string) {
-      const rows = await sql<{ source_url: string }[]>`
-        SELECT source_url FROM documents WHERE crawl_id = ${crawlId}
-      `;
-      return new Set(rows.map((r) => r.source_url));
+      const urls = rows(
+        "getUrlsForCrawl",
+        { source_url: text },
+        await sql`SELECT source_url FROM documents WHERE crawl_id = ${crawlId}`,
+      );
+      return new Set(urls.map((r) => r.source_url));
     },
 
     async getStats() {
-      return sql<{ status: string; count: number }[]>`
-        SELECT status, COUNT(*)::int as count FROM documents GROUP BY status
-      `;
+      return rows(
+        "getStats",
+        { status: nullable(text), count: integer },
+        await sql`SELECT status, COUNT(*)::int as count FROM documents GROUP BY status`,
+      );
     },
 
     async getTakedownPlan({ ids, urls }) {
       const idList = sql.array(ids, "TEXT");
       const urlList = sql.array(urls, "TEXT");
-      const files = await sql<{ id: string; corrected_id: string | null }[]>`
+      const files = rows(
+        "getTakedownPlan files",
+        { id: text, corrected_id: nullable(text) },
+        await sql`
         WITH named AS (
           SELECT id, status, error_message FROM documents
           WHERE id = ANY(${idList}) OR source_url = ANY(${urlList})
@@ -377,11 +387,15 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
                OR (c.served_at IS NOT NULL
                    AND (c.corrected_id IN (SELECT id FROM seeds)
                         OR c.corrected_id IN (SELECT corrected_id FROM corrected))))
-      `;
+      `,
+      );
       const fileIds = [
         ...new Set(files.flatMap((f) => (f.corrected_id ? [f.id, f.corrected_id] : [f.id]))),
       ].sort();
-      const rows = await sql<Pick<DocumentRecord, "id" | "source_url" | "status">[]>`
+      const named = rows(
+        "getTakedownPlan rows",
+        TAKEDOWN_ROW,
+        await sql`
         SELECT id, source_url, status FROM documents
         WHERE id = ANY(${idList})
            OR source_url = ANY(${urlList})
@@ -391,8 +405,9 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
              "TEXT",
            )})
         ORDER BY id
-      `;
-      return { rows: [...rows], fileIds };
+      `,
+      );
+      return { rows: named, fileIds };
     },
 
     async markRemoved(ids: string[], reason: string) {
@@ -431,49 +446,61 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getUnextractedDocuments(limit?: number) {
-      return sql<{ id: string }[]>`
-        SELECT id FROM documents
-        WHERE status = 'uploaded'
-          AND extracted_at IS NULL
-          AND extraction_error IS NULL
-        ORDER BY uploaded_at ASC
-        LIMIT ${limit ?? null}
-      `;
+      return rows(
+        "getUnextractedDocuments",
+        { id: text },
+        await sql`
+          SELECT id FROM documents
+          WHERE status = 'uploaded'
+            AND extracted_at IS NULL
+            AND extraction_error IS NULL
+          ORDER BY uploaded_at ASC
+          LIMIT ${limit ?? null}
+        `,
+      );
     },
 
     async getDocumentsWithExtractionErrors(errors: readonly string[], limit?: number) {
       if (errors.length === 0) return [];
-      return sql<{ id: string }[]>`
-        SELECT id FROM documents
-        WHERE status = 'uploaded'
-          AND extracted_at IS NULL
-          AND extraction_error IN ${sql([...errors])}
-        ORDER BY uploaded_at ASC
-        LIMIT ${limit ?? null}
-      `;
+      return rows(
+        "getDocumentsWithExtractionErrors",
+        { id: text },
+        await sql`
+          SELECT id FROM documents
+          WHERE status = 'uploaded'
+            AND extracted_at IS NULL
+            AND extraction_error IN ${sql([...errors])}
+          ORDER BY uploaded_at ASC
+          LIMIT ${limit ?? null}
+        `,
+      );
     },
 
     async getClassificationStats(minWords = DEFAULT_MIN_WORDS) {
-      const result: unknown = await sql.unsafe(`
-        SELECT
-          COUNT(*) FILTER (WHERE status = 'uploaded' AND classification_model IS NOT NULL)::int as classified,
-          COUNT(*) FILTER (WHERE ${classificationPendingWhere(minWords)})::int as pending,
-          COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text,
-          COUNT(*) FILTER (WHERE ${classificationTooShortWhere(minWords)})::int as too_short
-        FROM documents
-      `);
+      const [counts] = rows(
+        "getClassificationStats counts",
+        { classified: integer, pending: integer, no_text: integer, too_short: integer },
+        await sql.unsafe(`
+          SELECT
+            COUNT(*) FILTER (WHERE status = 'uploaded' AND classification_model IS NOT NULL)::int as classified,
+            COUNT(*) FILTER (WHERE ${classificationPendingWhere(minWords)})::int as pending,
+            COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text,
+            COUNT(*) FILTER (WHERE ${classificationTooShortWhere(minWords)})::int as too_short
+          FROM documents
+        `),
+      );
+      if (!counts) throw new Error("Classification stats query returned no row");
 
-      const [counts] = rowsOf(result);
-      if (!isClassificationCounts(counts)) {
-        throw new Error("Classification stats query returned an unexpected row");
-      }
-
-      const byTypeRows = await sql<{ type: string; count: number }[]>`
-        SELECT document_type as type, COUNT(*)::int as count
-        FROM documents
-        WHERE status = 'uploaded' AND document_type IS NOT NULL
-        GROUP BY document_type
-      `;
+      const byTypeRows = rows(
+        "getClassificationStats by type",
+        { type: text, count: integer },
+        await sql`
+          SELECT document_type as type, COUNT(*)::int as count
+          FROM documents
+          WHERE status = 'uploaded' AND document_type IS NOT NULL
+          GROUP BY document_type
+        `,
+      );
 
       const byType: Record<string, number> = {};
       for (const row of byTypeRows) {
@@ -490,31 +517,41 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async getExtractionStats() {
-      const result = await sql<{ extracted: number; pending: number; errors: number }[]>`
-        SELECT
-          COUNT(*) FILTER (WHERE extracted_at IS NOT NULL AND extraction_error IS NULL)::int as extracted,
-          COUNT(*) FILTER (WHERE status = 'uploaded' AND extracted_at IS NULL)::int as pending,
-          COUNT(*) FILTER (WHERE extraction_error IS NOT NULL)::int as errors
-        FROM documents
-      `;
-      const [stats] = result;
+      const [stats] = rows(
+        "getExtractionStats",
+        { extracted: integer, pending: integer, errors: integer },
+        await sql`
+          SELECT
+            COUNT(*) FILTER (WHERE extracted_at IS NOT NULL AND extraction_error IS NULL)::int as extracted,
+            COUNT(*) FILTER (WHERE status = 'uploaded' AND extracted_at IS NULL)::int as pending,
+            COUNT(*) FILTER (WHERE extraction_error IS NOT NULL)::int as errors
+          FROM documents
+        `,
+      );
       if (!stats) throw new Error("Extraction stats query returned no row");
       return stats;
     },
 
     async hasExtractorColumn() {
-      const [row] = await sql<{ present: boolean }[]>`
-        SELECT EXISTS (
-          SELECT FROM pg_attribute
-          WHERE attrelid = to_regclass('documents') AND attname = 'extractor' AND NOT attisdropped
-        ) AS present
-      `;
+      const [row] = rows(
+        "hasExtractorColumn",
+        { present: boolean },
+        await sql`
+          SELECT EXISTS (
+            SELECT FROM pg_attribute
+            WHERE attrelid = to_regclass('documents') AND attname = 'extractor' AND NOT attisdropped
+          ) AS present
+        `,
+      );
       if (!row) throw new Error("Extractor column query returned no row");
       return row.present;
     },
 
     async getDownloadAccounts(days) {
-      return sql<DownloadAccount[]>`
+      return rows(
+        "getDownloadAccounts",
+        DOWNLOAD_ACCOUNT,
+        await sql`
         SELECT
           (a.created_at AT TIME ZONE 'UTC')::date::text AS created_on, a.email, a.name, a.company, a.building,
           a.building_note, (a.contact_opt_in_at AT TIME ZONE 'UTC')::date::text AS contact_opt_in_on,
@@ -538,7 +575,8 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           GROUP BY k.clerk_user_id
         ) u ON u.clerk_user_id = a.clerk_user_id
         ORDER BY a.created_at DESC
-      `;
+      `,
+      );
     },
 
     async close() {

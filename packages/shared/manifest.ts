@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { SQL } from "bun";
+import { rows, text } from "./rows";
 import { createR2Client, type R2Config } from "./storage";
 
 export const MANIFEST_KEY = "manifest.txt";
@@ -8,10 +9,12 @@ export const MANIFEST_KEY = "manifest.txt";
 export async function manifestIds(databaseUrl: string): Promise<string[]> {
   const sql = new SQL({ url: databaseUrl });
   try {
-    const rows = await sql<{ id: string }[]>`
-      SELECT id FROM documents WHERE status = 'uploaded' ORDER BY id
-    `;
-    return rows.map((r) => r.id);
+    const uploaded = rows(
+      "manifestIds",
+      { id: text },
+      await sql`SELECT id FROM documents WHERE status = 'uploaded' ORDER BY id`,
+    );
+    return uploaded.map((r) => r.id);
   } finally {
     await sql.close();
   }

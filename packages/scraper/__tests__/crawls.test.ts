@@ -41,8 +41,8 @@ function fakeDeps(shardsPerCrawl: Record<string, number>, keys: string[]): Crawl
 describe("crawl completeness", () => {
   test("a crawl with every CDX shard filtered is complete; cluster.idx and metadata are not shards", async () => {
     const deps = fakeDeps({ C: 2 }, [
-      "cdx-filtered/C/cdx-00000.jsonl",
-      "cdx-filtered/C/cdx-00001.jsonl",
+      "cdx-filtered/v2/C/cdx-00000.jsonl",
+      "cdx-filtered/v2/C/cdx-00001.jsonl",
     ]);
     expect(await getCrawlCompleteness("C", deps)).toEqual({
       crawlId: "C",
@@ -54,12 +54,29 @@ describe("crawl completeness", () => {
   });
 
   test("a crawl missing some shards is partial and names them", async () => {
-    const deps = fakeDeps({ C: 3 }, ["cdx-filtered/C/cdx-00001.jsonl", "cdx-filtered/C/other.txt"]);
+    const deps = fakeDeps({ C: 3 }, [
+      "cdx-filtered/v2/C/cdx-00001.jsonl",
+      "cdx-filtered/v2/C/other.txt",
+    ]);
     expect(await getCrawlCompleteness("C", deps)).toMatchObject({
       status: "partial",
       present: ["cdx-00001"],
       missing: ["cdx-00000", "cdx-00002"],
     });
+  });
+
+  test("shards written by an older filter version do not count", async () => {
+    const deps = fakeDeps({ C: 2 }, [
+      "cdx-filtered/C/cdx-00000.jsonl",
+      "cdx-filtered/C/cdx-00001.jsonl",
+      "cdx-filtered/v2/C/cdx-00001.jsonl",
+    ]);
+    expect(await getCrawlCompleteness("C", deps)).toMatchObject({
+      status: "partial",
+      present: ["cdx-00001"],
+      missing: ["cdx-00000"],
+    });
+    expect((await listFilteredCrawls(deps)).map((c) => [c.id, c.files])).toEqual([["C", 1]]);
   });
 
   test("a crawl with no shards is unfiltered", async () => {
@@ -86,7 +103,7 @@ describe("crawl completeness", () => {
       async () => new Response(pathsFile("C", 1)),
     ];
     const deps: CrawlDeps = {
-      ...fakeDeps({}, ["cdx-filtered/C/cdx-00000.jsonl"]),
+      ...fakeDeps({}, ["cdx-filtered/v2/C/cdx-00000.jsonl"]),
       fetch: () => {
         const respond = responses.shift();
         if (!respond) throw new Error("Fetched the paths file more often than expected");
@@ -112,7 +129,7 @@ describe("crawl completeness", () => {
     });
     const responses = [new Response(reset), new Response(pathsFile("C", 1))];
     const deps: CrawlDeps = {
-      ...fakeDeps({}, ["cdx-filtered/C/cdx-00000.jsonl"]),
+      ...fakeDeps({}, ["cdx-filtered/v2/C/cdx-00000.jsonl"]),
       fetch: async () => responses.shift() ?? Response.error(),
       sleep: async (ms) => {
         delays.push(ms);
@@ -192,8 +209,8 @@ describe("crawl completeness", () => {
 
   test("listFilteredCrawls reports each crawl in R2 with its completeness, newest first", async () => {
     const deps = fakeDeps({ A: 1, B: 2 }, [
-      "cdx-filtered/A/cdx-00000.jsonl",
-      "cdx-filtered/B/cdx-00001.jsonl",
+      "cdx-filtered/v2/A/cdx-00000.jsonl",
+      "cdx-filtered/v2/B/cdx-00001.jsonl",
     ]);
     const crawls = await listFilteredCrawls(deps);
     expect(crawls.map((c) => [c.id, c.files, c.totalSize, c.completeness.status])).toEqual([
@@ -301,7 +318,7 @@ describe("shard paths cache", () => {
 
 describe("planCdxFilter", () => {
   test("selects only the missing shard paths of a partial crawl", async () => {
-    const deps = fakeDeps({ C: 3 }, ["cdx-filtered/C/cdx-00001.jsonl"]);
+    const deps = fakeDeps({ C: 3 }, ["cdx-filtered/v2/C/cdx-00001.jsonl"]);
     expect((await planCdxFilter("C", deps)).shardPaths).toEqual([
       shardPath("C", 0),
       shardPath("C", 2),
@@ -313,7 +330,7 @@ describe("planCdxFilter", () => {
       shardPath("C", 0),
       shardPath("C", 1),
     ]);
-    const complete = fakeDeps({ C: 1 }, ["cdx-filtered/C/cdx-00000.jsonl"]);
+    const complete = fakeDeps({ C: 1 }, ["cdx-filtered/v2/C/cdx-00000.jsonl"]);
     expect((await planCdxFilter("C", complete)).shardPaths).toEqual([]);
   });
 });

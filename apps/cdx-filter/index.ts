@@ -1,10 +1,123 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { Readable, Transform } from "stream";
-import { pipeline } from "stream/promises";
-import { createGunzip } from "zlib";
+import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
+import {
+  CDX_FILTER_VERSION,
+  type CdxFilterRequest,
+  type CdxFilterResponse,
+  cdxShardName,
+  filterCdxLine,
+  filteredShardKey,
+} from "@docx-corpus/scraper/core";
+import { Readable, Transform, type TransformCallback } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import { logLambda } from "./lambda-log";
 
-const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const COMMONCRAWL_BUCKET = "commoncrawl";
+export const CC_MAX_ATTEMPTS = 30;
+const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
+
+export class CdxLineFilter extends Transform {
+  private buffer = "";
+  readonly counts = { docx: 0, ooxml: 0, invalid: 0 };
+
+  private accept(line: string) {
+    const result = filterCdxLine(line);
+    if (result === null) return;
+    this.counts[result.kind]++;
+    if (result.kind !== "invalid") this.push(`${result.record}\n`);
+  }
+
+  override _transform(chunk: Buffer, _: BufferEncoding, cb: TransformCallback) {
+    this.buffer += chunk.toString("utf8");
+    const lines = this.buffer.split("\n");
+    this.buffer = lines.pop() ?? "";
+    for (const line of lines) this.accept(line);
+    cb();
+  }
+
+  override _flush(cb: TransformCallback) {
+    this.accept(this.buffer);
+    this.buffer = "";
+    cb();
+  }
+}
+
+export interface Deps {
+  open: (key: string) => Promise<Readable>;
+  upload: (key: string, body: Readable) => Promise<void>;
+}
+
+function parseRequest(event: unknown): CdxFilterRequest {
+  if (typeof event === "object" && event !== null) {
+    const fields = new Map<string, unknown>(Object.entries(event));
+    const cdxPath = fields.get("cdxPath");
+    const crawlId = fields.get("crawlId");
+    if (typeof cdxPath === "string" && cdxShardName(cdxPath) && typeof crawlId === "string") {
+      return { cdxPath, crawlId };
+    }
+  }
+  throw new Error("Expected an event with a CDX shard cdxPath and a crawlId");
+}
+
+export function createHandler(deps: Deps) {
+  return async (event: unknown): Promise<CdxFilterResponse> => {
+    const { cdxPath, crawlId } = parseRequest(event);
+    const outputKey = filteredShardKey(crawlId, cdxPath);
+    logLambda(`Processing: ${cdxPath}`);
+
+    const source = await deps.open(cdxPath);
+    const filter = new CdxLineFilter();
+    const failures: unknown[] = [];
+    await Promise.all([
+      pipeline(source, createGunzip(), filter).catch((err: unknown) => {
+        failures.push(err);
+      }),
+      deps.upload(outputKey, filter).catch((err: unknown) => {
+        failures.push(err);
+        source.destroy();
+        filter.destroy();
+      }),
+    ]);
+    if (failures.length > 0) throw failures[0];
+
+    const { docx, ooxml, invalid } = filter.counts;
+    const response: CdxFilterResponse = {
+      filterVersion: CDX_FILTER_VERSION,
+      cdxPath,
+      outputKey,
+      records: docx + ooxml,
+      docx,
+      ooxml,
+      invalid,
+    };
+    logLambda(JSON.stringify(response));
+    return response;
+  };
+}
+
+export function awsDeps(commoncrawl: S3Client, r2: S3Client, bucket: string): Deps {
+  return {
+    async open(key) {
+      const { Body } = await commoncrawl.send(
+        new GetObjectCommand({ Bucket: COMMONCRAWL_BUCKET, Key: key }),
+      );
+      if (!(Body instanceof Readable)) throw new Error("S3 returned no readable body");
+      return Body;
+    },
+    async upload(key, body) {
+      await new Upload({
+        client: r2,
+        params: { Bucket: bucket, Key: key, Body: body, ContentType: "application/x-ndjson" },
+        partSize: UPLOAD_PART_BYTES,
+        queueSize: 2,
+      }).done();
+    },
+  };
+}
+
+export const commonCrawlClient = () =>
+  new S3Client({ region: "us-east-1", retryMode: "adaptive", maxAttempts: CC_MAX_ATTEMPTS });
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -12,120 +125,22 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-const R2_ACCOUNT_ID = requiredEnv("R2_ACCOUNT_ID");
-const R2_ACCESS_KEY_ID = requiredEnv("R2_ACCESS_KEY_ID");
-const R2_SECRET_ACCESS_KEY = requiredEnv("R2_SECRET_ACCESS_KEY");
-const R2_BUCKET_NAME = requiredEnv("R2_BUCKET_NAME");
+let handle: ReturnType<typeof createHandler> | undefined;
 
-const ccClient = new S3Client({
-  region: "us-east-1",
-});
-
-const r2Client = new S3Client({
-  region: "auto",
-  endpoint: `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: R2_ACCESS_KEY_ID,
-    secretAccessKey: R2_SECRET_ACCESS_KEY,
-  },
-});
-
-const CDX_FIELDS = ["url", "mime", "status", "digest", "length", "offset", "filename"];
-
-function parseCdxJson(json: string): Map<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(json);
-    if (typeof value !== "object" || value === null) return null;
-    const fields = new Map(Object.entries(value));
-    return CDX_FIELDS.every((field) => typeof fields.get(field) === "string") ? fields : null;
-  } catch {
-    return null;
-  }
-}
-
-class LineSplitter extends Transform {
-  private buffer = "";
-  invalid = 0;
-
-  private accept(line: string) {
-    if (!line.includes(DOCX_MIME)) return;
-    const jsonStart = line.indexOf("{");
-    const json = jsonStart === -1 ? "" : line.slice(jsonStart);
-    const fields = parseCdxJson(json);
-    if (!fields) this.invalid++;
-    else if (fields.get("status") === "200") this.push(json + "\n");
-  }
-
-  _transform(chunk: Buffer, _: string, cb: () => void) {
-    this.buffer += chunk.toString("utf8");
-    const lines = this.buffer.split("\n");
-    this.buffer = lines.pop() || "";
-    for (const line of lines) this.accept(line);
-    cb();
-  }
-
-  _flush(cb: () => void) {
-    this.accept(this.buffer);
-    cb();
-  }
-}
-
-interface LambdaEvent {
-  cdxPath: string;
-  crawlId: string;
-}
-
-interface LambdaResponse {
-  statusCode: number;
-  body: string;
-}
-
-export async function handler(event: LambdaEvent): Promise<LambdaResponse> {
-  const { cdxPath, crawlId } = event;
-  const filename = cdxPath.split("/").pop()?.replace(".gz", "") || "unknown";
-
-  logLambda(`Processing: ${cdxPath}`);
-
-  const response = await ccClient.send(
-    new GetObjectCommand({
-      Bucket: "commoncrawl",
-      Key: cdxPath,
-    }),
+export async function handler(event: unknown): Promise<CdxFilterResponse> {
+  handle ??= createHandler(
+    awsDeps(
+      commonCrawlClient(),
+      new S3Client({
+        region: "auto",
+        endpoint: `https://${requiredEnv("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: requiredEnv("R2_ACCESS_KEY_ID"),
+          secretAccessKey: requiredEnv("R2_SECRET_ACCESS_KEY"),
+        },
+      }),
+      requiredEnv("R2_BUCKET_NAME"),
+    ),
   );
-
-  if (!(response.Body instanceof Readable)) {
-    throw new Error("No readable body in S3 response");
-  }
-
-  const chunks: Buffer[] = [];
-  const splitter = new LineSplitter();
-  splitter.on("data", (c: Buffer) => chunks.push(c));
-
-  await pipeline(response.Body, createGunzip(), splitter);
-
-  const output = Buffer.concat(chunks);
-  const outputKey = `cdx-filtered/${crawlId}/${filename}.jsonl`;
-  const count = output
-    .toString()
-    .split("\n")
-    .filter((l) => l.trim()).length;
-
-  logLambda(`Found ${count} docx records`);
-  if (splitter.invalid > 0) logLambda(`Skipped ${splitter.invalid} malformed CDX lines`);
-
-  await r2Client.send(
-    new PutObjectCommand({
-      Bucket: R2_BUCKET_NAME,
-      Key: outputKey,
-      Body: output,
-      ContentType: "application/x-ndjson",
-    }),
-  );
-
-  logLambda(`Uploaded to: ${outputKey}`);
-
-  return {
-    statusCode: 200,
-    body: JSON.stringify({ cdxPath, outputKey, count, invalid: splitter.invalid }),
-  };
+  return handle(event);
 }

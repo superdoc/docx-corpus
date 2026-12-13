@@ -1,0 +1,202 @@
+import { describe, expect, test } from "bun:test";
+import { Readable } from "node:stream";
+import { gzipSync } from "node:zlib";
+import { CC_MAX_ATTEMPTS, commonCrawlClient, createHandler, type Deps } from "./index";
+
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const OOXML = "application/x-tika-ooxml";
+const SHARD = "cc-index/collections/CC-MAIN-2026-17/indexes/cdx-00004.gz";
+const EVENT = { cdxPath: SHARD, crawlId: "CC-MAIN-2026-17" };
+
+function cdxLine(n: number, mime: string, detected: string, status = "200") {
+  const url = `https://example.at/files/${n}`;
+  const fields = {
+    url,
+    mime,
+    "mime-detected": detected,
+    status,
+    digest: `DIGEST${n}`,
+    length: "1000",
+    offset: String(n * 1000),
+    filename: "crawl-data/CC-MAIN-2026-17/segments/1/warc/a.warc.gz",
+  };
+  return `at,example)/files/${n} 20260419${String(n % 1_000_000).padStart(6, "0")} ${JSON.stringify(fields)}`;
+}
+
+const gzipMembers = (lines: string[], perMember: number) => {
+  const members: Buffer[] = [];
+  for (let i = 0; i < lines.length; i += perMember) {
+    members.push(gzipSync(`${lines.slice(i, i + perMember).join("\n")}\n`));
+  }
+  return Buffer.concat(members);
+};
+
+function chunked(bytes: Buffer, size: number, onEnd: () => void = () => {}) {
+  return Readable.from(
+    (function* () {
+      for (let at = 0; at < bytes.length; at += size) yield bytes.subarray(at, at + size);
+      onEnd();
+    })(),
+  );
+}
+
+async function collect(body: Readable): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of body) {
+    if (!Buffer.isBuffer(chunk)) throw new Error("Expected the upload body to yield buffers");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+describe("cdx-filter handler", () => {
+  test("uploads each candidate with its timestamp to the versioned key and counts them", async () => {
+    const lines = [
+      cdxLine(1, DOCX, DOCX),
+      cdxLine(2, "text/html", "text/html"),
+      cdxLine(3, "application/msword", OOXML),
+      cdxLine(4, "application/vnd.ms-excel", OOXML),
+      cdxLine(5, DOCX, DOCX, "404"),
+      `at,example)/broken 20260419000000 {"mime": "${DOCX}"`,
+      cdxLine(6, "application/octet-stream", OOXML),
+    ];
+    const uploads: { key: string; body: string }[] = [];
+    const handle = createHandler({
+      open: async (key) => {
+        expect(key).toBe(SHARD);
+        return chunked(gzipMembers(lines, 2), 7);
+      },
+      upload: async (key, body) => {
+        uploads.push({ key, body: await collect(body) });
+      },
+    });
+
+    expect(await handle(EVENT)).toEqual({
+      filterVersion: 2,
+      cdxPath: SHARD,
+      outputKey: "cdx-filtered/v2/CC-MAIN-2026-17/cdx-00004.jsonl",
+      records: 3,
+      docx: 1,
+      ooxml: 2,
+      invalid: 1,
+    });
+    const [upload] = uploads;
+    expect(upload?.key).toBe("cdx-filtered/v2/CC-MAIN-2026-17/cdx-00004.jsonl");
+    const records = (upload?.body ?? "")
+      .trimEnd()
+      .split("\n")
+      .map((line) => {
+        const parsed: unknown = JSON.parse(line);
+        return new Map<string, unknown>(
+          typeof parsed === "object" && parsed !== null ? Object.entries(parsed) : [],
+        );
+      });
+    expect(records.map((r) => [r.get("timestamp"), r.get("url"), r.get("mime-detected")])).toEqual([
+      ["20260419000001", "https://example.at/files/1", DOCX],
+      ["20260419000003", "https://example.at/files/3", OOXML],
+      ["20260419000006", "https://example.at/files/6", OOXML],
+    ]);
+  });
+
+  test("writes an empty file for a shard without candidates, so the shard counts as filtered", async () => {
+    const uploads: string[] = [];
+    const handle = createHandler({
+      open: async () => chunked(gzipMembers([cdxLine(1, "text/html", "text/html")], 1), 1024),
+      upload: async (_, body) => {
+        uploads.push(await collect(body));
+      },
+    });
+    expect((await handle(EVENT)).records).toBe(0);
+    expect(uploads).toEqual([""]);
+  });
+
+  test("streams records to R2 while the shard is still being read", async () => {
+    const lines = Array.from({ length: 40_000 }, (_, n) => cdxLine(n, DOCX, DOCX));
+    let sourceEnded = false;
+    let firstChunkWhileReading: boolean | undefined;
+    let uploadedLines = 0;
+    const handle = createHandler({
+      open: async () =>
+        chunked(gzipMembers(lines, 3000), 16 * 1024, () => {
+          sourceEnded = true;
+        }),
+      upload: async (_, body) => {
+        for await (const chunk of body) {
+          firstChunkWhileReading ??= !sourceEnded;
+          if (Buffer.isBuffer(chunk)) uploadedLines += chunk.toString().split("\n").length - 1;
+        }
+      },
+    });
+    expect((await handle(EVENT)).records).toBe(40_000);
+    expect(firstChunkWhileReading).toBe(true);
+    expect(uploadedLines).toBe(40_000);
+  });
+
+  test("stops reading the shard when the upload fails", async () => {
+    let destroyed = false;
+    const endless = new Readable({
+      read() {
+        this.push(gzipSync(`${cdxLine(1, DOCX, DOCX)}\n`));
+      },
+      destroy(err, cb) {
+        destroyed = true;
+        cb(err);
+      },
+    });
+    const handle = createHandler({
+      open: async () => endless,
+      upload: async () => {
+        throw new Error("R2 refused the upload");
+      },
+    });
+    await expect(handle(EVENT)).rejects.toThrow("R2 refused the upload");
+    expect(destroyed).toBe(true);
+  });
+
+  test("fails, without uploading a partial shard, when the shard cannot be read", async () => {
+    const outcomes: string[] = [];
+    const deps: Deps = {
+      open: async () =>
+        Readable.from(
+          (function* () {
+            yield gzipMembers([cdxLine(1, DOCX, DOCX)], 1);
+            throw new Error("socket hang up");
+          })(),
+        ),
+      upload: async (_, body) => {
+        try {
+          await collect(body);
+          outcomes.push("completed");
+        } catch {
+          outcomes.push("aborted");
+          throw new Error("upload aborted");
+        }
+      },
+    };
+    await expect(createHandler(deps)(EVENT)).rejects.toThrow("socket hang up");
+    expect(outcomes).toEqual(["aborted"]);
+  });
+
+  test("rejects events that do not name a CDX shard", async () => {
+    const handle = createHandler({
+      open: async () => {
+        throw new Error("should not read");
+      },
+      upload: async () => {},
+    });
+    await expect(handle({ crawlId: "C" })).rejects.toThrow("Expected an event with a CDX shard");
+    await expect(handle({ cdxPath: "cluster.idx", crawlId: "C" })).rejects.toThrow(
+      "Expected an event with a CDX shard",
+    );
+  });
+});
+
+describe("Common Crawl client", () => {
+  test("retries adaptively with many attempts, as Common Crawl asks", async () => {
+    const client = commonCrawlClient();
+    expect(await client.config.maxAttempts()).toBe(CC_MAX_ATTEMPTS);
+    expect(CC_MAX_ATTEMPTS).toBeGreaterThanOrEqual(20);
+    const strategy = await client.config.retryStrategy();
+    expect("mode" in strategy ? strategy.mode : undefined).toBe("adaptive");
+  });
+});

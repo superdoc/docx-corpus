@@ -5,6 +5,7 @@ import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import { isSlowDown } from "../rate-limiter";
 import { backoffDelay, sleep } from "../retry";
+import { CDX_FILTERED_PREFIX, cdxShardName } from "./cdx-filter-protocol";
 
 export interface R2Object {
   key: string;
@@ -42,7 +43,7 @@ export function fileShardPathsCache(dir: string): ShardPathsCache {
       if (lines.pop() !== "" || lines.length === 0 || count !== String(lines.length)) {
         return undefined;
       }
-      return lines.every((l) => CDX_SHARD_PATH.test(l)) ? lines : undefined;
+      return lines.every((l) => cdxShardName(l) !== null) ? lines : undefined;
     },
     async write(crawlId, paths) {
       if (!PUBLISHED_CRAWL_ID.test(crawlId)) return;
@@ -86,13 +87,18 @@ export function r2CrawlDeps(r2: R2Config): CrawlDeps {
   };
 }
 
-const FILTERED_PREFIX = "cdx-filtered/";
-
 const cdxPathsUrl = (crawlId: string) =>
   `https://data.commoncrawl.org/crawl-data/${crawlId}/cc-index.paths.gz`;
 
-const CDX_SHARD_PATH = /(?:^|\/)(cdx-\d+)\.gz$/;
-const FILTERED_SHARD_KEY = /^cdx-filtered\/[^/]+\/(cdx-\d+)\.jsonl$/;
+const FILTERED_SHARD_KEY = /^([^/]+)\/(cdx-\d+)\.jsonl$/;
+
+function filteredShard(key: string): { crawlId: string; shard: string } | null {
+  if (!key.startsWith(CDX_FILTERED_PREFIX)) return null;
+  const match = FILTERED_SHARD_KEY.exec(key.slice(CDX_FILTERED_PREFIX.length));
+  const crawlId = match?.[1];
+  const shard = match?.[2];
+  return crawlId === undefined || shard === undefined ? null : { crawlId, shard };
+}
 
 const PATHS_MAX_RETRIES = 8;
 const PATHS_MAX_BACKOFF_MS = 60_000;
@@ -101,7 +107,7 @@ function shardPathsIn(text: string): string[] {
   return text
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => CDX_SHARD_PATH.test(l));
+    .filter((l) => cdxShardName(l) !== null);
 }
 
 async function fetchBodyWithRetry(
@@ -152,7 +158,7 @@ export interface CrawlCompleteness {
 }
 
 function shardName(path: string): string {
-  return CDX_SHARD_PATH.exec(path)?.[1] ?? path;
+  return cdxShardName(path) ?? path;
 }
 
 function computeCompleteness(
@@ -160,7 +166,9 @@ function computeCompleteness(
   shardPaths: string[],
   keys: string[],
 ): CrawlCompleteness {
-  const found = new Set(keys.map((k) => FILTERED_SHARD_KEY.exec(k)?.[1]).filter(Boolean));
+  const found = new Set(
+    keys.map(filteredShard).flatMap((s) => (s?.crawlId === crawlId ? [s.shard] : [])),
+  );
   const expected = shardPaths.map(shardName);
   const present = expected.filter((name) => found.has(name));
   const missing = expected.filter((name) => !found.has(name));
@@ -177,7 +185,7 @@ export interface CdxFilterPlan {
 export async function planCdxFilter(crawlId: string, deps: CrawlDeps): Promise<CdxFilterPlan> {
   const [shardPaths, objects] = await Promise.all([
     fetchCdxShardPaths(crawlId, deps),
-    deps.listObjects(`${FILTERED_PREFIX}${crawlId}/`),
+    deps.listObjects(`${CDX_FILTERED_PREFIX}${crawlId}/`),
   ]);
   const completeness = computeCompleteness(
     crawlId,
@@ -204,9 +212,9 @@ export interface FilteredCrawl {
 
 export async function listFilteredCrawls(deps: CrawlDeps): Promise<FilteredCrawl[]> {
   const byCrawl = new Map<string, R2Object[]>();
-  for (const obj of await deps.listObjects(FILTERED_PREFIX)) {
-    const crawlId = obj.key.split("/")[1];
-    if (!crawlId) continue;
+  for (const obj of await deps.listObjects(CDX_FILTERED_PREFIX)) {
+    const crawlId = filteredShard(obj.key)?.crawlId;
+    if (crawlId === undefined) continue;
     const objects = byCrawl.get(crawlId) ?? [];
     objects.push(obj);
     byCrawl.set(crawlId, objects);

@@ -549,6 +549,7 @@ body.home .site-footer {
 .page section {
   margin: 0;
   padding: 0;
+  overflow: visible;
 }
 @media (max-width: 640px) {
   .page {

@@ -26,9 +26,9 @@ function workerEntrypoint(app: string): string {
   return `${app}/${main}`;
 }
 
-async function localImports(entrypoint: string): Promise<string[]> {
+async function localImports(entrypoints: string[]): Promise<string[]> {
   const build = await Bun.build({
-    entrypoints: [join(ROOT, entrypoint)],
+    entrypoints: entrypoints.map((path) => join(ROOT, path)),
     root: ROOT,
     target: "browser",
     external: ["cloudflare:*"],
@@ -46,8 +46,30 @@ test.each([
 ])("%s deploys on a change to any file its Worker bundles", async (workflow, app) => {
   const entrypoint = workerEntrypoint(app);
   const filters = pushPaths(workflow).map((pattern) => new Bun.Glob(pattern));
-  const imports = await localImports(entrypoint);
+  const imports = await localImports([entrypoint]);
   expect(imports).toContain(entrypoint);
+  expect(imports.filter((path) => !filters.some((filter) => filter.match(path)))).toEqual([]);
+});
+
+test("deploy-site.yml deploys on a change to any shared file the site imports", async () => {
+  const site = join(ROOT, "apps/site");
+  const specifiers = new Set<string>();
+  const sources = [...new Bun.Glob("src/**/*.{ts,astro}").scanSync(site), "astro.config.mjs"];
+  for (const file of sources) {
+    if (file.endsWith(".test.ts")) continue;
+    const source = readFileSync(join(site, file), "utf8");
+    for (const match of source.matchAll(/["'](@docx-corpus\/shared(?:\/[\w/-]+)?)["']/g)) {
+      if (match[1]) specifiers.add(match[1]);
+    }
+  }
+  const entrypoints = [...specifiers].map((specifier) =>
+    relative(ROOT, Bun.resolveSync(specifier, site)),
+  );
+  expect(entrypoints).not.toHaveLength(0);
+  const filters = pushPaths(".github/workflows/deploy-site.yml").map(
+    (pattern) => new Bun.Glob(pattern),
+  );
+  const imports = await localImports(entrypoints);
   expect(imports.filter((path) => !filters.some((filter) => filter.match(path)))).toEqual([]);
 });
 

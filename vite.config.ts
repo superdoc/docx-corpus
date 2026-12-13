@@ -28,6 +28,7 @@ export default defineConfig({
           "apps/cdx-filter/*.ts",
           "packages/scraper/admission.ts",
           "packages/scraper/commoncrawl/cc-fetch-protocol.ts",
+          "packages/scraper/commoncrawl/cdx-filter-protocol.ts",
           "packages/scraper/commoncrawl/warc-record.ts",
           "packages/scraper/core.ts",
           "packages/scraper/retry.ts",

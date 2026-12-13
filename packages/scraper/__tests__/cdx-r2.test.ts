@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { streamCdxFromR2 } from "../commoncrawl/cdx-r2";
 
-const cdxLine = (url: string) =>
-  JSON.stringify({
-    url,
-    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    status: "200",
-    digest: "D",
-    length: "1",
-    offset: "0",
-    filename: "f",
-  });
+const cdxFields = (url: string) => ({
+  url,
+  mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  status: "200",
+  digest: "D",
+  length: "1",
+  offset: "0",
+  filename: "f",
+});
+
+const cdxLine = (url: string) => JSON.stringify(cdxFields(url));
 
 const listing = (key: string, nextToken?: string) =>
   `<?xml version="1.0" encoding="UTF-8"?>
@@ -24,8 +25,8 @@ const listing = (key: string, nextToken?: string) =>
 describe("streamCdxFromR2", () => {
   test("follows R2 list continuation tokens", async () => {
     const pages = new Map([
-      ["first", listing("cdx-filtered/C/a.jsonl", "next")],
-      ["next", listing("cdx-filtered/C/b.jsonl")],
+      ["first", listing("cdx-filtered/v2/C/a.jsonl", "next")],
+      ["next", listing("cdx-filtered/v2/C/b.jsonl")],
     ]);
     const server = Bun.serve({
       port: 0,
@@ -33,6 +34,9 @@ describe("streamCdxFromR2", () => {
       fetch(req) {
         const { pathname, searchParams } = new URL(req.url);
         if (searchParams.get("list-type") === "2") {
+          if (searchParams.get("prefix") !== "cdx-filtered/v2/C/") {
+            return new Response(null, { status: 400 });
+          }
           const page = pages.get(searchParams.get("continuation-token") ?? "first");
           return page === undefined
             ? new Response(null, { status: 400 })
@@ -56,9 +60,52 @@ describe("streamCdxFromR2", () => {
       const urls: string[] = [];
       for await (const record of streamCdxFromR2(r2, "C")) urls.push(record.url);
       expect(urls).toEqual([
-        "https://example.com/cdx-filtered/C/a.jsonl.docx",
-        "https://example.com/cdx-filtered/C/b.jsonl.docx",
+        "https://example.com/cdx-filtered/v2/C/a.jsonl.docx",
+        "https://example.com/cdx-filtered/v2/C/b.jsonl.docx",
       ]);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("keeps the capture timestamp, detected MIME type and truncation of each record", async () => {
+    const record = {
+      timestamp: "20260419182211",
+      url: "https://example.com/report",
+      mime: "application/msword",
+      "mime-detected": "application/x-tika-ooxml",
+      status: "200",
+      digest: "D",
+      length: "1",
+      offset: "0",
+      filename: "f",
+      truncated: "length",
+    };
+    const server = Bun.serve({
+      port: 0,
+      hostname: "localhost",
+      fetch(req) {
+        const { searchParams } = new URL(req.url);
+        if (searchParams.get("list-type") === "2") {
+          return new Response(listing("cdx-filtered/v2/C/a.jsonl"), {
+            headers: { "content-type": "application/xml" },
+          });
+        }
+        return new Response(`${JSON.stringify(record)}\n`);
+      },
+    });
+    const r2 = {
+      accountId: "test",
+      accessKeyId: "test",
+      secretAccessKey: "test",
+      bucket: "bucket",
+      endpoint: `http://localhost:${server.port}`,
+    };
+
+    try {
+      const records = [];
+      for await (const parsed of streamCdxFromR2(r2, "C")) records.push(parsed);
+      expect(records).toEqual([record]);
     } finally {
       await server.stop(true);
     }
@@ -69,6 +116,7 @@ describe("streamCdxFromR2", () => {
       cdxLine("https://example.com/good.docx"),
       "not json",
       JSON.stringify({ url: "https://example.com/no-filename.docx", status: "200" }),
+      JSON.stringify({ ...cdxFields("https://example.com/bad.docx"), truncated: 1 }),
       "",
     ].join("\n");
     const server = Bun.serve({
@@ -77,7 +125,7 @@ describe("streamCdxFromR2", () => {
       fetch(req) {
         const { searchParams } = new URL(req.url);
         if (searchParams.get("list-type") === "2") {
-          return new Response(listing("cdx-filtered/C/a.jsonl"), {
+          return new Response(listing("cdx-filtered/v2/C/a.jsonl"), {
             headers: { "content-type": "application/xml" },
           });
         }
@@ -100,7 +148,7 @@ describe("streamCdxFromR2", () => {
       };
       for await (const record of streamCdxFromR2(r2, "C", onInvalid)) urls.push(record.url);
       expect(urls).toEqual(["https://example.com/good.docx"]);
-      expect(invalid).toBe(2);
+      expect(invalid).toBe(3);
     } finally {
       await server.stop(true);
     }

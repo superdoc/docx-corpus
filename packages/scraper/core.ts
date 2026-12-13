@@ -12,6 +12,19 @@ export {
   THROTTLE_ERROR_NAMES,
 } from "./commoncrawl/cc-fetch-protocol";
 export {
+  CDX_FILTER_FUNCTION,
+  CDX_FILTER_VERSION,
+  CDX_FILTERED_PREFIX,
+  type CdxCandidate,
+  type CdxFilterRequest,
+  type CdxFilterResponse,
+  cdxCandidate,
+  cdxShardName,
+  filterCdxLine,
+  filteredShardKey,
+  isCdxFilterResponse,
+} from "./commoncrawl/cdx-filter-protocol";
+export {
   decodeWarcBytes,
   findPattern,
   parseWarcRecord,

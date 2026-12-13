@@ -1,5 +1,1 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "module": "commonjs", "types": ["node"], "outDir": "dist" },
-  "include": ["index.ts"]
-}
+{ "extends": "../../tsconfig.base.json" }

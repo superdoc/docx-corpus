@@ -17,7 +17,7 @@ describe("filterMissingShards", () => {
   const deps: CrawlDeps = {
     fetch: async () =>
       new Response(Bun.gzipSync(new TextEncoder().encode([0, 1, 2].map(shard).join("\n")))),
-    listObjects: async () => [{ key: "cdx-filtered/C/cdx-00001.jsonl", size: 1 }],
+    listObjects: async () => [{ key: "cdx-filtered/v2/C/cdx-00001.jsonl", size: 1 }],
   };
 
   test("invokes the Lambda only for a partial crawl's missing shards and returns those that failed", async () => {

@@ -10,6 +10,7 @@ import {
   languageStrip,
   languageStripHtml,
   pagination,
+  paginationHtml,
   rowHtml,
   tableHtml,
   taxonomyGridHtml,
@@ -90,6 +91,9 @@ test("active filters render as removable pills", () => {
     'data-clear="lang"',
     'data-clear="minConf"',
   ]);
+  expect(activeFiltersHtml({ type: "", topic: "finance", lang: "", minConf: 0 })).toContain(
+    'topic: finance <button data-clear="topic">',
+  );
   expect(activeFiltersHtml({ type: "", topic: "", lang: "", minConf: 0 })).toBe("");
 });
 
@@ -158,4 +162,28 @@ test("language codes and names are escaped in the strip and its legend", () => {
   expect(row).toContain('data-lang="&quot;x" title="&lt;i&gt;Lang&lt;/i&gt; 100%">&quot;X</div>');
   expect(legend).toContain("&lt;i&gt;Lang&lt;/i&gt; 100%");
   expect(`${row}${legend}`).not.toContain("<i>");
+});
+
+test("pagination HTML marks the current page, disables dead ends and skips the gap", () => {
+  expect(paginationHtml(25, 1)).toBe("");
+  const html = paginationHtml(250, 1);
+  expect(html).toContain('<div class="pagination-info">page 1 of 10</div>');
+  expect(html).toContain('<button class="pg-btn" disabled data-page="0">&laquo;</button>');
+  expect(html).toContain('<button class="pg-btn active" data-page="1">1</button>');
+  expect(html).toContain('<button class="pg-btn" disabled>...</button>');
+  expect(html).toContain('<button class="pg-btn" data-page="2">&raquo;</button>');
+});
+
+test("languages past the tenth fold into one grey bar counting the rest", () => {
+  const languages: LanguageFacet[] = Array.from({ length: 12 }, (_, i) => ({
+    code: `l${i}`,
+    name: `Language ${i}`,
+    count: 1,
+    percentage: 2,
+  }));
+  const { row } = languageStripHtml(languages, "");
+  expect(row).toContain(
+    '<div class="lang-bar" style="flex:4;background:#d0d0d0;color:#4B5563;font-size:0.6rem">+2</div>',
+  );
+  expect(languageStripHtml(languages.slice(0, 2), "").row).not.toContain("+");
 });

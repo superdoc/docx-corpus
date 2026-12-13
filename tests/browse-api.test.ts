@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import {
   apiBase,
+  browseApi,
   documentsParams,
   type Filters,
   filterParams,
@@ -101,4 +102,57 @@ test("responses the page cannot read are rejected at the boundary", () => {
   expect(() => parseDocumentsPage({ ...DOCUMENTS, documents: [{ id: 1 }] })).toThrow();
   expect(() => parseStats({ ...FACETS, languages: [{ code: "en" }] })).toThrow();
   expect(() => parseStats(null)).toThrow();
+});
+
+const realFetch = globalThis.fetch;
+
+afterEach(() => {
+  Object.defineProperty(globalThis, "fetch", {
+    value: realFetch,
+    configurable: true,
+    writable: true,
+  });
+});
+
+function serve(respond: (url: string) => { ok: boolean; status: number; body: unknown }): string[] {
+  const requests: string[] = [];
+  Object.defineProperty(globalThis, "fetch", {
+    value: async (url: string) => {
+      requests.push(url);
+      const { ok, status, body } = respond(url);
+      return { ok, status, json: async () => body };
+    },
+    configurable: true,
+    writable: true,
+  });
+  return requests;
+}
+
+test("the API client requests /stats and /documents with the filter and paging query", async () => {
+  const requests = serve((url) => ({
+    ok: true,
+    status: 200,
+    body: url.includes("/stats") ? FACETS : DOCUMENTS,
+  }));
+  const api = browseApi("https://api.example.test");
+  expect((await api.stats())?.topics[0]?.id).toBe("finance");
+  expect((await api.documents({ ...NONE, lang: "en" }, 2)).total).toBe(30);
+  expect(requests).toEqual([
+    "https://api.example.test/stats",
+    "https://api.example.test/documents?lang=en&page=2&limit=25",
+  ]);
+});
+
+test("a failed or unreadable /stats response yields no facets", async () => {
+  serve(() => ({ ok: false, status: 500, body: FACETS }));
+  expect(await browseApi("https://api.example.test").stats()).toBeNull();
+  serve(() => ({ ok: true, status: 200, body: { types: "legal" } }));
+  expect(await browseApi("https://api.example.test").stats()).toBeNull();
+});
+
+test("a failed /documents response rejects with its HTTP status", async () => {
+  serve(() => ({ ok: false, status: 503, body: DOCUMENTS }));
+  await expect(browseApi("https://api.example.test").documents(NONE, 1)).rejects.toThrow(
+    "HTTP 503",
+  );
 });

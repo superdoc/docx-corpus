@@ -15,6 +15,7 @@ Usage:
 import argparse
 import json
 import random
+import sys
 from collections.abc import Collection
 from urllib.parse import urlparse
 
@@ -207,6 +208,8 @@ def main():
     print(f"\nFetching counts for languages: {languages}")
     counts = get_language_counts(languages)
     total_docs = sum(counts.values())
+    if total_docs == 0:
+        sys.exit(f"No published, extracted documents in {','.join(languages)}.")
 
     print("\nLanguage distribution:")
     for lang, count in sorted(counts.items(), key=lambda x: -x[1]):

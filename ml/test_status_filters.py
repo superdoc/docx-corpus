@@ -100,6 +100,24 @@ class StatusFilterTests(unittest.TestCase):
         self.assertIn("legal                       1  100.0%", report)
         self.assertIn("test-model: 1\n", report)
 
+    def test_sample_exits_when_no_published_document_matches(self):
+        argv = ["sample.py", "--languages", "ru", "--output", os.devnull]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            sample.main()
+        self.assertEqual(raised.exception.code, "No published, extracted documents in ru.")
+
+    def test_evaluate_reports_languages_without_published_classifications(self):
+        with self.conn.cursor() as cur:
+            cur.execute(f"UPDATE {SCHEMA}.documents SET language = 'ru' WHERE status <> 'uploaded'")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            evaluate.evaluate_corpus(["ru"])
+        self.assertIn("No classified documents in ru.", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

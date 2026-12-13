@@ -184,12 +184,15 @@ def evaluate_corpus(languages: list[str] | None = None):
                 params,
             )
             rows = cur.fetchall()
+            row_total = sum(r[1] for r in rows)
+            if row_total == 0:
+                print(f"\n  No classified documents in {','.join(languages or [])}.")
+                return
 
             scope = f" (languages: {','.join(languages)})" if languages else ""
             print(f"\nDocument Type Distribution{scope}:")
             print(f"  {'Type':<20s} {'Count':>8s} {'%':>7s} {'Avg Conf':>10s}")
             print(f"  {'-' * 47}")
-            row_total = sum(r[1] for r in rows)
             for dt, count, avg_conf in rows:
                 pct = 100 * count / row_total
                 print(f"  {dt or 'null':<20s} {count:>8,d} {pct:>6.1f}% {avg_conf or 0:>9.3f}")

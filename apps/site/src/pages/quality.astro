@@ -1,16 +1,36 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
-import ConfidenceHistogram from '../components/ConfidenceHistogram.astro';
-import SeeAlso from '../components/SeeAlso.astro';
+import PageIntro from '../components/PageIntro.astro';
 import { routes } from '../lib/routes';
-import { getConfidenceHistogram, getCorpusStats } from '../lib/data';
+import {
+  getConfidenceHistogram,
+  getLabeledLanguageShare,
+  getMeanConfidence,
+  getTopicFacets,
+} from '../lib/data';
 
-const [stats, histogram] = await Promise.all([
-  getCorpusStats(),
+const [histogram, meanConfidence, topics, englishShare] = await Promise.all([
   getConfidenceHistogram(),
+  getMeanConfidence(),
+  getTopicFacets(),
+  getLabeledLanguageShare('en'),
 ]);
 
-const bins = histogram.map(h => ({ range: h.range, percent: h.percent }));
+const scored = histogram.reduce((sum, bin) => sum + bin.count, 0);
+const keptAtLeast = (min: number) =>
+  histogram.filter((bin) => Number.parseFloat(bin.range) >= min).reduce((sum, bin) => sum + bin.count, 0) /
+  Math.max(scored, 1);
+const thresholds = [0.7, 0.8, 0.9].map((min) => ({ min, share: keptAtLeast(min) }));
+
+const topicTotal = topics.reduce((sum, t) => sum + t.count, 0);
+const govEduCount = topics
+  .filter((t) => t.id === 'government' || t.id === 'education')
+  .reduce((sum, t) => sum + t.count, 0);
+const govEduShare = govEduCount / Math.max(topicTotal, 1);
+
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+const width = (share: number) => `width:${(share * 100).toFixed(2)}%`;
+const browseAt = (min: number) => `${routes.browse()}?min_confidence=${min}`;
 
 const title = 'Quality · docx-corpus';
 const description = 'Validation rules, deduplication, classification confidence distribution, and known limitations.';
@@ -21,49 +41,477 @@ const description = 'Validation rules, deduplication, classification confidence 
   description={description}
   canonicalPath={routes.quality()}
   active="quality"
-  crumb={[{ name: 'Home', path: routes.home() }, { name: 'Quality' }]}
+  bare
 >
-  <div class="hero">
-    <div class="kicker">Quality &amp; limits</div>
-    <h1>Validation, confidence, and what's known to be weak</h1>
-    <p class="sub">For researchers deciding whether docx-corpus is fit for their task.</p>
+  <div class="page">
+    <PageIntro eyebrow="Research guide" title="Quality & limitations">
+      Files are validated and exact duplicates are removed. Labels are machine-generated, and the collection reflects what people publish on the open web.
+    </PageIntro>
+
+    <section class="confidence" aria-labelledby="confidence-title">
+      <div class="confidence-head">
+        <div class="heading">
+          <span class="label">Classifier confidence</span>
+          <h2 id="confidence-title">Choosing a confidence threshold</h2>
+        </div>
+        <p class="mean">
+          <span class="mean-value">{meanConfidence.toFixed(2)}</span>
+          <span class="mean-label">Mean classifier confidence</span>
+        </p>
+      </div>
+      <div class="confidence-body">
+        <figure class="retention">
+          <div class="retention-head" aria-hidden="true">
+            <span>Min. confidence</span>
+            <span>Labeled records kept</span>
+          </div>
+          <ul class="retention-rows">
+            <li class="retention-row baseline">
+              <span class="threshold">All scores</span>
+              <span class="track"><span class="fill"></span></span>
+              <span class="kept">100%</span>
+            </li>
+            {thresholds.map((t) => (
+              <li>
+                <a class="retention-row" href={browseAt(t.min)}>
+                  <span class="threshold">≥ {t.min.toFixed(1)}</span>
+                  <span class="track"><span class="fill" style={width(t.share)}></span></span>
+                  <span class="kept">≈{percent(t.share)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+          <figcaption>Based on {scored.toLocaleString('en-US')} labeled documents. Shares are approximate.</figcaption>
+        </figure>
+        <div class="reading">
+          <h3>How to read the score</h3>
+          <p>Each record takes the lower of its type and topic confidence scores. Higher thresholds keep fewer records.</p>
+          <p class="caution"><span class="mark" aria-hidden="true"></span>Use confidence to rank records. A score of 0.8 does not establish 80% accuracy.</p>
+          <a href={routes.classification()}>How the classifiers work →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="limitations" aria-labelledby="limitations-title">
+      <div class="heading">
+        <span class="label">Limitations</span>
+        <h2 id="limitations-title">What to account for in your research</h2>
+      </div>
+      <ul class="limit-rows">
+        <li>
+          <h3>Public-web bias</h3>
+          <p>Government and education documents are overrepresented. Private intranets and content behind logins are absent from Common Crawl.</p>
+          <div class="limit-stat"><span class="stat-value">≈{percent(govEduShare)}</span><span class="stat-label">Government + education</span></div>
+        </li>
+        <li>
+          <h3>Language coverage</h3>
+          <p>English accounts for about a third of labeled documents. Lingua can struggle with short or symbol-heavy text, leaving some languages unknown.</p>
+          <div class="limit-stat"><span class="stat-value">≈{percent(englishShare)}</span><span class="stat-label">English</span></div>
+        </li>
+        <li>
+          <h3>Label accuracy</h3>
+          <p class="wide">The classifiers learned from LLM-generated labels. There is no published human evaluation set, and accuracy outside the five training languages is unmeasured.</p>
+        </li>
+        <li>
+          <h3>Similar documents</h3>
+          <p class="wide">Filled-in copies of the same template and files re-saved with small metadata changes can remain separate records.</p>
+        </li>
+        <li>
+          <h3>Word counts</h3>
+          <p class="wide">Counts cover extracted text only. Words embedded in images are excluded.</p>
+        </li>
+        <li>
+          <h3>Reuse rights</h3>
+          <p>The dataset license covers metadata. Copyright for each original document remains with its author.</p>
+          <a class="limit-link" href={`${routes.home()}#citation`}>View licenses →</a>
+        </li>
+      </ul>
+    </section>
+
+    <section class="checks" aria-labelledby="checks-title">
+      <div class="checks-head">
+        <h2 id="checks-title">File quality checks</h2>
+        <a href="https://github.com/superdoc/docx-corpus">Inspect the pipeline ↗</a>
+      </div>
+      <div class="check-cards">
+        <div class="check">
+          <h3>
+            <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2H14L20 8V22H4ZM14 2V8H20M8 15L11 18L17 12"></path></svg>
+            Document validation
+          </h3>
+          <p>The pipeline checks the ZIP container and required OOXML parts. Failed candidates retain a URL for accounting, with no file stored.</p>
+          <span class="check-count">117,862 failed records</span>
+        </div>
+        <div class="check">
+          <h3>
+            <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H21V16H8ZM4 8H3V21H16V20M11 10L14 13L18 7"></path></svg>
+            Exact deduplication
+          </h3>
+          <p>The pipeline hashes each downloaded file with SHA-256. Byte-identical files from different URLs share one storage record.</p>
+          <span class="check-count">241,993 duplicate records</span>
+        </div>
+      </div>
+    </section>
   </div>
-
-  <section class="prose">
-    <div class="section-label">Validation gates</div>
-    <p>Every candidate file must be a real, openable DOCX before entering the corpus. We verify the ZIP container is well-formed and that the OOXML parts a Word document is required to have are present. Files that fail any check are recorded as failed (URL only, no stored bytes) so subsequent re-runs don't re-fetch them.</p>
-    <p>Current failed count: 117,862.</p>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">Deduplication</div>
-    <p>Deduplicated by SHA-256 of the downloaded .docx bytes. Two URLs pointing at byte-identical files collapse to one storage record. Current dedup outcome: 241,993 duplicate records pointing at 1,101,537 unique-content uploads.</p>
-    <p><strong>Exact dedup only.</strong> Near-duplicates (same template with different filled-in values, or re-saved with metadata-only changes) are not detected.</p>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">Confidence distribution <span class="count">· n={stats.totalClassified.toLocaleString()}</span></div>
-    <ConfidenceHistogram bins={bins} />
-    <p>Half the corpus is at 0.9+. For label-noise-sensitive tasks, filter on <code>min_confidence=0.7</code> (~76% of corpus) or <code>0.8</code> (~65%). The score is uncalibrated softmax; use as a relative ranking, not a probability of correctness.</p>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">Known limitations</div>
-    <ol class="limits">
-      <li><strong>Common Crawl bias.</strong> Government and education domains over-publish .docx; intranets and login-walled content are absent.</li>
-      <li><strong>Topic skew.</strong> Government (33%) + education (25%) = 58% of classified.</li>
-      <li><strong>English-heavy.</strong> English is 33% of classified. Smaller languages present but small in share.</li>
-      <li><strong>No human evaluation set.</strong> Classification accuracy is bounded by the LLM labeler.</li>
-      <li><strong>Near-duplicates.</strong> Same template with different fields remain as distinct documents.</li>
-      <li><strong>Lang detection on short docs.</strong> Lingua is reliable on full text, less so on short/symbol-heavy content (the <code>unknown</code> bucket).</li>
-      <li><strong>Word counts cover extracted text only.</strong> Text in images is not counted.</li>
-      <li><strong>License covers metadata, not originals.</strong> Document copyright stays with the author.</li>
-    </ol>
-  </section>
-
-  <SeeAlso links={[
-    { label: '/dataset', href: routes.dataset() },
-    { label: '/classification', href: routes.classification() },
-    { label: '/download', href: routes.download() },
-  ]} />
 </WidePageLayout>
+
+<style>
+  .label {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  .heading {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+  }
+  h3 {
+    margin: 0;
+  }
+  p {
+    margin: 0;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    margin: 0;
+  }
+  .mark {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    margin-top: 8px;
+    background: var(--vermilion);
+  }
+
+  .confidence {
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    padding: 36px 38px 38px;
+    background: var(--tint);
+    border-radius: 6px;
+  }
+  .confidence .label {
+    font-size: 11px;
+  }
+  .confidence .heading {
+    gap: 8px;
+  }
+  .confidence-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 24px 40px;
+  }
+  .mean {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .mean-value {
+    font-family: var(--serif);
+    font-size: 46px;
+    line-height: 1;
+    letter-spacing: -0.035em;
+    color: var(--blue);
+  }
+  .mean-label {
+    max-width: 100px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .confidence-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 46px;
+  }
+  .retention {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    flex: 0 1 586px;
+    min-width: 0;
+    margin: 0;
+  }
+  .retention-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .retention-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .retention-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    color: var(--ink);
+    font-weight: 400;
+  }
+  a.retention-row:hover {
+    text-decoration: none;
+  }
+  a.retention-row:hover .threshold {
+    text-decoration: underline;
+  }
+  .threshold {
+    flex: 0 0 100px;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--blue);
+  }
+  .baseline .threshold {
+    color: var(--ink);
+  }
+  .track {
+    display: block;
+    flex: 1;
+    height: 12px;
+    background: #cfd8f6;
+  }
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--blue);
+  }
+  .baseline .fill {
+    background: #9fb2ee;
+  }
+  .kept {
+    flex: 0 0 62px;
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 15px;
+  }
+  figcaption {
+    padding-top: 3px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .reading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    flex: 1;
+    min-width: 0;
+    padding-left: 32px;
+    border-left: 1px solid var(--rule);
+  }
+  .reading h3 {
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .reading p {
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .reading .caution {
+    display: flex;
+    gap: 10px;
+    line-height: 1.6;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .reading a {
+    font-size: 15px;
+  }
+
+  .limitations {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .limit-rows {
+    border-top: 1px solid var(--rule);
+  }
+  .limit-rows li {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 580px) minmax(0, 1fr);
+    align-items: start;
+    gap: 8px 40px;
+    padding: 23px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .limit-rows h3 {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.55;
+  }
+  .limit-rows p {
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .limit-rows p.wide {
+    grid-column: 2 / -1;
+    max-width: 680px;
+  }
+  .limit-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .stat-value {
+    font-family: var(--mono);
+    font-size: 20px;
+    line-height: 1.3;
+    color: var(--blue);
+  }
+  .stat-label {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .limit-link {
+    font-size: 15px;
+  }
+
+  .checks {
+    display: flex;
+    flex-direction: column;
+    gap: 25px;
+  }
+  .checks-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 12px 40px;
+  }
+  .checks-head a {
+    font-size: 15px;
+  }
+  .check-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 56px;
+  }
+  .check {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 22px;
+    border-top: 1px solid var(--rule);
+  }
+  .check h3 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 19px;
+    font-weight: 600;
+  }
+  .check svg {
+    flex-shrink: 0;
+    fill: none;
+    stroke: var(--blue);
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .check p {
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .check-count {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  @media (max-width: 960px) {
+    .confidence-body {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .retention {
+      flex-basis: auto;
+    }
+    .reading {
+      padding: 24px 0 0;
+      border-left: none;
+      border-top: 1px solid var(--rule);
+    }
+    .limit-rows li {
+      grid-template-columns: 200px minmax(0, 1fr);
+    }
+    .limit-rows p.wide,
+    .limit-stat,
+    .limit-link {
+      grid-column: 2;
+    }
+  }
+  @media (max-width: 640px) {
+    h2 {
+      font-size: 30px;
+    }
+    .confidence {
+      padding: 28px 20px;
+    }
+    .confidence-head {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .mean-value {
+      font-size: 40px;
+    }
+    .mean-label {
+      max-width: none;
+    }
+    .retention-row {
+      gap: 12px;
+    }
+    .threshold {
+      flex-basis: 84px;
+      font-size: 13px;
+    }
+    .kept {
+      flex-basis: 48px;
+      font-size: 14px;
+    }
+    .limit-rows li {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 20px 0;
+    }
+    .limit-rows p.wide,
+    .limit-stat,
+    .limit-link {
+      grid-column: 1;
+    }
+    .limit-stat {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .check-cards {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 40px;
+    }
+  }
+</style>

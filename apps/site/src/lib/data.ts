@@ -194,6 +194,15 @@ export async function getMeanConfidence(): Promise<number> {
   return firstNumber(rows, "mean");
 }
 
+export async function getLabeledLanguageShare(code: string): Promise<number> {
+  const rows = await sql`
+    SELECT COALESCE((COUNT(*) FILTER (WHERE language = ${code}))::float8 / NULLIF(COUNT(*), 0), 0) AS share
+    FROM documents
+    WHERE status = 'uploaded' AND document_type IS NOT NULL
+  `;
+  return firstNumber(rows, "share");
+}
+
 export async function getCorpusStats() {
   const totals =
     await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;

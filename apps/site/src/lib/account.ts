@@ -1,5 +1,6 @@
 export const ACCOUNT_STORAGE_KEY = "docxcorpus:account";
 export const ACCOUNT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const ACCOUNT_CHANGE_EVENT = "docxcorpus:account-change";
 
 export interface AccountBadge {
   initials: string;
@@ -47,11 +48,101 @@ export async function clerkCookieSuffix(publishableKey: string): Promise<string>
     .slice(0, 8);
 }
 
-function withStorage(action: (storage: Storage) => void): void {
+export interface HeaderAccountConfig {
+  storageKey: string;
+  changeEvent: string;
+  maxAge: number;
+  suffixedCookie: string | null;
+}
+
+export function runHeaderAccount(config: HeaderAccountConfig): void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function hasSession(): boolean {
+    const cookies = new Map<string, string>();
+    for (const part of document.cookie.split(";")) {
+      const separator = part.indexOf("=");
+      const name = part.slice(0, separator).trim();
+      if (separator > 0 && !cookies.has(name)) cookies.set(name, part.slice(separator + 1).trim());
+    }
+    const clientUat =
+      (config.suffixedCookie && cookies.get(config.suffixedCookie)) || cookies.get("__client_uat");
+    return Number.parseInt(clientUat || "0", 10) > 0;
+  }
+  function isBadge(value: unknown, now: number): value is AccountBadge {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      "initials" in value &&
+      typeof value.initials === "string" &&
+      value.initials.length > 0 &&
+      value.initials.length <= 4 &&
+      "imageUrl" in value &&
+      (value.imageUrl === null ||
+        (typeof value.imageUrl === "string" && value.imageUrl.startsWith("https://"))) &&
+      "expiresAt" in value &&
+      typeof value.expiresAt === "number" &&
+      value.expiresAt > now &&
+      value.expiresAt - now <= config.maxAge
+    );
+  }
+  function readBadge(): AccountBadge | null {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(config.storageKey);
+    } catch {
+      return null;
+    }
+    if (stored === null) return null;
+    let value: unknown = null;
+    try {
+      value = JSON.parse(stored);
+    } catch {
+      value = null;
+    }
+    if (isBadge(value, Date.now()) && hasSession()) return value;
+    try {
+      localStorage.removeItem(config.storageKey);
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  function render(): void {
+    clearTimeout(timer);
+    const badge = readBadge();
+    document.documentElement.classList.toggle("signed-in", badge !== null);
+    if (badge === null) return;
+    for (const link of document.querySelectorAll(".account-button")) {
+      const initials = link.querySelector(".account-initials");
+      if (initials) initials.textContent = badge.initials;
+      const image = link.querySelector("img");
+      if (!image) continue;
+      image.onerror = () => image.removeAttribute("src");
+      if (badge.imageUrl) image.src = badge.imageUrl;
+      else image.removeAttribute("src");
+    }
+    timer = setTimeout(render, badge.expiresAt - Date.now());
+  }
+  render();
+  window.addEventListener(config.changeEvent, render);
+  window.addEventListener("storage", (event) => {
+    if (event.key === config.storageKey || event.key === null) render();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) render();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") render();
+  });
+}
+
+function changeStorage(action: (storage: Storage) => void): void {
   try {
     action(localStorage);
   } catch {
     return;
+  } finally {
+    window.dispatchEvent(new Event(ACCOUNT_CHANGE_EVENT));
   }
 }
 
@@ -61,30 +152,15 @@ export function badgeExpiry(now: number, sessionExpiresAt: Date | undefined): nu
   return session !== undefined && Number.isFinite(session) ? Math.min(session, limit) : limit;
 }
 
-export function saveAccount(user: BadgeSource, sessionExpiresAt?: Date): AccountBadge {
+export function saveAccount(user: BadgeSource, sessionExpiresAt?: Date): void {
   const badge = {
     initials: initialsOf(user),
     imageUrl: avatarUrl(user),
     expiresAt: badgeExpiry(Date.now(), sessionExpiresAt),
   };
-  withStorage((storage) => storage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(badge)));
-  return badge;
+  changeStorage((storage) => storage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(badge)));
 }
 
 export function clearAccount(): void {
-  withStorage((storage) => storage.removeItem(ACCOUNT_STORAGE_KEY));
-}
-
-export function showAccount(badge: AccountBadge | null): void {
-  document.documentElement.classList.toggle("signed-in", badge !== null);
-  if (!badge) return;
-  for (const link of document.querySelectorAll(".account-button")) {
-    const initials = link.querySelector(".account-initials");
-    if (initials) initials.textContent = badge.initials;
-    const image = link.querySelector("img");
-    if (!image) continue;
-    image.onerror = () => image.removeAttribute("src");
-    if (badge.imageUrl) image.src = badge.imageUrl;
-    else image.removeAttribute("src");
-  }
+  changeStorage((storage) => storage.removeItem(ACCOUNT_STORAGE_KEY));
 }

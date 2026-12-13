@@ -1,7 +1,13 @@
 ---
 import Logo from './Logo.astro';
 import { routes } from '../lib/routes';
-import { ACCOUNT_MAX_AGE_MS, ACCOUNT_STORAGE_KEY, clerkCookieSuffix } from '../lib/account';
+import {
+  ACCOUNT_CHANGE_EVENT,
+  ACCOUNT_MAX_AGE_MS,
+  ACCOUNT_STORAGE_KEY,
+  clerkCookieSuffix,
+  runHeaderAccount,
+} from '../lib/account';
 
 export interface Props {
   active?: 'dataset' | 'classification' | 'quality' | 'download' | null;
@@ -12,6 +18,13 @@ const current = (name: Props['active']) =>
   active === name ? { class: 'active', 'aria-current': 'true' as const } : {};
 const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
 const suffixedCookie = publishableKey ? `__client_uat_${await clerkCookieSuffix(publishableKey)}` : null;
+const accountConfig = JSON.stringify({
+  storageKey: ACCOUNT_STORAGE_KEY,
+  changeEvent: ACCOUNT_CHANGE_EVENT,
+  maxAge: ACCOUNT_MAX_AGE_MS,
+  suffixedCookie,
+});
+const accountScript = `(${runHeaderAccount.toString()})(${accountConfig});`;
 ---
 
 <header class="site-header">
@@ -35,70 +48,4 @@ const suffixedCookie = publishableKey ? `__client_uat_${await clerkCookieSuffix(
     </a>
   </div>
 </header>
-<script is:inline define:vars={{ storageKey: ACCOUNT_STORAGE_KEY, maxAge: ACCOUNT_MAX_AGE_MS, suffixedCookie }}>
-  function hasSession() {
-    const cookies = new Map();
-    for (const part of document.cookie.split(';')) {
-      const separator = part.indexOf('=');
-      const name = part.slice(0, separator).trim();
-      if (separator > 0 && !cookies.has(name)) cookies.set(name, part.slice(separator + 1).trim());
-    }
-    const clientUat = (suffixedCookie && cookies.get(suffixedCookie)) || cookies.get('__client_uat');
-    return Number.parseInt(clientUat || '0', 10) > 0;
-  }
-  function readBadge() {
-    let stored = null;
-    try {
-      stored = localStorage.getItem(storageKey);
-    } catch {
-      return null;
-    }
-    if (stored === null) return null;
-    let badge = null;
-    try {
-      badge = JSON.parse(stored);
-    } catch {
-      badge = null;
-    }
-    const now = Date.now();
-    const valid =
-      badge !== null &&
-      typeof badge === 'object' &&
-      typeof badge.initials === 'string' &&
-      badge.initials.length > 0 &&
-      badge.initials.length <= 4 &&
-      (badge.imageUrl === null ||
-        (typeof badge.imageUrl === 'string' && badge.imageUrl.startsWith('https://'))) &&
-      typeof badge.expiresAt === 'number' &&
-      badge.expiresAt > now &&
-      badge.expiresAt - now <= maxAge;
-    if (valid && hasSession()) return badge;
-    try {
-      localStorage.removeItem(storageKey);
-    } catch {
-      return null;
-    }
-    return null;
-  }
-  function showBadge() {
-    const badge = readBadge();
-    document.documentElement.classList.toggle('signed-in', badge !== null);
-    if (badge === null) return;
-    for (const link of document.querySelectorAll('.account-button')) {
-      const initials = link.querySelector('.account-initials');
-      if (initials) initials.textContent = badge.initials;
-      const image = link.querySelector('img');
-      if (!image) continue;
-      image.onerror = () => image.removeAttribute('src');
-      if (badge.imageUrl) image.src = badge.imageUrl;
-      else image.removeAttribute('src');
-    }
-  }
-  showBadge();
-  addEventListener('pageshow', (event) => {
-    if (event.persisted) showBadge();
-  });
-  addEventListener('storage', (event) => {
-    if (event.key === storageKey || event.key === null) showBadge();
-  });
-</script>
+<script is:inline set:html={accountScript}></script>

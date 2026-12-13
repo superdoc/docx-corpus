@@ -28,15 +28,23 @@ const structuredData = {
   url: absoluteUrl(routes.home()),
   license: 'https://opendatacommons.org/licenses/by/1-0/',
   creator: { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' },
+  sameAs: 'https://huggingface.co/datasets/superdoc-dev/docx-corpus',
+  isAccessibleForFree: true,
   distribution: [
     {
       '@type': 'DataDownload',
-      encodingFormat: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      contentUrl: absoluteUrl(routes.download()),
+      encodingFormat: 'text/plain',
+      contentUrl: 'https://api.docxcorp.us/manifest',
+      description: 'Manifest of .docx download URLs, one per line',
     },
   ],
   keywords: ['docx', 'word documents', 'NLP', 'document AI', 'corpus', 'dataset', 'OOXML'],
   measurementTechnique: 'Fine-tuned XLM-RoBERTa text classifiers',
+  variableMeasured: [
+    { '@type': 'PropertyValue', name: 'document_type', description: 'Document type label with a confidence score' },
+    { '@type': 'PropertyValue', name: 'document_topic', description: 'Document topic label with a confidence score' },
+    { '@type': 'PropertyValue', name: 'language', description: 'Detected language as an ISO 639-1 code' },
+  ],
 };
 
 const superdoc = (campaign: string) =>
@@ -136,7 +144,7 @@ const bibtex = [
     <div class="split-head">
       <div class="label"><span>03</span><span class="rule"></span><span>Provenance</span></div>
       <h2>How it was built</h2>
-      <p class="story"><a href={superdoc('provenance')} data-growth-placement="provenance">SuperDoc</a> needed real Word documents to test its DOCX editor. No open collection existed, so the team built one and shared it.</p>
+      <p class="story"><a href={superdoc('provenance')}>SuperDoc</a> needed real Word documents to test its DOCX editor. No open collection existed, so the team built one and shared it.</p>
       <div class="links"><a href="https://github.com/superdoc/docx-corpus">Inspect the source on GitHub ↗</a></div>
     </div>
     <div>

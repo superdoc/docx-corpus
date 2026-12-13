@@ -1,3 +1,4 @@
+import { KNOWN_LANGUAGE_SQL, LANGUAGE_CODE_SQL } from "@docx-corpus/shared/language";
 import { routeLocalNeon } from "@docx-corpus/shared/neon";
 import {
   type DocumentType,
@@ -23,6 +24,8 @@ if (!DATABASE_URL) {
 
 routeLocalNeon(neonConfig);
 const sql = neon(DATABASE_URL);
+const languageCode = sql.unsafe(LANGUAGE_CODE_SQL);
+const knownLanguage = sql.unsafe(KNOWN_LANGUAGE_SQL);
 
 export { isDocumentType, isTopic, TOPIC_LABELS, TYPE_LABELS };
 
@@ -191,7 +194,7 @@ export async function getTotalDocuments(): Promise<number> {
 
 export async function getLanguageCount(): Promise<number> {
   const rows =
-    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND language IS NOT NULL AND language <> 'unknown'`;
+    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND ${knownLanguage}`;
   return firstNumber(rows, "langs");
 }
 
@@ -203,7 +206,7 @@ export async function getMeanConfidence(): Promise<number> {
 
 export async function getLabeledLanguageShare(code: string): Promise<number> {
   const rows = await sql`
-    SELECT COALESCE((COUNT(*) FILTER (WHERE language = ${code}))::float8 / NULLIF(COUNT(*), 0), 0) AS share
+    SELECT COALESCE((COUNT(*) FILTER (WHERE ${languageCode} = ${code}))::float8 / NULLIF(COUNT(*), 0), 0) AS share
     FROM documents
     WHERE status = 'uploaded' AND document_type IS NOT NULL
   `;
@@ -214,7 +217,7 @@ export async function getCorpusStats() {
   const totals =
     await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;
   const languages =
-    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL AND language IS NOT NULL`;
+    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL AND ${knownLanguage}`;
   return {
     totalClassified: firstNumber(totals, "total"),
     languageCount: firstNumber(languages, "langs"),
@@ -284,7 +287,7 @@ export interface SampleDocument {
   filename: string | null;
   type: string;
   topic: string;
-  language: string | null;
+  language: string;
   confidence: number;
 }
 
@@ -295,7 +298,7 @@ function isSampleDocument(value: unknown): value is SampleDocument {
     isStringOrNull(value.filename) &&
     typeof value.type === "string" &&
     typeof value.topic === "string" &&
-    isStringOrNull(value.language) &&
+    typeof value.language === "string" &&
     typeof value.confidence === "number"
   );
 }
@@ -303,7 +306,8 @@ function isSampleDocument(value: unknown): value is SampleDocument {
 async function getSamples(column: FacetColumn, value: string, limit: number) {
   const rows = await sql`
     SELECT id, original_filename AS filename, document_type AS type,
-           document_topic AS topic, language, classification_confidence AS confidence
+           document_topic AS topic, ${languageCode} AS language,
+           classification_confidence AS confidence
     FROM documents
     WHERE status = 'uploaded' AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
     ORDER BY classification_confidence DESC NULLS LAST
@@ -326,6 +330,7 @@ export interface FacetLanguageResult {
   languages: FacetLanguage[];
   denominator: number;
   distinct: number;
+  codes: number;
 }
 
 function isLanguageCount(value: unknown): value is { code: string; count: number } {
@@ -337,16 +342,21 @@ async function getLanguagesForFacet(
   value: string,
   limit = 20,
 ): Promise<FacetLanguageResult> {
-  const [rows, distinctRow] = await Promise.all([
+  const [rows, distinctRows] = await Promise.all([
     sql`
-      SELECT language AS code, COUNT(*)::int AS count
+      SELECT ${languageCode} AS code, COUNT(*)::int AS count
       FROM documents
-      WHERE status = 'uploaded' AND ${col(column)} = ${value} AND language IS NOT NULL
-      GROUP BY language
+      WHERE status = 'uploaded' AND ${col(column)} = ${value}
+      GROUP BY 1
       ORDER BY count DESC
       LIMIT ${limit}
     `,
-    sql`SELECT COUNT(DISTINCT language)::int AS n FROM documents WHERE status = 'uploaded' AND ${col(column)} = ${value} AND language IS NOT NULL`,
+    sql`
+      SELECT COUNT(DISTINCT language) FILTER (WHERE ${knownLanguage})::int AS known,
+             COUNT(DISTINCT ${languageCode})::int AS codes
+      FROM documents
+      WHERE status = 'uploaded' AND ${col(column)} = ${value}
+    `,
   ]);
   const top = checkRows(rows, isLanguageCount, "language count");
   const denominator = top.reduce((s, r) => s + r.count, 0);
@@ -355,7 +365,12 @@ async function getLanguagesForFacet(
     count: r.count,
     percentage: Math.round((1000 * r.count) / denominator) / 10,
   }));
-  return { languages, denominator, distinct: firstNumber(distinctRow, "n") };
+  return {
+    languages,
+    denominator,
+    distinct: firstNumber(distinctRows, "known"),
+    codes: firstNumber(distinctRows, "codes"),
+  };
 }
 
 export const getLanguagesForType = (typeId: DocumentType, limit = 20) =>

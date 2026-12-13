@@ -153,14 +153,12 @@ describe("query parameter validation", () => {
   test("valid filters and pagination reach the query as typed parameters", async () => {
     const { query, calls } = fakeQuery();
     const res = await handleRequest(
-      request(
-        "/documents?type=legal&topic=general&lang=unknown&min_confidence=0.8&page=3&limit=10",
-      ),
+      request("/documents?type=legal&topic=general&lang=en&min_confidence=0.8&page=3&limit=10"),
       deps({ query }),
     );
     expect(res.status).toBe(200);
     const list = calls.find((c) => c.text.includes("OFFSET"));
-    expect(list?.params).toEqual(["legal", "general", "unknown", 0.8, 10, 20]);
+    expect(list?.params).toEqual(["legal", "general", "en", 0.8, 10, 20]);
   });
 });
 
@@ -610,6 +608,57 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
     ]);
     expect(records(body.topics).map((t) => [t.id, t.count])).toEqual([["finance", 2]]);
     expect(records(body.languages).map((l) => [l.code, l.count])).toEqual([["en", 2]]);
+  });
+
+  test("selecting a facet gives as many documents and manifest URLs as the facet counts", async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, document_topic,
+                             language, classification_confidence, served_sha256) VALUES
+        ('lang-null', 'https://e.example/1.docx', 'langs', 'uploaded', 'reports', 'finance', NULL, 0.5, ${OTHER}),
+        ('lang-unknown', 'https://e.example/2.docx', 'langs', 'uploaded', 'reports', 'education', 'unknown', 0.5, ${OTHER}),
+        ('lang-empty', 'https://e.example/3.docx', 'langs', 'uploaded', 'forms', NULL, '', 0.5, ${OTHER}),
+        ('lang-en', 'https://e.example/4.docx', 'langs', 'uploaded', 'reports', 'finance', 'en', 0.5, ${OTHER}),
+        ('lang-unclassified', 'https://e.example/5.docx', 'langs', 'uploaded', NULL, NULL, NULL, NULL, ${OTHER})
+    `;
+    try {
+      const facets = record((await jsonBody(await get("/documents"))).facets);
+      const select = (name: string, key: string) => (f: Record<string, unknown>) => ({
+        name,
+        value: String(f[key]),
+        count: Number(f.count),
+      });
+      const languages = records(facets.languages).map(select("lang", "code"));
+      expect(languages.map((l) => `${l.value}: ${l.count}`).sort()).toEqual([
+        "en: 3",
+        "unknown: 3",
+      ]);
+      const selections = [
+        ...records(facets.types).map(select("type", "id")),
+        ...records(facets.topics).map(select("topic", "id")),
+        ...languages,
+      ];
+      for (const { name, value, count } of selections) {
+        const query = `${name}=${value}&limit=100`;
+        const body = await jsonBody(await get(`/documents?${query}`));
+        const manifest = (await (await get(`/manifest?${query}`)).text()).split("\n");
+        expect([name, value, body.total, records(body.documents).length]).toEqual([
+          name,
+          value,
+          count,
+          count,
+        ]);
+        expect([name, value, manifest.filter(Boolean).length]).toEqual([name, value, count]);
+      }
+      const unknown = await jsonBody(await get("/documents?lang=unknown"));
+      expect(records(unknown.documents).map((d) => d.language)).toEqual([
+        "unknown",
+        "unknown",
+        "unknown",
+      ]);
+      expect(record((await jsonBody(await get("/stats"))).hero).languages).toBe(1);
+    } finally {
+      await sql`DELETE FROM documents WHERE crawl_id = 'langs'`;
+    }
   });
 
   test("/manifest lists only uploaded documents", async () => {

@@ -4,6 +4,7 @@ import WidePageLayout from '../../layouts/WidePageLayout.astro';
 import StatsRow from '../../components/StatsRow.astro';
 import SamplesTable from '../../components/SamplesTable.astro';
 import SeeAlso from '../../components/SeeAlso.astro';
+import { UNKNOWN_LANGUAGE } from '@docx-corpus/shared/language';
 import { absoluteUrl, routes } from '../../lib/routes';
 import {
   getTopicFacets, getTypesForTopic, getLanguagesForTopic, getSamplesByTopic,
@@ -27,7 +28,11 @@ const [types, langs, samples] = await Promise.all([
 
 const label = topicFacet.label;
 const count = topicFacet.count;
-const topLangCodes = langs.languages.slice(0, 5).map(l => l.code).join(', ');
+const topLangCodes = langs.languages
+  .filter(l => l.code !== UNKNOWN_LANGUAGE)
+  .slice(0, 5)
+  .map(l => l.code)
+  .join(', ');
 const copy = TOPIC_COPY[topic];
 
 const title = `${label} Word documents: ${count.toLocaleString()} classified .docx files`;
@@ -115,14 +120,14 @@ const structuredData = {
             <td class="right mono">{l.percentage.toFixed(1)}%</td>
           </tr>
         ))}
-        {langs.distinct > 6 && (
-          <tr><td colspan="3" style="color: var(--muted); font-style: italic;">+ {langs.distinct - 6} more</td></tr>
+        {langs.codes > 6 && (
+          <tr><td colspan="3" style="color: var(--muted); font-style: italic;">+ {langs.codes - 6} more</td></tr>
         )}
       </tbody>
     </table>
     <p class="prose" style="font-size:12px;color:var(--muted);margin-top:8px;">
       Share is computed against the top 20 languages for this topic ({langs.denominator.toLocaleString()} docs),
-      matching what the API returns. A handful of documents fall outside the top 20 or have no detected language.
+      matching what the API returns. A handful of documents fall outside the top 20.
     </p>
   </section>
 
@@ -135,7 +140,7 @@ const structuredData = {
           id: s.id,
           filename: s.filename ?? 'unknown',
           otherLabel: isDocumentType(s.type) ? TYPE_LABELS[s.type] : s.type,
-          language: s.language ?? '',
+          language: s.language,
           confidence: s.confidence,
         }))}
       />

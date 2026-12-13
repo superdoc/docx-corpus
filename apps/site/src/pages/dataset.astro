@@ -1,20 +1,41 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
-import MetaRows from '../components/MetaRows.astro';
-import SeeAlso from '../components/SeeAlso.astro';
+import PageIntro from '../components/PageIntro.astro';
 import { absoluteUrl, routes } from '../lib/routes';
-import { getCorpusStats } from '../lib/data';
+import { getCorpusStats, getLanguageCount, getTopicFacets, getTotalDocuments, getTypeFacets } from '../lib/data';
 
-const stats = await getCorpusStats();
+const [total, languages, corpus, types, topics] = await Promise.all([
+  getTotalDocuments(),
+  getLanguageCount(),
+  getCorpusStats(),
+  getTypeFacets(),
+  getTopicFacets(),
+]);
+
+const labeled = corpus.totalClassified;
+const labeledShare = total > 0 ? (100 * labeled) / total : 0;
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+const fields = [
+  { name: 'id', type: 'string', description: 'Stable ID. SHA-256 of the file when first collected.' },
+  { name: 'sha256', type: 'string', description: 'SHA-256 of the file currently available for download.' },
+  { name: 'filename', type: 'string', description: 'Original filename from the source URL.' },
+  { name: 'type', type: `enum (${types.length})`, description: 'The kind of document, such as a form, report or policy.' },
+  { name: 'topic', type: `enum (${topics.length})`, description: 'Subject area, such as education or finance.' },
+  { name: 'language', type: 'ISO 639-1', description: 'Language detected by Lingua, or unknown.' },
+  { name: 'word_count', type: 'int', description: 'Number of words in the extracted text.' },
+  { name: 'confidence', type: 'float', description: 'Lower of the type and topic confidence scores.' },
+  { name: 'url', type: 'string', description: 'Direct URL for the original .docx file.' },
+];
 
 const title = 'Dataset · docx-corpus';
-const description = 'Schema, coverage, and access methods for docx-corpus. 736K classified Word documents from Common Crawl.';
+const description = `Schema and coverage for docx-corpus: the metadata fields of each record, and ${fmt(labeled)} labeled Word documents from the public web.`;
 
 const structuredData = {
   '@context': 'https://schema.org',
   '@type': 'Dataset',
   name: 'docx-corpus',
-  description: 'The largest open corpus of classified Word documents. 736K+ real .docx files from the public web, classified into 10 document types and 9 topics across 76 languages.',
+  description: `The largest open corpus of classified Word documents. ${fmt(labeled)} real .docx files from the public web, classified into ${types.length} document types and ${topics.length} topics across ${languages} languages.`,
   url: absoluteUrl(routes.dataset()),
   license: 'https://opendatacommons.org/licenses/by/1-0/',
   creator: { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' },
@@ -35,74 +56,429 @@ const structuredData = {
   canonicalPath={routes.dataset()}
   structuredData={structuredData}
   active="dataset"
-  crumb={[{ name: 'Home', path: routes.home() }, { name: 'Dataset' }]}
+  bare
 >
-  <div class="hero">
-    <div class="kicker">Dataset card</div>
-    <h1>What's in docx-corpus</h1>
-    <p class="sub">Schema, coverage, and access methods. Real numbers from <code>api.docxcorp.us/stats</code> + direct DB queries.</p>
+  <div class="page">
+    <PageIntro eyebrow="Dataset card" title="Inside the dataset">
+      Each labeled document has one metadata record. Use it to filter the collection, inspect its labels and retrieve the original Word file.
+      <a slot="action" class="button" href={routes.browse()}>Browse documents <span aria-hidden="true">→</span></a>
+    </PageIntro>
+
+    <dl class="stats">
+      <div><dt>Documents collected</dt><dd>{fmt(total)}</dd></div>
+      <div class="accent"><dt>Labeled documents</dt><dd>{fmt(labeled)}</dd></div>
+      <div><dt>Languages</dt><dd>{languages}</dd></div>
+      <div><dt>Document types</dt><dd>{types.length}</dd></div>
+      <div><dt>Topics</dt><dd>{topics.length}</dd></div>
+    </dl>
+
+    <div class="body">
+      <section class="schema" aria-labelledby="schema-title">
+        <div class="schema-head">
+          <h2 id="schema-title">Document schema</h2>
+          <span class="tag">{fields.length} fields</span>
+        </div>
+        <table class="fields">
+          <thead>
+            <tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Description</th></tr>
+          </thead>
+          <tbody>
+            {fields.map((f) => (
+              <tr>
+                <th scope="row" class="field-name">{f.name}</th>
+                <td class="field-type">{f.type}</td>
+                <td class="field-desc">{f.description}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p class="source-note">API records include <span class="mono">sha256</span> but not <span class="mono">url</span>. Hugging Face rows include <span class="mono">url</span>; earlier exports lack <span class="mono">sha256</span>.</p>
+        <div class="links">
+          <a href={routes.classification()}>Label definitions →</a>
+          <a href={routes.quality()}>Quality &amp; limitations →</a>
+        </div>
+      </section>
+
+      <aside class="side">
+        <div class="coverage">
+          <span class="label">Coverage</span>
+          <h2>The labeled subset</h2>
+          <div class="meter" role="img" aria-label={`${labeledShare.toFixed(1)}% of collected documents are labeled`}>
+            <span class="meter-fill" style={`width:${labeledShare.toFixed(2)}%`}></span>
+          </div>
+          <div class="meter-legend" aria-hidden="true">
+            <span class="meter-share">{labeledShare.toFixed(1)}% labeled</span>
+            <span>{fmt(total)} total</span>
+          </div>
+          <p>The browser and API serve the {fmt(labeled)} labeled records. The Hugging Face dataset is a periodic export of them.</p>
+          <p>The collection grows as more files are extracted and classified.</p>
+          <a href="https://api.docxcorp.us/stats">View API statistics ↗</a>
+        </div>
+        <div class="note">
+          <h2><span class="mark" aria-hidden="true"></span>Verifying a download</h2>
+          <p>Check the file against its <span class="mono">sha256</span> field. Documents repaired on June 12, 2026 kept their original IDs, so the two hashes can differ.</p>
+        </div>
+        <div class="note ruled">
+          <h2>Using the data</h2>
+          <p>Metadata is licensed under <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>. Individual documents retain their original copyright.</p>
+          <a href={`${routes.home()}#citation`}>Attribution &amp; BibTeX →</a>
+        </div>
+      </aside>
+    </div>
+
+    <div class="next">
+      <div>
+        <h2>Ready to work with the data?</h2>
+        <p>Load the metadata in Python or download a filtered set of Word files.</p>
+      </div>
+      <a href={routes.download()}>Download &amp; API guide →</a>
+    </div>
   </div>
-
-  <section>
-    <div class="section-label">Counts <span class="count">· {stats.totalClassified.toLocaleString()} classified</span></div>
-    <table>
-      <thead><tr><th>Bucket</th><th class="right">Count</th></tr></thead>
-      <tbody>
-        <tr><td>Total uploaded</td><td class="right mono">1,101,537</td></tr>
-        <tr><td>Classified (type + topic + language)</td><td class="right mono">{stats.totalClassified.toLocaleString()}</td></tr>
-        <tr><td>Extracted, awaiting classification</td><td class="right mono">267,539</td></tr>
-        <tr><td>Uploaded, awaiting extraction</td><td class="right mono">93,440</td></tr>
-        <tr><td>Extracted with empty text</td><td class="right mono">4,316</td></tr>
-        <tr><td>Duplicate (cross-crawl)</td><td class="right mono">241,993</td></tr>
-        <tr><td>Failed (WARC or invalid .docx)</td><td class="right mono">117,862</td></tr>
-      </tbody>
-    </table>
-    <p class="prose">The classified subset is what the browser, API, and HuggingFace dataset expose by default. The pipeline-backlog buckets move into the classified set as extraction and classification catch up. Failed, duplicate, and empty-text rows stay in the database for accounting and do not reach the classified set under the current pipeline.</p>
-  </section>
-
-  <section>
-    <div class="section-label">Per-document schema</div>
-    <table class="schema">
-      <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
-      <tbody>
-        <tr><td class="mono">id</td><td class="mono">string</td><td>Stable document identifier and R2 storage key: the SHA-256 of the .docx as first scraped</td></tr>
-        <tr><td class="mono">sha256</td><td class="mono">string</td><td>SHA-256 of the file <code>url</code> serves; differs from <code>id</code> for files repaired on 2026-06-12</td></tr>
-        <tr><td class="mono">filename</td><td class="mono">string</td><td>Original filename from source URL</td></tr>
-        <tr><td class="mono">type</td><td class="mono">enum (10)</td><td>Form/structure label, see <a href={routes.classification()}>classification</a></td></tr>
-        <tr><td class="mono">topic</td><td class="mono">enum (9)</td><td>Subject domain label</td></tr>
-        <tr><td class="mono">language</td><td class="mono">ISO 639-1</td><td>Detected by lingua, {stats.languageCount} distinct values</td></tr>
-        <tr><td class="mono">word_count</td><td class="mono">int</td><td>Median 566, mean 2,795</td></tr>
-        <tr><td class="mono">confidence</td><td class="mono">float</td><td><code>min(type_conf, topic_conf)</code>, see <a href={routes.quality()}>quality</a></td></tr>
-        <tr><td class="mono">url</td><td class="mono">string</td><td><code>https://docxcorp.us/documents/&#123;id&#125;.docx</code></td></tr>
-      </tbody>
-    </table>
-    <p class="prose">Extracted text available at <code>https://docxcorp.us/extracted/&#123;id&#125;.txt</code>. Raw .docx and extracted text both return <code>X-Robots-Tag: noindex</code>.</p>
-  </section>
-
-  <section>
-    <div class="section-label">Access</div>
-    <MetaRows rows={[
-      { key: 'HuggingFace', href: 'https://huggingface.co/datasets/superdoc-dev/docx-corpus', label: 'superdoc-dev/docx-corpus', suffix: ' · Parquet, bulk download', prose: true },
-      { key: 'REST API', href: 'https://api.docxcorp.us/stats', label: 'api.docxcorp.us', suffix: ' · faceted queries', prose: true },
-      { key: 'Manifest', href: 'https://api.docxcorp.us/manifest', label: 'api.docxcorp.us/manifest', suffix: ' · URL list for wget/curl', prose: true },
-      { key: 'Per document', label: 'docxcorp.us/documents/{id}.docx' },
-    ]} />
-    <p class="prose">See <a href={routes.download()}>/download</a> for code examples.</p>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">License</div>
-    <p>Dataset metadata: <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>; credit it as <code>docx-corpus by SuperDoc (https://docxcorp.us)</code>. Pipeline source: MIT. Individual document copyright remains with the original author. To have a document removed, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> with its <code>id</code> or source URL.</p>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">Citing</div>
-    <p>docx-corpus (2026). Open corpus of classified Word documents from the public web. <a href={absoluteUrl(routes.home())}>https://docxcorp.us</a>. Built by SuperDoc.</p>
-  </section>
-
-  <SeeAlso links={[
-    { label: '/classification', href: routes.classification() },
-    { label: '/quality', href: routes.quality() },
-    { label: '/download', href: routes.download() },
-  ]} />
 </WidePageLayout>
+
+<style>
+  .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 20px;
+    padding: 13px 20px;
+    background: var(--blue);
+    color: #fff;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .button:hover {
+    text-decoration: none;
+    background: #102d8f;
+  }
+  .mono {
+    font-family: var(--mono);
+    font-size: 0.9em;
+  }
+  .stats {
+    display: flex;
+    justify-content: space-between;
+    margin: 0;
+    padding: 25px 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+  .stats div {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 5px;
+    padding-left: 32px;
+    border-left: 1px solid var(--border);
+  }
+  .stats div:first-child {
+    flex-basis: 240px;
+    padding-left: 0;
+    border-left: none;
+  }
+  .stats div:nth-child(2) {
+    flex-basis: 235px;
+  }
+  .stats dt {
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .stats dd {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 38px;
+    line-height: 1.15;
+    letter-spacing: -0.035em;
+    font-variant-numeric: lining-nums;
+  }
+  .stats .accent dd {
+    color: var(--blue);
+  }
+  .body {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 64px;
+  }
+  .schema {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    flex: 0 1 696px;
+    min-width: 0;
+  }
+  .schema-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-weight: 450;
+  }
+  .schema-head h2 {
+    font-size: 34px;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  .tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .fields {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    border-collapse: collapse;
+  }
+  .fields thead th {
+    padding: 0 16px 12px 0;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-align: left;
+    color: var(--muted);
+  }
+  .fields thead th:first-child {
+    width: 138px;
+  }
+  .fields thead th:nth-child(2) {
+    width: 121px;
+  }
+  .fields tbody th,
+  .fields tbody td {
+    padding: 15px 16px 15px 0;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: baseline;
+  }
+  .fields tbody tr:last-child th,
+  .fields tbody tr:last-child td {
+    border-bottom: 1px solid var(--border);
+  }
+  .field-name {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--blue);
+  }
+  .fields .field-type {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .fields .field-desc {
+    padding-right: 0;
+    font-size: 15px;
+    color: var(--ink);
+  }
+  .source-note {
+    margin: -4px 0 0;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 26px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 34px;
+    flex: 0 0 328px;
+  }
+  .coverage {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 25px;
+    background: var(--tint);
+    border-radius: 6px;
+  }
+  .label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  .coverage h2 {
+    font-size: 29px;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  .meter {
+    align-self: stretch;
+    height: 9px;
+    background: #cfd8f6;
+  }
+  .meter-fill {
+    display: block;
+    height: 100%;
+    background: var(--blue);
+  }
+  .meter-legend {
+    display: flex;
+    justify-content: space-between;
+    align-self: stretch;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .meter-share {
+    color: var(--blue);
+  }
+  .side p {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .side a {
+    font-size: 15px;
+  }
+  .side p a {
+    font-size: inherit;
+  }
+  .note {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .note.ruled {
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+  }
+  .note h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--sans);
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+  }
+  .mark {
+    width: 8px;
+    height: 8px;
+    background: var(--vermilion);
+  }
+  .next {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px 40px;
+    padding-top: 28px;
+    border-top: 1px solid var(--rule);
+  }
+  .next h2 {
+    font-size: 28px;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+  }
+  .next p {
+    margin: 6px 0 0;
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .next > a {
+    font-size: 16px;
+  }
+  @media (max-width: 1100px) {
+    .body {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 48px;
+    }
+    .schema,
+    .side {
+      flex-basis: auto;
+    }
+    .stats div {
+      padding-left: 24px;
+    }
+    .stats div:first-child,
+    .stats div:nth-child(2) {
+      flex-basis: auto;
+    }
+  }
+  @media (max-width: 720px) {
+    .stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px 0;
+    }
+    .stats div,
+    .stats div:first-child {
+      padding: 0 0 0 16px;
+      border-left: 1px solid var(--border);
+    }
+    .stats div:nth-child(odd) {
+      padding-left: 0;
+      border-left: none;
+    }
+  }
+  @media (max-width: 640px) {
+    .stats dd {
+      font-size: 30px;
+    }
+    .stats dt {
+      font-size: 14px;
+    }
+    .schema-head h2 {
+      font-size: 30px;
+    }
+    .fields thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .fields tbody tr {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-items: baseline;
+      gap: 4px 14px;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .fields tbody th,
+    .fields tbody td,
+    .fields tbody tr:last-child th,
+    .fields tbody tr:last-child td {
+      padding: 0;
+      border-bottom: none;
+    }
+    .fields .field-desc {
+      grid-column: 1 / -1;
+    }
+    .coverage {
+      padding: 22px 20px;
+    }
+    .coverage h2 {
+      font-size: 26px;
+    }
+    .next h2 {
+      font-size: 25px;
+    }
+  }
+</style>

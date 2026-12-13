@@ -9,6 +9,7 @@ export const routes = {
   download: () => "/download",
   keys: () => "/keys",
   builtOn: () => "/built-on",
+  privacy: () => "/privacy",
   typesIndex: () => "/types",
   type: (id: string) => `/types/${id}`,
   topicsIndex: () => "/topics",

@@ -4,7 +4,5 @@ dist
 *.log
 .env*
 corpus/
-packages/extractor/python/.venv
-ml/.venv
-packages/extractor/docxir/.venv
+**/.venv
 **/__pycache__

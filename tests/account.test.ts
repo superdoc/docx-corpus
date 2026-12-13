@@ -201,6 +201,38 @@ test("blocked storage leaves the default header and doesn't throw", () => {
   expect(page.signedIn).toBe(false);
 });
 
+test("a signed-in account still shows when its badge can't be stored", () => {
+  page.cookie = `${OWN_COOKIE}=${live()}`;
+  start();
+  storage.blocked = true;
+  saveAccount(ada, new Date(Date.now() + HOUR));
+  expect(page.signedIn).toBe(true);
+  expect(link().initials?.textContent).toBe("AL");
+  page.dispatchEvent(new Event("visibilitychange"));
+  expect(page.signedIn).toBe(true);
+  page.cookie = `${OWN_COOKIE}=0`;
+  page.dispatchEvent(new Event("visibilitychange"));
+  expect(page.signedIn).toBe(false);
+  page.cookie = `${OWN_COOKIE}=${live()}`;
+  saveAccount(ada, new Date(Date.now() + HOUR));
+  expect(page.signedIn).toBe(true);
+  clearAccount();
+  expect(page.signedIn).toBe(false);
+});
+
+test("a stored badge takes over from one that couldn't be stored", () => {
+  page.cookie = `${OWN_COOKIE}=${live()}`;
+  start();
+  storage.blocked = true;
+  saveAccount(ada);
+  storage.blocked = false;
+  saveAccount({ ...ada, firstName: "Grace", lastName: "Hopper" });
+  expect(link().initials?.textContent).toBe("GH");
+  storage.items.clear();
+  win.dispatchEvent(Object.assign(new Event("storage"), { key: ACCOUNT_STORAGE_KEY }));
+  expect(page.signedIn).toBe(false);
+});
+
 test("a stale badge that can't be removed still hides the account", () => {
   store({ expiresAt: Date.now() - 1 });
   storage.readOnly = true;

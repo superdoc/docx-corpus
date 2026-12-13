@@ -4,7 +4,7 @@ export default defineConfig({
   staged: { "*": "vp check --fix" },
   fmt: { ignorePatterns: ["**/*.md", "**/*.toml", "ml/**"] },
   lint: {
-    jsPlugins: ["./scripts/no-comments.js"],
+    jsPlugins: ["./scripts/no-comments.ts"],
     ignorePatterns: ["db/migrations/**"],
     options: { typeAware: true, typeCheck: true, denyWarnings: true },
     rules: {

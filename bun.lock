@@ -74,6 +74,9 @@
         "wrangler": "^4.71.0",
       },
     },
+    "db": {
+      "name": "@docx-corpus/db",
+    },
     "packages/extractor": {
       "name": "@docx-corpus/extractor",
       "dependencies": {
@@ -290,6 +293,8 @@
     "@docx-corpus/cdx-filter": ["@docx-corpus/cdx-filter@workspace:apps/cdx-filter"],
 
     "@docx-corpus/cli": ["@docx-corpus/cli@workspace:apps/cli"],
+
+    "@docx-corpus/db": ["@docx-corpus/db@workspace:db"],
 
     "@docx-corpus/extractor": ["@docx-corpus/extractor@workspace:packages/extractor"],
 

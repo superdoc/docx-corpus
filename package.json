@@ -9,6 +9,7 @@
     "apps/cli",
     "apps/files",
     "apps/site",
+    "db",
     "packages/*"
   ],
   "scripts": {
@@ -18,7 +19,7 @@
     "dev:api": "secretspec run --profile development -- bun run --cwd apps/api dev",
     "dev:files": "secretspec run --profile development -- bun run --cwd apps/files dev",
     "lint": "sh scripts/check-suppressions.sh && sh scripts/check-markdown.sh && bun scripts/check-astro-comments.ts && vp check",
-    "typecheck": "bun run --filter '*' typecheck",
+    "typecheck": "tsc && bun run --filter '*' typecheck",
     "test": "bun test",
     "build": "bun run --cwd apps/cli build",
     "setup:extractor": "bun run --cwd packages/extractor setup",

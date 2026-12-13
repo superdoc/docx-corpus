@@ -36,44 +36,69 @@ const suffixedCookie = publishableKey ? `__client_uat_${await clerkCookieSuffix(
   </div>
 </header>
 <script is:inline define:vars={{ storageKey: ACCOUNT_STORAGE_KEY, maxAge: ACCOUNT_MAX_AGE_MS, suffixedCookie }}>
-  const cookies = new Map();
-  for (const part of document.cookie.split(';')) {
-    const separator = part.indexOf('=');
-    const name = part.slice(0, separator).trim();
-    if (separator > 0 && !cookies.has(name)) cookies.set(name, part.slice(separator + 1).trim());
-  }
-  const clientUat = (suffixedCookie && cookies.get(suffixedCookie)) || cookies.get('__client_uat');
-  const hasSession = Number.parseInt(clientUat || '0', 10) > 0;
-  let badge = null;
-  try {
-    badge = JSON.parse(localStorage.getItem(storageKey) || 'null');
-  } catch {
-    badge = null;
-  }
-  const valid =
-    badge !== null &&
-    typeof badge === 'object' &&
-    typeof badge.initials === 'string' &&
-    badge.initials.length > 0 &&
-    badge.initials.length <= 4 &&
-    (badge.imageUrl === null ||
-      (typeof badge.imageUrl === 'string' && badge.imageUrl.startsWith('https://'))) &&
-    typeof badge.expiresAt === 'number' &&
-    badge.expiresAt > Date.now() &&
-    badge.expiresAt - Date.now() <= maxAge;
-  if (hasSession && valid) {
-    document.documentElement.classList.add('signed-in');
-    for (const link of document.querySelectorAll('.account-button')) {
-      link.querySelector('.account-initials').textContent = badge.initials;
-      const image = link.querySelector('img');
-      image.onerror = () => image.removeAttribute('src');
-      if (badge.imageUrl) image.src = badge.imageUrl;
+  function hasSession() {
+    const cookies = new Map();
+    for (const part of document.cookie.split(';')) {
+      const separator = part.indexOf('=');
+      const name = part.slice(0, separator).trim();
+      if (separator > 0 && !cookies.has(name)) cookies.set(name, part.slice(separator + 1).trim());
     }
-  } else if (badge !== null) {
+    const clientUat = (suffixedCookie && cookies.get(suffixedCookie)) || cookies.get('__client_uat');
+    return Number.parseInt(clientUat || '0', 10) > 0;
+  }
+  function readBadge() {
+    let stored = null;
     try {
-      localStorage.removeItem(storageKey);
+      stored = localStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+    if (stored === null) return null;
+    let badge = null;
+    try {
+      badge = JSON.parse(stored);
     } catch {
       badge = null;
     }
+    const now = Date.now();
+    const valid =
+      badge !== null &&
+      typeof badge === 'object' &&
+      typeof badge.initials === 'string' &&
+      badge.initials.length > 0 &&
+      badge.initials.length <= 4 &&
+      (badge.imageUrl === null ||
+        (typeof badge.imageUrl === 'string' && badge.imageUrl.startsWith('https://'))) &&
+      typeof badge.expiresAt === 'number' &&
+      badge.expiresAt > now &&
+      badge.expiresAt - now <= maxAge;
+    if (valid && hasSession()) return badge;
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      return null;
+    }
+    return null;
   }
+  function showBadge() {
+    const badge = readBadge();
+    document.documentElement.classList.toggle('signed-in', badge !== null);
+    if (badge === null) return;
+    for (const link of document.querySelectorAll('.account-button')) {
+      const initials = link.querySelector('.account-initials');
+      if (initials) initials.textContent = badge.initials;
+      const image = link.querySelector('img');
+      if (!image) continue;
+      image.onerror = () => image.removeAttribute('src');
+      if (badge.imageUrl) image.src = badge.imageUrl;
+      else image.removeAttribute('src');
+    }
+  }
+  showBadge();
+  addEventListener('pageshow', (event) => {
+    if (event.persisted) showBadge();
+  });
+  addEventListener('storage', (event) => {
+    if (event.key === storageKey || event.key === null) showBadge();
+  });
 </script>

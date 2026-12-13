@@ -165,6 +165,28 @@ describe.skipIf(!url)("served_sha256", () => {
       sql`UPDATE documents SET served_sha256 = 'not-a-hash' WHERE id = ${F.afterFix}`,
     ).rejects.toThrow("valid_served_sha256");
   });
+
+  test("021_c refuses while a correction is stored but not served, then drops the triggers", async () => {
+    await runMigration(databaseUrl(), schema, "015_reconcile_corrected_copies.sql");
+    const triggers = async () =>
+      (
+        await sql<{ name: string }[]>`
+          SELECT t.tgname AS name FROM pg_trigger t
+          JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = ${schema} AND NOT t.tgisinternal ORDER BY t.tgname
+        `
+      ).map((r) => r.name);
+    expect(await triggers()).toEqual(["reconcile_after_classification", "reconcile_after_serving"]);
+    await expect(
+      runMigration(databaseUrl(), schema, "021_c_retire_correction_triggers.sql"),
+    ).rejects.toThrow("1 corrections are stored but not served");
+    expect(await triggers()).toHaveLength(2);
+    await sql`UPDATE document_corrections SET status = 'skipped' WHERE raw_id = ${F.unserved}`;
+    await runMigration(databaseUrl(), schema, "021_c_retire_correction_triggers.sql");
+    await runMigration(databaseUrl(), schema, "021_c_retire_correction_triggers.sql");
+    expect(await triggers()).toEqual([]);
+  });
 });
 
 function databaseUrl(): string {

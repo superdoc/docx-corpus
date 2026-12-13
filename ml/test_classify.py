@@ -16,9 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -354,7 +352,7 @@ LABELER = label_store.Labeler(
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class SaveLabelsTests(unittest.TestCase):
     IDS = ("test-classify-labeled", "test-classify-untouched")
-    COPY = "test-classify-clean"
+    COPY = "f" * 64
 
     def setUp(self):
         self.conn = psycopg2.connect(TEST_DATABASE_URL)
@@ -370,79 +368,87 @@ class SaveLabelsTests(unittest.TestCase):
 
     def clear_fixtures(self):
         with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM document_corrections WHERE raw_id IN %s", (self.IDS,))
             cur.execute("DELETE FROM documents WHERE id IN %s", ((*self.IDS, self.COPY),))
 
     def tearDown(self):
         self.clear_fixtures()
         self.conn.close()
 
-    def test_batch_locks_shared_clean_copy_even_if_serving_commits_while_it_waits(self):
-        with (
-            ThreadPoolExecutor(max_workers=1) as pool,
-            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as batch,
-            batch.cursor() as reader,
-            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as serving,
-            serving.cursor() as writer,
-        ):
-            writer.execute(
-                "INSERT INTO documents (id, source_url, crawl_id, status, document_type)"
-                " VALUES (%s, 'https://example.org/c.docx', 'CC-MAIN-TEST', 'uploaded', 'legal')",
-                (self.COPY,),
+    def add_copy(self, document_type=None, served_by=IDS):
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO documents (id, source_url, crawl_id, status, document_type,"
+                " served_sha256) VALUES (%s, 'https://example.org/c.docx', 'CC-MAIN-TEST',"
+                " 'uploaded', %s, %s)",
+                (self.COPY, document_type, self.COPY),
             )
-            writer.execute(
-                "INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)"
-                " VALUES (%s, %s, 'corrected', NOW()), (%s, %s, 'corrected', NULL)",
-                (self.IDS[0], self.COPY, self.IDS[1], self.COPY),
+            cur.execute(
+                "UPDATE documents SET served_sha256 = %s WHERE id IN %s", (self.COPY, served_by)
             )
-            # Wait until the batch is blocked so it cannot discover the copy by chance.
-            batch_pid = batch.get_backend_pid()
-            locking = pool.submit(
-                reader.execute, label_store.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),)
-            )
-            deadline = time.monotonic() + 2
-            while True:
-                writer.execute(
-                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
-                    (batch_pid,),
-                )
-                if writer.fetchone() == (True,):
-                    break
-                if time.monotonic() > deadline:
-                    self.fail("Classification did not wait for serving")
-                time.sleep(0.005)
-            serving.commit()
-            locking.result()
-            self.assertEqual(reader.fetchall(), [(self.COPY,), (self.IDS[0],), (self.IDS[1],)])
 
-    def test_writing_labels_waits_for_serving(self):
-        with (
-            ThreadPoolExecutor(max_workers=1) as pool,
-            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as batch,
-            batch.cursor() as cur,
-            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as serving,
-            serving.cursor() as writer,
-        ):
-            writer.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended('docx-corpus:serving', 0))"
-            )
-            writing = pool.submit(
-                label_store.write_labels, cur, LABELER, [self.label(self.IDS[0])], True
-            )
-            batch_pid = batch.get_backend_pid()
-            deadline = time.monotonic() + 2
-            while True:
-                writer.execute(
-                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
-                    (batch_pid,),
-                )
-                if writer.fetchone() == (True,):
-                    break
-                if time.monotonic() > deadline:
-                    self.fail("Writing labels did not wait for serving")
-                time.sleep(0.005)
-            serving.commit()
-            self.assertEqual(writing.result(), 1)
+    def statuses(self) -> list[tuple]:
+        return self.query(
+            "SELECT id, status, error_message, document_type FROM documents"
+            " WHERE id IN %s ORDER BY id",
+            ((*self.IDS, self.COPY),),
+        )
+
+    def test_batch_locks_its_rows_and_the_clean_copy_they_serve_in_id_order(self):
+        self.add_copy(served_by=(self.IDS[0],))
+        with contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as batch:
+            with batch.cursor() as cur:
+                cur.execute(label_store.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),))
+                self.assertEqual(cur.fetchall(), [(self.COPY,), (self.IDS[0],), (self.IDS[1],)])
+                with self.conn.cursor() as other:
+                    other.execute("SET lock_timeout = '50ms'")
+                    with self.assertRaises(psycopg2.errors.LockNotAvailable):
+                        other.execute(
+                            "SELECT 1 FROM documents WHERE id = %s FOR NO KEY UPDATE",
+                            (self.COPY,),
+                        )
+            batch.rollback()
+
+    def test_the_lowest_raw_document_decides_for_a_shared_clean_copy(self):
+        self.add_copy(document_type="forms")
+        self.assertEqual(self.save([self.label(self.IDS[1])]), 1)
+        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, "forms"))
+        self.save([self.label(self.IDS[0])])
+        self.assertEqual(
+            self.statuses()[0],
+            (self.COPY, "duplicate", f"duplicate content of {self.IDS[0]}", "forms"),
+        )
+
+    def test_keeps_the_only_classified_copy_listed(self):
+        self.add_copy(document_type="forms", served_by=(self.IDS[0],))
+        self.save([self.label(self.COPY)])
+        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, "legal"))
+        self.save([self.label(self.IDS[0])])
+        self.assertEqual(
+            self.statuses()[0][1:3], ("duplicate", f"duplicate content of {self.IDS[0]}")
+        )
+
+    def test_labeling_the_raw_document_retires_an_unclassified_copy(self):
+        self.add_copy(served_by=(self.IDS[0],))
+        self.save([self.label(self.IDS[0])])
+        self.assertEqual(
+            self.statuses()[0],
+            (self.COPY, "duplicate", f"duplicate content of {self.IDS[0]}", None),
+        )
+
+    def test_an_unclassified_shared_copy_goes_even_while_the_kept_raw_is_unclassified(self):
+        self.add_copy()
+        self.save([self.label(self.IDS[1])])
+        self.assertEqual(
+            self.statuses()[0],
+            (self.COPY, "duplicate", f"duplicate content of {self.IDS[0]}", None),
+        )
+
+    def test_a_copy_whose_raw_documents_are_not_listed_stays(self):
+        self.add_copy(document_type="forms")
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE documents SET status = 'duplicate' WHERE id IN %s", (self.IDS,))
+        self.save([self.label(doc_id) for doc_id in (self.COPY, *self.IDS)])
+        self.assertEqual(self.statuses()[0][:2], (self.COPY, "uploaded"))
 
     def label(self, doc_id, document_type="legal", confidence=0.8):
         return {
@@ -485,17 +491,7 @@ class SaveLabelsTests(unittest.TestCase):
         self.assert_only_raw_document_labeled([self.COPY, self.IDS[0]])
 
     def assert_only_raw_document_labeled(self, batch: list[str]):
-        with self.conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO documents (id, source_url, crawl_id, status, document_type)"
-                " VALUES (%s, 'https://example.org/c.docx', 'CC-MAIN-TEST', 'uploaded', 'legal')",
-                (self.COPY,),
-            )
-            cur.execute(
-                "INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)"
-                " VALUES (%s, %s, 'corrected', NOW())",
-                (self.IDS[0], self.COPY),
-            )
+        self.add_copy(document_type="legal", served_by=(self.IDS[0],))
         self.assertEqual(self.save([self.label(doc_id) for doc_id in batch]), 1)
         self.assertEqual(
             self.query(

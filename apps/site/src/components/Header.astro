@@ -1,13 +1,6 @@
 ---
 import Logo from './Logo.astro';
 import { routes } from '../lib/routes';
-import {
-  ACCOUNT_CHANGE_EVENT,
-  ACCOUNT_MAX_AGE_MS,
-  ACCOUNT_STORAGE_KEY,
-  clerkCookieSuffix,
-  runHeaderAccount,
-} from '../lib/account';
 
 export interface Props {
   active?: 'dataset' | 'classification' | 'quality' | 'download' | null;
@@ -16,15 +9,6 @@ export interface Props {
 const { active = null } = Astro.props;
 const current = (name: Props['active']) =>
   active === name ? { class: 'active', 'aria-current': 'true' as const } : {};
-const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
-const suffixedCookie = publishableKey ? `__client_uat_${await clerkCookieSuffix(publishableKey)}` : null;
-const accountConfig = JSON.stringify({
-  storageKey: ACCOUNT_STORAGE_KEY,
-  changeEvent: ACCOUNT_CHANGE_EVENT,
-  maxAge: ACCOUNT_MAX_AGE_MS,
-  suffixedCookie,
-});
-const accountScript = `(${runHeaderAccount.toString()})(${accountConfig});`;
 ---
 
 <header class="site-header">
@@ -58,7 +42,6 @@ const accountScript = `(${runHeaderAccount.toString()})(${accountConfig});`;
     </div>
   </div>
 </header>
-<script is:inline set:html={accountScript}></script>
 <script>
   import { setupAccountMenu, signOutEverywhere } from '../lib/account-menu';
 

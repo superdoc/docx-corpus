@@ -35,6 +35,7 @@ class FakeLink {
 
 class FakeDocument extends EventTarget {
   cookie = "";
+  readyState = "complete";
   visibilityState = "visible";
   classes = new Set<string>();
   links = [new FakeLink()];
@@ -49,6 +50,9 @@ class FakeDocument extends EventTarget {
   };
   querySelectorAll(selector: string): FakeLink[] {
     return selector === ".account-button" ? this.links : [];
+  }
+  querySelector(selector: string): FakeImage | null {
+    return selector === ".account-button img" ? (this.links[0]?.image ?? null) : null;
   }
   get signedIn(): boolean {
     return this.classes.has("signed-in");
@@ -73,6 +77,20 @@ class FakeStorage {
   }
 }
 
+class FakeMutationObserver {
+  static watching = new Set<FakeMutationObserver>();
+  constructor(private readonly callback: () => void) {}
+  observe(): void {
+    FakeMutationObserver.watching.add(this);
+  }
+  disconnect(): void {
+    FakeMutationObserver.watching.delete(this);
+  }
+  static parse(): void {
+    for (const observer of FakeMutationObserver.watching) observer.callback();
+  }
+}
+
 let page = new FakeDocument();
 let storage = new FakeStorage();
 let win = new EventTarget();
@@ -88,6 +106,8 @@ beforeEach(() => {
   install("window", win);
   install("document", page);
   install("localStorage", storage);
+  install("MutationObserver", FakeMutationObserver);
+  FakeMutationObserver.watching.clear();
 });
 
 afterEach(() => {
@@ -318,6 +338,52 @@ test("initials are set as text, the avatar falls back to initials when it fails"
   store({ imageUrl: null });
   win.dispatchEvent(new Event(ACCOUNT_CHANGE_EVENT));
   expect(link().image?.src).toBeUndefined();
+});
+
+test("run from the page head, the account shows before the header exists and fills in as it is parsed", () => {
+  page.cookie = `${OWN_COOKIE}=${live()}`;
+  page.readyState = "loading";
+  const header = page.links;
+  page.links = [];
+  store({ initials: "AL", imageUrl: "https://img.clerk.com/a" });
+  start();
+  expect(page.signedIn).toBe(true);
+  FakeMutationObserver.parse();
+  expect(FakeMutationObserver.watching.size).toBe(1);
+  page.links = header;
+  FakeMutationObserver.parse();
+  expect(link().initials?.textContent).toBe("AL");
+  expect(link().image?.src).toBe("https://img.clerk.com/a");
+  expect(FakeMutationObserver.watching.size).toBe(0);
+});
+
+test("a header that never gets its avatar fills in once the page is parsed", () => {
+  page.cookie = `${OWN_COOKIE}=${live()}`;
+  page.readyState = "loading";
+  link().image = null;
+  const header = page.links;
+  page.links = [];
+  store({ initials: "AL" });
+  start();
+  page.links = header;
+  FakeMutationObserver.parse();
+  expect(link().initials?.textContent).toBe("");
+  page.readyState = "interactive";
+  page.dispatchEvent(new Event("readystatechange"));
+  expect(link().initials?.textContent).toBe("AL");
+  expect(FakeMutationObserver.watching.size).toBe(0);
+  page.readyState = "complete";
+  link().initials = { textContent: "" };
+  page.dispatchEvent(new Event("readystatechange"));
+  expect(link().initials?.textContent).toBe("");
+});
+
+test("a page that is already parsed doesn't wait for the header", () => {
+  page.cookie = `${OWN_COOKIE}=${live()}`;
+  store({});
+  start();
+  expect(FakeMutationObserver.watching.size).toBe(0);
+  expect(link().initials?.textContent).toBe("AL");
 });
 
 test("a header without the avatar parts still shows the account", () => {

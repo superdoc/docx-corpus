@@ -454,6 +454,7 @@ async function start(): Promise<void> {
   }
 
   let account: Account | null = null;
+  let accountLoaded = false;
   let shownKeyPrefix: string | null = null;
   let signedInShown = false;
 
@@ -469,6 +470,7 @@ async function start(): Promise<void> {
   async function refresh(): Promise<void> {
     const data = await api(clerk, "GET", "account", isAccountResponse);
     account = data.account;
+    accountLoaded = true;
     const wantsAnswers = answersRequested();
     if (wantsAnswers) setAnswersRequested(false);
     if (!account) return editAnswers(false);
@@ -502,7 +504,7 @@ async function start(): Promise<void> {
 
   function openRequestedAnswers(): void {
     if (window.location.hash !== KEY_ANSWERS_HASH) return;
-    setAnswersRequested(!signedInShown);
+    setAnswersRequested(!accountLoaded);
     openAnswers();
   }
 

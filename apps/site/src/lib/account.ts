@@ -130,6 +130,22 @@ export function runHeaderAccount(config: HeaderAccountConfig): void {
     timer = setTimeout(render, badge.expiresAt - Date.now());
   }
   render();
+  if (document.readyState === "loading") {
+    const header = new MutationObserver(() => {
+      if (!document.querySelector(".account-button img")) return;
+      header.disconnect();
+      render();
+    });
+    header.observe(document, { childList: true, subtree: true });
+    document.addEventListener(
+      "readystatechange",
+      () => {
+        header.disconnect();
+        render();
+      },
+      { once: true },
+    );
+  }
   window.addEventListener(config.changeEvent, (event) => {
     unsaved = event instanceof CustomEvent ? event.detail : null;
     render();

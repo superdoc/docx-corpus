@@ -181,3 +181,28 @@ test("filters cleared back to none before /stats arrives show the corpus-wide fa
   await started;
   expect(view.shownFacets).toContain(corpus);
 });
+
+test("with a filter in the URL and /documents down, /stats still replaces the skeleton facets", async () => {
+  const { api } = fakeApi(Promise.resolve(CORPUS), () => Promise.reject(new Error("HTTP 500")));
+  const view = recordingView();
+  await createBrowse(api, view.view, { ...NONE, type: "legal" }).start();
+  expect(view.calls).toContain("error");
+  expect(view.shownFacets).toEqual([CORPUS]);
+});
+
+test("/stats does not replace facets an earlier filtered response drew when a later one fails", async () => {
+  const { promise: stats, resolve: resolveStats } = Promise.withResolvers<Facets>();
+  const { api } = fakeApi(stats, ({ filters }) =>
+    filters.topic ? Promise.reject(new Error("HTTP 500")) : Promise.resolve(page(30)),
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, { ...NONE, type: "legal" });
+  const started = browse.start();
+  await Bun.sleep(0);
+  browse.toggle("topic", "finance");
+  await Bun.sleep(0);
+  resolveStats(CORPUS);
+  await started;
+  expect(view.calls).toContain("error");
+  expect(view.shownFacets).toEqual([FILTERED]);
+});

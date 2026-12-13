@@ -315,22 +315,38 @@ describe("publication", () => {
     expect(c.failures).toEqual([]);
   });
 
-  test("an attempt that times out between its writes records no error and is left unprocessed", async () => {
-    const c = corpus({ a: "ok" });
+  test("an attempt that times out between its writes records no error, is left unprocessed and replaces its worker", async () => {
+    const c = corpus({ a: "ok", b: "ok" });
     const write = c.storage.write;
     c.storage.write = async (key, content) => {
       await write(key, content);
-      await Bun.sleep(200);
+      if (key === "extracted/a.txt") await Bun.sleep(200);
+    };
+    const usedAfterStop: string[] = [];
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      let stopped = false;
+      return {
+        extractor: "fake/1",
+        extract: async (path) => {
+          if (stopped) usedAfterStop.push(path);
+          return ok;
+        },
+        stop: async () => {
+          stopped = true;
+        },
+      };
     };
 
     const result = run(c, {
-      startWorker: instant,
+      startWorker,
       timeouts: { documentMs: 100, settleMs: 1_000 },
     });
 
-    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2 });
     expect(c.outputs("a")).toEqual(["extracted/a.txt"]);
     expect(c.failures).toEqual([]);
+    expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
+    expect(usedAfterStop).toEqual([]);
   });
 
   test("a record that fails keeps the files of a document still uploaded, records no error and leaves it unprocessed", async () => {

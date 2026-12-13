@@ -57,9 +57,9 @@ const bibtex = [
     <div class="hero-row">
       <div class="hero-copy">
         <div class="eyebrow">
-          <span class="mark"></span>
+          <span class="mark" aria-hidden="true"></span>
           <span>Open research dataset</span>
-          <span class="slash">/</span>
+          <span class="slash" aria-hidden="true">/</span>
           <a href={superdoc('hero')} data-growth-placement="hero">By SuperDoc ↗</a>
         </div>
         <h1>
@@ -443,6 +443,10 @@ const bibtex = [
   }
   .access .label {
     color: #d8e0ff;
+  }
+  .access a:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 3px;
   }
   .access h2 {
     font-size: 52px;

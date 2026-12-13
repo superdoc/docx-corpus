@@ -58,6 +58,7 @@ describe("createAdmission", () => {
     expect(admission.state().limit).toBe(4);
     releaseAll(await take(admission, 4), "overloaded");
     expect(admission.state().limit).toBe(2);
+    releaseAll(await take(admission, 1), "clear");
     releaseAll(await take(admission, 2), "congested");
     releaseAll(await take(admission, 1), "clear");
     expect(admission.state().limit).toBe(2);

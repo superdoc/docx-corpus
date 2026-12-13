@@ -462,7 +462,7 @@ pre .c {
   font-weight: 600;
 }
 
-/* Wide variant for data-dense pages (homepage explorer).
+/* Wide variant for data-dense pages (document browser).
    Apply body.wide to widen header/main/footer to 960px while keeping
    all other tokens identical. Content pages stay at 640px default. */
 body.wide .site-header,

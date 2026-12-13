@@ -1,211 +1,23 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
-import { absoluteUrl, routes } from '../lib/routes';
+import { routes } from '../lib/routes';
 
-const title = 'docx-corpus: 736K classified Word documents. Open DOCX dataset.';
-const description = '736K+ real Word .docx files from Common Crawl, classified by type, topic, and language. Open dataset for document AI, NLP, and parsing research.';
-const ogTitle = 'docx-corpus — Every Word document on the public web. Classified and open.';
-const ogDescription = '736K+ real .docx files. 10 document types, 9 topics, 46+ languages. Open dataset for document processing research.';
-const twitterDescription = '736K+ real .docx files. 10 document types, 9 topics, 46+ languages. The missing dataset for document processing research.';
-
-const structuredData = {
-  '@context': 'https://schema.org',
-  '@type': 'Dataset',
-  name: 'docx-corpus',
-  description: 'The largest open corpus of classified Word documents. 736K+ real .docx files from the public web, classified into 10 document types and 9 topics across 46+ languages.',
-  url: absoluteUrl(routes.home()),
-  license: 'https://opendatacommons.org/licenses/by/1-0/',
-  creator: { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' },
-  distribution: [
-    {
-      '@type': 'DataDownload',
-      encodingFormat: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      contentUrl: 'https://docxcorp.us',
-    },
-  ],
-  keywords: ['docx', 'word documents', 'NLP', 'document processing', 'corpus', 'dataset', 'OOXML'],
-  inLanguage: ['en', 'de', 'fr', 'es', 'pt', 'zh', 'ja', 'ko', 'ar'],
-  measurementTechnique: 'Fine-tuned XLM-RoBERTa text classifiers',
-  variableMeasured: [
-    {
-      '@type': 'PropertyValue',
-      'name': 'document_type',
-      'description': 'Document type classification (e.g., report, letter, resume)',
-    },
-    {
-      '@type': 'PropertyValue',
-      'name': 'document_topic',
-      'description': 'Document topic classification (e.g., business, education, legal)',
-    },
-  ],
-};
+const title = 'Browse documents · docx-corpus';
+const description = 'Browse classified Word documents from docx-corpus by type, topic, language and confidence, preview them, and download a URL manifest.';
 ---
 
 <WidePageLayout
   title={title}
   description={description}
-  canonicalPath={routes.home()}
-  ogTitle={ogTitle}
-  ogDescription={ogDescription}
-  twitterDescription={twitterDescription}
-  structuredData={structuredData}
+  canonicalPath={routes.browse()}
+  crumb={[{ name: 'Home', path: routes.home() }, { name: 'Browse' }]}
 >
   <style is:inline>
-    .hero {
-      padding: 64px 0 48px;
-      border-bottom: 1px solid #f0f0f0;
-      margin-bottom: 40px;
-    }
-
-    .hero-kicker {
-      font-size: 0.72rem;
-      font-weight: 600;
-      color: var(--blue);
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      margin-bottom: 12px;
-    }
-
-    .hero h1 {
-      font-size: 2.8rem;
-      font-weight: 800;
-      letter-spacing: -0.04em;
-      line-height: 1.1;
-      margin-bottom: 16px;
-      max-width: 700px;
-    }
-
-    .hero-sub {
-      font-size: 1.05rem;
-      color: var(--muted);
-      line-height: 1.6;
-      max-width: 560px;
-      margin-bottom: 12px;
-    }
-
-    .hero-by {
-      font-size: 0.85rem;
-      color: var(--muted);
-      margin-bottom: 36px;
-    }
-
-    .hero-by a {
-      color: var(--blue);
-      text-decoration: none;
-      font-weight: 600;
-    }
-
-    .hero-by a:hover {
-      text-decoration: underline;
-    }
-
-    .numbers {
-      display: flex;
-      gap: 48px;
-      min-height: 56px;
-    }
-
-    .num-val {
-      font-family: var(--mono);
-      font-size: 2rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      color: var(--text);
-      min-height: 2rem;
-      line-height: 2rem;
-    }
-
-    .num-label {
-      font-size: 0.72rem;
-      color: var(--muted);
-      letter-spacing: 0.02em;
-    }
-
-    .about-dataset {
-      padding: 32px 0 24px;
-      border-bottom: 1px solid #f0f0f0;
-      margin-bottom: 24px;
-    }
-
-    .about-prose {
-      font-size: 0.95rem;
-      color: #374151;
-      line-height: 1.65;
-      max-width: 760px;
-    }
-
-    .about-prose p {
-      margin-bottom: 14px;
-    }
-
-    .about-prose a {
-      color: var(--blue);
-      text-decoration: none;
-      font-weight: 600;
-    }
-
-    .about-prose a:hover {
-      text-decoration: underline;
-    }
-
-    .about-browse {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 32px;
-      margin-top: 24px;
-    }
-
-    .about-browse-label {
-      font-size: 0.72rem;
-      font-weight: 600;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      margin-bottom: 10px;
-    }
-
-    .about-browse-list {
-      list-style: none;
-      padding: 0;
-      margin: 0;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px 14px;
-    }
-
-    .about-browse-list a {
-      font-size: 0.85rem;
-      color: #4B5563;
-      text-decoration: none;
-      padding: 2px 0;
-    }
-
-    .about-browse-list a:hover {
-      color: var(--blue);
-      text-decoration: underline;
-    }
-
-    @media (max-width: 640px) {
-      .about-browse {
-        grid-template-columns: 1fr;
-        gap: 20px;
-      }
-    }
-
     .taxonomy {
       padding: 24px 0;
-      border-bottom: 1px solid #f0f0f0;
+      border-bottom: 1px solid var(--border);
       margin-bottom: 24px;
       min-height: 120px;
-    }
-
-    .section-label {
-      font-size: 0.72rem;
-      font-weight: 600;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      margin-bottom: 20px;
     }
 
     .taxonomy-grid {
@@ -216,7 +28,7 @@ const structuredData = {
 
     .tax-cell {
       padding: 14px 12px;
-      border: 1px solid #f0f0f0;
+      border: 1px solid var(--border);
       border-radius: 8px;
       text-align: center;
       transition: border-color 0.15s;
@@ -231,7 +43,7 @@ const structuredData = {
 
     .tax-cell.active {
       border-color: var(--blue);
-      background: #f1f3fb;
+      background: var(--tint);
     }
 
     .tax-name {
@@ -248,7 +60,7 @@ const structuredData = {
 
     .tax-bar {
       height: 3px;
-      background: #f5f5f5;
+      background: var(--code-bg);
       border-radius: 2px;
       margin-top: 8px;
     }
@@ -261,7 +73,7 @@ const structuredData = {
 
     .lang-section {
       padding: 0 0 24px;
-      border-bottom: 1px solid #f0f0f0;
+      border-bottom: 1px solid var(--border);
       margin-bottom: 24px;
       min-height: 100px;
     }
@@ -277,6 +89,9 @@ const structuredData = {
 
     .lang-bar {
       display: flex;
+      height: 100%;
+      margin: 0;
+      border-radius: 0;
       align-items: center;
       justify-content: center;
       font-size: 0.65rem;
@@ -417,8 +232,8 @@ const structuredData = {
     }
 
     .guide-content pre {
-      background: #f8f8f8;
-      border: 1px solid #f0f0f0;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
       border-radius: 6px;
       padding: 14px 16px;
       overflow-x: auto;
@@ -465,18 +280,18 @@ const structuredData = {
       text-transform: uppercase;
       letter-spacing: 0.06em;
       padding: 8px 0;
-      border-bottom: 2px solid #f0f0f0;
+      border-bottom: 2px solid var(--border);
     }
 
     .dtable td {
       padding: 12px 0;
-      border-bottom: 1px solid #f8f8f8;
+      border-bottom: 1px solid var(--code-bg);
       font-size: 0.85rem;
       vertical-align: middle;
     }
 
     .dtable tr:hover td {
-      background: #fdfcfb;
+      background: var(--paper);
     }
 
     .dtable .fname {
@@ -554,22 +369,11 @@ const structuredData = {
     }
 
     .skeleton {
-      background: linear-gradient(90deg, #f0f0f0 25%, #e8e8e8 50%, #f0f0f0 75%);
+      background: linear-gradient(90deg, var(--code-bg) 25%, var(--border) 50%, var(--code-bg) 75%);
       background-size: 800px 100%;
       animation: shimmer 1.5s infinite;
       border-radius: 4px;
       display: inline-block;
-    }
-
-    .skeleton-text {
-      height: 1em;
-      width: 80px;
-      vertical-align: middle;
-    }
-
-    .skeleton-num {
-      height: 2rem;
-      width: 100px;
     }
 
     .skeleton-cell {
@@ -674,7 +478,7 @@ const structuredData = {
       align-items: center;
       justify-content: space-between;
       padding: 14px 20px;
-      border-bottom: 1px solid #f0f0f0;
+      border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
 
@@ -768,23 +572,6 @@ const structuredData = {
 
     @media (max-width: 800px) {
 
-      .hero h1 {
-        font-size: 2rem;
-      }
-
-      .hero {
-        padding: 40px 0 32px;
-      }
-
-      .numbers {
-        gap: 24px;
-        flex-wrap: wrap;
-      }
-
-      .num-val {
-        font-size: 1.5rem;
-      }
-
       .taxonomy-grid {
         grid-template-columns: repeat(2, 1fr);
       }
@@ -815,80 +602,14 @@ const structuredData = {
       .taxonomy-grid {
         grid-template-columns: 1fr 1fr;
       }
-
-      .numbers {
-        gap: 16px;
-      }
-
-      .hero h1 {
-        font-size: 1.6rem;
-      }
     }
   </style>
 
     <div class="hero">
-      <div class="hero-kicker">Open Research Dataset</div>
-      <h1>The largest open DOCX dataset and document corpus.</h1>
-      <p class="hero-sub">Real .docx files from the public web, validated, deduplicated, and labeled by type, topic, and language.</p>
-      <p class="hero-by">Built by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=hero">SuperDoc</a>.</p>
-      <div class="numbers">
-        <div>
-          <div class="num-val" id="stat-docs"><span class="skeleton skeleton-num"></span></div>
-          <div class="num-label">documents</div>
-        </div>
-        <div>
-          <div class="num-val" id="stat-langs"><span class="skeleton skeleton-num"></span></div>
-          <div class="num-label">languages</div>
-        </div>
-        <div>
-          <div class="num-val" id="stat-taxonomy"><span class="skeleton skeleton-num"></span></div>
-          <div class="num-label">taxonomy</div>
-        </div>
-        <div>
-          <div class="num-val" id="stat-conf"><span class="skeleton skeleton-num"></span></div>
-          <div class="num-label">avg confidence</div>
-        </div>
-      </div>
+      <div class="kicker">Browse</div>
+      <h1>Browse documents</h1>
+      <p class="sub">Filter by type, topic, language and confidence, preview any file, and download a manifest of the matches.</p>
     </div>
-
-    <section class="about-dataset">
-      <div class="section-label">About the dataset</div>
-      <div class="about-prose">
-        <p>docx-corpus is the largest open corpus of classified Word documents on the public web. It contains 736,000+ real .docx files collected from Common Crawl, validated, deduplicated, and labeled by document type and topic. It is the first large-scale research dataset for DOCX, the world's most-used document creation format, which has historically been absent from document AI work built on scanned images and PDFs.</p>
-        <p>Each document has a content hash, file size, detected language, and a type and topic label from a fine-tuned XLM-RoBERTa text classifier. The corpus spans 46+ languages and uses a 10-type, 9-topic taxonomy. Available as a <a href="https://huggingface.co/datasets/superdoc-dev/docx-corpus">HuggingFace dataset</a>, a REST API at <a href="https://api.docxcorp.us/stats">api.docxcorp.us</a>, and downloadable manifest files. Built by <a href="https://superdoc.dev/?utm_source=docxcorp.us&amp;utm_medium=referral&amp;utm_campaign=about">SuperDoc</a>. Source on <a href="https://github.com/superdoc/docx-corpus">GitHub</a>. Dataset metadata is <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>; credit it as <code>docx-corpus by SuperDoc (https://docxcorp.us)</code>. Source code is MIT.</p>
-      </div>
-      <div class="about-browse">
-        <div>
-          <div class="about-browse-label">Browse by type</div>
-          <ul class="about-browse-list">
-            <li><a href="/types/legal">Legal</a></li>
-            <li><a href="/types/forms">Forms</a></li>
-            <li><a href="/types/educational">Educational</a></li>
-            <li><a href="/types/administrative">Administrative</a></li>
-            <li><a href="/types/policies">Policies</a></li>
-            <li><a href="/types/correspondence">Correspondence</a></li>
-            <li><a href="/types/reports">Reports</a></li>
-            <li><a href="/types/reference">Reference</a></li>
-            <li><a href="/types/technical">Technical</a></li>
-            <li><a href="/types/creative">Creative</a></li>
-          </ul>
-        </div>
-        <div>
-          <div class="about-browse-label">Browse by topic</div>
-          <ul class="about-browse-list">
-            <li><a href="/topics/government">Government</a></li>
-            <li><a href="/topics/education">Education</a></li>
-            <li><a href="/topics/healthcare">Healthcare</a></li>
-            <li><a href="/topics/general">General</a></li>
-            <li><a href="/topics/legal_judicial">Legal and judicial</a></li>
-            <li><a href="/topics/finance">Finance</a></li>
-            <li><a href="/topics/environment">Environment</a></li>
-            <li><a href="/topics/nonprofit">Nonprofit</a></li>
-            <li><a href="/topics/technology">Technology</a></li>
-          </ul>
-        </div>
-      </div>
-    </section>
 
     <div class="taxonomy">
       <div class="section-label">Document Types</div>
@@ -908,7 +629,7 @@ const structuredData = {
 
     <div class="explore-section" id="explore">
       <div class="explore-header">
-        <div class="section-label" style="margin-bottom:0">Browse Documents</div>
+        <div class="section-label" style="margin-bottom:0">Documents</div>
         <div class="active-filters" id="active-filters"></div>
         <div style="display:flex;align-items:center;gap:12px">
           <div class="explore-count" id="explore-count"></div>
@@ -987,7 +708,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 
       const API = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://api.docxcorp.us';
 
-      const BLUE_SHADES = ['#173FC8', '#3B5FD6', '#5F7FE0', '#8399E8', '#A7B6F0'];
+      const BLUE_SHADES = ['#173FC8', '#3B5FD6', '#6A88E3', '#8399E8', '#A7B6F0'];
       const GRAY_SHADES = ['#4B5563', '#434b57', '#3b424c', '#333a41', '#2b3137'];
 
       function $(id) { return document.getElementById(id); }
@@ -1311,8 +1032,9 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         let langHtml = '';
         topLangs.forEach((l, i) => {
           const color = i < 5 ? BLUE_SHADES[i] : GRAY_SHADES[i - 5];
+          const text = i >= 2 && i < 5 ? 'var(--ink)' : '#fff';
           const active = filters.lang === l.code;
-          langHtml += `<div class="lang-bar${active ? ' lang-active' : ''}" style="flex:${l.percentage};background:${color}" data-lang="${l.code}" title="${l.name} ${l.percentage}%">${l.code.toUpperCase()}</div>`;
+          langHtml += `<div class="lang-bar${active ? ' lang-active' : ''}" style="flex:${l.percentage};background:${color};color:${text}" data-lang="${l.code}" title="${l.name} ${l.percentage}%">${l.code.toUpperCase()}</div>`;
         });
         if (otherPct > 0) {
           langHtml += `<div class="lang-bar" style="flex:${otherPct};background:#d0d0d0;color:#4B5563;font-size:0.6rem">+${languages.length - 10}</div>`;
@@ -1340,12 +1062,6 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
       }
 
       function renderStats(stats) {
-        const h = stats.hero;
-        $('stat-docs').textContent = fmt(h.total_documents);
-        $('stat-langs').textContent = h.languages;
-        $('stat-taxonomy').textContent = `${h.types} \u00d7 ${h.topics}`;
-        $('stat-conf').textContent = (h.avg_confidence * 100).toFixed(0) + '%';
-
         renderTypesGrid(stats.types);
         renderTopicsGrid(stats.topics);
         renderLangStrip(stats.languages);

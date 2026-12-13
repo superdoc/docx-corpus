@@ -2,6 +2,7 @@ export const SITE = "https://docxcorp.us";
 
 export const routes = {
   home: () => "/",
+  browse: () => "/browse",
   dataset: () => "/dataset",
   classification: () => "/classification",
   quality: () => "/quality",

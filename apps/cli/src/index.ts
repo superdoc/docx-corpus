@@ -2,6 +2,7 @@
 
 import { ConfigError, writeErrorLine, writeLine } from "@docx-corpus/shared";
 import { runAccounts } from "./commands/accounts";
+import { runBackfill } from "./commands/backfill";
 import { runCdxFilter } from "./commands/cdx-filter";
 import { runClassify } from "./commands/classify";
 import { runCrawls } from "./commands/crawls";
@@ -23,6 +24,7 @@ Usage
 Commands
   cdx-filter  Filter Common Crawl indexes for .docx URLs (Lambda)
   scrape      Download .docx files from Common Crawl
+  backfill    Filter and scrape every crawl, unattended (Lambda)
   extract     Extract text from DOCX files with docxir
   classify    Classify documents by type and topic (ML)
   crawls      List available CDX-filtered crawls from R2
@@ -40,6 +42,7 @@ Options
 Examples
   corpus crawls                        # List available crawls
   corpus scrape --crawl 3              # Scrape latest 3 crawls
+  corpus backfill --state state.json   # Filter and scrape every crawl, nonstop
   corpus extract -b 100                # Extract text
   corpus classify                      # Classify all pending
   corpus export --push                 # Push to HuggingFace
@@ -70,6 +73,9 @@ async function main() {
       break;
     case "scrape":
       await runScrape(commandArgs);
+      break;
+    case "backfill":
+      await runBackfill(commandArgs);
       break;
     case "extract":
       await runExtract(commandArgs);

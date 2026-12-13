@@ -1,0 +1,337 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CDX_FILTER_VERSION, ScrapeInterrupted } from "@docx-corpus/scraper";
+import { ConfigError } from "@docx-corpus/shared";
+import {
+  type BackfillDeps,
+  type BackfillOptions,
+  FAILURE_BACKOFF_MS,
+  type FilterResult,
+  failureBackoff,
+  fileStateStore,
+  MAX_FAILURE_BACKOFF_MS,
+  memoryStateStore,
+  PASS_INTERVAL_MS,
+  runBackfill,
+  runBackfillLoop,
+  type StateStore,
+  stopControl,
+} from "./commands/backfill";
+
+const CRAWLS = ["CC-MAIN-2026-12", "CC-MAIN-2026-08", "CC-MAIN-2026-04", "CC-MAIN-2025-51"];
+const [NEWEST = "", SECOND = "", THIRD = "", OLDEST = ""] = CRAWLS;
+
+interface HarnessOptions {
+  crawls?: () => Promise<string[]>;
+  filter?: (crawlId: string, call: number) => Promise<FilterResult>;
+  scrape?: BackfillDeps["scrape"];
+  state?: StateStore;
+  passesBeforeStop?: number;
+}
+
+function harness(options: HarnessOptions = {}) {
+  const events: string[] = [];
+  const sleeps: number[] = [];
+  const lines: string[] = [];
+  const errors: string[] = [];
+  const filterCalls = new Map<string, number>();
+  const stop = stopControl();
+  const state = options.state ?? memoryStateStore();
+  let clock = Date.UTC(2026, 11, 13);
+  let passes = 0;
+  const deps: BackfillDeps = {
+    listCrawls: options.crawls ?? (async () => [...CRAWLS]),
+    async filter(crawlId) {
+      events.push(`filter ${crawlId}`);
+      const call = (filterCalls.get(crawlId) ?? 0) + 1;
+      filterCalls.set(crawlId, call);
+      return options.filter ? options.filter(crawlId, call) : { shards: 3, missing: 0 };
+    },
+    async scrape(crawlId, onStopSignal) {
+      events.push(`scrape ${crawlId}`);
+      await options.scrape?.(crawlId, onStopSignal);
+    },
+    state,
+    stop,
+    async sleep(ms) {
+      sleeps.push(ms);
+      clock += ms;
+      if (ms === PASS_INTERVAL_MS && ++passes >= (options.passesBeforeStop ?? 1)) stop.stop();
+    },
+    now: () => clock,
+    log: (line) => lines.push(line),
+    logError: (line) => errors.push(line),
+  };
+  const run = (runOptions: BackfillOptions = {}) => runBackfillLoop(runOptions, deps);
+  return { deps, events, sleeps, lines, errors, stop, state, run };
+}
+
+const steps = (...crawls: string[]) => crawls.flatMap((id) => [`filter ${id}`, `scrape ${id}`]);
+const completedIds = async (state: StateStore) => Object.keys((await state.load()).completed);
+
+const dirs: string[] = [];
+async function tempDir() {
+  const dir = await mkdtemp(join(tmpdir(), "backfill-test-"));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+describe("runBackfillLoop", () => {
+  test("filters and then scrapes every crawl, newest first, and records each one complete", async () => {
+    const { run, events, state, lines } = harness();
+    expect(await run({ once: true })).toBe("complete");
+    expect(events).toEqual(steps(...CRAWLS));
+    const { completed } = await state.load();
+    expect(Object.keys(completed)).toEqual(CRAWLS);
+    expect(completed[NEWEST]).toEqual({
+      filterVersion: CDX_FILTER_VERSION,
+      completedAt: "2026-12-13T00:00:00.000Z",
+    });
+    expect(lines).toContain(
+      `2026-12-13T00:00:00.000Z backfill: ${NEWEST} complete in 0s: 3 CDX shards filtered, scraped`,
+    );
+    expect(lines.at(-1)).toBe(
+      "2026-12-13T00:00:00.000Z backfill: pass 1 done: 4 completed, 0 failed, 0 already complete",
+    );
+  });
+
+  test("skips crawls recorded complete under the current filter version and redoes older ones", async () => {
+    const state = memoryStateStore();
+    await state.save({
+      completed: {
+        [NEWEST]: { filterVersion: CDX_FILTER_VERSION, completedAt: "2026-12-01T00:00:00.000Z" },
+        [SECOND]: {
+          filterVersion: CDX_FILTER_VERSION - 1,
+          completedAt: "2026-01-01T00:00:00.000Z",
+        },
+        [OLDEST]: { filterVersion: CDX_FILTER_VERSION, completedAt: "2026-12-01T00:00:00.000Z" },
+      },
+    });
+    const { run, events } = harness({ state });
+    expect(await run({ once: true })).toBe("complete");
+    expect(events).toEqual(steps(SECOND, THIRD));
+    expect((await state.load()).completed[SECOND]?.filterVersion).toBe(CDX_FILTER_VERSION);
+  });
+
+  test("resumes from the state file after a restart, redoing only crawls that did not complete", async () => {
+    const path = join(await tempDir(), "nested", "state.json");
+    const first = harness({
+      state: fileStateStore(path),
+      scrape: async (crawlId) => {
+        if (crawlId === THIRD) throw new Error("3 records were not fetched");
+      },
+    });
+    expect(await first.run({ once: true })).toBe("failed");
+    expect(first.events).toEqual(steps(...CRAWLS));
+
+    const second = harness({ state: fileStateStore(path) });
+    expect(await second.run({ once: true })).toBe("complete");
+    expect(second.events).toEqual(steps(THIRD));
+    expect(await completedIds(fileStateStore(path))).toEqual([NEWEST, SECOND, OLDEST, THIRD]);
+    expect(await readdir(join(path, ".."))).toEqual(["state.json"]);
+  });
+
+  test("a crawl left with missing shards is not scraped or recorded, and is retried next pass", async () => {
+    const { run, events, sleeps, state, errors } = harness({
+      passesBeforeStop: 2,
+      filter: async (crawlId, call) => ({
+        shards: 3,
+        missing: crawlId === SECOND && call === 1 ? 2 : 0,
+      }),
+    });
+    expect(await run()).toBe("stopped");
+    expect(events).toEqual([
+      ...steps(NEWEST),
+      `filter ${SECOND}`,
+      ...steps(THIRD, OLDEST),
+      ...steps(SECOND),
+    ]);
+    expect(sleeps).toEqual([FAILURE_BACKOFF_MS, PASS_INTERVAL_MS, PASS_INTERVAL_MS]);
+    expect(await completedIds(state)).toEqual([NEWEST, THIRD, OLDEST, SECOND]);
+    expect(errors).toEqual([
+      `2026-12-13T00:00:00.000Z backfill: ${SECOND} failed after 0s: 2 of 3 CDX shards are ` +
+        "still missing after filtering, so it was not scraped. It is retried next pass.",
+    ]);
+  });
+
+  test("a failed filter or scrape backs off longer with each failure in a row and goes on", async () => {
+    const { run, events, sleeps, state } = harness({
+      filter: async (crawlId) => {
+        if (crawlId === NEWEST) throw new Error("cc-index.paths.gz returned 503");
+        return { shards: 3, missing: 0 };
+      },
+      scrape: async (crawlId) => {
+        if (crawlId === SECOND) throw new Error("CDX stream failed");
+      },
+    });
+    expect(await run({ once: true })).toBe("failed");
+    expect(events).toEqual([`filter ${NEWEST}`, ...steps(SECOND, THIRD, OLDEST)]);
+    expect(sleeps).toEqual([FAILURE_BACKOFF_MS, 2 * FAILURE_BACKOFF_MS]);
+    expect(await completedIds(state)).toEqual([THIRD, OLDEST]);
+  });
+
+  test("the backoff after failures in a row doubles up to its cap", () => {
+    expect([1, 2, 3, 4, 5, 6, 7].map(failureBackoff)).toEqual([
+      60_000, 120_000, 240_000, 480_000, 960_000, 1_800_000, 1_800_000,
+    ]);
+    expect(MAX_FAILURE_BACKOFF_MS).toBe(1_800_000);
+  });
+
+  test.each([
+    ["listing crawls", { crawls: () => Promise.reject(new ConfigError("bad")) }, []],
+    [
+      "filtering",
+      {
+        filter: async (crawlId: string) => {
+          if (crawlId === SECOND) throw new ConfigError("bad");
+          return { shards: 3, missing: 0 };
+        },
+      },
+      [...steps(NEWEST), `filter ${SECOND}`],
+    ],
+    [
+      "scraping",
+      {
+        scrape: async (crawlId: string) => {
+          if (crawlId === SECOND) throw new ConfigError("bad");
+        },
+      },
+      steps(NEWEST, SECOND),
+    ],
+  ])("a configuration error while %s stops the whole run", async (_, options, expected) => {
+    const { run, events, state, sleeps } = harness(options);
+    await expect(run()).rejects.toBeInstanceOf(ConfigError);
+    expect(events).toEqual(expected);
+    expect(sleeps).toEqual([]);
+    expect(await completedIds(state)).toEqual(expected.length > 0 ? [NEWEST] : []);
+  });
+
+  test("--from starts the first pass at that crawl, and later passes cover every crawl", async () => {
+    const { run, events } = harness({ passesBeforeStop: 2 });
+    expect(await run({ from: THIRD })).toBe("stopped");
+    expect(events).toEqual([...steps(THIRD, OLDEST), ...steps(NEWEST, SECOND)]);
+  });
+
+  test("--from a crawl Common Crawl does not list is a configuration error", async () => {
+    const { run, events } = harness();
+    await expect(run({ from: "CC-MAIN-1999-01", once: true })).rejects.toThrow(
+      "--from CC-MAIN-1999-01 is not a crawl Common Crawl lists",
+    );
+    expect(events).toEqual([]);
+  });
+
+  test("without --once, sleeps between passes and picks up a crawl Common Crawl added", async () => {
+    const lists = [CRAWLS.slice(1), CRAWLS];
+    const { run, events, sleeps } = harness({
+      passesBeforeStop: 2,
+      crawls: async () => lists.shift() ?? CRAWLS,
+    });
+    expect(await run()).toBe("stopped");
+    expect(events).toEqual([...steps(SECOND, THIRD, OLDEST), ...steps(NEWEST)]);
+    expect(sleeps).toEqual([PASS_INTERVAL_MS, PASS_INTERVAL_MS]);
+  });
+
+  test("a failed crawl list is retried after a backoff, but ends a --once run", async () => {
+    let calls = 0;
+    const flaky = async () => {
+      if (++calls === 1) throw new Error("collinfo.json returned 502");
+      return [NEWEST];
+    };
+    const { run, events, sleeps } = harness({ crawls: flaky });
+    expect(await run()).toBe("stopped");
+    expect(events).toEqual(steps(NEWEST));
+    expect(sleeps).toEqual([FAILURE_BACKOFF_MS, PASS_INTERVAL_MS]);
+
+    calls = 0;
+    const once = harness({ crawls: flaky });
+    await expect(once.run({ once: true })).rejects.toThrow("collinfo.json returned 502");
+  });
+
+  test("a stop during a scrape reaches the scrape, and no further crawl starts", async () => {
+    let scrapeStopped = false;
+    const { run, events, state, stop } = harness({
+      scrape: async (_, onStopSignal) => {
+        onStopSignal(() => {
+          scrapeStopped = true;
+        });
+        stop.stop();
+        throw new ScrapeInterrupted("Stopped. Records in flight finished and were recorded.");
+      },
+    });
+    expect(await run()).toBe("stopped");
+    expect(scrapeStopped).toBe(true);
+    expect(events).toEqual(steps(NEWEST));
+    expect(await completedIds(state)).toEqual([]);
+  });
+
+  test("a stop during filtering leaves the filter's invocations to finish and scrapes nothing", async () => {
+    const { run, events, stop } = harness({
+      filter: () => {
+        setTimeout(() => stop.stop(), 1);
+        return new Promise(() => {});
+      },
+    });
+    expect(await run()).toBe("stopped");
+    expect(events).toEqual([`filter ${NEWEST}`]);
+  });
+
+  test("a stop that comes before the scrape subscribes still reaches it", () => {
+    const stop = stopControl();
+    stop.stop();
+    let reached = false;
+    stop.onStop(() => {
+      reached = true;
+    });
+    expect(reached).toBe(true);
+  });
+});
+
+describe("fileStateStore", () => {
+  test("starts empty when the file does not exist", async () => {
+    const store = fileStateStore(join(await tempDir(), "state.json"));
+    expect(await store.load()).toEqual({ completed: {} });
+  });
+
+  test("refuses a file that is not a backfill state file", async () => {
+    const dir = await tempDir();
+    for (const [name, text] of [
+      ["broken.json", "{"],
+      ["wrong.json", JSON.stringify({ completed: { [NEWEST]: { filterVersion: "2" } } })],
+    ] as const) {
+      await Bun.write(join(dir, name), text);
+      await expect(fileStateStore(join(dir, name)).load()).rejects.toBeInstanceOf(ConfigError);
+    }
+  });
+});
+
+describe("runBackfill", () => {
+  test("refuses an R2_ENDPOINT, since the Lambdas write to their own bucket", async () => {
+    const env = {
+      DATABASE_URL: "postgres://unused",
+      R2_ACCESS_KEY_ID: "key",
+      R2_SECRET_ACCESS_KEY: "secret",
+      R2_ENDPOINT: "http://localhost:9000",
+    };
+    const saved = Object.entries(env).map(([k]) => [k, process.env[k]] as const);
+    Object.assign(process.env, env);
+    try {
+      await expect(runBackfill(["--once"])).rejects.toThrow("unset R2_ENDPOINT to backfill");
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  test("rejects a concurrency that is not a positive integer", async () => {
+    await expect(runBackfill(["--filter-concurrency", "0"])).rejects.toThrow(
+      "--filter-concurrency must be a positive integer",
+    );
+  });
+});

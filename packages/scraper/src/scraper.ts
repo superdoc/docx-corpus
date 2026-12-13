@@ -323,7 +323,7 @@ function stoppedCleanly() {
   );
 }
 
-const defaultDeps: ScrapeDeps = {
+export const defaultScrapeDeps: ScrapeDeps = {
   createDb,
   createStorage: createR2Storage,
   createSource: (storage, r2, { config, lambda }) => {
@@ -355,7 +355,7 @@ function keepBunAliveWhileAsyncGeneratorsRun(): () => void {
   return () => clearInterval(timer);
 }
 
-export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultDeps) {
+export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultScrapeDeps) {
   const { config, verbose, force, retryFailed, allowPartial, crawlIds, version } = options;
   const startTime = Date.now();
   const { r2 } = config;

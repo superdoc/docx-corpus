@@ -27,4 +27,4 @@ export {
   r2IncomingBucketFor,
   type StagedObject,
 } from "./incoming";
-export { ScrapeInterrupted, scrape } from "./scraper";
+export { defaultScrapeDeps, processStopSignals, ScrapeInterrupted, scrape } from "./scraper";

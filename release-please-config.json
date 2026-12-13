@@ -3,6 +3,7 @@
   "release-type": "node",
   "include-component-in-tag": false,
   "bump-minor-pre-major": true,
+  "skip-changelog": true,
   "last-release-sha": "044d72596b273ae54ecc2277b4ca5777942b2864",
   "packages": {
     ".": {}

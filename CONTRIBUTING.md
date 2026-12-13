@@ -1,6 +1,6 @@
 # Contributing
 
-Requires Bun, Node `^22.22.1 || >=24.11.0`, Git 2.32 or later, and uv for `bun run check:python`. [PRODUCT.md](PRODUCT.md) says what belongs in this project.
+Requires Bun, Node `^22.22.1 || >=24.11.0`, Git 2.32 or later, and uv for `bun run check:python`.
 
 ## Verify
 

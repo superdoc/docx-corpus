@@ -1,4 +1,5 @@
 import { SQL } from "bun";
+import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
 import { CATALOG, UPLOADED } from "./document-sets";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
@@ -6,11 +7,7 @@ import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
 const DOCUMENT_STATUSES = ["uploaded", "failed", "duplicate", "removed"] as const;
 type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
-const QUARANTINE_MESSAGES = [
-  "stored file is truncated: no end of central directory",
-  "stored file is corrupt: zip integrity check failed",
-  "stored file is corrupt: unexpected bytes after the zip archive",
-] as const;
+const QUARANTINE_MESSAGES = Object.values(QUARANTINED);
 
 const QUARANTINE_LIST = QUARANTINE_MESSAGES.map((m) => `'${m.replaceAll("'", "''")}'`).join(", ");
 

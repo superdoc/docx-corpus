@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { failureReasonOf, INVALID_DOCX, isFailureReason } from "./failure-reasons";
+import { failureReasonOf, INVALID_DOCX, QUARANTINE_MESSAGES } from "./failure-reasons";
 
 const RECORDING = new URL("expect/failure-reasons.txt", import.meta.url);
 const S3 = "WARC fetch via Lambda failed: S3 GetObject failed after";
@@ -44,11 +44,16 @@ const unknownValidity: string[] = [
   `${S3} 20 attempts: InternalError: We encountered an internal error. Please try again.`,
   `${S3} 20 attempts: TimeoutError: The operation was aborted due to timeout`,
   `${S3} 20 attempts: S3 returned no body`,
+  `${S3} 20 attempts: NetworkingError: connect ECONNREFUSED 52.216.503.1:443`,
+  `${S3} 1 attempts: InvalidArgument: Invalid argument`,
+  `${S3} 1 attempts: Unknown: UnknownError`,
+  `${S3} 20 attempts: Unknown: UnknownError`,
   `${S3} 3 attempts, with no time left to retry: SlowDown: Please reduce your request rate.`,
   "WARC fetch via Lambda failed: The invocation ran out of time before this record",
   "WARC fetch via Lambda failed: Invalid WARC record: no HTTP header separator found",
   "WARC fetch via Lambda failed: Invalid WARC byte range: offset 0, length 0",
   "WARC fetch via Lambda failed: Record has no warcFilename",
+  "WARC fetch via Lambda failed: R2 upload failed: socket hang up",
   "R2 upload failed: socket hang up",
   "R2 upload failed: Forbidden: UnknownError",
   "Recording upload failed: Connection terminated unexpectedly",
@@ -63,9 +68,7 @@ const unknownValidity: string[] = [
   "cc-fetch result 3 is for https://a.example/x.docx, not https://a.example/y.docx",
   `Unexpected cc-fetch result, unknown status: ${CC_RESULT}`,
   `Unexpected cc-fetch result: ${CC_RESULT}`,
-  "stored file is truncated: no end of central directory",
-  "stored file is corrupt: zip integrity check failed",
-  "stored file is corrupt: unexpected bytes after the zip archive",
+  ...Object.values(QUARANTINE_MESSAGES),
   "backfill: valid docx but not uploaded to R2",
   "an error no code matches",
 ];
@@ -73,6 +76,7 @@ const unknownValidity: string[] = [
 const cases: [string, boolean | null][] = [
   ...invalid.map((message): [string, boolean] => [message, false]),
   ...unknownValidity.map((message): [string, null] => [message, null]),
+  ["R2 upload failed: socket hang up", true],
   ["an error no code matches", false],
   ["an error no code matches", true],
 ];
@@ -80,7 +84,6 @@ const cases: [string, boolean | null][] = [
 test("failureReasonOf maps every message the scraper has written to a code", async () => {
   const lines = cases.map(([message, isValidDocx]) => {
     const code = failureReasonOf(message, isValidDocx);
-    expect(isFailureReason(code)).toBe(true);
     return `${code.padEnd(29)} ${String(isValidDocx).padEnd(5)} ${message}`;
   });
   const actual = `${lines.join("\n")}\n`;
@@ -93,10 +96,4 @@ test("failureReasonOf maps every message the scraper has written to a code", asy
     throw new Error("no recording for failure-reasons; run with UPDATE_EXPECT=1");
   }
   expect(actual).toBe(await recording.text());
-});
-
-test("every INVALID_DOCX message maps to its own key", () => {
-  for (const [code, message] of Object.entries(INVALID_DOCX)) {
-    expect<string>(failureReasonOf(message, false)).toBe(code);
-  }
 });

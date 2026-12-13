@@ -53,8 +53,8 @@ INSERT INTO failure_reasons (code, category, retryable, description) VALUES
   ('stored_corrupt_integrity', 'legacy', false, 'A stored file fails the zip integrity check (migration 014)'),
   ('stored_excess_bytes', 'legacy', false, 'A stored file has unexpected bytes after the zip archive (migration 014)'),
   ('legacy_not_uploaded', 'legacy', true, 'A valid docx a backfill found was never uploaded'),
-  ('legacy_unclassified_valid', 'legacy', true, 'An old failure no code matches, not known to be invalid'),
-  ('legacy_unclassified_invalid', 'legacy', false, 'An old failure no code matches, on content known to be invalid')
+  ('legacy_unclassified_valid', 'legacy', true, 'A failure message no other code matches, on content not known to be invalid'),
+  ('legacy_unclassified_invalid', 'legacy', false, 'A failure message no other code matches, on content known to be invalid')
 ON CONFLICT (code) DO NOTHING;
 
 COMMIT;

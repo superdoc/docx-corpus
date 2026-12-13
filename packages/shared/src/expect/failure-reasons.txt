@@ -41,13 +41,18 @@ warc_not_found                null  WARC fetch via Lambda failed: S3 GetObject f
 warc_http_error               null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: InternalError: We encountered an internal error. Please try again.
 warc_network                  null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: TimeoutError: The operation was aborted due to timeout
 warc_network                  null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: S3 returned no body
+warc_network                  null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: NetworkingError: connect ECONNREFUSED 52.216.503.1:443
+warc_http_error               null  WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: InvalidArgument: Invalid argument
+warc_forbidden                null  WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: Unknown: UnknownError
+warc_http_error               null  WARC fetch via Lambda failed: S3 GetObject failed after 20 attempts: Unknown: UnknownError
 deadline_exceeded             null  WARC fetch via Lambda failed: S3 GetObject failed after 3 attempts, with no time left to retry: SlowDown: Please reduce your request rate.
 deadline_exceeded             null  WARC fetch via Lambda failed: The invocation ran out of time before this record
 warc_unparseable              null  WARC fetch via Lambda failed: Invalid WARC record: no HTTP header separator found
 warc_unparseable              null  WARC fetch via Lambda failed: Invalid WARC byte range: offset 0, length 0
 warc_unparseable              null  WARC fetch via Lambda failed: Record has no warcFilename
-store_failed                  null  R2 upload failed: socket hang up
-store_failed                  null  R2 upload failed: Forbidden: UnknownError
+stage_upload_failed           null  WARC fetch via Lambda failed: R2 upload failed: socket hang up
+stage_upload_failed           null  R2 upload failed: socket hang up
+stage_upload_failed           null  R2 upload failed: Forbidden: UnknownError
 record_failed                 null  Recording upload failed: Connection terminated unexpectedly
 source_unavailable            null  The scrape stopped before this record's cc-fetch invocation
 source_unavailable            null  cc-fetch Lambda failed: Task timed out after 300.00 seconds
@@ -65,5 +70,6 @@ stored_corrupt_integrity      null  stored file is corrupt: zip integrity check 
 stored_excess_bytes           null  stored file is corrupt: unexpected bytes after the zip archive
 legacy_not_uploaded           null  backfill: valid docx but not uploaded to R2
 legacy_unclassified_valid     null  an error no code matches
+store_failed                  true  R2 upload failed: socket hang up
 legacy_unclassified_invalid   false an error no code matches
 legacy_unclassified_valid     true  an error no code matches

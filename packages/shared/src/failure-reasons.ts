@@ -53,13 +53,6 @@ export const INVALID_DOCX = {
 
 export type InvalidDocx = keyof typeof INVALID_DOCX;
 
-const THROTTLE_ERROR =
-  /\bSlowDown\b|\bSlow Down\b|\b503\b|\b429\b|Throttl|TooManyRequests|RequestLimitExceeded|ServiceUnavailable|Rate exceeded|reduce your request rate|ran out of time/i;
-
-export function isThrottleError(message: string): boolean {
-  return THROTTLE_ERROR.test(message);
-}
-
 export function reasonForHttpStatus(status: number): FailureReason {
   if (status === 403) return "warc_forbidden";
   if (status === 429 || status === 503) return "warc_throttled";
@@ -67,22 +60,23 @@ export function reasonForHttpStatus(status: number): FailureReason {
   return "warc_http_error";
 }
 
-const EXACT: Record<string, FailureReason> = {
-  "stored file is truncated: no end of central directory": "stored_truncated",
-  "stored file is corrupt: zip integrity check failed": "stored_corrupt_integrity",
-  "stored file is corrupt: unexpected bytes after the zip archive": "stored_excess_bytes",
-};
+export const QUARANTINE_MESSAGES = {
+  stored_truncated: "stored file is truncated: no end of central directory",
+  stored_corrupt_integrity: "stored file is corrupt: zip integrity check failed",
+  stored_excess_bytes: "stored file is corrupt: unexpected bytes after the zip archive",
+} as const satisfies Partial<Record<FailureReason, string>>;
 
 const PREFIXES: [string, FailureReason][] = [
-  ...Object.entries(INVALID_DOCX).flatMap(([code, message]): [string, FailureReason][] =>
-    isFailureReason(code) ? [[message, code]] : [],
+  ...Object.entries({ ...INVALID_DOCX, ...QUARANTINE_MESSAGES }).flatMap(
+    ([code, message]): [string, FailureReason][] =>
+      isFailureReason(code) ? [[message, code]] : [],
   ),
   ["Not a valid ZIP", "invalid_not_zip"],
   ["Missing [Content_Types].xml", "invalid_no_content_types"],
   ["Missing word/document.xml", "invalid_no_document"],
   ["File is truncated: Common Crawl cut the record short", "invalid_warc_truncated"],
   ["backfill: valid docx but not uploaded", "legacy_not_uploaded"],
-  ["R2 upload failed", "store_failed"],
+  ["WARC fetch via Lambda failed: R2 upload failed", "stage_upload_failed"],
   ["Recording upload failed", "record_failed"],
   ["The scrape stopped before this record's cc-fetch invocation", "source_unavailable"],
   ["cc-fetch Lambda failed", "source_unavailable"],
@@ -107,27 +101,33 @@ const WITH_HTTP_STATUS = [
   /^Common Crawl kept refusing WARC requests \(last HTTP (\d{3})\)/,
 ];
 
-const LAMBDA_READ = /^WARC fetch via Lambda failed: S3 GetObject failed after \d+ attempts: (.*)$/s;
+const LAMBDA_READ =
+  /^WARC fetch via Lambda failed: S3 GetObject failed after (\d+) attempts: (.*)$/s;
 
-function lambdaReadReason(error: string): FailureReason {
-  if (isThrottleError(error)) return "warc_throttled";
+const S3_THROTTLE =
+  /^(?:SlowDown|Throttl\w*|TooManyRequests\w*|RequestLimitExceeded|ServiceUnavailable)\b|\(HTTP (?:429|503)\)$/;
+
+function lambdaReadReason(attempts: number, error: string): FailureReason {
+  if (S3_THROTTLE.test(error)) return "warc_throttled";
   if (/^(?:Forbidden|AccessDenied)\b/.test(error)) return "warc_forbidden";
   if (/^(?:NoSuchKey|NotFound|InvalidRange)\b/.test(error)) return "warc_not_found";
+  if (/^Unknown\b/.test(error)) return attempts === 1 ? "warc_forbidden" : "warc_http_error";
   if (/^InternalError\b|\(HTTP 5\d\d\)$/.test(error)) return "warc_http_error";
-  return "warc_network";
+  return attempts === 1 ? "warc_http_error" : "warc_network";
 }
 
 export function failureReasonOf(message: string, isValidDocx: boolean | null): FailureReason {
-  const exact = EXACT[message];
-  if (exact) return exact;
+  if (message.startsWith("R2 upload failed")) {
+    return isValidDocx === null ? "stage_upload_failed" : "store_failed";
+  }
   for (const [prefix, code] of PREFIXES) if (message.startsWith(prefix)) return code;
   for (const [pattern, code] of PATTERNS) if (pattern.test(message)) return code;
   for (const pattern of WITH_HTTP_STATUS) {
     const status = pattern.exec(message)?.[1];
     if (status !== undefined) return reasonForHttpStatus(Number(status));
   }
-  const lambdaRead = LAMBDA_READ.exec(message)?.[1];
-  if (lambdaRead !== undefined) return lambdaReadReason(lambdaRead);
+  const lambdaRead = LAMBDA_READ.exec(message);
+  if (lambdaRead) return lambdaReadReason(Number(lambdaRead[1]), lambdaRead[2] ?? "");
   if (message.startsWith("WARC fetch timed out after")) return "warc_network";
   return isValidDocx === false ? "legacy_unclassified_invalid" : "legacy_unclassified_valid";
 }

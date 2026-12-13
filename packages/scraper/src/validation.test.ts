@@ -257,7 +257,8 @@ describe("inspectDocx", () => {
       code: "invalid_warc_truncated",
       error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
     });
-    expect(check.valid || failureReasonOf(check.error, false)).toBe("invalid_warc_truncated");
+    if (check.valid) throw new Error("expected the record to be rejected");
+    expect(failureReasonOf(check.error, false)).toBe("invalid_warc_truncated");
   });
 
   test("hashes a valid docx", async () => {

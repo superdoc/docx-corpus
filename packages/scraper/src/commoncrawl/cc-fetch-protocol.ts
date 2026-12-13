@@ -1,7 +1,5 @@
 import { isCrawlId } from "./cdx-filter-protocol";
 
-export { isThrottleError } from "@docx-corpus/shared/failure-reasons";
-
 export const CC_FETCH_FUNCTION = "cc-fetch";
 export const CC_FETCH_MAX_RECORDS = 50;
 
@@ -58,6 +56,13 @@ export const THROTTLE_ERROR_NAMES: ReadonlySet<string> = new Set([
   "RequestLimitExceeded",
   "ServiceUnavailable",
 ]);
+
+const THROTTLE_ERROR =
+  /\bSlowDown\b|\bSlow Down\b|\b503\b|\b429\b|Throttl|TooManyRequests|RequestLimitExceeded|ServiceUnavailable|Rate exceeded|reduce your request rate|ran out of time/i;
+
+export function isThrottleError(message: string): boolean {
+  return THROTTLE_ERROR.test(message);
+}
 
 export const stagingKey = (sha256: string, id: string) => `incoming/${sha256}/${id}.docx`;
 

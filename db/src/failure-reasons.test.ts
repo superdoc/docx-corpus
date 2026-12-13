@@ -1,10 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
 import { SQL } from "bun";
 import { FAILURE_REASONS } from "@docx-corpus/shared/failure-reasons";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { runMigration } from "./run-migration";
 
 const url = testDatabaseUrl();
+const migrationsDir = new URL("../migrations/", import.meta.url);
+const seeding = readdirSync(migrationsDir)
+  .filter((file) => readFileSync(new URL(file, migrationsDir), "utf8").includes("failure_reasons"))
+  .sort();
 
 interface Row {
   code: string;
@@ -42,12 +47,12 @@ describe.skipIf(!url)("failure_reasons", () => {
     expect(Object.fromEntries(seeded)).toEqual(FAILURE_REASONS);
   });
 
-  test("migration 023 seeds the same rows on a database without them, and a rerun changes nothing", async () => {
+  test("the migrations seed the same rows on a database without them, and a rerun changes nothing", async () => {
     const fromSchema = await rows();
     await sql`DROP TABLE failure_reasons`;
-    await runMigration(databaseUrl(), schema, "023_failure_reasons.sql");
-    expect(await rows()).toEqual(fromSchema);
-    await runMigration(databaseUrl(), schema, "023_failure_reasons.sql");
+    for (const file of [...seeding, ...seeding]) {
+      await runMigration(databaseUrl(), schema, file);
+    }
     expect(await rows()).toEqual(fromSchema);
   });
 

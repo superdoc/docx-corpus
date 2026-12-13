@@ -58,6 +58,11 @@ describe.skipIf(!url)("labels", () => {
     await expect(sql`UPDATE labels SET type = 'forms'`).rejects.toThrow(/append-only/);
   });
 
+  test("reject deleting a label", async () => {
+    await insert("classifier", "legal", 0.8);
+    await expect(sql`DELETE FROM labels`).rejects.toThrow(/append-only/);
+  });
+
   const insertRow = (columns: Record<string, string | number | null>) => {
     const row = { document_id: "doc-1", labeler: "x", taxonomy_version: "2.0.0", ...columns };
     return sql`INSERT INTO labels ${sql(row)}`;
@@ -112,9 +117,13 @@ describe.skipIf(!url)("labels", () => {
     );
   });
 
-  test("reject a blank labeler or taxonomy version", async () => {
+  test("reject a blank or whitespace labeler or taxonomy version", async () => {
     await expect(insertRow({ type: "legal", labeler: "" })).rejects.toThrow(/named_labeler/);
     await expect(insertRow({ type: "legal", taxonomy_version: "" })).rejects.toThrow(
+      /named_labeler/,
+    );
+    await expect(insertRow({ type: "legal", labeler: " \t" })).rejects.toThrow(/named_labeler/);
+    await expect(insertRow({ type: "legal", taxonomy_version: "  " })).rejects.toThrow(
       /named_labeler/,
     );
   });

@@ -2,9 +2,10 @@
 --
 -- Adds labels, which keeps every label each labeler (the classifier, an LLM,
 -- a judge, a person) produced, with who produced it, the taxonomy version, a
--- confidence per axis and what the labeler saw. Nothing updates a label, so
--- relabeling a document no longer loses the label it had. It has room for the
--- issuer axis, secondary labels and the template flag of the next taxonomy.
+-- confidence per axis and what the labeler saw. Nothing updates or deletes a
+-- label, except deleting its document, so relabeling a document no longer
+-- loses the label it had. It has room for the issuer axis, secondary labels
+-- and the template flag of the next taxonomy.
 --
 -- documents' label columns stay as they are and keep each document's current
 -- label, so readers don't change. Import the labels they already hold with
@@ -56,21 +57,24 @@ CREATE TABLE IF NOT EXISTS labels (
       AND (topic_confidence IS NULL OR topic IS NOT NULL)
       AND (issuer_confidence IS NULL OR issuer IS NOT NULL)
     ),
-    CONSTRAINT named_labeler CHECK (labeler <> '' AND taxonomy_version <> '')
+    CONSTRAINT named_labeler CHECK (labeler ~ '\S' AND taxonomy_version ~ '\S')
 );
 
 CREATE INDEX IF NOT EXISTS idx_labels_document_id ON labels(document_id);
 
-CREATE OR REPLACE FUNCTION reject_label_update()
+CREATE OR REPLACE FUNCTION reject_label_change()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
+    RETURN OLD;
+  END IF;
   RAISE EXCEPTION 'labels are append-only: insert a new label instead of changing label %', OLD.id;
 END;
 $$;
 
 CREATE OR REPLACE TRIGGER labels_append_only
-BEFORE UPDATE ON labels
-FOR EACH ROW EXECUTE FUNCTION reject_label_update();
+BEFORE UPDATE OR DELETE ON labels
+FOR EACH ROW EXECUTE FUNCTION reject_label_change();
 
 COMMIT;
 

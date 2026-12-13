@@ -178,9 +178,10 @@ CREATE INDEX IF NOT EXISTS idx_document_fonts_status
   ON document_fonts(scan_status);
 
 -- Every label any labeler produced, one row per document per labeling, never
--- updated. documents' label columns keep holding each document's current
--- label; ml/classify.py writes both in one transaction. The codes are those of
--- the taxonomy file whose version is taxonomy_version.
+-- updated, and deleted only with its document. documents' label columns keep
+-- holding each document's current label; ml/classify.py writes both in one
+-- transaction. The codes are those of the taxonomy file whose version is
+-- taxonomy_version.
 CREATE TABLE IF NOT EXISTS labels (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -219,21 +220,24 @@ CREATE TABLE IF NOT EXISTS labels (
       AND (topic_confidence IS NULL OR topic IS NOT NULL)
       AND (issuer_confidence IS NULL OR issuer IS NOT NULL)
     ),
-    CONSTRAINT named_labeler CHECK (labeler <> '' AND taxonomy_version <> '')
+    CONSTRAINT named_labeler CHECK (labeler ~ '\S' AND taxonomy_version ~ '\S')
 );
 
 CREATE INDEX IF NOT EXISTS idx_labels_document_id ON labels(document_id);
 
-CREATE OR REPLACE FUNCTION reject_label_update()
+CREATE OR REPLACE FUNCTION reject_label_change()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
+    RETURN OLD;
+  END IF;
   RAISE EXCEPTION 'labels are append-only: insert a new label instead of changing label %', OLD.id;
 END;
 $$;
 
 CREATE OR REPLACE TRIGGER labels_append_only
-BEFORE UPDATE ON labels
-FOR EACH ROW EXECUTE FUNCTION reject_label_update();
+BEFORE UPDATE OR DELETE ON labels
+FOR EACH ROW EXECUTE FUNCTION reject_label_change();
 
 -- One row per file in db/migrations/ that `corpus db migrate` ran or recorded
 -- with --baseline, with the SHA-256 of the file it ran.

@@ -356,6 +356,43 @@ describe("lambdaSource", () => {
     expect(admission.state().limit).toBe(3);
   });
 
+  test("after records fail under throttling, recovers through invocations the Lambda retried past throttling", async () => {
+    const admission = createAdmission({ max: 4, backOffOn: "overloaded" });
+    let failing = true;
+    const source = lambdaSource({
+      invoke: async (request) => {
+        await Bun.sleep(1);
+        if (!failing) return { ...existsAll(request), throttles: 7 };
+        return {
+          results: request.records.map(({ url }) => ({
+            url,
+            status: "fetch_failed",
+            error: "S3 GetObject failed after 13 attempts, with no time left to retry: SlowDown",
+          })),
+          throttles: 13,
+        };
+      },
+      staging,
+      invocations: 4,
+      batchSize: 1,
+      lingerMs: 1,
+      admission,
+    });
+    const fetchAll = (n: number) =>
+      Promise.allSettled(
+        Array.from({ length: n }, (_, i) =>
+          source.fetch(record(`https://a.example/${i}.docx`), fetchOptions),
+        ),
+      );
+    await fetchAll(4);
+    expect(admission.state().limit).toBe(2);
+    failing = false;
+    await fetchAll(2);
+    expect(admission.state().limit).toBe(3);
+    await fetchAll(3);
+    expect(admission.state().limit).toBe(4);
+  });
+
   test("keeps every invocation in flight when the Lambda retried past throttling", async () => {
     let inFlight = 0;
     let maxInFlight = 0;

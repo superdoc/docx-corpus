@@ -52,18 +52,61 @@ describe("createAdmission", () => {
     expect(admission.state().limit).toBe(2);
   });
 
-  test("with backOffOn overloaded, throttled requests that succeeded hold the limit without halving it", async () => {
+  test("with backOffOn overloaded, throttled requests that succeeded never halve the limit and count toward growing it back", async () => {
     const admission = createAdmission({ max: 4, backOffOn: "overloaded" });
     releaseAll(await take(admission, 4), "congested");
     expect(admission.state().limit).toBe(4);
     releaseAll(await take(admission, 4), "overloaded");
     expect(admission.state().limit).toBe(2);
-    releaseAll(await take(admission, 1), "clear");
-    releaseAll(await take(admission, 2), "congested");
-    releaseAll(await take(admission, 1), "clear");
+    releaseAll(await take(admission, 1), "congested");
     expect(admission.state().limit).toBe(2);
     releaseAll(await take(admission, 1), "clear");
     expect(admission.state().limit).toBe(3);
+    releaseAll(await take(admission, 3), "congested");
+    expect(admission.state().limit).toBe(4);
+  });
+
+  test("with backOffOn overloaded, an overload still halves the limit and restarts the round", async () => {
+    const admission = createAdmission({ max: 8, backOffOn: "overloaded" });
+    releaseAll(await take(admission, 1), "overloaded");
+    expect(admission.state().limit).toBe(4);
+    releaseAll(await take(admission, 3), "congested");
+    releaseAll(await take(admission, 1), "overloaded");
+    releaseAll(await take(admission, 1), "congested");
+    expect(admission.state().limit).toBe(2);
+    releaseAll(await take(admission, 1), "congested");
+    expect(admission.state().limit).toBe(3);
+  });
+
+  test("by default, a throttled request restarts the round of clear requests the limit grows after", async () => {
+    const admission = createAdmission({ max: 4 });
+    releaseAll(await take(admission, 1), "congested");
+    expect(admission.state().limit).toBe(2);
+    releaseAll(await take(admission, 1), "clear");
+    releaseAll(await take(admission, 1), "congested");
+    expect(admission.state().limit).toBe(1);
+    releaseAll(await take(admission, 1), "clear");
+    expect(admission.state().limit).toBe(2);
+  });
+
+  test("with backOffOn overloaded, throttled requests that succeeded do not reset the growing pause", async () => {
+    const { now, sleep } = fakeClock();
+    const admission = createAdmission({
+      max: 4,
+      backOffOn: "overloaded",
+      pauseMs: 10_000,
+      maxPauseMs: 40_000,
+      now,
+      sleep,
+      random: () => 0,
+    });
+    const pauses: number[] = [];
+    const releases: Congestion[] = ["overloaded", "congested", "overloaded", "clear", "overloaded"];
+    for (const congestion of releases) {
+      releaseAll(await take(admission, 1), congestion);
+      if (congestion === "overloaded") pauses.push(admission.state().pausedForMs);
+    }
+    expect(pauses).toEqual([5_000, 10_000, 5_000]);
   });
 
   test("never drops below min", async () => {

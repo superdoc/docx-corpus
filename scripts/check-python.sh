@@ -3,18 +3,24 @@ set -eu
 cd "$(dirname "$0")/.."
 
 files() {
-  git -c core.quotePath=false ls-files --cached --others --exclude-standard -- "$@" | while IFS= read -r file; do
+  listed=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard -- "$@")
+  printf '%s\n' "$listed" | while IFS= read -r file; do
     if [ -f "$file" ]; then printf '%s\n' "$file"; fi
   done | sort
 }
 
 projects=$(files ':(glob)**/uv.lock' | sed 's|/uv\.lock$||')
+tests=$(files ':(glob)**/test_*.py')
+if [ -z "$projects" ] || [ -z "$tests" ]; then
+  echo "check-python.sh found no uv projects or no test_*.py files" >&2
+  exit 1
+fi
 
 uv run --project ml --locked ruff check
 uv run --project ml --locked ruff format --check
 uv run --project ml --locked pyright
 
-files ':(glob)**/test_*.py' | while IFS= read -r test; do
+printf '%s\n' "$tests" | while IFS= read -r test; do
   project=
   for dir in $projects; do
     case $test in "$dir"/*) if [ ${#dir} -gt ${#project} ]; then project=$dir; fi ;; esac

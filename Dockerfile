@@ -15,8 +15,10 @@ COPY packages/shared/package.json ./packages/shared/
 COPY packages/scraper/package.json ./packages/scraper/
 COPY packages/extractor/package.json ./packages/extractor/
 COPY apps/api/package.json ./apps/api/
+COPY apps/cc-fetch/package.json ./apps/cc-fetch/
 COPY apps/cdx-filter/package.json ./apps/cdx-filter/
 COPY apps/cli/package.json ./apps/cli/
+COPY apps/files/package.json ./apps/files/
 COPY apps/site/package.json ./apps/site/
 
 # Install runtime TS dependencies only

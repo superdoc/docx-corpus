@@ -1,0 +1,67 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dir, "..");
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
+function pushPaths(workflow: string): string[] {
+  const parsed: unknown = Bun.YAML.parse(readFileSync(join(ROOT, workflow), "utf8"));
+  const on = isRecord(parsed) ? parsed.on : undefined;
+  const push = isRecord(on) ? on.push : undefined;
+  return isRecord(push) ? strings(push.paths) : [];
+}
+
+function workerEntrypoint(app: string): string {
+  const config: unknown = Bun.TOML.parse(readFileSync(join(ROOT, app, "wrangler.toml"), "utf8"));
+  const main = isRecord(config) ? config.main : undefined;
+  if (typeof main !== "string") throw new Error(`${app}/wrangler.toml has no main`);
+  return `${app}/${main}`;
+}
+
+async function localImports(entrypoint: string): Promise<string[]> {
+  const build = await Bun.build({
+    entrypoints: [join(ROOT, entrypoint)],
+    root: ROOT,
+    target: "browser",
+    external: ["cloudflare:*"],
+    metafile: true,
+    throw: true,
+  });
+  return Object.keys(build.metafile?.inputs ?? {}).filter((path) => !path.includes("node_modules"));
+}
+
+test.each([
+  [".github/workflows/deploy-worker.yml", "apps/api"],
+  [".github/workflows/deploy-files.yml", "apps/files"],
+])("%s deploys on a change to any file its Worker bundles", async (workflow, app) => {
+  const entrypoint = workerEntrypoint(app);
+  const filters = pushPaths(workflow).map((pattern) => new Bun.Glob(pattern));
+  const imports = await localImports(entrypoint);
+  expect(imports).toContain(entrypoint);
+  expect(imports.filter((path) => !filters.some((filter) => filter.match(path)))).toEqual([]);
+});
+
+test("the Dockerfile copies the package.json of every workspace before bun install", () => {
+  const manifest: unknown = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const workspaces = strings(isRecord(manifest) ? manifest.workspaces : undefined).flatMap(
+    (pattern) =>
+      pattern.endsWith("/*")
+        ? [...new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: ROOT })].map((path) =>
+            path.slice(0, -"/package.json".length),
+          )
+        : [pattern],
+  );
+  const copied = [
+    ...readFileSync(join(ROOT, "Dockerfile"), "utf8").matchAll(/^COPY (\S+)\/package\.json /gm),
+  ].flatMap((match) => match[1] ?? []);
+  const sorted = (dirs: string[]) => dirs.toSorted((a, b) => a.localeCompare(b));
+  expect(sorted(copied)).toEqual(sorted(workspaces));
+});

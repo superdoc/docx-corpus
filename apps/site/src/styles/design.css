@@ -470,6 +470,14 @@ body.wide main,
 body.wide .site-footer {
   max-width: 960px;
 }
+body.home main {
+  max-width: none;
+  padding: 0;
+}
+body.home .site-header,
+body.home .site-footer {
+  max-width: 1312px;
+}
 
 /* Prose measure utility. Apply to a section/div that holds paragraphs, lists,
    or other reading content. Constrains line length to ~640px (~70-80ch) for

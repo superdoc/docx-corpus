@@ -14,6 +14,7 @@ export interface Props {
   structuredData?: object;
   active?: 'dataset' | 'classification' | 'quality' | 'download' | null;
   crumb?: { name: string; path?: string }[];
+  bare?: boolean;
 }
 
 const {
@@ -26,6 +27,7 @@ const {
   structuredData,
   active = null,
   crumb,
+  bare = false,
 } = Astro.props;
 
 const canonical = absoluteUrl(canonicalPath);
@@ -71,7 +73,7 @@ const structuredDataJson = structuredData && JSON.stringify(structuredData).repl
       <script type="application/ld+json" set:html={structuredDataJson} />
     )}
   </head>
-  <body class="wide">
+  <body class={bare ? 'wide home' : 'wide'}>
     <script>
       import { installGrowthAttribution } from '../lib/growth-attribution';
       installGrowthAttribution({ sourceProject: 'docx_corpus', measurementId: 'G-C9QG5MXVL5' });

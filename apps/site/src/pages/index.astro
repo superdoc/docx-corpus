@@ -1,0 +1,645 @@
+---
+import WidePageLayout from '../layouts/WidePageLayout.astro';
+import HeroFigure from '../components/HeroFigure.astro';
+import { absoluteUrl, routes } from '../lib/routes';
+import { getCorpusStats, getTopicFacets, getTotalDocuments, getTypeFacets } from '../lib/data';
+
+const [total, corpus, types, topics] = await Promise.all([
+  getTotalDocuments(),
+  getCorpusStats(),
+  getTypeFacets(),
+  getTopicFacets(),
+]);
+
+const largest = types.slice(0, 4);
+const maxCount = largest[0]?.count ?? 1;
+const totalLabel = `${(total / 1_000_000).toFixed(1)}M`;
+
+const title = `docx-corpus: ${totalLabel} real Word documents, open for research`;
+const description = `${total.toLocaleString('en-US')} real .docx files from the public web, with extracted text and type, topic and language labels. An open dataset for document AI and NLP research, built by SuperDoc.`;
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@type': 'Dataset',
+  name: 'docx-corpus',
+  description,
+  url: absoluteUrl(routes.home()),
+  license: 'https://opendatacommons.org/licenses/by/1-0/',
+  creator: { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' },
+  distribution: [
+    {
+      '@type': 'DataDownload',
+      encodingFormat: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      contentUrl: absoluteUrl(routes.download()),
+    },
+  ],
+  keywords: ['docx', 'word documents', 'NLP', 'document AI', 'corpus', 'dataset', 'OOXML'],
+  measurementTechnique: 'Fine-tuned XLM-RoBERTa text classifiers',
+};
+
+const superdoc = (campaign: string) =>
+  `https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=${campaign}`;
+
+const bibtex = [
+  '@misc{docx_corpus,',
+  '  title  = {docx-corpus: classified Word documents from the public web},',
+  '  author = {{SuperDoc}},',
+  `  year   = {${new Date().getFullYear()}},`,
+  '  url    = {https://docxcorp.us}',
+  '}',
+].join('\n');
+---
+
+<WidePageLayout title={title} description={description} canonicalPath={routes.home()} structuredData={structuredData} bare>
+  <section class="hero-band">
+    <div class="hero-row">
+      <div class="hero-copy">
+        <div class="eyebrow">
+          <span class="mark"></span>
+          <span>Open research dataset</span>
+          <span class="slash">/</span>
+          <a href={superdoc('hero')} data-growth-placement="hero">By SuperDoc ↗</a>
+        </div>
+        <h1>
+          <span class="count" data-stat="total">{total.toLocaleString('en-US')}</span>
+          <span class="noun">Word documents</span>
+        </h1>
+        <p class="lede">Real .docx files from the public web, with extracted text and labels, open for research.</p>
+        <a class="button" href="#access">Get the data</a>
+      </div>
+      <HeroFigure />
+    </div>
+    <dl class="stats">
+      <div><dt>Languages</dt><dd data-stat="languages">{corpus.languageCount}</dd></div>
+      <div><dt>Document types</dt><dd>{types.length}</dd></div>
+      <div><dt>Topics</dt><dd>{topics.length}</dd></div>
+    </dl>
+  </section>
+
+  <section class="split" id="collection">
+    <div class="split-head">
+      <div class="label"><span>01</span><span class="rule"></span><span>Collection</span></div>
+      <h2>Explore the corpus</h2>
+      <div class="links">
+        <a href={routes.browse()}>Browse documents →</a>
+        <a href={routes.typesIndex()}>All {types.length} types →</a>
+        <a href={routes.topicsIndex()}>{topics.length} topics →</a>
+      </div>
+    </div>
+    <ul class="bars">
+      {largest.map((t) => (
+        <li>
+          <a href={routes.type(t.id)}>
+            <span class="bar-name">{t.label}</span>
+            <span class="bar-track"><span class="bar-fill" style={`width:${((100 * t.count) / maxCount).toFixed(2)}%`}></span></span>
+            <span class="bar-count">{t.count.toLocaleString('en-US')}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="access" id="access">
+    <div class="split-head">
+      <div class="label"><span>02</span><span class="rule"></span><span>Access</span></div>
+      <h2>Get the data</h2>
+    </div>
+    <div class="access-row">
+      <ul class="routes">
+        <li>
+          <a class="route-name" href="https://huggingface.co/datasets/superdoc-dev/docx-corpus">Hugging Face ↗</a>
+          <p>Metadata, extracted text and labels. No account.</p>
+        </li>
+        <li>
+          <a class="route-name" href={routes.download()}>Public API</a>
+          <p>Stats, records and file manifests. No account.</p>
+        </li>
+        <li>
+          <a class="route-name" href={`${routes.download()}#manifest`}>Original .docx files</a>
+          <p>100 a day without a key. A free key lifts the limit.</p>
+          <a class="button light" href={routes.keys()}>Get a free key →</a>
+        </li>
+      </ul>
+      <div class="example">
+        <pre><code><span class="cmd">curl</span> -G <span class="str">"https://api.docxcorp.us/manifest"</span> \
+  --data-urlencode <span class="str">"type=legal"</span> \
+  --data-urlencode <span class="str">"lang=en"</span> \
+  -o manifest.txt</code></pre>
+        <p>Returns one .docx URL per line.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="split" id="provenance">
+    <div class="split-head">
+      <div class="label"><span>03</span><span class="rule"></span><span>Provenance</span></div>
+      <h2>How it was built</h2>
+      <p class="story"><a href={superdoc('provenance')} data-growth-placement="provenance">SuperDoc</a> needed real Word documents to test its DOCX editor. No open collection existed, so the team built one and shared it.</p>
+      <div class="links"><a href="https://github.com/superdoc/docx-corpus">Inspect the source on GitHub ↗</a></div>
+    </div>
+    <div>
+      <ol class="steps">
+        <li><span class="step-n">01</span><div><h3>Collect</h3><p>Word documents found through Common Crawl.</p></div></li>
+        <li><span class="step-n">02</span><div><h3>Validate and deduplicate</h3><p>Structure checks, SHA-256 content hashes, text extraction.</p></div></li>
+        <li><span class="step-n">03</span><div><h3>Classify</h3><p>Language, type and topic, each with a confidence score.</p></div></li>
+      </ol>
+      <div class="links"><a href={routes.quality()}>Quality and limitations →</a></div>
+    </div>
+  </section>
+
+  <section class="cite" id="citation">
+    <div class="split-head">
+      <div class="label"><span>04</span><span class="rule"></span><span>Citation</span></div>
+      <h2>Cite the dataset</h2>
+      <p class="licences">Metadata <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a> · Code <a href="https://github.com/superdoc/docx-corpus/blob/main/LICENSE">MIT</a> · Documents stay with their authors.</p>
+    </div>
+    <div class="bib">
+      <div class="bib-head"><span>BibTeX</span><button type="button" id="copy-bib">Copy</button></div>
+      <pre id="bibtex">{bibtex}</pre>
+    </div>
+  </section>
+</WidePageLayout>
+
+<script>
+  const button = document.getElementById('copy-bib');
+  const bib = document.getElementById('bibtex');
+  if (button && bib) {
+    button.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(bib.textContent ?? '');
+      button.textContent = 'Copied';
+      setTimeout(() => (button.textContent = 'Copy'), 1500);
+    });
+  }
+
+  const API = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://api.docxcorp.us';
+  fetch(`${API}/stats`)
+    .then((response) => (response.ok ? response.json() : null))
+    .then((stats: unknown) => {
+      if (typeof stats !== 'object' || stats === null || !('hero' in stats)) return;
+      const hero = stats.hero;
+      if (typeof hero !== 'object' || hero === null) return;
+      const set = (name: string, value: unknown) => {
+        const el = document.querySelector(`[data-stat="${name}"]`);
+        if (el && typeof value === 'number' && value > 0) el.textContent = value.toLocaleString('en-US');
+      };
+      if ('total_documents' in hero) set('total', hero.total_documents);
+      if ('languages' in hero) set('languages', hero.languages);
+    })
+    .catch(() => {});
+</script>
+
+<style>
+  section {
+    margin: 0;
+    padding: 0;
+  }
+  .hero-band,
+  .split,
+  .access,
+  .cite {
+    max-width: 1312px;
+    margin: 0 auto;
+    padding-left: 32px;
+    padding-right: 32px;
+  }
+  .hero-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+    padding: 72px 0 64px;
+  }
+  .hero-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 28px;
+    max-width: 660px;
+  }
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .eyebrow .mark {
+    width: 9px;
+    height: 9px;
+    background: var(--vermilion);
+  }
+  .eyebrow .slash {
+    color: #9da4b0;
+  }
+  h1 {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    font-family: var(--serif);
+    font-weight: 450;
+  }
+  h1 .count {
+    color: var(--blue);
+    font-size: clamp(64px, 8.6vw, 124px);
+    line-height: 1.02;
+    letter-spacing: -0.05em;
+    font-variant-numeric: lining-nums;
+  }
+  h1 .noun {
+    font-size: clamp(42px, 5.3vw, 76px);
+    line-height: 1.1;
+    letter-spacing: -0.045em;
+  }
+  .lede {
+    max-width: 540px;
+    margin: 0;
+    font-size: 21px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .button {
+    display: inline-flex;
+    padding: 15px 24px;
+    background: var(--blue);
+    color: #fff;
+    border-radius: 5px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .button:hover {
+    text-decoration: none;
+    background: #102d8f;
+  }
+  .button.light {
+    margin-top: 6px;
+    padding: 12px 20px;
+    background: var(--paper);
+    color: var(--blue);
+    font-size: 16px;
+  }
+  .button.light:hover {
+    background: #fff;
+  }
+  :global(.hero-figure) {
+    flex-shrink: 1;
+    max-width: 46%;
+    height: auto;
+  }
+  .stats {
+    display: flex;
+    margin: 0;
+    padding: 28px 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+  .stats div {
+    display: flex;
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 14px;
+    padding: 0 40px;
+    border-left: 1px solid var(--border);
+  }
+  .stats div:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+  .stats dt {
+    font-size: 16px;
+    color: var(--muted);
+  }
+  .stats dd {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 48px;
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+  }
+  .split,
+  .cite {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 64px;
+    padding-top: 104px;
+    padding-bottom: 104px;
+  }
+  .split > :last-child,
+  .cite > :last-child {
+    flex: 0 1 662px;
+  }
+  .split-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 22px;
+    flex: 0 1 496px;
+  }
+  .label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  .label .rule {
+    width: 30px;
+    height: 1px;
+    background: currentColor;
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 46px;
+    font-weight: 450;
+    line-height: 1.12;
+    letter-spacing: -0.04em;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 28px;
+    font-size: 16px;
+  }
+  .bars,
+  .steps,
+  .routes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .bars {
+    border-top: 1px solid var(--rule);
+  }
+  .bars a {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 19px 0;
+    border-bottom: 1px solid var(--border);
+    color: var(--ink);
+    font-weight: 400;
+  }
+  .bars a:hover {
+    text-decoration: none;
+    color: var(--blue);
+  }
+  .bar-name {
+    width: 144px;
+    font-size: 17px;
+    font-weight: 500;
+  }
+  .bar-track {
+    flex: 1;
+    height: 13px;
+    background: #e5e8ef;
+  }
+  .bar-fill {
+    display: block;
+    height: 100%;
+    background: var(--blue);
+  }
+  .bar-count {
+    width: 98px;
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 15px;
+  }
+  .access {
+    max-width: none;
+    display: flex;
+    flex-direction: column;
+    gap: 48px;
+    padding-top: 84px;
+    padding-bottom: 84px;
+    background: var(--blue);
+    color: #fff;
+  }
+  .access > * {
+    width: 100%;
+    max-width: 1248px;
+    margin: 0 auto;
+  }
+  .access .split-head {
+    flex: none;
+  }
+  .access .label {
+    color: #d8e0ff;
+  }
+  .access h2 {
+    font-size: 52px;
+  }
+  .access-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 64px;
+  }
+  .routes {
+    flex: 0 1 540px;
+  }
+  .routes li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 24px 0 28px;
+    border-top: 1px solid #6481dc;
+  }
+  .routes li:last-child {
+    padding-bottom: 0;
+  }
+  .route-name {
+    color: #fff;
+    font-size: 21px;
+    font-weight: 600;
+  }
+  .routes p,
+  .example p {
+    margin: 0;
+    font-size: 16px;
+    color: #e0e6ff;
+  }
+  .example {
+    min-width: 0;
+    flex: 0 1 636px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 26px;
+    background: #102d8f;
+    border: 1px solid #5271d7;
+    border-radius: 7px;
+  }
+  .example pre {
+    overflow-x: auto;
+    margin: 0;
+    padding: 21px 19px;
+    background: #0b226f;
+    border: none;
+    border-radius: 4px;
+    color: #fff;
+    font-size: 14px;
+    line-height: 1.75;
+  }
+  .example .cmd {
+    color: #ffaa90;
+  }
+  .example .str {
+    color: #c3d6ff;
+  }
+  .story {
+    margin: 0;
+    font-size: 19px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .steps {
+    border-top: 1px solid var(--rule);
+  }
+  .steps li {
+    display: flex;
+    gap: 26px;
+    padding: 25px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .step-n {
+    flex-shrink: 0;
+    width: 36px;
+    padding-top: 4px;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--blue);
+  }
+  .steps h3 {
+    margin: 0 0 6px;
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .steps p {
+    margin: 0;
+    font-size: 16px;
+    color: var(--muted);
+  }
+  .steps + .links {
+    padding-top: 24px;
+  }
+  .cite {
+    max-width: none;
+    background: var(--tint);
+    border-top: 1px solid #d5dceb;
+    padding-top: 82px;
+    padding-bottom: 90px;
+    padding-left: max(32px, calc((100% - 1248px) / 2));
+    padding-right: max(32px, calc((100% - 1248px) / 2));
+  }
+  .licences {
+    margin: 0;
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .bib {
+    background: var(--paper);
+    border: 1px solid #cdd4e3;
+    border-radius: 6px;
+    min-width: 0;
+  }
+  .bib-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  .bib-head button {
+    padding: 0;
+    background: none;
+    border: none;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .bib pre {
+    overflow-x: auto;
+    margin: 0;
+    padding: 24px;
+    background: none;
+    border: none;
+    font-size: 14px;
+    line-height: 1.75;
+  }
+  @media (max-width: 960px) {
+    .hero-row,
+    .split,
+    .cite,
+    .access-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    :global(.hero-figure) {
+      max-width: 100%;
+      align-self: center;
+    }
+    .split,
+    .cite {
+      gap: 40px;
+      padding-top: 72px;
+      padding-bottom: 72px;
+    }
+    .split > :last-child,
+    .cite > :last-child,
+    .split-head,
+    .routes,
+    .example {
+      flex-basis: auto;
+    }
+  }
+  @media (max-width: 640px) {
+    .hero-band,
+    .split,
+    .access {
+      padding-left: 20px;
+      padding-right: 20px;
+    }
+    .cite {
+      padding-left: 20px;
+      padding-right: 20px;
+    }
+    .stats div {
+      flex-direction: column-reverse;
+      align-items: flex-start;
+      gap: 0;
+      padding: 0 20px;
+    }
+    .stats dd {
+      font-size: 36px;
+    }
+    h2,
+    .access h2 {
+      font-size: 36px;
+    }
+    .bar-name {
+      width: 110px;
+      font-size: 15px;
+    }
+    .bar-count {
+      width: 72px;
+      font-size: 13px;
+    }
+  }
+</style>

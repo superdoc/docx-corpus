@@ -177,6 +177,11 @@ function firstNumber(rows: unknown[], column: string): number {
   return value;
 }
 
+export async function getTotalDocuments(): Promise<number> {
+  const rows = await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded'`;
+  return firstNumber(rows, "total");
+}
+
 export async function getCorpusStats() {
   const totals =
     await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;

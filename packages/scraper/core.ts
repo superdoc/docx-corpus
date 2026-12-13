@@ -16,7 +16,8 @@ export {
   type WarcResult,
   warcRange,
 } from "./commoncrawl/warc-record";
-export { backoffDelay, sleep } from "./retry";
+export { type Admission, type Congestion, createAdmission } from "./admission";
+export { backoffDelay, jitteredBackoff, sleep } from "./retry";
 export {
   COMMON_CRAWL_TRUNCATION_BYTES,
   computeHash,

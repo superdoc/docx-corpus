@@ -4,3 +4,17 @@ export function backoffDelay(attempt: number, maxBackoffMs: number): number {
 }
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export interface Backoff {
+  baseMs: number;
+  maxMs: number;
+}
+
+export function jitteredBackoff(
+  attempt: number,
+  { baseMs, maxMs }: Backoff,
+  random: () => number = Math.random,
+): number {
+  const ceiling = Math.min(maxMs, baseMs * 2 ** attempt);
+  return ceiling / 2 + random() * (ceiling / 2);
+}

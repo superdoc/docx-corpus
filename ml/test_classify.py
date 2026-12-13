@@ -1,7 +1,8 @@
 """
 stdlib unittest tests for classify.py's pending query, error handling, text
 fetching, and label writes. The label write tests run only when
-TEST_DATABASE_URL is set; they insert and delete their own rows.
+TEST_DATABASE_URL is set, and refuse any database that is not local or
+named with "test"; they insert and delete their own rows.
 
 Run with:
   uv run --project ml --locked python -I ml/test_classify.py
@@ -23,13 +24,97 @@ from pathlib import Path
 from unittest import mock
 
 import psycopg2
+from psycopg2.extensions import parse_dsn
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import classify  # noqa: E402
 import common  # noqa: E402
 
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+TARGET_OVERRIDES = ("hostaddr", "service")
+
+
+def database_url_for_tests():
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        return None
+    try:
+        params = parse_dsn(url)
+    except psycopg2.ProgrammingError:
+        raise ValueError("TEST_DATABASE_URL is not a valid PostgreSQL connection string.") from None
+    host = params.get("host", "")
+    dbname = params.get("dbname", "")
+    overridden = any(
+        params.get(key) or os.environ.get(f"PG{key.upper()}") for key in TARGET_OVERRIDES
+    )
+    local = bool(host) and not overridden and all(h in LOCAL_HOSTS for h in host.split(","))
+    if local or "test" in dbname.lower():
+        return url
+    raise ValueError(
+        f"TEST_DATABASE_URL points at {host or 'the default host'}/"
+        f"{dbname or 'the default database'}. The tests delete rows,"
+        ' so use a local database or one whose name contains "test".'
+    )
+
+
+TEST_DATABASE_URL = database_url_for_tests()
+
+
+class DatabaseUrlForTestsTests(unittest.TestCase):
+    def url_for(self, value, env=None):
+        with mock.patch.dict(os.environ):
+            for key in TARGET_OVERRIDES:
+                os.environ.pop(f"PG{key.upper()}", None)
+            os.environ.update({"TEST_DATABASE_URL": value, **(env or {})})
+            return database_url_for_tests()
+
+    def test_unset_skips_the_database_tests(self):
+        self.assertIsNone(self.url_for(""))
+
+    def test_local_or_test_named_databases_are_allowed(self):
+        for url in [
+            "postgres://postgres:postgres@localhost:5432/docx_corpus",
+            "postgres://u:p@127.0.0.1/docx_corpus",
+            "postgres://u:p@[::1]:5432/docx_corpus",
+            "postgres://u:p@db.example.com/docx_corpus_test",
+            "postgres://u:p@db.example.com/%54EST",
+            "host=localhost dbname=docx_corpus",
+            "host=db.example.com dbname=docx_corpus_test",
+        ]:
+            self.assertEqual(self.url_for(url), url)
+
+    def test_a_remote_database_without_test_in_its_name_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "db.example.com/docx_corpus"):
+            self.url_for("postgres://u:p@db.example.com/docx_corpus?sslmode=require")
+
+    def test_the_target_libpq_connects_to_is_checked(self):
+        for url in [
+            "postgres://localhost/docx_corpus?host=db.example.com",
+            "postgres://db.example.com/test?dbname=docx_corpus",
+            "postgres://localhost/docx_corpus?hostaddr=192.0.2.1",
+            "host=localhost,db.example.com dbname=docx_corpus",
+            "host=localhost service=production dbname=docx_corpus",
+            "service=production application_name=test",
+            "postgres:///docx_corpus",
+        ]:
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.url_for(url)
+
+    def test_libpq_environment_overrides_disqualify_a_local_host(self):
+        for env in [{"PGHOSTADDR": "192.0.2.1"}, {"PGSERVICE": "production"}]:
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                self.url_for("postgres://localhost/docx_corpus", env)
+
+    def test_the_refusal_does_not_echo_credentials(self):
+        for url in [
+            "host=db.example.com dbname=corpus password=PLACEHOLDER",
+            "postgres://u:PLACEHOLDER@db.example.com/corpus",
+            "not a connection string PLACEHOLDER",
+        ]:
+            with self.subTest(url=url), self.assertRaises(ValueError) as refused:
+                self.url_for(url)
+            self.assertNotIn("PLACEHOLDER", str(refused.exception))
 
 
 class PendingQueryTests(unittest.TestCase):

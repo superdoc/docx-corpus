@@ -48,7 +48,9 @@ function text(entry: Record<string, unknown>, key: string): string | undefined {
 }
 
 function isWebUrl(value: string): boolean {
-  return /^https?:\/\/[^/\s]+/.test(value);
+  if (/\s/.test(value) || !URL.canParse(value)) return false;
+  const { protocol, hostname } = new URL(value);
+  return (protocol === "https:" || protocol === "http:") && hostname.includes(".");
 }
 
 function parseEntry(entry: unknown, index: number): CorpusUser {

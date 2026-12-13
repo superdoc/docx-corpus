@@ -18,8 +18,7 @@
     "status": "confirmed",
     "title": "docx-editor (eigenpal)",
     "group": "editors",
-    "summary": "Resolved an Arabic right-to-left layout bug reported with a corpus document.",
-    "featured": true
+    "summary": "Resolved an Arabic right-to-left layout bug reported with a corpus document."
   },
   {
     "name": "openooxml/betteroffice",

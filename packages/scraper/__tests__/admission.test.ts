@@ -127,6 +127,23 @@ describe("createAdmission", () => {
     expect(await admission.acquire()).toBeUndefined();
   });
 
+  test("close cancels a real pause, so the process can exit without waiting for it", async () => {
+    const script = `
+      const { createAdmission } = await import(${JSON.stringify(`${import.meta.dir}/../admission.ts`)});
+      const admission = createAdmission({ max: 1, pauseMs: 60_000 });
+      (await admission.acquire()).release("overloaded");
+      const paused = admission.acquire();
+      admission.close();
+      await paused;
+    `;
+    const child = Bun.spawn([process.execPath, "-e", script], { timeout: 10_000 });
+    await child.exited;
+    expect({ exitCode: child.exitCode, signalCode: child.signalCode }).toEqual({
+      exitCode: 0,
+      signalCode: null,
+    });
+  }, 20_000);
+
   test("rejects a limit it cannot honour", () => {
     expect(() => createAdmission({ max: 0 })).toThrow(RangeError);
     expect(() => createAdmission({ max: 2, min: 3 })).toThrow(RangeError);

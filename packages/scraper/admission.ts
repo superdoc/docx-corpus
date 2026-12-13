@@ -1,4 +1,4 @@
-import { jitteredBackoff, sleep as defaultSleep } from "./retry";
+import { jitteredBackoff } from "./retry";
 
 export type Congestion = "clear" | "congested" | "overloaded";
 
@@ -34,7 +34,7 @@ export function createAdmission({
   pauseMs = 0,
   maxPauseMs = pauseMs,
   now = Date.now,
-  sleep = defaultSleep,
+  sleep,
   random = Math.random,
 }: AdmissionOptions): Admission {
   if (!Number.isInteger(max) || max < 1 || !Number.isInteger(min) || min < 1 || min > max) {
@@ -53,6 +53,21 @@ export function createAdmission({
   const closing = new Promise<void>((resolve) => {
     signalClosed = resolve;
   });
+
+  const timers = new Set<() => void>();
+
+  function pause(ms: number): Promise<void> {
+    if (sleep) return Promise.race([sleep(ms), closing]);
+    return new Promise<void>((resolve) => {
+      const end = () => {
+        clearTimeout(timer);
+        timers.delete(end);
+        resolve();
+      };
+      const timer = setTimeout(end, ms);
+      timers.add(end);
+    });
+  }
 
   const wakeAll = () => {
     const woken = waiters;
@@ -88,7 +103,7 @@ export function createAdmission({
       for (;;) {
         if (closed) return undefined;
         const wait = resumeAt - now();
-        if (wait > 0) await Promise.race([sleep(wait), closing]);
+        if (wait > 0) await pause(wait);
         else if (inFlight < limit) break;
         else await new Promise<void>((resolve) => waiters.push(resolve));
       }
@@ -108,6 +123,7 @@ export function createAdmission({
     close() {
       closed = true;
       signalClosed();
+      for (const end of timers) end();
       wakeAll();
     },
     state: () => ({ limit, inFlight, pausedForMs: Math.max(0, resumeAt - now()) }),

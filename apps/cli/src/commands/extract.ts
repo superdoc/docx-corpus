@@ -5,9 +5,11 @@ import {
   RETRYABLE_ERRORS,
   type RetryKind,
 } from "@docx-corpus/extractor";
+import { processStopSignals } from "@docx-corpus/scraper";
 import {
   ConfigError,
   createDb,
+  formatDuration,
   loadDatabaseUrl,
   loadStorage,
   writeErrorLine,
@@ -35,6 +37,16 @@ runs. If the Python worker crashes, the document is retried once on a fresh
 worker; if no worker can start, the run stops. The command exits non-zero when
 any document was left unprocessed.
 
+With --watch the command runs again 30 minutes after each run ends, so it
+picks up documents added since, such as the ones a backfill scrapes. A run
+that leaves documents unprocessed or fails is logged and the next one tries
+again; a configuration error, such as a missing environment variable or
+another extractor version than --reextract names, stops it.
+
+With --watch, Ctrl-C or SIGTERM ends a pause at once. During a run it exits
+at once too: each document is recorded in one transaction, so the ones in
+flight are left unrecorded and the next start extracts them.
+
 Options
   --batch, -b <n>         Limit to n documents (default: all)
   --workers, -w <n>       Number of parallel workers (default: from EXTRACT_WORKERS or 4)
@@ -52,6 +64,8 @@ Options
                                      or sent a malformed response
                             timeout  docxir took longer than 20s, or the worker
                                      did not answer within 30s
+  --watch                 Run again 30 minutes after each run ends, until stopped.
+                          Cannot be combined with --retry-errors
   --verbose, -v           Show detailed progress
   --help, -h              Show this help
 
@@ -73,7 +87,65 @@ Examples
   corpus extract --retry-errors worker   # Re-run documents hit by worker crashes
   corpus extract --reextract docxir/1.1.0 -w 16   # Re-extract the corpus with a new version
   corpus extract --reextract docxir/1.1.0 --retry-errors timeout
+  corpus extract --reextract docxir/1.1.0 -w 16 --watch   # Keep up with new documents
 `;
+
+export const WATCH_PAUSE_MS = 30 * 60_000;
+
+export interface WatchDeps {
+  run: () => Promise<void>;
+  signal: AbortSignal;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  now?: () => number;
+  log?: (line: string) => void;
+  logError?: (line: string) => void;
+}
+
+function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", wake);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", wake, { once: true });
+  });
+}
+
+function failureLine(err: unknown): string {
+  if (err instanceof IncompleteExtractionError) return `Extraction incomplete: ${err.message}`;
+  if (err instanceof ConfigError) return `Error: ${err.message}`;
+  return `Fatal error: ${Bun.inspect(err)}`;
+}
+
+export async function watchExtraction(deps: WatchDeps): Promise<void> {
+  const { run, signal } = deps;
+  const sleep = deps.sleep ?? sleepUnlessAborted;
+  const now = deps.now ?? Date.now;
+  const timestamp = (at = now()) => new Date(at).toISOString();
+  const log = (line: string) => (deps.log ?? writeLine)(`${timestamp()} extract: ${line}`);
+  const logError = (line: string) =>
+    (deps.logError ?? writeErrorLine)(`${timestamp()} extract: ${line}`);
+
+  for (let pass = 1; !signal.aborted; pass++) {
+    log(`run ${pass} starting`);
+    const started = now();
+    try {
+      await run();
+      log(`run ${pass} done in ${formatDuration(now() - started)}`);
+    } catch (err) {
+      if (err instanceof ConfigError) throw err;
+      logError(`run ${pass} ended after ${formatDuration(now() - started)}. ${failureLine(err)}`);
+    }
+    if (signal.aborted) break;
+    log(`next run at ${timestamp(now() + WATCH_PAUSE_MS)}`);
+    await sleep(WATCH_PAUSE_MS, signal);
+  }
+  log("stopped");
+}
 
 export async function runExtract(args: string[]) {
   const flags = parseFlags(args, HELP, {
@@ -81,9 +153,15 @@ export async function runExtract(args: string[]) {
     workers: { type: "string", short: "w" },
     "retry-errors": { type: "string" },
     reextract: { type: "string" },
+    watch: { type: "boolean", default: false },
     verbose: { type: "boolean", short: "v", default: false },
   });
   const retryErrors = retryKind(flags["retry-errors"]);
+  if (flags.watch && retryErrors) {
+    throw new ConfigError(
+      "--watch cannot be combined with --retry-errors: every run would retry the same documents",
+    );
+  }
   if (flags.reextract !== undefined && !flags.reextract.includes("/")) {
     throw new ConfigError(
       `--reextract must name an extractor and version, such as docxir/1.1.0, got "${flags.reextract}"`,
@@ -91,6 +169,7 @@ export async function runExtract(args: string[]) {
   }
   const { storage, location } = loadStorage();
   const db = await createDb(loadDatabaseUrl());
+  const stop = new AbortController();
 
   const config: ExtractConfig = {
     db,
@@ -111,24 +190,46 @@ export async function runExtract(args: string[]) {
   writeLine(`Batch:   ${config.limit ?? "all"}`);
   if (flags.reextract) writeLine(`Target:  ${flags.reextract}`);
   if (retryErrors) writeLine(`Retry:   ${retryErrors} errors`);
+  if (flags.watch)
+    writeLine(`Watch:   runs again ${WATCH_PAUSE_MS / 60_000} minutes after each run`);
   writeLine("");
 
-  let failed = false;
-  try {
-    await processDirectory(config, flags.verbose);
-  } catch (err) {
-    failed = true;
-    if (err instanceof IncompleteExtractionError) {
-      writeErrorLine(`Extraction incomplete: ${err.message}`);
-    } else if (err instanceof ConfigError) {
-      writeErrorLine(`Error: ${err.message}`);
-    } else {
-      writeErrorLine(`Fatal error: ${Bun.inspect(err)}`);
+  let running = false;
+  const run = async () => {
+    running = true;
+    try {
+      await processDirectory(config, flags.verbose);
+    } finally {
+      running = false;
     }
+  };
+  const unsubscribe = flags.watch
+    ? processStopSignals(() => {
+        if (running) {
+          writeErrorLine(
+            "Stopping extraction now: the documents in flight are not recorded, so the next start extracts them.",
+          );
+          process.exit(130);
+        }
+        stop.abort();
+      })
+    : () => {};
+  let code = 0;
+  try {
+    if (flags.watch) {
+      await watchExtraction({ run, signal: stop.signal });
+      code = 130;
+    } else {
+      await run();
+    }
+  } catch (err) {
+    code = 1;
+    writeErrorLine(failureLine(err));
   } finally {
+    unsubscribe();
     await db.close();
   }
-  if (failed) process.exit(1);
+  if (code !== 0) process.exit(code);
 }
 
 export function retryKind(value: string | undefined): RetryKind | undefined {

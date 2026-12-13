@@ -3,9 +3,11 @@
 --
 -- 1. documents.status becomes NOT NULL. No row has a NULL status today. A
 --    NOT VALID check is added, validated, and then lets SET NOT NULL skip its
---    table scan; the check is dropped afterwards. Only ADD, SET NOT NULL and
---    DROP take an ACCESS EXCLUSIVE lock, each briefly. VALIDATE scans the
---    table under a lock that lets reads and writes continue.
+--    table scan; the check is dropped afterwards. It is not named
+--    documents_status_not_null, the name PostgreSQL 18 gives the NOT NULL
+--    constraint itself. Only ADD, SET NOT NULL and DROP take an ACCESS
+--    EXCLUSIVE lock, each briefly. VALIDATE scans the table under a lock that
+--    lets reads and writes continue.
 -- 2. Autovacuum and autoanalyze start once 2% (vacuum) and 1% (analyze) of
 --    documents or document_corrections changed, not the default 20% and 10%.
 -- 3. idx_documents_confidence_id serves the API's /documents listing and the
@@ -33,19 +35,19 @@ SELECT NOT a.attnotnull AS status_nullable,
        NOT a.attnotnull OR k.oid IS NOT NULL AS drop_status_check
 FROM pg_attribute a
 LEFT JOIN pg_constraint k
-  ON k.conrelid = a.attrelid AND k.conname = 'documents_status_not_null'
+  ON k.conrelid = a.attrelid AND k.contype = 'c' AND k.conname = 'documents_status_present'
 WHERE a.attrelid = 'documents'::regclass AND a.attname = 'status' \gset
 
 \if :add_status_check
   ALTER TABLE documents
-    ADD CONSTRAINT documents_status_not_null CHECK (status IS NOT NULL) NOT VALID;
+    ADD CONSTRAINT documents_status_present CHECK (status IS NOT NULL) NOT VALID;
 \endif
 \if :status_nullable
-  ALTER TABLE documents VALIDATE CONSTRAINT documents_status_not_null;
+  ALTER TABLE documents VALIDATE CONSTRAINT documents_status_present;
   ALTER TABLE documents ALTER COLUMN status SET NOT NULL;
 \endif
 \if :drop_status_check
-  ALTER TABLE documents DROP CONSTRAINT documents_status_not_null;
+  ALTER TABLE documents DROP CONSTRAINT documents_status_present;
 \endif
 
 ALTER TABLE documents SET (

@@ -78,6 +78,16 @@ def hmerge_only():
     return t.write_docx(t.doc(t.tbl(rows, 2)))
 
 
+def lone_restart():
+    """A vMerge restart that no cell below continues, so no cells are merged."""
+    t = synthetic
+    rows = [
+        t.tr([t.tc("Alonea", '<w:vMerge w:val="restart"/>'), t.tc("Aloneb")]),
+        t.tr([t.tc("Belowa"), t.tc("Belowb")]),
+    ]
+    return t.write_docx(t.doc(t.tbl(rows, 2)))
+
+
 def cell_images():
     """A table with an image in a cell and another in a nested table, then an image outside it."""
     t = synthetic
@@ -144,6 +154,22 @@ def protected_form():
     )
 
 
+def edit_none():
+    """Enforced protection that restricts nothing, a page count in non-ASCII digits and a
+    template path that ends in a separator: not protected, no page count and no template."""
+    t = synthetic
+    settings = '<w:documentProtection w:edit="none" w:enforcement="1"/>'
+    return t.write_docx(
+        t.doc(t.p("Unrestrictedbody")),
+        {
+            "word/settings.xml": t.story("settings", settings),
+            **t.doc_props(app={"Template": "Templates\\", "Pages": "\u00b2"}),
+        },
+        [("rIdS", "settings", "settings.xml", False)],
+        {"/word/settings.xml": f"{t.CT_W}.settings+xml"},
+    )
+
+
 def empty():
     return synthetic.write_docx(synthetic.doc(""))
 
@@ -170,10 +196,12 @@ class ExtractServerTests(unittest.TestCase):
         builds["long_report"] = synthetic.long_report
         builds["legacy_merges"] = legacy_merges
         builds["hmerge_only"] = hmerge_only
+        builds["lone_restart"] = lone_restart
         builds["cell_images"] = cell_images
         builds["textbox_images"] = textbox_images
         builds["section_altchunk"] = section_altchunk
         builds["protected_form"] = protected_form
+        builds["edit_none"] = edit_none
         builds["empty"] = empty
         paths = []
         for name, build in builds.items():

@@ -37,6 +37,8 @@ TRACKED_CHANGES = (
     "del_rows",
 )
 DOC_PROPS = ("title", "application", "template", "attached_template")
+MERGE_CONTINUATIONS = ("continue", "hcontinue")
+PAGE_COUNT = re.compile(r"[0-9]{1,6}")
 
 
 class LanguageDetector:
@@ -60,7 +62,8 @@ def has_merged_cells(node: Any) -> bool:
         return False
     cells = node.get("cells")
     if isinstance(cells, list) and any(
-        isinstance(cell, dict) and ("vm" in cell or "span" in cell) for cell in cells
+        isinstance(cell, dict) and (cell.get("vm") in MERGE_CONTINUATIONS or "span" in cell)
+        for cell in cells
     ):
         return True
     return any(has_merged_cells(value) for value in node.values())
@@ -92,14 +95,14 @@ def facets(ir: dict[str, Any]) -> dict[str, bool]:
 
 def page_count(ir: dict[str, Any]) -> int | None:
     pages = ir["meta"].get("pages", "")
-    return int(pages) if pages.isdigit() and len(pages) <= 6 else None
+    return int(pages) if PAGE_COUNT.fullmatch(pages) else None
 
 
 def doc_props(ir: dict[str, Any]) -> dict[str, str]:
-    props = {key: ir["meta"][key] for key in DOC_PROPS if ir["meta"].get(key)}
-    if "template" in props:
+    props = {key: ir["meta"].get(key) for key in DOC_PROPS}
+    if props["template"]:
         props["template"] = re.split(r"[\\/]", props["template"])[-1]
-    return props
+    return {key: value for key, value in props.items() if value}
 
 
 def extract(detector: LanguageDetector, path: Path, time_limit: float) -> dict[str, Any]:

@@ -747,5 +747,82 @@
     "kind": "dataset",
     "evidence_url": "https://huggingface.co/datasets/arthrod/redline-bench-codex-muse-ab3",
     "status": "ignored"
+  },
+  {
+    "name": "Apryse SDK",
+    "url": "https://apryse.com",
+    "kind": "converter",
+    "evidence_url": "https://apryse.com/blog/docx-to-pdf-conversion-apryse-vs-libreoffice",
+    "status": "confirmed"
+  },
+  {
+    "name": "Seraa-AI/Scrivr",
+    "url": "https://github.com/Seraa-AI/Scrivr",
+    "kind": "editor",
+    "evidence_url": "https://github.com/Seraa-AI/Scrivr/commit/80e188f65565f2cbd2e411808409203e32787327",
+    "status": "confirmed"
+  },
+  {
+    "name": "biejia-manus/file-materials",
+    "url": "https://github.com/biejia-manus/file-materials",
+    "kind": "dataset",
+    "evidence_url": "https://github.com/biejia-manus/file-materials#readme",
+    "status": "confirmed"
+  },
+  {
+    "name": "chintagunta/docx-to-prosemirror",
+    "url": "https://github.com/chintagunta/docx-to-prosemirror",
+    "kind": "converter",
+    "evidence_url": "https://pypi.org/project/docx-to-prosemirror/0.1.0/",
+    "status": "confirmed"
+  },
+  {
+    "name": "DOCX.SH",
+    "url": "https://docx.sh/",
+    "kind": "converter",
+    "evidence_url": "https://docx.sh/",
+    "status": "confirmed"
+  },
+  {
+    "name": "jamalnafie/document-classifier",
+    "url": "https://github.com/jamalnafie/document-classifier",
+    "kind": "research",
+    "evidence_url": "https://github.com/jamalnafie/document-classifier/blob/8312c168a4caf73534bdf8a52ac973499a0b70d9/docxcorp/data_docscorps/prepare_docxcorp_balanced.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "projeto-aemia/marked-content-text-joining",
+    "url": "https://github.com/projeto-aemia/marked-content-text-joining",
+    "kind": "research",
+    "evidence_url": "https://github.com/projeto-aemia/marked-content-text-joining#readme",
+    "status": "confirmed"
+  },
+  {
+    "name": "MyLabs-LLC/autoresearch",
+    "url": "https://github.com/MyLabs-LLC/autoresearch",
+    "kind": "research",
+    "evidence_url": "https://github.com/MyLabs-LLC/autoresearch/pull/1",
+    "status": "probable"
+  },
+  {
+    "name": "simbabanda/docx-collaboration-visualizer",
+    "url": "https://github.com/simbabanda/docx-collaboration-visualizer",
+    "kind": "tool",
+    "evidence_url": "https://github.com/simbabanda/docx-collaboration-visualizer#readme",
+    "status": "confirmed"
+  },
+  {
+    "name": "Lorena3227/word-dataset",
+    "url": "https://github.com/Lorena3227/word-dataset",
+    "kind": "dataset",
+    "evidence_url": "https://github.com/Lorena3227/word-dataset#readme",
+    "status": "mention"
+  },
+  {
+    "name": "happendev/Kanera-docx",
+    "url": "https://github.com/happendev/Kanera-docx",
+    "kind": "converter",
+    "evidence_url": "https://github.com/happendev/Kanera-docx#readme",
+    "status": "confirmed"
   }
 ]

@@ -1,0 +1,751 @@
+[
+  {
+    "name": "dream-num/univer",
+    "url": "https://github.com/dream-num/univer",
+    "kind": "editor",
+    "evidence_url": "https://github.com/dream-num/univer/issues/8564",
+    "status": "confirmed"
+  },
+  {
+    "name": "eigenpal/docx-editor",
+    "url": "https://github.com/eigenpal/docx-editor",
+    "kind": "editor",
+    "evidence_url": "https://github.com/eigenpal/docx-editor/issues/773",
+    "status": "confirmed"
+  },
+  {
+    "name": "openooxml/betteroffice",
+    "url": "https://github.com/openooxml/betteroffice",
+    "kind": "editor",
+    "evidence_url": "https://github.com/openooxml/betteroffice/pull/455",
+    "status": "confirmed"
+  },
+  {
+    "name": "plutext/docx4j",
+    "url": "https://github.com/plutext/docx4j",
+    "kind": "library",
+    "evidence_url": "https://github.com/plutext/docx4j/blob/HEAD/docs/developer/change-requests/CR-076-unknown-elements-read-as-word-reads-them.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "EvotecIT/OfficeIMO",
+    "url": "https://github.com/EvotecIT/OfficeIMO",
+    "kind": "library",
+    "evidence_url": "https://github.com/EvotecIT/OfficeIMO/pull/4323",
+    "status": "confirmed"
+  },
+  {
+    "name": "ibisjp/ibis-office",
+    "url": "https://github.com/ibisjp/ibis-office",
+    "kind": "editor",
+    "evidence_url": "https://github.com/ibisjp/ibis-office/blob/HEAD/crates/ibis-office-app/src/tests/docx/issue400_comments_print.rs",
+    "status": "confirmed"
+  },
+  {
+    "name": "houfu/redlines",
+    "url": "https://github.com/houfu/redlines",
+    "kind": "library",
+    "evidence_url": "https://github.com/houfu/redlines/blob/HEAD/benchmark/fetch_neurotic.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "osolmaz/f-office",
+    "url": "https://github.com/osolmaz/f-office",
+    "kind": "editor",
+    "evidence_url": "https://github.com/osolmaz/f-office/blob/HEAD/BENCHMARKING.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "oxoffice-dev/oxoffice",
+    "url": "https://github.com/oxoffice-dev/oxoffice",
+    "kind": "library",
+    "evidence_url": "https://github.com/oxoffice-dev/oxoffice/issues/965",
+    "status": "confirmed"
+  },
+  {
+    "name": "docspec/docspec",
+    "url": "https://github.com/docspec/docspec",
+    "kind": "converter",
+    "evidence_url": "https://github.com/docspec/docspec/pull/336",
+    "status": "confirmed"
+  },
+  {
+    "name": "ChristopherVR/ooxml",
+    "url": "https://github.com/ChristopherVR/ooxml",
+    "kind": "library",
+    "evidence_url": "https://github.com/ChristopherVR/ooxml/blob/HEAD/docs/project/public-corpus.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "Ryujiyasu/oxi",
+    "url": "https://github.com/Ryujiyasu/oxi",
+    "kind": "converter",
+    "evidence_url": "https://github.com/Ryujiyasu/oxi/blob/HEAD/tools/metrics/fetch_docx_corpus.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "sverrejb/docxide-pdf",
+    "url": "https://github.com/sverrejb/docxide-pdf",
+    "kind": "converter",
+    "evidence_url": "https://github.com/sverrejb/docxide-pdf/blob/HEAD/tools/download_corpus.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "AnsonLai/docx-redline-js",
+    "url": "https://github.com/AnsonLai/docx-redline-js",
+    "kind": "library",
+    "evidence_url": "https://github.com/AnsonLai/docx-redline-js/blob/HEAD/docs/TESTING.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "UseJunior/safe-docx",
+    "url": "https://github.com/UseJunior/safe-docx",
+    "kind": "library",
+    "evidence_url": "https://github.com/UseJunior/safe-docx/blob/HEAD/packages/docx-mcp/benchmarks/editing-cleanroom/README.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "extend-hq/duke-office",
+    "url": "https://github.com/extend-hq/duke-office",
+    "kind": "editor",
+    "evidence_url": "https://github.com/extend-hq/duke-office/blob/HEAD/scripts/parser-benchmark/expanded_corpus.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "extend-hq/react-docx",
+    "url": "https://github.com/extend-hq/react-docx",
+    "kind": "editor",
+    "evidence_url": "https://github.com/extend-hq/react-docx/blob/HEAD/docs/word-fidelity-roadmap.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "moonbitlang/office.mbt",
+    "url": "https://github.com/moonbitlang/office.mbt",
+    "kind": "converter",
+    "evidence_url": "https://github.com/moonbitlang/office.mbt/pull/437",
+    "status": "confirmed"
+  },
+  {
+    "name": "bobzhang/docx2html",
+    "url": "https://github.com/bobzhang/docx2html",
+    "kind": "converter",
+    "evidence_url": "https://github.com/bobzhang/docx2html/blob/HEAD/StressTesting.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "apexdesk/apexdesk",
+    "url": "https://github.com/apexdesk/apexdesk",
+    "kind": "editor",
+    "evidence_url": "https://github.com/apexdesk/apexdesk/blob/HEAD/tools/corpus/docxcorpus.sh",
+    "status": "confirmed"
+  },
+  {
+    "name": "starling-build/starling",
+    "url": "https://github.com/starling-build/starling",
+    "kind": "editor",
+    "evidence_url": "https://github.com/starling-build/starling/blob/HEAD/docs/plans/word-corpus-curation.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "jandira-tech/jubarte",
+    "url": "https://github.com/jandira-tech/jubarte",
+    "kind": "library",
+    "evidence_url": "https://github.com/jandira-tech/jubarte/blob/HEAD/docs/WORD_LAYOUT_RULES.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "jandira-tech/jubarte-test-corpus",
+    "url": "https://github.com/jandira-tech/jubarte-test-corpus",
+    "kind": "dataset",
+    "evidence_url": "https://github.com/jandira-tech/jubarte-test-corpus/blob/HEAD/PROVENANCE.txt",
+    "status": "confirmed"
+  },
+  {
+    "name": "Creative-Oak/skriv",
+    "url": "https://github.com/Creative-Oak/skriv",
+    "kind": "editor",
+    "evidence_url": "https://github.com/Creative-Oak/skriv/blob/HEAD/docs/spikes/05-docx.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "sontanon/docx-mcp",
+    "url": "https://github.com/sontanon/docx-mcp",
+    "kind": "tool",
+    "evidence_url": "https://github.com/sontanon/docx-mcp/blob/HEAD/corpus/fetch_corpus.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "webfold-ai/webfold",
+    "url": "https://github.com/webfold-ai/webfold",
+    "kind": "converter",
+    "evidence_url": "https://github.com/webfold-ai/webfold/blob/HEAD/bench/tests/formats-fidelity-v1/harness/fetch_corpus.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "accretional/xmile",
+    "url": "https://github.com/accretional/xmile",
+    "kind": "library",
+    "evidence_url": "https://github.com/accretional/xmile/blob/HEAD/testing/fetch.go",
+    "status": "confirmed"
+  },
+  {
+    "name": "storytold/wordcraft",
+    "url": "https://github.com/storytold/wordcraft",
+    "kind": "editor",
+    "evidence_url": "https://github.com/storytold/wordcraft/issues/5862",
+    "status": "confirmed"
+  },
+  {
+    "name": "raphaelmansuy/edgedoc",
+    "url": "https://github.com/raphaelmansuy/edgedoc",
+    "kind": "converter",
+    "evidence_url": "https://github.com/raphaelmansuy/edgedoc/blob/HEAD/tests/corpus/word-benchmark-manifest.json",
+    "status": "confirmed"
+  },
+  {
+    "name": "nberk/llm-docx-editing",
+    "url": "https://github.com/nberk/llm-docx-editing",
+    "kind": "tool",
+    "evidence_url": "https://github.com/nberk/llm-docx-editing/commit/2f590a72",
+    "status": "confirmed"
+  },
+  {
+    "name": "tanzima-sultana/RAG-Eval",
+    "url": "https://github.com/tanzima-sultana/RAG-Eval",
+    "kind": "research",
+    "evidence_url": "https://github.com/tanzima-sultana/RAG-Eval/commit/0cd3d6fc",
+    "status": "confirmed"
+  },
+  {
+    "name": "ajc3xc/ooxml-graph-paper",
+    "url": "https://github.com/ajc3xc/ooxml-graph-paper",
+    "kind": "research",
+    "evidence_url": "https://github.com/ajc3xc/ooxml-graph-paper/commit/ee3ba285",
+    "status": "confirmed"
+  },
+  {
+    "name": "jandira-tech/neurotic_docx_bench",
+    "url": "https://github.com/jandira-tech/neurotic_docx_bench",
+    "kind": "benchmark",
+    "evidence_url": "https://github.com/jandira-tech/neurotic_docx_bench/blob/HEAD/corpus/README.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "arthrod/neurotic_docx_bench",
+    "url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench",
+    "kind": "benchmark",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench",
+    "status": "confirmed"
+  },
+  {
+    "name": "arthrod/neurotic_docx_bench-fixtures",
+    "url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-fixtures",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-fixtures",
+    "status": "confirmed"
+  },
+  {
+    "name": "arthrod/neurotic_docx_bench-history",
+    "url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-history",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic_docx_bench-history",
+    "status": "confirmed"
+  },
+  {
+    "name": "osolmaz/neurotic_docx_bench-word-win",
+    "url": "https://huggingface.co/datasets/osolmaz/neurotic_docx_bench-word-win",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/osolmaz/neurotic_docx_bench-word-win",
+    "status": "confirmed"
+  },
+  {
+    "name": "arthrod/docx-corpus",
+    "url": "https://huggingface.co/datasets/arthrod/docx-corpus",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/docx-corpus",
+    "status": "confirmed"
+  },
+  {
+    "name": "happendev/office-render-corpus",
+    "url": "https://huggingface.co/datasets/happendev/office-render-corpus",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/happendev/office-render-corpus",
+    "status": "confirmed"
+  },
+  {
+    "name": "happendev/office-render-corpus-web",
+    "url": "https://huggingface.co/datasets/happendev/office-render-corpus-web",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/happendev/office-render-corpus",
+    "status": "confirmed"
+  },
+  {
+    "name": "20AMR2007/ai-document-generator-qwen7b-lora",
+    "url": "https://huggingface.co/20AMR2007/ai-document-generator-qwen7b-lora",
+    "kind": "model",
+    "evidence_url": "https://huggingface.co/20AMR2007/ai-document-generator-qwen7b-lora",
+    "status": "confirmed"
+  },
+  {
+    "name": "vespperhq/docx-bench",
+    "url": "https://github.com/vespperhq/docx-bench",
+    "kind": "benchmark",
+    "evidence_url": "https://github.com/vespperhq/docx-bench/blob/HEAD/NOTICE",
+    "status": "confirmed"
+  },
+  {
+    "name": "marin-community/marin",
+    "url": "https://github.com/marin-community/marin",
+    "kind": "research",
+    "evidence_url": "https://github.com/marin-community/marin/blob/HEAD/lib/marin/src/marin/datakit/download/docx_corpus.py",
+    "status": "confirmed"
+  },
+  {
+    "name": "jandira-tech/docx-validate",
+    "url": "https://github.com/jandira-tech/docx-validate",
+    "kind": "tool",
+    "evidence_url": "https://github.com/jandira-tech/docx-validate/commit/8c7a44b9ba430df4fd732db0777736d4e58f3791",
+    "status": "confirmed"
+  },
+  {
+    "name": "AlexIvan10/docx-malware-detection",
+    "url": "https://github.com/AlexIvan10/docx-malware-detection",
+    "kind": "research",
+    "evidence_url": "https://github.com/AlexIvan10/docx-malware-detection/blob/HEAD/dataset_collection/README.md",
+    "status": "confirmed"
+  },
+  {
+    "name": "DocRog-maker/PdfQualityCompare",
+    "url": "https://github.com/DocRog-maker/PdfQualityCompare",
+    "kind": "tool",
+    "evidence_url": "https://github.com/DocRog-maker/PdfQualityCompare/pull/2",
+    "status": "confirmed"
+  },
+  {
+    "name": "Cowork-Gym: Synthesizing Interactive Work Environments at Scale",
+    "url": "https://arxiv.org/abs/2610.17670",
+    "kind": "paper",
+    "evidence_url": "https://arxiv.org/html/2610.17670",
+    "status": "confirmed"
+  },
+  {
+    "name": "OS-Helix: Unifying GUI Interaction and Code Execution in Native Computer-Using Agents",
+    "url": "https://arxiv.org/abs/2610.22234",
+    "kind": "paper",
+    "evidence_url": "https://arxiv.org/html/2610.22234",
+    "status": "confirmed"
+  },
+  {
+    "name": "Beyond the Editing Canvas: Evidence Divergence in OOXML-to-LLM Ingestion",
+    "url": "https://arxiv.org/abs/2608.25880",
+    "kind": "paper",
+    "evidence_url": "https://arxiv.org/html/2608.25880",
+    "status": "confirmed"
+  },
+  {
+    "name": "stemma-sh/stemma",
+    "url": "https://github.com/stemma-sh/stemma",
+    "kind": "library",
+    "evidence_url": "https://github.com/stemma-sh/stemma/issues/1",
+    "status": "scored"
+  },
+  {
+    "name": "genspark-ai/genoffice",
+    "url": "https://github.com/genspark-ai/genoffice",
+    "kind": "editor",
+    "evidence_url": "https://github.com/genspark-ai/genoffice/issues/3114",
+    "status": "scored"
+  },
+  {
+    "name": "ranuts/document",
+    "url": "https://github.com/ranuts/document",
+    "kind": "editor",
+    "evidence_url": "https://github.com/ranuts/document/pull/333",
+    "status": "scored"
+  },
+  {
+    "name": "weavon/weavon",
+    "url": "https://github.com/weavon/weavon",
+    "kind": "converter",
+    "evidence_url": "https://github.com/weavon/weavon/issues/22",
+    "status": "scored"
+  },
+  {
+    "name": "developer0hye/office2pdf",
+    "url": "https://github.com/developer0hye/office2pdf",
+    "kind": "converter",
+    "evidence_url": "https://github.com/developer0hye/office2pdf/issues/2154",
+    "status": "scored"
+  },
+  {
+    "name": "Bansnetsajak007/docx2pdf-converter",
+    "url": "https://github.com/Bansnetsajak007/docx2pdf-converter",
+    "kind": "converter",
+    "evidence_url": "https://github.com/Bansnetsajak007/docx2pdf-converter/issues/7",
+    "status": "scored"
+  },
+  {
+    "name": "JSv4/Docxodus",
+    "url": "https://github.com/JSv4/Docxodus",
+    "kind": "library",
+    "evidence_url": "https://github.com/JSv4/Docxodus/pull/1398",
+    "status": "scored"
+  },
+  {
+    "name": "hdijkema/typelior",
+    "url": "https://github.com/hdijkema/typelior",
+    "kind": "editor",
+    "evidence_url": "https://github.com/hdijkema/typelior/blob/HEAD/tests/reference/README.md",
+    "status": "probable"
+  },
+  {
+    "name": "TangbohuDianPaoZhang/cs5296project",
+    "url": "https://github.com/TangbohuDianPaoZhang/cs5296project",
+    "kind": "research",
+    "evidence_url": "https://github.com/TangbohuDianPaoZhang/cs5296project/blob/HEAD/datasets/README.md",
+    "status": "probable"
+  },
+  {
+    "name": "uptonking/note4yaoo",
+    "url": "https://github.com/uptonking/note4yaoo",
+    "kind": "directory",
+    "evidence_url": "https://github.com/uptonking/note4yaoo/blob/HEAD/toc/toc-data-topic.md",
+    "status": "mention"
+  },
+  {
+    "name": "Open-Source-Legal/opensource.legal-content",
+    "url": "https://github.com/Open-Source-Legal/opensource.legal-content",
+    "kind": "directory",
+    "evidence_url": "https://github.com/Open-Source-Legal/opensource.legal-content/blob/HEAD/oss_directory.json",
+    "status": "mention"
+  },
+  {
+    "name": "pterror/ooxml",
+    "url": "https://github.com/pterror/ooxml",
+    "kind": "directory",
+    "evidence_url": "https://github.com/pterror/ooxml/blob/HEAD/ECOSYSTEM.md",
+    "status": "mention"
+  },
+  {
+    "name": "rhi-zone/rescribe",
+    "url": "https://github.com/rhi-zone/rescribe",
+    "kind": "directory",
+    "evidence_url": "https://github.com/rhi-zone/rescribe/blob/HEAD/docs/ooxml/ECOSYSTEM.md",
+    "status": "mention"
+  },
+  {
+    "name": "LukaHobor/benchmark_explorer",
+    "url": "https://github.com/LukaHobor/benchmark_explorer",
+    "kind": "directory",
+    "evidence_url": "https://github.com/LukaHobor/benchmark_explorer/blob/HEAD/pipeline/data/benchmarks/docx_corpus.json",
+    "status": "mention"
+  },
+  {
+    "name": "huanghuadixuwu-coder/DLP-Agent",
+    "url": "https://github.com/huanghuadixuwu-coder/DLP-Agent",
+    "kind": "directory",
+    "evidence_url": "https://github.com/huanghuadixuwu-coder/DLP-Agent",
+    "status": "mention"
+  },
+  {
+    "name": "averkij/top_papers",
+    "url": "https://github.com/averkij/top_papers",
+    "kind": "directory",
+    "evidence_url": "https://github.com/averkij/top_papers/blob/HEAD/assets/json/2610.17670.json",
+    "status": "ignored"
+  },
+  {
+    "name": "PaulJoshua675/Adaptive_Embedding",
+    "url": "https://github.com/PaulJoshua675/Adaptive_Embedding",
+    "kind": "directory",
+    "evidence_url": "https://github.com/PaulJoshua675/Adaptive_Embedding",
+    "status": "ignored"
+  },
+  {
+    "name": "ZhangCurosr/zhangcursor-papers-arxiv-ai-001",
+    "url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-ai-001",
+    "kind": "directory",
+    "evidence_url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-ai-001",
+    "status": "ignored"
+  },
+  {
+    "name": "ZhangCurosr/zhangcursor-papers-arxiv-ai-002",
+    "url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-ai-002",
+    "kind": "directory",
+    "evidence_url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-ai-002",
+    "status": "ignored"
+  },
+  {
+    "name": "ZhangCurosr/zhangcursor-papers-arxiv-cv-002",
+    "url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-cv-002",
+    "kind": "directory",
+    "evidence_url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-cv-002",
+    "status": "ignored"
+  },
+  {
+    "name": "ZhangCurosr/zhangcursor-papers-arxiv-lg-002",
+    "url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-lg-002",
+    "kind": "directory",
+    "evidence_url": "https://github.com/ZhangCurosr/zhangcursor-papers-arxiv-lg-002",
+    "status": "ignored"
+  },
+  {
+    "name": "Calvin-Xu/mariner",
+    "url": "https://github.com/Calvin-Xu/mariner",
+    "kind": "research",
+    "evidence_url": "https://github.com/Calvin-Xu/mariner/blob/HEAD/lib/marin/src/marin/datakit/download/docx_corpus.py",
+    "status": "ignored"
+  },
+  {
+    "name": "wenhaochai/marin-pli",
+    "url": "https://github.com/wenhaochai/marin-pli",
+    "kind": "research",
+    "evidence_url": "https://github.com/wenhaochai/marin-pli/blob/HEAD/lib/marin/src/marin/datakit/download/docx_corpus.py",
+    "status": "ignored"
+  },
+  {
+    "name": "EdisonNi-hku/marin-learning",
+    "url": "https://github.com/EdisonNi-hku/marin-learning",
+    "kind": "research",
+    "evidence_url": "https://github.com/EdisonNi-hku/marin-learning",
+    "status": "ignored"
+  },
+  {
+    "name": "caim33/MLM",
+    "url": "https://github.com/caim33/MLM",
+    "kind": "research",
+    "evidence_url": "https://github.com/caim33/MLM/blob/HEAD/online_page/marin-535b/data/inventory.json",
+    "status": "ignored"
+  },
+  {
+    "name": "pymupdf/PyMuPDF",
+    "url": "https://github.com/pymupdf/PyMuPDF",
+    "kind": "converter",
+    "evidence_url": "https://github.com/pymupdf/PyMuPDF/issues/5342",
+    "status": "scored"
+  },
+  {
+    "name": "AstraBert/PdfItDown",
+    "url": "https://github.com/AstraBert/PdfItDown",
+    "kind": "converter",
+    "evidence_url": "https://github.com/AstraBert/PdfItDown/issues/91",
+    "status": "scored"
+  },
+  {
+    "name": "nerdy-pro/dxpdf",
+    "url": "https://github.com/nerdy-pro/dxpdf",
+    "kind": "converter",
+    "evidence_url": "https://github.com/nerdy-pro/dxpdf/issues/260",
+    "status": "scored"
+  },
+  {
+    "name": "tensorbee/rdocx",
+    "url": "https://github.com/tensorbee/rdocx",
+    "kind": "library",
+    "evidence_url": "https://github.com/tensorbee/rdocx/issues/377",
+    "status": "scored"
+  },
+  {
+    "name": "yuch85/superdoc-redlines",
+    "url": "https://github.com/yuch85/superdoc-redlines",
+    "kind": "library",
+    "evidence_url": "https://github.com/yuch85/superdoc-redlines/issues/3",
+    "status": "scored"
+  },
+  {
+    "name": "stella/folio",
+    "url": "https://github.com/stella/folio",
+    "kind": "editor",
+    "evidence_url": "https://github.com/stella/folio/issues/1725",
+    "status": "scored"
+  },
+  {
+    "name": "JSv4/react-docxodus-viewer",
+    "url": "https://github.com/JSv4/react-docxodus-viewer",
+    "kind": "editor",
+    "evidence_url": "https://github.com/JSv4/react-docxodus-viewer/issues/53",
+    "status": "scored"
+  },
+  {
+    "name": "arthrod/neurotic-docx-bench-artifacts",
+    "url": "https://huggingface.co/datasets/arthrod/neurotic-docx-bench-artifacts",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/neurotic-docx-bench-artifacts",
+    "status": "confirmed"
+  },
+  {
+    "name": "hdijkema/fltk-writer",
+    "url": "https://github.com/hdijkema/fltk-writer",
+    "kind": "editor",
+    "evidence_url": "https://github.com/hdijkema/fltk-writer/blob/HEAD/docs/adr/091-docx-compatibility-corpora.md",
+    "status": "probable"
+  },
+  {
+    "name": "arthrod/bench-ops",
+    "url": "https://github.com/arthrod/bench-ops",
+    "kind": "benchmark",
+    "evidence_url": "https://github.com/arthrod/bench-ops",
+    "status": "mention"
+  },
+  {
+    "name": "arthrod/benchmarks-law",
+    "url": "https://github.com/arthrod/benchmarks-law",
+    "kind": "benchmark",
+    "evidence_url": "https://github.com/arthrod/benchmarks-law",
+    "status": "mention"
+  },
+  {
+    "name": "arthrod/editors_trial",
+    "url": "https://github.com/arthrod/editors_trial",
+    "kind": "benchmark",
+    "evidence_url": "https://github.com/arthrod/editors_trial",
+    "status": "mention"
+  },
+  {
+    "name": "arthrod/open-legal-artifacts",
+    "url": "https://github.com/arthrod/open-legal-artifacts",
+    "kind": "directory",
+    "evidence_url": "https://github.com/arthrod/open-legal-artifacts",
+    "status": "mention"
+  },
+  {
+    "name": "gaurijain21/a11ypreserve",
+    "url": "https://github.com/gaurijain21/a11ypreserve",
+    "kind": "research",
+    "evidence_url": "https://github.com/gaurijain21/a11ypreserve/blob/HEAD/docs/FINAL_PRIOR_ART_RED_TEAM.md",
+    "status": "mention"
+  },
+  {
+    "name": "DopamineDriven/assetdown",
+    "url": "https://github.com/DopamineDriven/assetdown",
+    "kind": "research",
+    "evidence_url": "https://github.com/DopamineDriven/assetdown/blob/HEAD/BRAINSTORM/phase-three/docx-to-pdf.md",
+    "status": "mention"
+  },
+  {
+    "name": "clauseo-ai/stetdoc",
+    "url": "https://github.com/clauseo-ai/stetdoc",
+    "kind": "library",
+    "evidence_url": "https://github.com/clauseo-ai/stetdoc/blob/HEAD/corpus/SOURCES.md",
+    "status": "ignored"
+  },
+  {
+    "name": "docker-hardened-images/advisories",
+    "url": "https://github.com/docker-hardened-images/advisories",
+    "kind": "directory",
+    "evidence_url": "https://github.com/docker-hardened-images/advisories",
+    "status": "ignored"
+  },
+  {
+    "name": "dahisea/All-Repo-Trending",
+    "url": "https://github.com/dahisea/All-Repo-Trending",
+    "kind": "directory",
+    "evidence_url": "https://github.com/dahisea/All-Repo-Trending",
+    "status": "ignored"
+  },
+  {
+    "name": "acidvegas/farming",
+    "url": "https://github.com/acidvegas/farming",
+    "kind": "directory",
+    "evidence_url": "https://github.com/acidvegas/farming",
+    "status": "ignored"
+  },
+  {
+    "name": "Shashank2577/reporadar",
+    "url": "https://github.com/Shashank2577/reporadar",
+    "kind": "directory",
+    "evidence_url": "https://github.com/Shashank2577/reporadar",
+    "status": "ignored"
+  },
+  {
+    "name": "turbo998/ai-research-public",
+    "url": "https://github.com/turbo998/ai-research-public",
+    "kind": "directory",
+    "evidence_url": "https://github.com/turbo998/ai-research-public",
+    "status": "ignored"
+  },
+  {
+    "name": "conz20/Brightdesk-Pages",
+    "url": "https://github.com/conz20/Brightdesk-Pages",
+    "kind": "directory",
+    "evidence_url": "https://github.com/conz20/Brightdesk-Pages",
+    "status": "ignored"
+  },
+  {
+    "name": "tomevault-io/claude-code-plugins",
+    "url": "https://github.com/tomevault-io/claude-code-plugins",
+    "kind": "directory",
+    "evidence_url": "https://github.com/tomevault-io/claude-code-plugins",
+    "status": "ignored"
+  },
+  {
+    "name": "tomevault-io/codex-plugins",
+    "url": "https://github.com/tomevault-io/codex-plugins",
+    "kind": "directory",
+    "evidence_url": "https://github.com/tomevault-io/codex-plugins",
+    "status": "ignored"
+  },
+  {
+    "name": "tomevault-io/copilot-plugins",
+    "url": "https://github.com/tomevault-io/copilot-plugins",
+    "kind": "directory",
+    "evidence_url": "https://github.com/tomevault-io/copilot-plugins",
+    "status": "ignored"
+  },
+  {
+    "name": "tomevault-io/cursor-plugins",
+    "url": "https://github.com/tomevault-io/cursor-plugins",
+    "kind": "directory",
+    "evidence_url": "https://github.com/tomevault-io/cursor-plugins",
+    "status": "ignored"
+  },
+  {
+    "name": "tomevault-io/gemini-extensions",
+    "url": "https://github.com/tomevault-io/gemini-extensions",
+    "kind": "directory",
+    "evidence_url": "https://github.com/tomevault-io/gemini-extensions",
+    "status": "ignored"
+  },
+  {
+    "name": "tomevault-io/windsurf-plugins",
+    "url": "https://github.com/tomevault-io/windsurf-plugins",
+    "kind": "directory",
+    "evidence_url": "https://github.com/tomevault-io/windsurf-plugins",
+    "status": "ignored"
+  },
+  {
+    "name": "arthrod/sec-ex10-exhibits",
+    "url": "https://huggingface.co/datasets/arthrod/sec-ex10-exhibits",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/sec-ex10-exhibits",
+    "status": "ignored"
+  },
+  {
+    "name": "arthrod/contract_parse",
+    "url": "https://huggingface.co/datasets/arthrod/contract_parse",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/contract_parse",
+    "status": "ignored"
+  },
+  {
+    "name": "arthrod/md-templates",
+    "url": "https://huggingface.co/datasets/arthrod/md-templates",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/md-templates",
+    "status": "ignored"
+  },
+  {
+    "name": "arthrod/contractscrub-repro",
+    "url": "https://huggingface.co/datasets/arthrod/contractscrub-repro",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/contractscrub-repro",
+    "status": "ignored"
+  },
+  {
+    "name": "arthrod/redline-bench-codex-muse-ab3",
+    "url": "https://huggingface.co/datasets/arthrod/redline-bench-codex-muse-ab3",
+    "kind": "dataset",
+    "evidence_url": "https://huggingface.co/datasets/arthrod/redline-bench-codex-muse-ab3",
+    "status": "ignored"
+  }
+]

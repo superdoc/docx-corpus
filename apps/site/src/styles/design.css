@@ -535,6 +535,28 @@ body.home .site-footer {
   max-width: 1312px;
 }
 
+/* Inner page shell: a bare-layout page wraps its content in .page for a
+   1088px column with the larger type scale of the homepage. */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 68px 32px 96px;
+  font-size: 16px;
+}
+.page section {
+  margin: 0;
+  padding: 0;
+}
+@media (max-width: 640px) {
+  .page {
+    gap: 44px;
+    padding: 40px 20px 64px;
+  }
+}
+
 /* Prose measure utility. Apply to a section/div that holds paragraphs, lists,
    or other reading content. Constrains line length to ~640px (~70-80ch) for
    readable rhythm. The page shell is also 640px by default, so this matters on

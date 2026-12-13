@@ -25,7 +25,7 @@ function recordingLimiter(events: string[]): RateLimiter {
     },
     reportSuccess: () => {},
     reportError: () => {},
-    slowedForMs: () => 0,
+    slowDown: () => undefined,
     getCurrentRps: () => 1,
     getStats: () => ({ successCount: 0, errorCount: 0 }),
   };

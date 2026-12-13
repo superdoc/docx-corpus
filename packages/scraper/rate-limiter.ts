@@ -1,12 +1,17 @@
 import { sleep as realSleep } from "./retry";
 
 export interface RateLimiter {
-  acquire(): Promise<void>;
+  acquire(budgetMs?: number): Promise<void>;
   reportSuccess(): void;
   reportError(status: number): void;
-  slowedForMs(): number;
+  slowDown(): SlowDown | undefined;
   getCurrentRps(): number;
   getStats(): { successCount: number; errorCount: number };
+}
+
+export interface SlowDown {
+  status: number;
+  forMs: number;
 }
 
 export interface RateLimiterConfig {
@@ -52,7 +57,7 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
   let errorCount = 0;
   let pausedUntil = 0;
   let pauses = 0;
-  let slowSince: number | undefined;
+  let slow: { since: number; status: number } | undefined;
 
   function refillTokens() {
     const time = now();
@@ -61,12 +66,14 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     lastRefill = time;
   }
 
-  async function acquire(): Promise<void> {
+  async function acquire(budgetMs = Number.POSITIVE_INFINITY): Promise<void> {
     for (;;) {
+      const giveUpAt = slow === undefined ? Number.POSITIVE_INFINITY : slow.since + budgetMs;
+      const time = now();
+      if (time >= giveUpAt) return;
       const pause = pausedUntil;
-      const wait = pause - now();
-      if (wait > 0) {
-        await sleep(wait);
+      if (pause > time) {
+        await sleep(Math.min(pause, giveUpAt) - time);
         continue;
       }
       refillTokens();
@@ -80,7 +87,7 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     successCount++;
     successStreak++;
     pauses = 0;
-    slowSince = undefined;
+    slow = undefined;
 
     if (successStreak >= successStreakThreshold && currentRps < maxRps) {
       currentRps = Math.min(maxRps, currentRps * recoveryFactor);
@@ -94,7 +101,7 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     if (!isSlowDown(status)) return;
 
     const time = now();
-    slowSince ??= time;
+    slow = { since: slow?.since ?? time, status };
     if (time < pausedUntil) return;
 
     currentRps = Math.max(minRps, currentRps * backoffFactor);
@@ -105,8 +112,8 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     lastRefill = pausedUntil;
   }
 
-  function slowedForMs(): number {
-    return slowSince === undefined ? 0 : now() - slowSince;
+  function slowDown(): SlowDown | undefined {
+    return slow === undefined ? undefined : { status: slow.status, forMs: now() - slow.since };
   }
 
   function getCurrentRps(): number {
@@ -121,7 +128,7 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     acquire,
     reportSuccess,
     reportError,
-    slowedForMs,
+    slowDown,
     getCurrentRps,
     getStats,
   };

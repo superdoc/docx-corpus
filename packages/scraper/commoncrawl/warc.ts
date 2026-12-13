@@ -107,8 +107,18 @@ export async function fetchWarcRecord(
   let slowDowns = 0;
   let failures = 0;
 
+  const stopIfRefused = (): number => {
+    const slow = limiter.slowDown();
+    if (slow === undefined) return slowDownBudgetMs;
+    if (slow.forMs >= slowDownBudgetMs) {
+      throw new CommonCrawlRefusing(slow.status, slowDownBudgetMs);
+    }
+    return slowDownBudgetMs - slow.forMs;
+  };
+
   for (;;) {
-    await limiter.acquire();
+    await limiter.acquire(slowDownBudgetMs);
+    stopIfRefused();
     const attempt = await attemptFetch(url, range, timeoutMs, fetchFn);
 
     if (attempt.kind === "ok") {
@@ -126,13 +136,11 @@ export async function fetchWarcRecord(
       const { status } = attempt;
       limiter.reportError(status);
       onError?.(status, record.url, `${status} ${STATUS_TEXT[status]} - slowing down`);
-      if (limiter.slowedForMs() >= slowDownBudgetMs) {
-        throw new CommonCrawlRefusing(status, slowDownBudgetMs);
-      }
+      const left = stopIfRefused();
       if (slowDowns === maxSlowDownRetries) {
         throw new HttpError(status, `WARC fetch HTTP ${status} after ${slowDowns + 1} attempts`);
       }
-      await sleep(backoffDelay(slowDowns++, maxBackoffMs));
+      await sleep(Math.min(backoffDelay(slowDowns++, maxBackoffMs), left));
       continue;
     }
 

@@ -276,9 +276,9 @@ function sharedLimiter(clock: ReturnType<typeof fakeClock>, events: string[] = [
   });
   return {
     ...limiter,
-    acquire: async () => {
+    acquire: async (budgetMs) => {
       events.push("acquire");
-      await limiter.acquire();
+      await limiter.acquire(budgetMs);
     },
     reportSuccess: () => {
       events.push("success");
@@ -365,9 +365,9 @@ describe("fetchWarcRecord slow-down handling", () => {
     expect(calls).toHaveLength(4);
   });
 
-  test("stops the run once Common Crawl refuses every request for the whole budget", async () => {
+  test("stops the run when the budget runs out, without sending a request after it", async () => {
     const clock = fakeClock();
-    const { fetch } = scriptedFetch([503], clock);
+    const { fetch, calls } = scriptedFetch([503], clock);
     const err = await fetchWarcRecord(record, {
       fetch,
       rateLimiter: sharedLimiter(clock),
@@ -377,10 +377,11 @@ describe("fetchWarcRecord slow-down handling", () => {
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CommonCrawlRefusing);
     expect(String(err)).toContain("(last HTTP 503) for 10 minutes");
-    expect(clock.now()).toBeGreaterThanOrEqual(10 * 60_000);
+    expect(clock.now()).toBe(10 * 60_000);
+    expect(calls.every((time) => time < 10 * 60_000)).toBe(true);
   });
 
-  test("once the budget is spent, another worker stops at its first refusal", async () => {
+  test("once the budget is spent, another worker stops without a request or a fresh pause", async () => {
     const clock = fakeClock();
     const options = {
       rateLimiter: sharedLimiter(clock),
@@ -390,13 +391,16 @@ describe("fetchWarcRecord slow-down handling", () => {
     };
     const first = scriptedFetch([503], clock);
     await fetchWarcRecord(record, { ...options, fetch: first.fetch }).catch(() => {});
+    const stoppedAt = clock.now();
 
-    const other = scriptedFetch([403], clock);
+    const other = scriptedFetch([206], clock);
     const err = await fetchWarcRecord(record, { ...options, fetch: other.fetch }).catch(
       (e: unknown) => e,
     );
     expect(err).toBeInstanceOf(CommonCrawlRefusing);
-    expect(other.calls).toHaveLength(1);
+    expect(String(err)).toContain("(last HTTP 503)");
+    expect(other.calls).toEqual([]);
+    expect(clock.now()).toBe(stoppedAt);
   });
 
   test("retries 5xx errors and network errors without pausing, and never retries a 404", async () => {

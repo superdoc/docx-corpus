@@ -1,5 +1,16 @@
 import { clearAccount, saveAccount } from "./account";
-import { type Clerk, clerkErrors, loadClerk, sendEmailCode } from "./clerk";
+import {
+  type Clerk,
+  clerkErrors,
+  completeOAuth,
+  enabledOAuthStrategies,
+  loadClerk,
+  OAUTH_CALLBACK_PARAM,
+  OAUTH_PROVIDERS,
+  type OAuthStrategy,
+  sendEmailCode,
+  startOAuth,
+} from "./clerk";
 
 interface Account {
   email: string;
@@ -162,11 +173,16 @@ function companyGuess(clerk: Clerk): string {
   return clerk.user?.organizationMemberships?.[0]?.organization.name ?? "";
 }
 
+function userName(clerk: Clerk): string {
+  const user = clerk.user;
+  if (!user) return "";
+  const parts = [user.firstName, user.lastName].map((part) => part?.trim() ?? "");
+  return parts.filter((part) => part !== "").join(" ") || (user.fullName ?? "");
+}
+
 function fillAnswers(clerk: Clerk, account: Account | null): void {
   const form = elementOf("answers-form", HTMLFormElement);
-  formField(form, "name", HTMLInputElement).value = account
-    ? (account.name ?? "")
-    : (clerk.user?.fullName ?? "");
+  formField(form, "name", HTMLInputElement).value = account?.name || userName(clerk);
   formField(form, "company", HTMLInputElement).value = account
     ? (account.company ?? "")
     : companyGuess(clerk);
@@ -251,10 +267,83 @@ function showNewKey(key: string): void {
   element("copy-key").focus();
 }
 
-async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<void> {
+function providerButtons(): HTMLButtonElement[] {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-strategy]"));
+}
+
+function offerProviders(clerk: Clerk, providers: OAuthStrategy[]): void {
+  element("oauth").hidden = providers.length === 0;
+  element("oauth-note").hidden = providers.length === 0;
+  element("oauth-names").textContent = providers
+    .map((strategy) => OAUTH_PROVIDERS[strategy])
+    .join(" or ");
+  const setDisabled = (disabled: boolean): void => {
+    for (const button of providerButtons()) button.disabled = disabled;
+  };
+  for (const strategy of providers) {
+    const button = providerButtons().find((found) => found.dataset.strategy === strategy);
+    if (!button) continue;
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      message("signin-error", "");
+      setDisabled(true);
+      try {
+        await startOAuth(clerk, strategy, new URL(window.location.href));
+      } catch (error) {
+        message("signin-error", describe(error));
+        setDisabled(false);
+      }
+    });
+  }
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) setDisabled(false);
+  });
+}
+
+async function finishOAuth(clerk: Clerk, page: URL): Promise<string | null> {
+  message("loading-text", "Finishing sign-in…");
+  const captcha = element("clerk-captcha");
+  const home = captcha.parentElement;
+  const next = captcha.nextSibling;
+  element("keys-loading").append(captcha);
+  let problem: string | null;
+  try {
+    const outcome = await completeOAuth(clerk, page);
+    switch (outcome.kind) {
+      case "navigating":
+        return null;
+      case "sign-in":
+        problem = outcome.error ? (outcome.error.longMessage ?? outcome.error.message) : null;
+        break;
+      case "unsupported":
+        problem = "This account needs another sign-in step that this page does not support.";
+        break;
+      case "more-info":
+        problem = "Sign-up needs more information than this page asks for. Try your email instead.";
+        break;
+      case "check":
+        problem =
+          "Sign-up needs a security check that this page can't show. Try your email instead.";
+        break;
+    }
+  } catch (error) {
+    problem = describe(error);
+  } finally {
+    home?.insertBefore(captcha, next);
+  }
+  window.history.replaceState(null, "", page.pathname);
+  return problem;
+}
+
+async function signIn(
+  clerk: Clerk,
+  providers: OAuthStrategy[],
+  onSignedIn: () => Promise<void>,
+): Promise<void> {
   const emailForm = elementOf("email-form", HTMLFormElement);
   const codeForm = elementOf("code-form", HTMLFormElement);
   let verify: ((code: string) => Promise<void>) | undefined;
+  offerProviders(clerk, providers);
 
   emailForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -265,6 +354,7 @@ async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<vo
     try {
       verify = await sendEmailCode(clerk, email);
       element("code-email").textContent = email;
+      element("oauth").hidden = true;
       emailForm.hidden = true;
       codeForm.hidden = false;
       formField(codeForm, "code", HTMLInputElement).focus();
@@ -296,6 +386,7 @@ async function signIn(clerk: Clerk, onSignedIn: () => Promise<void>): Promise<vo
   element("change-email").addEventListener("click", () => {
     codeForm.hidden = true;
     emailForm.hidden = false;
+    element("oauth").hidden = providers.length === 0;
     message("signin-error", "");
   });
 }
@@ -306,6 +397,7 @@ async function start(): Promise<void> {
     message("unavailable-reason", "Sign-in is not set up on this build of the site.");
     return show("unavailable");
   }
+  const providers = enabledOAuthStrategies(publishableKey);
   let clerk: Clerk;
   try {
     clerk = await loadClerk(publishableKey);
@@ -426,7 +518,12 @@ async function start(): Promise<void> {
     window.location.reload();
   });
 
-  await signIn(clerk, signedIn);
+  await signIn(clerk, await providers, signedIn);
+  const page = new URL(window.location.href);
+  if (page.searchParams.get(OAUTH_CALLBACK_PARAM) === "callback") {
+    const problem = await finishOAuth(clerk, page);
+    if (problem) message("signin-error", problem);
+  }
   if (clerk.user) await signedIn();
   else {
     clearAccount();

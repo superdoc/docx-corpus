@@ -9,10 +9,25 @@ interface Factor {
   emailAddressId?: string;
 }
 
+export const OAUTH_PROVIDERS = { oauth_github: "GitHub", oauth_google: "Google" } as const;
+export type OAuthStrategy = keyof typeof OAUTH_PROVIDERS;
+const OAUTH_STRATEGIES: OAuthStrategy[] = ["oauth_github", "oauth_google"];
+
+interface Verification {
+  status: string | null;
+  error: ClerkErrorItem | null;
+}
+
 interface SignIn {
   status: string | null;
   createdSessionId: string | null;
   supportedFirstFactors: Factor[] | null;
+  firstFactorVerification: Verification;
+  authenticateWithRedirect(params: {
+    strategy: OAuthStrategy;
+    redirectUrl: string;
+    redirectUrlComplete: string;
+  }): Promise<void>;
   create(params: { identifier: string }): Promise<SignIn>;
   prepareFirstFactor(params: { strategy: "email_code"; emailAddressId: string }): Promise<SignIn>;
   attemptFirstFactor(params: { strategy: "email_code"; code: string }): Promise<SignIn>;
@@ -21,6 +36,7 @@ interface SignIn {
 interface SignUp {
   status: string | null;
   createdSessionId: string | null;
+  verifications: { externalAccount: Verification };
   create(params: { emailAddress: string }): Promise<SignUp>;
   prepareEmailAddressVerification(params: { strategy: "email_code" }): Promise<SignUp>;
   attemptEmailAddressVerification(params: { code: string }): Promise<SignUp>;
@@ -37,8 +53,28 @@ export interface ClerkUser {
   unsafeMetadata?: Record<string, unknown>;
 }
 
+interface HandleOAuthCallbackParams {
+  signInUrl: string;
+  signUpUrl: string;
+  firstFactorUrl: string;
+  secondFactorUrl: string;
+  resetPasswordUrl: string;
+  continueSignUpUrl: string;
+  verifyEmailAddressUrl: string;
+  verifyPhoneNumberUrl: string;
+  enterpriseConnectionsUrl: string;
+  signInProtectCheckUrl: string;
+  signUpProtectCheckUrl: string;
+  signInForceRedirectUrl: string;
+  signUpForceRedirectUrl: string;
+}
+
 export interface Clerk {
   load(): Promise<void>;
+  handleRedirectCallback(
+    params: HandleOAuthCallbackParams,
+    customNavigate: (to: string) => Promise<unknown>,
+  ): Promise<unknown>;
   client?: { signIn: SignIn; signUp: SignUp };
   user?: ClerkUser | null;
   session?: { expireAt: Date; getToken(): Promise<string | null> } | null;
@@ -74,6 +110,27 @@ export function loadClerk(publishableKey: string): Promise<Clerk> {
     });
     document.head.appendChild(script);
   });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+export async function enabledOAuthStrategies(publishableKey: string): Promise<OAuthStrategy[]> {
+  try {
+    const response = await fetch(`https://${frontendApi(publishableKey)}/v1/environment`);
+    if (!response.ok) return [];
+    const environment: unknown = await response.json();
+    const settings = isRecord(environment) ? environment.user_settings : undefined;
+    const social = isRecord(settings) ? settings.social : undefined;
+    if (!isRecord(social)) return [];
+    return OAUTH_STRATEGIES.filter((strategy) => {
+      const provider = social[strategy];
+      return isRecord(provider) && provider.enabled === true && provider.authenticatable === true;
+    });
+  } catch {
+    return [];
+  }
 }
 
 function isClerkErrorItem(value: unknown): value is ClerkErrorItem {
@@ -129,4 +186,74 @@ export async function sendEmailCode(
     }
     await clerk.setActive({ session: result.createdSessionId });
   };
+}
+
+export const OAUTH_CALLBACK_PARAM = "oauth";
+
+export async function startOAuth(clerk: Clerk, strategy: OAuthStrategy, page: URL): Promise<void> {
+  const client = clerk.client;
+  if (!client) throw new Error("Clerk is not loaded");
+  const callback = new URL(page.pathname, page.origin);
+  callback.searchParams.set(OAUTH_CALLBACK_PARAM, "callback");
+  await client.signIn.authenticateWithRedirect({
+    strategy,
+    redirectUrl: callback.href,
+    redirectUrlComplete: new URL(page.pathname, page.origin).href,
+  });
+}
+
+export type OAuthOutcome =
+  | { kind: "navigating" }
+  | { kind: "sign-in"; error: ClerkErrorItem | null }
+  | { kind: "unsupported" | "more-info" | "check" };
+
+const OAUTH_STEPS = ["sign-in", "unsupported", "more-info", "check"] as const;
+type OAuthStep = (typeof OAUTH_STEPS)[number];
+
+function isOAuthStep(value: string): value is OAuthStep {
+  return OAUTH_STEPS.some((step) => step === value);
+}
+
+export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutcome> {
+  const done = new URL(page.pathname, page.origin).href;
+  const step = (name: OAuthStep): string => `${done}#oauth-${name}`;
+  const stopped: { at: OAuthStep | null } = { at: null };
+  await clerk.handleRedirectCallback(
+    {
+      signInUrl: step("sign-in"),
+      signUpUrl: step("sign-in"),
+      firstFactorUrl: step("unsupported"),
+      secondFactorUrl: step("unsupported"),
+      resetPasswordUrl: step("unsupported"),
+      enterpriseConnectionsUrl: step("unsupported"),
+      continueSignUpUrl: step("more-info"),
+      verifyEmailAddressUrl: step("more-info"),
+      verifyPhoneNumberUrl: step("more-info"),
+      signInProtectCheckUrl: step("check"),
+      signUpProtectCheckUrl: step("check"),
+      signInForceRedirectUrl: done,
+      signUpForceRedirectUrl: done,
+    },
+    async (to) => {
+      const name = new URL(to, page.origin).hash.replace("#oauth-", "");
+      stopped.at = isOAuthStep(name) ? name : "unsupported";
+    },
+  );
+  const client = clerk.client;
+  switch (stopped.at) {
+    case null:
+      return { kind: "navigating" };
+    case "sign-in":
+      return {
+        kind: "sign-in",
+        error:
+          client?.signIn.firstFactorVerification.error ??
+          client?.signUp.verifications.externalAccount.error ??
+          null,
+      };
+    case "unsupported":
+    case "more-info":
+    case "check":
+      return { kind: stopped.at };
+  }
 }

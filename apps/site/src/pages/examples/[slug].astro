@@ -32,7 +32,8 @@ const isoDate = today.toISOString().split('T')[0] ?? '';
 const longDate = today.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 
 const heading = `${type.name} examples`;
-const lede = `${fmt(slice.total)} real ${type.plural} from the public web, in ${slice.languageCount} ${slice.languageCount === 1 ? 'language' : 'languages'}.`;
+const languageCount = `${slice.languageCount} ${slice.languageCount === 1 ? 'language' : 'languages'}`;
+const lede = `${fmt(slice.total)} real ${type.plural} from the public web, in ${languageCount}.`;
 const count = fmt(slice.total);
 const englishShare = percent(slice.english, slice.total);
 const quartiles = slice.quartiles;
@@ -98,7 +99,7 @@ const termList = type.match.include.slice(0, 8).map((t) => `“${t.replace(/\*/g
 const typeLimit = type.match.types?.map((t) => TYPE_LABELS[t].toLowerCase()).join(' or ');
 
 const title = `${heading}: ${count} real Word documents | docx-corpus`;
-const description = `${count} real ${type.plural} in Word format from the public web, in ${slice.languageCount} languages${quartiles ? `, median ${fmt(quartiles[1])} words` : ''}. See ${slice.samples.length} examples and download the list.`;
+const description = `${count} real ${type.plural} in Word format from the public web, in ${languageCount}${quartiles ? `, median ${fmt(quartiles[1])} words` : ''}. See ${slice.samples.length} examples and download the list.`;
 const pageUrl = absoluteUrl(routes.example(type.slug));
 const license = 'https://opendatacommons.org/licenses/by/1-0/';
 const superdoc = { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' };

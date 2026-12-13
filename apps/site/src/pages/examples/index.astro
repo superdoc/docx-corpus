@@ -10,6 +10,7 @@ const ranked = [...slices].sort((a, b) => b.total - a.total);
 const fmt = (n: number) => n.toLocaleString('en-US');
 const documents = new Set(slices.flatMap((s) => s.rows.map((r) => r.id))).size;
 const largest = ranked[0];
+const smallest = ranked[ranked.length - 1];
 
 const title = `Real Word document examples by type: ${slices.length} kinds | docx-corpus`;
 const description = `Real examples of ${slices.length} kinds of Word documents from the public web, from meeting minutes to contracts, with measured lengths, languages and downloadable lists.`;
@@ -56,7 +57,7 @@ const structuredData = {
     <section class="list" aria-labelledby="list-title">
       <div class="list-head">
         <h2 id="list-title">{slices.length} document types</h2>
-        {largest && <p>{`From ${fmt(largest.total)} ${largest.type.plural} down to the ${MIN_EXAMPLES}-document minimum a page needs.`}</p>}
+        {largest && smallest && <p>{`From ${fmt(largest.total)} ${largest.type.plural} down to ${fmt(smallest.total)} ${smallest.type.plural}.`}</p>}
       </div>
       <div class="table-wrap">
         <table class="types">
@@ -165,6 +166,7 @@ const structuredData = {
     padding: 12px 0 12px 16px;
     border-bottom: 1px solid var(--border);
     text-align: left;
+    vertical-align: baseline;
     font-size: 16px;
     font-weight: 400;
   }

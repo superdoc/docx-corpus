@@ -61,6 +61,17 @@ const bibtex = [
 ---
 
 <WidePageLayout title={title} description={description} canonicalPath={routes.home()} structuredData={structuredData} bare>
+  <script is:inline>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var filtered = ['type', 'topic', 'lang', 'min_confidence'].some(function (name) {
+        return params.has(name);
+      });
+      if (filtered || location.hash === '#explore' || location.hash === '#download') {
+        location.replace('/browse' + location.search + location.hash);
+      }
+    })();
+  </script>
   <section class="hero-band">
     <div class="hero-row">
       <div class="hero-copy">

@@ -25,6 +25,7 @@ describe("positiveIntEnv", () => {
 describe("loadConfig", () => {
   const NAMES = [
     "DATABASE_URL",
+    "CRAWL_ID",
     "CONCURRENCY",
     "RATE_LIMIT_RPS",
     "MAX_RPS",

@@ -415,11 +415,10 @@ pre .c {
   font-size: 15px;
 }
 .footer-main {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 40px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, max-content);
+  align-items: start;
+  gap: 40px 56px;
 }
 .footer-brand {
   display: flex;
@@ -443,7 +442,6 @@ pre .c {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-width: 160px;
 }
 .footer-column a {
   color: var(--ink);
@@ -517,14 +515,15 @@ pre .c {
 }
 
 /* Wide variant for data-dense pages (document browser).
-   Apply body.wide to widen header/main/footer to 960px while keeping
-   all other tokens identical. Content pages stay at 640px default. */
+   Apply body.wide to widen main to 960px and the header and footer to
+   1120px while keeping all other tokens identical. Content pages stay at 640px default. */
 body.wide .site-header,
 body.wide main,
 body.wide .site-footer {
   max-width: 960px;
 }
-body.wide .site-header {
+body.wide .site-header,
+body.wide .site-footer {
   max-width: 1120px;
 }
 body.home main {
@@ -612,6 +611,12 @@ table.sample th {
     gap: 16px;
     font-size: 14px;
   }
+  .footer-main {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .footer-brand {
+    grid-column: 1 / -1;
+  }
 }
 @media (max-width: 640px) {
   .site-header,
@@ -621,6 +626,7 @@ table.sample th {
     padding-right: 20px;
   }
   .footer-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 32px 24px;
   }
   main {

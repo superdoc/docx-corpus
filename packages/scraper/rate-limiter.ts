@@ -56,22 +56,24 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
 
   function refillTokens() {
     const time = now();
+    if (time <= lastRefill) return;
     tokens = Math.min(currentRps, tokens + ((time - lastRefill) / 1000) * currentRps);
     lastRefill = time;
   }
 
-  async function waitOutPause() {
-    for (let wait = pausedUntil - now(); wait > 0; wait = pausedUntil - now()) {
-      await sleep(wait);
-    }
-  }
-
   async function acquire(): Promise<void> {
-    await waitOutPause();
-    refillTokens();
-    tokens -= 1;
-    if (tokens < 0) await sleep((-tokens / currentRps) * 1000);
-    await waitOutPause();
+    for (;;) {
+      const pause = pausedUntil;
+      const wait = pause - now();
+      if (wait > 0) {
+        await sleep(wait);
+        continue;
+      }
+      refillTokens();
+      tokens -= 1;
+      if (tokens < 0) await sleep((-tokens / currentRps) * 1000);
+      if (pausedUntil === pause) return;
+    }
   }
 
   function reportSuccess(): void {
@@ -99,6 +101,8 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     const pause = Math.min(maxPauseMs, firstPauseMs * 2 ** pauses);
     pauses++;
     pausedUntil = time + pause / 2 + (random() * pause) / 2;
+    tokens = Math.min(1, currentRps);
+    lastRefill = pausedUntil;
   }
 
   function slowedForMs(): number {

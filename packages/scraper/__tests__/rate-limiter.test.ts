@@ -127,7 +127,47 @@ describe("createRateLimiter", () => {
     expect(limiter.getCurrentRps()).toBe(10);
   });
 
-  test("a slow-down reply pauses every caller, and each later pause doubles up to the cap", async () => {
+  test("a slow-down reply pauses every caller, then lets them through one interval apart", async () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({
+      initialRps: 4,
+      minRps: 4,
+      maxRps: 4,
+      firstPauseMs: 1000,
+      random: () => 1,
+      ...clock,
+    });
+
+    limiter.reportError(403);
+    await Promise.all([1, 2, 3].map(() => limiter.acquire()));
+    expect(clock.sleeps).toEqual([1000, 250, 250]);
+  });
+
+  test("callers already waiting for a token when a pause starts take a new one after it", async () => {
+    const clock = fakeClock();
+    let pauseStarted = false;
+    const limiter = createRateLimiter({
+      initialRps: 1,
+      minRps: 1,
+      maxRps: 1,
+      firstPauseMs: 10_000,
+      random: () => 1,
+      now: clock.now,
+      sleep: async (ms) => {
+        if (!pauseStarted) {
+          pauseStarted = true;
+          limiter.reportError(429);
+        }
+        await clock.sleep(ms);
+      },
+    });
+
+    await limiter.acquire();
+    await Promise.all([limiter.acquire(), limiter.acquire()]);
+    expect(clock.sleeps).toEqual([1000, 9000, 1000]);
+  });
+
+  test("each later pause doubles up to the cap", async () => {
     const clock = fakeClock();
     const limiter = createRateLimiter({
       initialRps: 1000,
@@ -139,15 +179,32 @@ describe("createRateLimiter", () => {
       ...clock,
     });
 
-    limiter.reportError(403);
-    await Promise.all([limiter.acquire(), limiter.acquire()]);
-    expect(clock.now()).toBe(1000);
-
-    for (const expected of [3000, 6000, 9000]) {
+    for (const expected of [1000, 3000, 6000, 9000]) {
       limiter.reportError(503);
       await limiter.acquire();
       expect(clock.now()).toBe(expected);
     }
+  });
+
+  test("slow-down replies during a pause neither extend it nor make the next one longer", async () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({
+      initialRps: 1000,
+      minRps: 1,
+      maxRps: 1000,
+      firstPauseMs: 1000,
+      random: () => 1,
+      ...clock,
+    });
+
+    for (let i = 0; i < 5; i++) limiter.reportError(403);
+    await limiter.acquire();
+    expect(clock.now()).toBe(1000);
+    expect(limiter.getCurrentRps()).toBe(800);
+
+    limiter.reportError(403);
+    await limiter.acquire();
+    expect(clock.now()).toBe(3000);
   });
 
   test("pauses are jittered between half and all of their length", async () => {

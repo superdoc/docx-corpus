@@ -1,4 +1,5 @@
 ---
+import Logo from './Logo.astro';
 import { routes } from '../lib/routes';
 
 export interface Props {
@@ -9,11 +10,14 @@ const { active = null } = Astro.props;
 ---
 
 <header class="site-header">
-  <div class="brand"><a href={routes.home()}><span class="accent">docx</span>-corpus</a></div>
+  <a class="brand" href={routes.home()}><Logo />docx-corpus</a>
   <nav class="site-nav">
     <a href={routes.dataset()} class={active === 'dataset' ? 'active' : undefined}>Dataset</a>
-    <a href={routes.classification()} class={active === 'classification' ? 'active' : undefined}>Classification</a>
-    <a href={routes.quality()} class={active === 'quality' ? 'active' : undefined}>Quality</a>
+    <a href={routes.quality()} class={active === 'quality' || active === 'classification' ? 'active' : undefined}>Quality</a>
     <a href={routes.download()} class={active === 'download' ? 'active' : undefined}>Download</a>
   </nav>
+  <div class="header-actions">
+    <a href="https://github.com/superdoc/docx-corpus">GitHub <span aria-hidden="true">↗</span></a>
+    <a class="key-button" href={routes.keys()}>Sign in for a key</a>
+  </div>
 </header>

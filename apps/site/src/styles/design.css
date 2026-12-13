@@ -1,13 +1,20 @@
 /* docx-corpus design system */
 
 :root {
-  --coral: #f97b6d; /* Decorative accent: bar fills, badge backgrounds, decorative borders. */
-  --coral-text: #c9493d; /* Coral text: links, kickers, byline, wordmark - anything text-shaped. */
-  --text: #2d2d2d;
-  --muted: #6b7280;
-  --border: #e5e7eb;
-  --bg: #ffffff;
-  --code-bg: #f9fafb;
+  --paper: #f9f8f2; /* Page background. */
+  --ink: #172136; /* Body text and headings. */
+  --muted: #515b70; /* Secondary text. */
+  --blue: #173fc8; /* Links, bars, primary actions and the logo. */
+  --vermilion: #f45b35; /* Index marks only: small squares and one highlight per view. Never text. */
+  --rule: #b9bfc5; /* Strong dividers above lists and tables. */
+  --border: #d8dad4; /* Hairlines between rows. */
+  --tint: #edf0f8; /* Tinted section background. */
+  --code-bg: #f1f0e9;
+  --serif: "Newsreader", Georgia, serif;
+  --sans: "IBM Plex Sans", -apple-system, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --text: var(--ink);
+  --bg: var(--paper);
 }
 
 * {
@@ -18,14 +25,14 @@ html {
 }
 body {
   margin: 0;
-  font-family: "Inter", -apple-system, system-ui, sans-serif;
+  font-family: var(--sans);
   font-size: 14px;
   line-height: 1.55;
   color: var(--text);
   background: var(--bg);
 }
 a {
-  color: var(--coral-text);
+  color: var(--blue);
   text-decoration: none;
   font-weight: 500;
 }
@@ -34,43 +41,68 @@ a:hover {
 }
 code,
 pre {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 12.5px;
 }
 
 /* Shared header */
 .site-header {
-  max-width: 640px;
+  max-width: 1312px;
   margin: 0 auto;
-  padding: 24px 32px;
+  padding: 22px 32px;
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
+  gap: 24px;
   border-bottom: 1px solid var(--border);
 }
 .brand {
-  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 21px;
   font-weight: 600;
-  color: var(--text);
+  letter-spacing: -0.04em;
+  white-space: nowrap;
 }
-.brand .accent {
-  color: var(--coral-text);
-}
-.brand a {
-  color: var(--text);
-  font-weight: 600;
+.brand:hover {
+  text-decoration: none;
 }
 .site-nav {
   display: flex;
-  gap: 20px;
-  font-size: 13px;
+  gap: 32px;
+  font-size: 15px;
 }
 .site-nav a {
-  color: var(--muted);
+  color: var(--ink);
   font-weight: 500;
+  white-space: nowrap;
 }
 .site-nav a.active {
-  color: var(--text);
+  color: var(--blue);
+}
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  font-size: 15px;
+}
+.header-actions a {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.header-actions a.key-button {
+  padding: 9px 16px;
+  border: 1px solid var(--blue);
+  border-radius: 5px;
+  color: var(--blue);
+  font-weight: 600;
+}
+.header-actions a.key-button:hover {
+  background: var(--blue);
+  color: #fff;
+  text-decoration: none;
 }
 
 /* Main */
@@ -100,17 +132,19 @@ main {
   margin-bottom: 48px;
 }
 .kicker {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--blue);
   margin-bottom: 16px;
 }
 .hero h1 {
-  font-size: 32px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-family: var(--serif);
+  font-size: 40px;
+  font-weight: 450;
+  letter-spacing: -0.03em;
   line-height: 1.2;
   margin: 0 0 16px;
   max-width: 580px;
@@ -127,7 +161,7 @@ main {
   margin: 0;
 }
 .hero .byline a {
-  color: var(--coral-text);
+  color: var(--blue);
 }
 
 /* Stats row */
@@ -145,7 +179,7 @@ main {
   color: var(--muted);
 }
 .stat .val {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 18px;
   font-weight: 500;
   color: var(--text);
@@ -159,23 +193,25 @@ section {
   padding-top: 8px;
 }
 .section-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted);
   margin-bottom: 16px;
 }
 .section-label .count {
   color: var(--text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
 }
 section h2 {
-  font-size: 18px;
-  font-weight: 600;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 450;
   margin: 0 0 12px;
 }
 section p {
@@ -198,19 +234,19 @@ section li {
   margin: 16px 0 12px;
 }
 .lang-bar div {
-  background: var(--coral);
+  background: var(--blue);
 }
 .lang-bar div:nth-child(2) {
-  background: #fda59b;
+  background: #5f7fe0;
 }
 .lang-bar div:nth-child(3) {
-  background: #fcc9c0;
+  background: #9fb2ee;
 }
 .lang-bar div:nth-child(4) {
-  background: #feddd6;
+  background: #cfd8f6;
 }
 .lang-bar div:nth-child(5) {
-  background: #e5e7eb;
+  background: var(--border);
 }
 .lang-legend {
   font-size: 12px;
@@ -240,21 +276,21 @@ section li {
   font-size: 12.5px;
 }
 .histo-row .range {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   color: var(--muted);
 }
 .histo-row .barwrap {
   height: 6px;
-  background: #f3f4f6;
+  background: #e5e8ef;
   border-radius: 1px;
   overflow: hidden;
 }
 .histo-row .barwrap div {
   height: 100%;
-  background: var(--coral);
+  background: var(--blue);
 }
 .histo-row .pct {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   text-align: right;
   color: var(--muted);
 }
@@ -273,7 +309,7 @@ thead th {
   text-transform: uppercase;
   color: var(--muted);
   padding: 8px 0;
-  border-bottom: 1px solid var(--text);
+  border-bottom: 1px solid var(--rule);
 }
 tbody td {
   padding: 10px 0;
@@ -282,7 +318,7 @@ tbody td {
   vertical-align: top;
 }
 tbody td.mono {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 12px;
   color: var(--muted);
 }
@@ -336,12 +372,12 @@ pre .c {
   padding-top: 4px;
 }
 .meta-row .v {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 12.5px;
   color: var(--text);
 }
 .meta-row .v.prose {
-  font-family: "Inter", sans-serif;
+  font-family: var(--sans);
   font-size: 13px;
 }
 
@@ -359,20 +395,41 @@ pre .c {
 
 /* Footer */
 .site-footer {
-  max-width: 640px;
+  max-width: 1312px;
   margin: 0 auto;
-  padding: 32px;
+  padding: 48px 32px 32px;
   border-top: 1px solid var(--border);
   display: flex;
+  flex-direction: column;
+  gap: 32px;
+  font-size: 15px;
+}
+.footer-main {
+  display: flex;
   justify-content: space-between;
-  gap: 16px;
+  align-items: center;
+  gap: 24px;
   flex-wrap: wrap;
-  font-size: 12px;
+}
+.footer-brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   color: var(--muted);
 }
-.site-footer a {
+.footer-links {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+.footer-links a {
+  color: var(--ink);
+}
+.footer-takedown {
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
   color: var(--muted);
-  font-weight: 500;
 }
 
 /* Limitations list - numbered, bullet-free */
@@ -393,7 +450,7 @@ pre .c {
   position: absolute;
   left: 0;
   top: 8px;
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 11px;
   color: var(--muted);
 }
@@ -474,6 +531,22 @@ table.sample th {
 /* Mobile rules. The 640px max-width fits 320px viewports because of
    the 32px page padding. These rules tighten the chrome and let
    tables/code overflow gracefully. */
+@media (max-width: 800px) {
+  .site-header {
+    flex-wrap: wrap;
+    gap: 12px 16px;
+  }
+  .site-nav {
+    order: 3;
+    width: 100%;
+    gap: 20px;
+    font-size: 14px;
+  }
+  .header-actions {
+    gap: 16px;
+    font-size: 14px;
+  }
+}
 @media (max-width: 640px) {
   .site-header,
   main,
@@ -481,14 +554,8 @@ table.sample th {
     padding-left: 20px;
     padding-right: 20px;
   }
-  .site-header {
-    flex-wrap: wrap;
-    gap: 12px 16px;
-  }
-  .site-nav {
-    gap: 14px;
-    font-size: 12px;
-    flex-wrap: wrap;
+  .footer-links {
+    gap: 16px;
   }
   main {
     padding-top: 32px;

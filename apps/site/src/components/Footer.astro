@@ -1,4 +1,21 @@
+---
+import Logo from './Logo.astro';
+import { routes } from '../lib/routes';
+---
+
 <footer class="site-footer">
-  <span>Built by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=footer">SuperDoc</a> — DOCX Editor and Agent SDK.</span>
-  <span>Takedown: email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> with the document's id or source URL.</span>
+  <div class="footer-main">
+    <div class="footer-brand">
+      <a class="brand" href={routes.home()}><Logo size={28} />docx-corpus</a>
+      <span>by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=footer">SuperDoc <span aria-hidden="true">↗</span></a></span>
+    </div>
+    <nav class="footer-links">
+      <a href={routes.dataset()}>Dataset</a>
+      <a href={routes.download()}>Download</a>
+      <a href={routes.keys()}>Keys</a>
+      <a href="https://huggingface.co/datasets/superdoc-dev/docx-corpus">Hugging Face <span aria-hidden="true">↗</span></a>
+      <a href="https://github.com/superdoc/docx-corpus">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </div>
+  <p class="footer-takedown">Removal requests: email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> with the document ID or URL.</p>
 </footer>

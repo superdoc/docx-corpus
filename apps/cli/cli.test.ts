@@ -56,6 +56,34 @@ describe("runCdxFilter", () => {
       }
     }
   });
+
+  test("the header names the CLI version", async () => {
+    const env = {
+      R2_ACCESS_KEY_ID: "key",
+      R2_SECRET_ACCESS_KEY: "secret",
+      R2_ENDPOINT: "http://localhost:9000",
+    };
+    const saved = Object.entries(env).map(([k]) => [k, process.env[k]] as const);
+    Object.assign(process.env, env);
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    const crawlList = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("", { status: 503 }),
+    );
+    try {
+      await expect(runCdxFilter([])).rejects.toThrow("Failed to fetch crawl list: 503");
+      expect(lines[0]).toBe(`\ndocx-corpus v${version}\n`);
+    } finally {
+      crawlList.mockRestore();
+      log.mockRestore();
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 });
 
 describe("runCrawls", () => {

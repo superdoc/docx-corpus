@@ -1,4 +1,7 @@
 import { crc32, createInflateRaw } from "node:zlib";
+import { INVALID_DOCX, type InvalidDocx } from "@docx-corpus/shared/failure-reasons";
+
+export { INVALID_DOCX };
 
 export const COMMON_CRAWL_TRUNCATION_BYTES = 5 * 1024 * 1024;
 
@@ -12,22 +15,9 @@ const ZIP64_LOCATOR_LENGTH = 20;
 const MAX_COMMENT_LENGTH = 0xffff;
 const ZIP64_EXTRA = 0x0001;
 
-export const INVALID_DOCX = {
-  tooSmall: "File too small to be valid docx",
-  notZip: "Not a valid ZIP file (wrong magic bytes)",
-  truncated: "File is truncated: no end of central directory",
-  truncatedAtCap: "File is truncated at Common Crawl's 5 MiB limit: no end of central directory",
-  excessBytes: "File is corrupt: unexpected bytes after the zip archive",
-  badCentralDirectory: "File is corrupt: unreadable central directory",
-  integrity: "File is corrupt: zip integrity check failed",
-  noContentTypes: "Missing [Content_Types].xml - not a valid Office document",
-  noDocument: "Missing word/document.xml - not a valid Word document",
-} as const;
-
-export interface ValidationResult {
-  isValid: boolean;
-  error?: string;
-}
+export type ValidationResult =
+  | { isValid: true }
+  | { isValid: false; code: InvalidDocx; error: string };
 
 interface ZipEntry {
   name: string;
@@ -41,38 +31,42 @@ interface ZipEntry {
 
 class ZipError extends Error {}
 
-const invalid = (error: string): ValidationResult => ({ isValid: false, error });
+const invalid = (code: InvalidDocx, detail = ""): ValidationResult => ({
+  isValid: false,
+  code,
+  error: INVALID_DOCX[code] + detail,
+});
 
 export async function validateDocx(data: Uint8Array): Promise<ValidationResult> {
-  if (data.length < 100) return invalid(INVALID_DOCX.tooSmall);
+  if (data.length < 100) return invalid("invalid_too_small");
 
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  if (view.getUint32(0, true) !== LOCAL_HEADER) return invalid(INVALID_DOCX.notZip);
+  if (view.getUint32(0, true) !== LOCAL_HEADER) return invalid("invalid_not_zip");
 
   const end = findEndOfCentralDirectory(view);
   if (end === -1) {
     return invalid(
       data.length === COMMON_CRAWL_TRUNCATION_BYTES
-        ? INVALID_DOCX.truncatedAtCap
-        : INVALID_DOCX.truncated,
+        ? "invalid_truncated_at_cap"
+        : "invalid_truncated",
     );
   }
   const archiveEnd = end + END_LENGTH + view.getUint16(end + 20, true);
-  if (archiveEnd > data.length) return invalid(INVALID_DOCX.truncated);
-  if (archiveEnd < data.length) return invalid(INVALID_DOCX.excessBytes);
+  if (archiveEnd > data.length) return invalid("invalid_truncated");
+  if (archiveEnd < data.length) return invalid("invalid_excess_bytes");
 
   let entries: { entries: ZipEntry[]; shift: number; start: number };
   try {
     entries = readCentralDirectory(data, view, end);
   } catch (err) {
-    if (err instanceof ZipError) return invalid(INVALID_DOCX.badCentralDirectory);
+    if (err instanceof ZipError) return invalid("invalid_bad_central_directory");
     throw err;
   }
 
   const names = new Set(entries.entries.map((entry) => entry.name.toLowerCase()));
-  if (!names.has("[content_types].xml")) return invalid(INVALID_DOCX.noContentTypes);
+  if (!names.has("[content_types].xml")) return invalid("invalid_no_content_types");
   if (![...names].some((name) => /^word\/document[^/]*\.xml$/.test(name))) {
-    return invalid(INVALID_DOCX.noDocument);
+    return invalid("invalid_no_document");
   }
 
   const ordered = [...entries.entries].sort((a, b) => a.localOffset - b.localOffset);
@@ -80,7 +74,7 @@ export async function validateDocx(data: Uint8Array): Promise<ValidationResult> 
     const next = ordered.at(i + 1);
     const limit = next === undefined ? entries.start : next.localOffset + entries.shift;
     if (!(await entryIsIntact(data, view, entry, entries.shift, limit))) {
-      return invalid(`${INVALID_DOCX.integrity} (${entry.name})`);
+      return invalid("invalid_integrity", ` (${entry.name})`);
     }
   }
   return { isValid: true };
@@ -235,7 +229,12 @@ function inflatedChecksum(
 
 export type DocxCheck =
   | { valid: true; sha256: string; sizeBytes: number }
-  | { valid: false; sizeBytes: number; error: string };
+  | {
+      valid: false;
+      sizeBytes: number;
+      code: InvalidDocx | "invalid_warc_truncated";
+      error: string;
+    };
 
 export async function inspectDocx(
   content: Uint8Array,
@@ -245,12 +244,14 @@ export async function inspectDocx(
     return {
       valid: false,
       sizeBytes: content.length,
+      code: "invalid_warc_truncated",
       error: `File is truncated: Common Crawl cut the record short (WARC-Truncated: ${warcTruncated})`,
     };
   }
   const validation = await validateDocx(content);
   if (!validation.isValid) {
-    return { valid: false, sizeBytes: content.length, error: validation.error ?? "Not a docx" };
+    const { code, error } = validation;
+    return { valid: false, sizeBytes: content.length, code, error };
   }
   return { valid: true, sha256: await computeHash(content), sizeBytes: content.length };
 }

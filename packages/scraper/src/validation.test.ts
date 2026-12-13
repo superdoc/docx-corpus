@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { failureReasonOf, type InvalidDocx } from "@docx-corpus/shared/failure-reasons";
 import { buildZip, CONTENT_TYPES, docxBytes, docxEntries, documentXml } from "./test-zip";
 import {
   COMMON_CRAWL_TRUNCATION_BYTES,
@@ -9,6 +10,12 @@ import {
 } from "./validation";
 
 const encoder = new TextEncoder();
+
+const rejected = (code: InvalidDocx, detail = "") => ({
+  isValid: false,
+  code,
+  error: INVALID_DOCX[code] + detail,
+});
 
 function indexOf(data: Uint8Array, text: string, from = 0): number {
   const needle = encoder.encode(text);
@@ -130,16 +137,13 @@ describe("validateDocx", () => {
   });
 
   test("rejects a file smaller than 100 bytes", async () => {
-    expect(await validateDocx(new Uint8Array(50))).toEqual({
-      isValid: false,
-      error: INVALID_DOCX.tooSmall,
-    });
+    expect(await validateDocx(new Uint8Array(50))).toEqual(rejected("invalid_too_small"));
   });
 
   test("rejects a file that does not start with a zip header", async () => {
     const data = new Uint8Array(150);
     data.set(encoder.encode("NOT_A_ZIP_FILE"), 0);
-    expect((await validateDocx(data)).error).toBe(INVALID_DOCX.notZip);
+    expect(await validateDocx(data)).toEqual(rejected("invalid_not_zip"));
   });
 
   test("rejects a truncated file whose text still names every part", async () => {
@@ -147,32 +151,29 @@ describe("validateDocx", () => {
     const cut = zip.subarray(0, zip.length - 30);
     expect(new TextDecoder().decode(cut)).toContain("[Content_Types].xml");
     expect(new TextDecoder().decode(cut)).toContain("word/document.xml");
-    expect(await validateDocx(cut)).toEqual({ isValid: false, error: INVALID_DOCX.truncated });
+    expect(await validateDocx(cut)).toEqual(rejected("invalid_truncated"));
   });
 
   test("names Common Crawl's 5 MiB limit when a file that size has no end of central directory", async () => {
     const data = new Uint8Array(COMMON_CRAWL_TRUNCATION_BYTES);
     data.set(docxBytes().subarray(0, 200), 0);
-    expect((await validateDocx(data)).error).toBe(INVALID_DOCX.truncatedAtCap);
-    expect((await validateDocx(data.subarray(0, data.length - 1))).error).toBe(
-      INVALID_DOCX.truncated,
+    expect(await validateDocx(data)).toEqual(rejected("invalid_truncated_at_cap"));
+    expect(await validateDocx(data.subarray(0, data.length - 1))).toEqual(
+      rejected("invalid_truncated"),
     );
   });
 
   test("rejects bytes after the end of the archive", async () => {
     const zip = docxBytes();
     const padded = new Uint8Array([...zip, 13, 10, 13, 10]);
-    expect((await validateDocx(padded)).error).toBe(INVALID_DOCX.excessBytes);
+    expect(await validateDocx(padded)).toEqual(rejected("invalid_excess_bytes"));
   });
 
   test("rejects an entry whose bytes fail the CRC check", async () => {
     const entries = docxEntries("Hello").map((entry) => ({ ...entry, method: 0 as const }));
     const zip = buildZip(entries);
     zip.set(encoder.encode("Jello"), indexOf(zip, "Hello"));
-    expect(await validateDocx(zip)).toEqual({
-      isValid: false,
-      error: `${INVALID_DOCX.integrity} (word/document.xml)`,
-    });
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_integrity", " (word/document.xml)"));
   });
 
   test("rejects a deflated entry that does not inflate to its recorded size", async () => {
@@ -180,7 +181,7 @@ describe("validateDocx", () => {
     const central = indexOf(zip, "word/document.xml", indexOf(zip, "word/document.xml") + 1) - 46;
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     view.setUint32(central + 24, view.getUint32(central + 24, true) + 1, true);
-    expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_integrity", " (word/document.xml)"));
   });
 
   test("rejects a deflated entry whose compressed bytes stop early", async () => {
@@ -188,7 +189,7 @@ describe("validateDocx", () => {
     const central = indexOf(zip, "word/document.xml", indexOf(zip, "word/document.xml") + 1) - 46;
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     view.setUint32(central + 20, view.getUint32(central + 20, true) - 4, true);
-    expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_integrity", " (word/document.xml)"));
   });
 
   test("rejects two directory entries that share one local header", async () => {
@@ -202,7 +203,7 @@ describe("validateDocx", () => {
     ov.setUint16(out.length - 22 + 8, view.getUint16(end + 8, true) + 1, true);
     ov.setUint16(out.length - 22 + 10, view.getUint16(end + 10, true) + 1, true);
     ov.setUint32(out.length - 22 + 12, view.getUint32(end + 12, true) + record.length, true);
-    expect((await validateDocx(out)).error).toBe(`${INVALID_DOCX.integrity} (word/document.xml)`);
+    expect(await validateDocx(out)).toEqual(rejected("invalid_integrity", " (word/document.xml)"));
   });
 
   test("rejects an entry whose data holds another entry's local header", async () => {
@@ -217,25 +218,25 @@ describe("validateDocx", () => {
     const real = indexOf(zip, "b.bin", quoted + 31);
     const central = indexOf(zip, "b.bin", real + 1) - 46;
     new DataView(zip.buffer, zip.byteOffset, zip.byteLength).setUint32(central + 42, quoted, true);
-    expect((await validateDocx(zip)).error).toBe(`${INVALID_DOCX.integrity} (a.bin)`);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_integrity", " (a.bin)"));
   });
 
   test("rejects a central directory that points past its own end", async () => {
     const zip = docxBytes();
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     view.setUint32(zip.length - 22 + 12, zip.length, true);
-    expect((await validateDocx(zip)).error).toBe(INVALID_DOCX.badCentralDirectory);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_bad_central_directory"));
   });
 
   test("rejects a zip64 extra field that claims more bytes than the entry has", async () => {
-    expect((await validateDocx(withShortZip64ExtraOnLastEntry(docxBytes()))).error).toBe(
-      INVALID_DOCX.badCentralDirectory,
+    expect(await validateDocx(withShortZip64ExtraOnLastEntry(docxBytes()))).toEqual(
+      rejected("invalid_bad_central_directory"),
     );
   });
 
   test("rejects a zip without [Content_Types].xml", async () => {
     const zip = buildZip([{ name: "word/document.xml", data: documentXml("x".repeat(100)) }]);
-    expect((await validateDocx(zip)).error).toBe(INVALID_DOCX.noContentTypes);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_content_types"));
   });
 
   test("rejects an Office file with no Word document part", async () => {
@@ -243,7 +244,7 @@ describe("validateDocx", () => {
       { name: "[Content_Types].xml", data: CONTENT_TYPES },
       { name: "xl/workbook.xml", data: "<workbook/>" },
     ]);
-    expect((await validateDocx(zip)).error).toBe(INVALID_DOCX.noDocument);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
   });
 });
 
@@ -253,8 +254,10 @@ describe("inspectDocx", () => {
     expect(check).toEqual({
       valid: false,
       sizeBytes: docxBytes().length,
+      code: "invalid_warc_truncated",
       error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
     });
+    expect(check.valid || failureReasonOf(check.error, false)).toBe("invalid_warc_truncated");
   });
 
   test("hashes a valid docx", async () => {

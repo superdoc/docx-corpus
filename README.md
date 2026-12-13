@@ -26,15 +26,13 @@ wget --content-disposition -i manifest.txt -P ./corpus/
 
 Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, file downloads are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests.
 
-## Quick start
+## Verify the work
 
-Requires [Bun](https://bun.sh) and Docker. `bun run corpus --help` lists every command, and [CONTRIBUTING.md](CONTRIBUTING.md) covers development.
+The pipeline runs on our infrastructure, and the code is here so you can check it. Requires [Bun](https://bun.sh). [CONTRIBUTING.md](CONTRIBUTING.md) adds the database tests.
 
 ```bash
 bun install
-cp .env.example .env
-docker compose up -d
-bun run corpus status
+bun run lint && bun run typecheck && bun test
 ```
 
 ## Takedown requests

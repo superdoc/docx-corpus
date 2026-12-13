@@ -7,16 +7,17 @@ export interface Props {
 }
 
 const { active = null } = Astro.props;
-const current = (name: Props['active']) => (active === name ? 'active' : undefined);
+const current = (name: Props['active']) =>
+  active === name ? { class: 'active', 'aria-current': 'true' as const } : {};
 ---
 
 <header class="site-header">
   <a class="brand" href={routes.home()}><Logo />docx-corpus</a>
-  <nav class="site-nav" aria-label="Main navigation">
-    <a href={routes.dataset()} class={current('dataset')}>Dataset</a>
-    <a href={routes.classification()} class={current('classification')}>Classification</a>
-    <a href={routes.quality()} class={current('quality')}>Quality</a>
-    <a href={routes.download()} class={current('download')}>Download &amp; API</a>
+  <nav class="site-nav" aria-label="Main">
+    <a href={routes.dataset()} {...current('dataset')}>Dataset</a>
+    <a href={routes.classification()} {...current('classification')}>Classification</a>
+    <a href={routes.quality()} {...current('quality')}>Quality</a>
+    <a href={routes.download()} {...current('download')}>Download &amp; API</a>
     <a href={`${routes.home()}#citation`}>Cite</a>
   </nav>
   <div class="header-actions">

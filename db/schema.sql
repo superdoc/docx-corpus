@@ -177,6 +177,54 @@ CREATE INDEX IF NOT EXISTS idx_document_fonts_declared
 CREATE INDEX IF NOT EXISTS idx_document_fonts_status
   ON document_fonts(scan_status);
 
+-- Every label any labeler produced, one row per document per labeling, never
+-- updated. documents' label columns keep holding each document's current
+-- label; ml/classify.py writes both in one transaction. The codes are those of
+-- the taxonomy file whose version is taxonomy_version.
+CREATE TABLE IF NOT EXISTS labels (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    labeler TEXT NOT NULL,                             -- model id, as in documents.classification_model
+    taxonomy_version TEXT NOT NULL,                    -- "version" of the taxonomy file, such as 2.0.0
+    type TEXT,                                         -- NULL when the labeler did not label this axis
+    type_secondary TEXT,
+    type_confidence REAL,
+    topic TEXT,
+    topic_secondary TEXT,
+    topic_confidence REAL,
+    issuer TEXT,
+    issuer_secondary TEXT,
+    issuer_confidence REAL,
+    is_template BOOLEAN,
+    confidence REAL,                                   -- as documents.classification_confidence: the lowest axis confidence
+    rationale TEXT,
+    input_view TEXT,                                   -- what the labeler saw, such as first_2000_chars
+    config JSONB,                                      -- what else shaped the label, such as a prompt hash
+    labeled_at TIMESTAMPTZ DEFAULT NOW(),              -- NULL when unknown: labels from before migration 013
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT has_a_label CHECK (
+      type IS NOT NULL OR topic IS NOT NULL OR issuer IS NOT NULL OR is_template IS NOT NULL
+    ),
+    CONSTRAINT valid_confidences CHECK (
+      type_confidence BETWEEN 0 AND 1 AND topic_confidence BETWEEN 0 AND 1
+      AND issuer_confidence BETWEEN 0 AND 1 AND confidence BETWEEN 0 AND 1
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_labels_document_id ON labels(document_id);
+CREATE INDEX IF NOT EXISTS idx_labels_labeler_taxonomy_version ON labels(labeler, taxonomy_version);
+
+CREATE OR REPLACE FUNCTION reject_label_update()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'labels are append-only: insert a new label instead of changing label %', OLD.id;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER labels_append_only
+BEFORE UPDATE ON labels
+FOR EACH ROW EXECUTE FUNCTION reject_label_update();
+
 -- One row per file in db/migrations/ that `corpus db migrate` ran or recorded
 -- with --baseline, with the SHA-256 of the file it ran.
 CREATE TABLE IF NOT EXISTS schema_migrations (

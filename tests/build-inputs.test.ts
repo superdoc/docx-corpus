@@ -70,22 +70,25 @@ test("deploy-site.yml deploys on a change to any shared file the site imports", 
   expect(imports.filter((path) => !filters.some((filter) => filter.match(path)))).toEqual([]);
 });
 
-test("the Dockerfile copies the package.json of every workspace before it runs bun install", () => {
-  const manifest: unknown = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  const workspaces = strings(isRecord(manifest) ? manifest.workspaces : undefined).flatMap(
-    (pattern) =>
-      pattern.endsWith("/*")
-        ? [...new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: ROOT })].map((path) =>
-            path.slice(0, -"/package.json".length),
-          )
-        : [pattern],
-  );
-  const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
-  const install = dockerfile.search(/^RUN bun install/m);
-  expect(install).toBeGreaterThan(0);
-  const copied = [
-    ...dockerfile.slice(0, install).matchAll(/^COPY (\S+)\/package\.json /gm),
-  ].flatMap((match) => match[1] ?? []);
-  const sorted = (dirs: string[]) => dirs.toSorted((a, b) => a.localeCompare(b));
-  expect(sorted(copied)).toEqual(sorted(workspaces));
-});
+test.each(["Dockerfile", "apps/cli/Dockerfile"])(
+  "%s copies the package.json of every workspace before it runs bun install",
+  (dockerfilePath) => {
+    const manifest: unknown = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    const workspaces = strings(isRecord(manifest) ? manifest.workspaces : undefined).flatMap(
+      (pattern) =>
+        pattern.endsWith("/*")
+          ? [...new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: ROOT })].map((path) =>
+              path.slice(0, -"/package.json".length),
+            )
+          : [pattern],
+    );
+    const dockerfile = readFileSync(join(ROOT, dockerfilePath), "utf8");
+    const install = dockerfile.search(/^RUN bun install/m);
+    expect(install).toBeGreaterThan(0);
+    const copied = [
+      ...dockerfile.slice(0, install).matchAll(/^COPY (\S+)\/package\.json /gm),
+    ].flatMap((match) => match[1] ?? []);
+    const sorted = (dirs: string[]) => dirs.toSorted((a, b) => a.localeCompare(b));
+    expect(sorted(copied)).toEqual(sorted(workspaces));
+  },
+);

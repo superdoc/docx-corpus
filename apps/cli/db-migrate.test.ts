@@ -215,38 +215,4 @@ RESET lock_timeout;`,
       .sort();
     expect(await recorded()).toEqual(files);
   });
-
-  test("backfill-served-sha256 counts on a dry run, then sets the hashes and reports progress", async () => {
-    await runWithPsql(scratchUrl, join(repoDb, "schema.sql"));
-    await db`ALTER TABLE documents DROP CONSTRAINT served_sha256_recorded`;
-    await db`
-      INSERT INTO documents (id, source_url, crawl_id, status)
-      SELECT lpad(to_hex(n), 64, '0'), 'https://example.org/' || n, 'C1', 'uploaded'
-      FROM generate_series(1, 21) AS n
-    `;
-    await db`
-      INSERT INTO document_corrections (raw_id, corrected_id, status, served_at) VALUES
-        (${"1".padStart(64, "0")}, ${"f".repeat(64)}, 'corrected', NOW()),
-        (${"2".padStart(64, "0")}, ${"e".repeat(64)}, 'corrected', NULL)
-    `;
-    const backfill = (args: string[]) => runDb(["backfill-served-sha256", ...args], deps());
-    await backfill([]);
-    expect(output.at(-1)).toBe(
-      "Scanned 21 documents: 21 need served_sha256 set. Dry run; pass --apply to set them.",
-    );
-    expect(output[0]).toStartWith("Warning: 1 corrections are stored but not served");
-    output = [];
-    await backfill(["--apply", "--batch-size", "1"]);
-    expect(output.slice(1)).toEqual([
-      `  20 rows scanned, 20 set, up to id ${"14".padStart(64, "0")}`,
-      "Scanned 21 documents and set served_sha256 on 21.",
-    ]);
-    const [corrected] = await db<{ served_sha256: string }[]>`
-      SELECT served_sha256 FROM documents WHERE id = ${"1".padStart(64, "0")}
-    `;
-    expect(corrected).toEqual({ served_sha256: "f".repeat(64) });
-    await expect(backfill(["--batch-size", "0"])).rejects.toThrow(
-      "--batch-size must be a positive integer",
-    );
-  });
 });

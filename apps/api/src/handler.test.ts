@@ -610,6 +610,22 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
     expect(records(body.languages).map((l) => [l.code, l.count])).toEqual([["en", 2]]);
   });
 
+  test("/stats counts topics only for documents /documents lists", async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_topic, language, served_sha256)
+      VALUES ('no-type', 'https://d.example/4.docx', 'C1', 'uploaded', 'education', 'en', ${OTHER})
+    `;
+    try {
+      const stats = await jsonBody(await get("/stats"));
+      const facets = record((await jsonBody(await get("/documents"))).facets);
+      const counts = (facet: unknown) => records(facet).map((t) => [t.id, t.count]);
+      expect(counts(stats.topics)).toEqual([["finance", 2]]);
+      expect(counts(stats.topics)).toEqual(counts(facets.topics));
+    } finally {
+      await sql`DELETE FROM documents WHERE id = 'no-type'`;
+    }
+  });
+
   test("selecting a facet gives as many documents and manifest URLs as the facet counts", async () => {
     await sql`
       INSERT INTO documents (id, source_url, crawl_id, status, document_type, document_topic,

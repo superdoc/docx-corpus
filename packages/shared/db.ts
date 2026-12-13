@@ -184,7 +184,7 @@ export interface DbClient {
   recordExtraction(extraction: SuccessfulExtraction): Promise<void>;
   recordExtractionError(failure: FailedExtraction): Promise<void>;
   hasExtractionsTable(): Promise<boolean>;
-  countUnrecordedExtractions(): Promise<UnrecordedCounts>;
+  countUnrecordedExtractions(after: string): Promise<UnrecordedCounts>;
   backfillExtractions(
     after: string,
     limit: number,
@@ -556,15 +556,17 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       });
     },
 
-    async countUnrecordedExtractions() {
-      const result: unknown = await sql.unsafe(`
+    async countUnrecordedExtractions(after) {
+      const result: unknown = await sql.unsafe(
+        `
         SELECT
           COUNT(*) FILTER (WHERE ${LEGACY_OK})::int AS extracted,
           COUNT(*) FILTER (WHERE ${LEGACY_ERROR})::int AS failed,
           COUNT(*) FILTER (WHERE NOT (${LEGACY_OK}) AND NOT (${LEGACY_ERROR}))::int AS skipped
         FROM documents d
-        WHERE ${UNRECORDED}
-      `);
+        WHERE d.id > $1 AND ${UNRECORDED}`,
+        [after],
+      );
       const [row] = rows(
         "countUnrecordedExtractions",
         { extracted: integer, failed: integer, skipped: integer },
@@ -589,7 +591,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
              document_id, extractor, status, error, extracted_at,
              word_count, char_count, table_count, image_count, language, language_confidence
            )
-           SELECT d.id, '${LEGACY_PREFIX}' || COALESCE(d.extractor, 'docling'),
+           SELECT d.id, left('${LEGACY_PREFIX}' || COALESCE(d.extractor, 'docling'), 100),
                   CASE WHEN ${LEGACY_OK} THEN 'ok' ELSE 'error' END,
                   CASE WHEN ${LEGACY_OK} THEN NULL ELSE d.extraction_error END,
                   CASE WHEN ${LEGACY_OK} THEN d.extracted_at END,

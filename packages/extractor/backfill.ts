@@ -10,7 +10,7 @@ export interface BackfillConfig {
 
 export async function backfillExtractions(config: BackfillConfig): Promise<number> {
   const { db, log } = config;
-  const counts = await db.countUnrecordedExtractions();
+  const counts = await db.countUnrecordedExtractions(config.after ?? "");
   log(`Extracted documents to record: ${counts.extracted}`);
   log(`Failed documents to record:    ${counts.failed}`);
   if (counts.skipped > 0) {

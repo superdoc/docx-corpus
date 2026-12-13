@@ -192,9 +192,26 @@ describe.skipIf(!url)("corpus extract backfill", () => {
     expect(doc?.extractor).toBeNull();
   });
 
+  test("an extractor name too long for legacy: is cut to the column's limit", async () => {
+    await insert("a-long", {
+      extracted_at: "2026-01-01T00:00:00Z",
+      word_count: 1,
+      extractor: "x".repeat(99),
+    });
+
+    await run(true);
+
+    expect((await recorded()).map((r) => r.extractor)).toEqual([`legacy:${"x".repeat(93)}`]);
+  });
+
   test("a rerun records nothing twice, and --after skips ahead", async () => {
     await seed();
 
+    await run(false, { after: "c" });
+    expect(log.slice(0, 2)).toEqual([
+      "Extracted documents to record: 1",
+      "Failed documents to record:    2",
+    ]);
     expect(await run(true, { after: "b" })).toBe(4);
     expect(await run(true, { batchSize: 1 })).toBe(1);
     expect((await recorded()).map((r) => r.document_id)).toEqual([

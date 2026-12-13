@@ -50,6 +50,11 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
     getUnextractedDocuments: async (limit) => pick((r) => !r.extracted && !r.error, limit),
     getDocumentsWithExtractionErrors: async (errs, limit) =>
       pick((r) => !r.extracted && r.error !== null && errs.includes(r.error), limit),
+    countExtractionTargets: async () => pick((r) => !r.extracted).length,
+    getExtractionTargets: async (_target, after, limit) =>
+      pick((r) => !r.extracted)
+        .filter(({ id }) => id > after)
+        .slice(0, limit),
     recordExtraction: async (data) => {
       extractions.push(data);
       rows.set(data.document_id, { extracted: true, error: null });
@@ -530,5 +535,41 @@ describe("--retry-errors", () => {
     expect(RETRYABLE_ERRORS.timeout).toEqual([errors.overTimeLimit, errors.timedOut]);
     expect(RETRYABLE_ERRORS.worker).not.toContain(errors.timedOut);
     expect(RETRYABLE_ERRORS.worker).not.toContain(errors.overTimeLimit);
+  });
+});
+
+describe("--reextract", () => {
+  test("pages through the targets and finishes when fewer remain than were counted", async () => {
+    const c = corpus({ a: "ok", b: "ok", c: "ok" });
+    c.db.countExtractionTargets = async () => 4;
+    const pages: string[] = [];
+    const getTargets = c.db.getExtractionTargets;
+    c.db.getExtractionTargets = async (target, after, limit) => {
+      pages.push(`${target.extractor} after "${after}" limit ${limit}`);
+      return getTargets(target, after, limit);
+    };
+
+    await run(c, { startWorker: fakePython, reextract: "fake/1", pageSize: 2 });
+
+    expect(pages).toEqual([
+      'fake/1 after "" limit 2',
+      'fake/1 after "b" limit 2',
+      'fake/1 after "c" limit 1',
+    ]);
+    expect(c.extractions.map((e) => e.document_id)).toEqual(["a", "b", "c"]);
+  });
+
+  test("retries a page that fails to load", async () => {
+    const c = corpus({ a: "ok" });
+    let calls = 0;
+    const getTargets = c.db.getExtractionTargets;
+    c.db.getExtractionTargets = async (target, after, limit) => {
+      if (calls++ === 0) throw new Error("connection reset");
+      return getTargets(target, after, limit);
+    };
+
+    await run(c, { startWorker: fakePython, reextract: "fake/1" });
+
+    expect(c.extractions.map((e) => e.document_id)).toEqual(["a"]);
   });
 });

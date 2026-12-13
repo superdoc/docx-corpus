@@ -39,8 +39,16 @@ any document was left unprocessed.
 Options
   --batch, -b <n>         Limit to n documents (default: all)
   --workers, -w <n>       Number of parallel workers (default: from EXTRACT_WORKERS or 4)
+  --reextract <extractor> Extract every uploaded document that has no extraction by
+                          this extractor version, such as docxir/1.1.0, in id order,
+                          instead of pending documents. It includes documents that
+                          failed with other versions, skips ones this version already
+                          tried, and resumes where a stopped run left off. The name
+                          must be the installed extractor's.
   --retry-errors <kind>   Re-extract documents that previously failed with an error
-                          of this kind, instead of pending documents:
+                          of this kind, instead of pending documents. With
+                          --reextract, the documents whose extraction by that
+                          version failed with it:
                             worker   the Python worker crashed, was not running,
                                      or sent a malformed response
                             timeout  docxir took longer than 20s, or the worker
@@ -64,6 +72,8 @@ Examples
   corpus extract -v                 # With verbose output
   corpus extract -b 50 -w 8         # Custom batch/workers
   corpus extract --retry-errors worker   # Re-run documents hit by worker crashes
+  corpus extract --reextract docxir/1.1.0 -w 16   # Re-extract the corpus with a new version
+  corpus extract --reextract docxir/1.1.0 --retry-errors timeout
 `;
 
 export async function runExtract(args: string[]) {
@@ -72,9 +82,15 @@ export async function runExtract(args: string[]) {
     batch: { type: "string", short: "b" },
     workers: { type: "string", short: "w" },
     "retry-errors": { type: "string" },
+    reextract: { type: "string" },
     verbose: { type: "boolean", short: "v", default: false },
   });
   const retryErrors = retryKind(flags["retry-errors"]);
+  if (flags.reextract !== undefined && !flags.reextract.includes("/")) {
+    throw new ConfigError(
+      `--reextract must name an extractor and version, such as docxir/1.1.0, got "${flags.reextract}"`,
+    );
+  }
   const { storage, location } = loadStorage();
   const db = await createDb(loadDatabaseUrl());
 
@@ -87,6 +103,7 @@ export async function runExtract(args: string[]) {
       positiveInt(process.env.EXTRACT_WORKERS || undefined, "EXTRACT_WORKERS") ??
       4,
     retryErrors,
+    reextract: flags.reextract,
   };
 
   writeLine("Text Extractor");
@@ -94,6 +111,7 @@ export async function runExtract(args: string[]) {
   writeLine(`Storage: ${location}`);
   writeLine(`Workers: ${config.workers}`);
   writeLine(`Batch:   ${config.limit ?? "all"}`);
+  if (flags.reextract) writeLine(`Target:  ${flags.reextract}`);
   if (retryErrors) writeLine(`Retry:   ${retryErrors} errors`);
   writeLine("");
 

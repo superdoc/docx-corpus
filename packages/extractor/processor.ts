@@ -7,6 +7,7 @@ import {
   DOCUMENTS_PREFIX,
   EXTRACTED_PREFIX,
   type ExtractionFacets,
+  type ExtractionTarget,
   formatProgress,
   type Storage,
   writeErrorLine,
@@ -32,6 +33,8 @@ export type ExtractDb = Pick<
   | "hasExtractionsTable"
   | "getUnextractedDocuments"
   | "getDocumentsWithExtractionErrors"
+  | "countExtractionTargets"
+  | "getExtractionTargets"
   | "recordExtraction"
   | "recordExtractionError"
 >;
@@ -66,6 +69,8 @@ export interface ExtractConfig {
   limit?: number;
   workers: number;
   retryErrors?: RetryKind;
+  reextract?: string;
+  pageSize?: number;
   startWorker?: WorkerFactory;
   timeouts?: Partial<Timeouts>;
 }
@@ -82,11 +87,96 @@ export class IncompleteExtractionError extends Error {
   }
 }
 
+interface DocumentSource {
+  total: number;
+  next(): Promise<{ id: string }[]>;
+}
+
+const DEFAULT_PAGE_SIZE = 1000;
+const PAGE_ATTEMPTS = 3;
+const PAGE_RETRY_MS = 2_000;
+
+function listSource(documents: { id: string }[]): DocumentSource {
+  let taken = false;
+  return {
+    total: documents.length,
+    next: async () => {
+      if (taken) return [];
+      taken = true;
+      return documents;
+    },
+  };
+}
+
+function keysetSource(
+  db: ExtractDb,
+  target: ExtractionTarget,
+  total: number,
+  pageSize: number,
+): DocumentSource {
+  let after = "";
+  let remaining = total;
+  return {
+    total,
+    next: async () => {
+      if (remaining <= 0) return [];
+      const size = Math.min(pageSize, remaining);
+      let page: { id: string }[] | undefined;
+      for (let attempt = 1; page === undefined; attempt++) {
+        try {
+          page = await db.getExtractionTargets(target, after, size);
+        } catch (err) {
+          if (attempt >= PAGE_ATTEMPTS) throw err;
+          await Bun.sleep(PAGE_RETRY_MS * attempt);
+        }
+      }
+      remaining -= page.length;
+      after = page.at(-1)?.id ?? after;
+      if (page.length === 0) remaining = 0;
+      return page;
+    },
+  };
+}
+
+async function reextractionSource(
+  config: ExtractConfig,
+  extractor: string,
+): Promise<DocumentSource> {
+  const { db, limit, retryErrors } = config;
+  const target: ExtractionTarget = retryErrors
+    ? { extractor, errors: RETRYABLE_ERRORS[retryErrors] }
+    : { extractor };
+  writeLine(
+    retryErrors
+      ? `Counting documents whose ${extractor} extraction hit ${retryErrors} errors...`
+      : `Counting documents with no ${extractor} extraction...`,
+  );
+  const count = await db.countExtractionTargets(target);
+  return keysetSource(
+    db,
+    target,
+    limit === undefined ? count : Math.min(count, limit),
+    config.pageSize ?? DEFAULT_PAGE_SIZE,
+  );
+}
+
+async function pendingSource(config: ExtractConfig): Promise<DocumentSource> {
+  const { db, limit, retryErrors } = config;
+  if (retryErrors) {
+    writeLine(`Querying database for documents with ${retryErrors} errors...`);
+    return listSource(
+      await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS[retryErrors], limit),
+    );
+  }
+  writeLine(`Querying database for unextracted documents...`);
+  return listSource(await db.getUnextractedDocuments(limit));
+}
+
 export async function processDirectory(
   config: ExtractConfig,
   verbose: boolean = false,
 ): Promise<void> {
-  const { db, limit, retryErrors } = config;
+  const { db } = config;
 
   if (!(await db.hasExtractionsTable())) {
     throw new ConfigError(
@@ -102,37 +192,33 @@ export async function processDirectory(
     writeLine(`Previous errors: ${stats.errors} documents`);
   }
 
-  let documents: { id: string }[];
-  if (retryErrors) {
-    writeLine(`Querying database for documents with ${retryErrors} errors...`);
-    documents = await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS[retryErrors], limit);
-  } else {
-    writeLine(`Querying database for unextracted documents...`);
-    documents = await db.getUnextractedDocuments(limit);
-  }
+  const source = config.reextract
+    ? await reextractionSource(config, config.reextract)
+    : await pendingSource(config);
 
-  if (documents.length === 0) {
+  if (source.total === 0) {
     writeLine(`No documents to extract`);
     return;
   }
 
-  writeLine(`Found ${documents.length} documents to extract`);
+  writeLine(`Found ${source.total} documents to extract`);
 
   const tempDir = await mkdtemp(join(tmpdir(), "docx-extract-"));
 
   let result: BatchResult;
   try {
-    result = await processBatch(documents, config, tempDir, verbose);
+    result = await processBatch(source, config, tempDir, verbose);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 
-  const { extracted, failed, fatal } = result;
+  const { extracted, failed, selected, exhausted, fatal } = result;
   writeLine(`Processed: ${extracted} success, ${failed} errors`);
 
-  const unprocessed = documents.length - extracted - failed;
+  const total = exhausted ? selected : Math.max(source.total, selected);
+  const unprocessed = total - extracted - failed;
   if (unprocessed > 0) {
-    throw new IncompleteExtractionError(unprocessed, documents.length, fatal);
+    throw new IncompleteExtractionError(unprocessed, total, fatal);
   }
 
   writeLine("\nExtraction complete!");
@@ -142,6 +228,8 @@ export async function processDirectory(
 interface BatchResult {
   extracted: number;
   failed: number;
+  selected: number;
+  exhausted: boolean;
   fatal?: string;
 }
 
@@ -189,7 +277,7 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined
 }
 
 async function processBatch(
-  documents: { id: string }[],
+  source: DocumentSource,
   config: ExtractConfig,
   tempDir: string,
   verbose: boolean,
@@ -200,7 +288,32 @@ async function processBatch(
   let extracted = 0;
   let failed = 0;
   let fatal: string | undefined;
-  const queue = [...documents];
+  let selected = 0;
+  const queue: { id: string }[] = [];
+  let exhausted = false;
+  let fetching: Promise<void> | undefined;
+
+  const take = async (): Promise<{ id: string } | undefined> => {
+    while (queue.length === 0 && !exhausted && !fatal) {
+      fetching ??= source
+        .next()
+        .then(
+          (page) => {
+            if (page.length === 0) exhausted = true;
+            selected += page.length;
+            queue.push(...page);
+          },
+          (err) => {
+            fatal ??= `Could not select documents: ${errorMessage(err)}`;
+          },
+        )
+        .finally(() => {
+          fetching = undefined;
+        });
+      await fetching;
+    }
+    return fatal ? undefined : queue.shift();
+  };
 
   const startTime = Date.now();
   let lastThroughputUpdate = startTime;
@@ -219,7 +332,7 @@ async function processBatch(
 
     const lines = formatProgress({
       saved: extracted + failed,
-      total: documents.length,
+      total: Math.max(source.total, selected),
       docsPerSec: currentDocsPerSec,
       failed: failed > 0 ? failed : undefined,
       elapsedMs: now - startTime,
@@ -232,7 +345,15 @@ async function processBatch(
     const cancel = new AbortController();
     const starting = startWorker(cancel.signal);
     const worker = await within(starting, timeouts.startMs);
-    if (worker) return worker;
+    if (worker) {
+      if (config.reextract && worker.extractor !== config.reextract) {
+        await worker.stop().catch(() => {});
+        throw new ConfigError(
+          `the installed extractor is ${worker.extractor}, not ${config.reextract}`,
+        );
+      }
+      return worker;
+    }
     cancel.abort();
     starting.then((late) => late.stop()).catch(() => {});
     throw new WorkerError(`Worker did not start within ${timeouts.startMs / 1000}s`);
@@ -363,7 +484,7 @@ async function processBatch(
     let worker: ExtractionWorker | undefined = initial;
     try {
       while (worker && !fatal) {
-        const doc = queue.shift();
+        const doc = await take();
         if (!doc) break;
         let { extractor } = worker;
 
@@ -387,7 +508,7 @@ async function processBatch(
     }
   };
 
-  const numWorkers = Math.min(workers, documents.length);
+  const numWorkers = Math.min(workers, source.total);
   const initial: ExtractionWorker[] = [];
 
   writeLine(`Starting ${numWorkers} persistent Python extractor(s)...`);
@@ -400,6 +521,8 @@ async function processBatch(
     return {
       extracted,
       failed,
+      selected,
+      exhausted,
       fatal: `Could not start the Python extractor: ${errorMessage(err)}`,
     };
   }
@@ -416,5 +539,5 @@ async function processBatch(
     }
   }
 
-  return { extracted, failed, fatal };
+  return { extracted, failed, selected, exhausted, fatal };
 }

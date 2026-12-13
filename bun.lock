@@ -82,6 +82,9 @@
     },
     "db": {
       "name": "@docx-corpus/db",
+      "dependencies": {
+        "@docx-corpus/shared": "workspace:*",
+      },
     },
     "packages/extractor": {
       "name": "@docx-corpus/extractor",

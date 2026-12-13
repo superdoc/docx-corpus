@@ -4,5 +4,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@docx-corpus/shared": "workspace:*"
   }
 }

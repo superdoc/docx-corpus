@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
-import { testDatabaseUrl } from "../packages/shared/test-database";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const url = testDatabaseUrl();
 

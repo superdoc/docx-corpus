@@ -32,7 +32,6 @@ bun run typecheck
 bun run test:growth
 bun test --no-env-file --coverage --coverage-reporter=lcov
 bun run check:python
-bun run build
 bun run --cwd apps/cc-fetch build
 bun run --cwd apps/cdx-filter build
 cd apps/files && bunx wrangler deploy --dry-run

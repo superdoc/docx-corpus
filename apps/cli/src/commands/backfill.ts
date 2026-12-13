@@ -334,6 +334,7 @@ export async function runBackfillLoop(
       await pause(wait);
       continue;
     }
+    failuresInARow = 0;
     if (from !== undefined) {
       const start = crawls.indexOf(from);
       if (start < 0) {

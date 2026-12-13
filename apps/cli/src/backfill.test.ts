@@ -207,6 +207,23 @@ describe("runBackfillLoop", () => {
     expect(await completedIds(state)).toEqual([THIRD, OLDEST]);
   });
 
+  test("each pass starts its backoff over, since the sleep between passes is longer", async () => {
+    const { run, sleeps } = harness({
+      passesBeforeStop: 2,
+      crawls: async () => [NEWEST, SECOND],
+      scrape: async () => {
+        throw new Error("CDX stream failed");
+      },
+    });
+    expect(await run()).toBe("stopped");
+    expect(sleeps).toEqual([
+      FAILURE_BACKOFF_MS,
+      PASS_INTERVAL_MS,
+      FAILURE_BACKOFF_MS,
+      PASS_INTERVAL_MS,
+    ]);
+  });
+
   test("the backoff after failures in a row doubles up to its cap", () => {
     expect([1, 2, 3, 4, 5, 6, 7].map(failureBackoff)).toEqual([
       60_000, 120_000, 240_000, 480_000, 960_000, 1_800_000, 1_800_000,

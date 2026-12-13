@@ -182,6 +182,12 @@ export async function getTotalDocuments(): Promise<number> {
   return firstNumber(rows, "total");
 }
 
+export async function getLanguageCount(): Promise<number> {
+  const rows =
+    await sql`SELECT COUNT(DISTINCT language)::int AS langs FROM documents WHERE status = 'uploaded' AND language IS NOT NULL AND language <> 'unknown'`;
+  return firstNumber(rows, "langs");
+}
+
 export async function getCorpusStats() {
   const totals =
     await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;

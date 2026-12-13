@@ -2,10 +2,11 @@
 import WidePageLayout from '../layouts/WidePageLayout.astro';
 import HeroFigure from '../components/HeroFigure.astro';
 import { absoluteUrl, routes } from '../lib/routes';
-import { getCorpusStats, getTopicFacets, getTotalDocuments, getTypeFacets } from '../lib/data';
+import { getCorpusStats, getLanguageCount, getTopicFacets, getTotalDocuments, getTypeFacets } from '../lib/data';
 
-const [total, corpus, types, topics] = await Promise.all([
+const [total, languages, corpus, types, topics] = await Promise.all([
   getTotalDocuments(),
+  getLanguageCount(),
   getCorpusStats(),
   getTypeFacets(),
   getTopicFacets(),
@@ -16,7 +17,8 @@ const maxCount = largest[0]?.count ?? 1;
 const totalLabel = `${(total / 1_000_000).toFixed(1)}M`;
 
 const title = `docx-corpus: ${totalLabel} real Word documents, open for research`;
-const description = `${total.toLocaleString('en-US')} real .docx files from the public web, with extracted text and type, topic and language labels. An open dataset for document AI and NLP research, built by SuperDoc.`;
+const labelled = corpus.totalClassified.toLocaleString('en-US');
+const description = `${total.toLocaleString('en-US')} real .docx files from the public web, ${labelled} of them labelled by type, topic and language. An open dataset for document AI and NLP research, built by SuperDoc.`;
 
 const structuredData = {
   '@context': 'https://schema.org',
@@ -64,13 +66,13 @@ const bibtex = [
           <span class="count" data-stat="total">{total.toLocaleString('en-US')}</span>
           <span class="noun">Word documents</span>
         </h1>
-        <p class="lede">Real .docx files from the public web, with extracted text and labels, open for research.</p>
+        <p class="lede">Real .docx files from the public web, open for research. {labelled} of them are labelled by type, topic and language.</p>
         <a class="button" href="#access">Get the data</a>
       </div>
       <HeroFigure />
     </div>
     <dl class="stats">
-      <div><dt>Languages</dt><dd data-stat="languages">{corpus.languageCount}</dd></div>
+      <div><dt>Languages</dt><dd>{languages}</dd></div>
       <div><dt>Document types</dt><dd>{types.length}</dd></div>
       <div><dt>Topics</dt><dd>{topics.length}</dd></div>
     </dl>
@@ -108,7 +110,7 @@ const bibtex = [
       <ul class="routes">
         <li>
           <a class="route-name" href="https://huggingface.co/datasets/superdoc-dev/docx-corpus">Hugging Face ↗</a>
-          <p>Metadata, extracted text and labels. No account.</p>
+          <p>Metadata and labels as Parquet. No account.</p>
         </li>
         <li>
           <a class="route-name" href={routes.download()}>Public API</a>
@@ -183,7 +185,6 @@ const bibtex = [
         if (el && typeof value === 'number' && value > 0) el.textContent = value.toLocaleString('en-US');
       };
       if ('total_documents' in hero) set('total', hero.total_documents);
-      if ('languages' in hero) set('languages', hero.languages);
     })
     .catch(() => {});
 </script>

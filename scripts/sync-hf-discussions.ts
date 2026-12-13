@@ -50,7 +50,10 @@ async function hfJson(url: string): Promise<unknown> {
     if (!retryable || attempt >= MAX_ATTEMPTS)
       throw new Error(`Hugging Face ${res.status} for ${url}: ${(await res.text()).slice(0, 300)}`);
     const retryAfter = Number(res.headers.get("retry-after"));
-    await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : attempt * 5000);
+    const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : attempt * 5000;
+    if (wait > MAX_RATE_LIMIT_WAIT_MS)
+      throw new Error(`Hugging Face ${res.status} for ${url}; asked to wait ${retryAfter}s`);
+    await sleep(wait);
   }
 }
 
@@ -73,6 +76,15 @@ async function fetchDiscussions(summaries: HfDiscussionSummary[]): Promise<HfDis
     discussions.push(discussion);
   }
   return discussions;
+}
+
+class GitHubError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 class GitHub {
@@ -116,7 +128,10 @@ class GitHub {
           ? attempt * 5000
           : null;
       if (wait === null || attempt >= MAX_ATTEMPTS || wait > MAX_RATE_LIMIT_WAIT_MS)
-        throw new Error(`GitHub ${res.status} for ${method} ${path}: ${detail.slice(0, 300)}`);
+        throw new GitHubError(
+          res.status,
+          `GitHub ${res.status} for ${method} ${path}: ${detail.slice(0, 300)}`,
+        );
       log(`GitHub ${res.status} for ${method} ${path}; retrying in ${Math.ceil(wait / 1000)}s`);
       await sleep(wait);
     }
@@ -124,7 +139,7 @@ class GitHub {
 
   async json(method: string, path: string, body?: Json): Promise<unknown> {
     const res = await this.request(method, path, body);
-    if (res.status === 404) throw new Error(`GitHub 404 for ${method} ${path}`);
+    if (res.status === 404) throw new GitHubError(404, `GitHub 404 for ${method} ${path}`);
     return res.json();
   }
 
@@ -194,6 +209,34 @@ function describe(action: Action, issueNumbers: Map<number, number>): string {
   }
 }
 
+async function write(
+  github: GitHub,
+  action: Action,
+  issueNumbers: Map<number, number>,
+): Promise<void> {
+  if (action.kind === "create-issue") {
+    const created = await github.json("POST", "/issues", {
+      title: action.title,
+      body: action.body,
+      labels: [MIRROR_LABEL],
+    });
+    if (!isRecord(created) || typeof created.number !== "number")
+      throw new Error("GitHub did not return the new issue's number");
+    issueNumbers.set(action.discussionNum, created.number);
+    log(`Opened issue ${created.number}`);
+    return;
+  }
+  const number = issueNumbers.get(action.discussionNum);
+  if (number === undefined)
+    throw new Error(`No issue for Hugging Face discussion ${action.discussionNum}`);
+  await github.json("POST", `/issues/${number}/comments`, { body: action.body });
+  if (action.kind === "set-state")
+    await github.json("PATCH", `/issues/${number}`, {
+      state: action.state,
+      ...(action.state === "closed" ? { state_reason: "completed" } : {}),
+    });
+}
+
 async function apply(
   github: GitHub,
   actions: Action[],
@@ -208,31 +251,23 @@ async function apply(
       description: "Mirrors a Hugging Face discussion on the dataset",
     });
   }
+  const rejected = new Set<number>();
   for (const action of actions) {
+    if (rejected.has(action.discussionNum)) continue;
     log(describe(action, issueNumbers));
-    if (action.kind === "create-issue") {
-      const created = await github.json("POST", "/issues", {
-        title: action.title,
-        body: action.body,
-        labels: [MIRROR_LABEL],
-      });
-      if (!isRecord(created) || typeof created.number !== "number")
-        throw new Error("GitHub did not return the new issue's number");
-      issueNumbers.set(action.discussionNum, created.number);
-      log(`Opened issue ${created.number}`);
-    } else {
-      const number = issueNumbers.get(action.discussionNum);
-      if (number === undefined)
-        throw new Error(`No issue for Hugging Face discussion ${action.discussionNum}`);
-      await github.json("POST", `/issues/${number}/comments`, { body: action.body });
-      if (action.kind === "set-state")
-        await github.json("PATCH", `/issues/${number}`, {
-          state: action.state,
-          ...(action.state === "closed" ? { state_reason: "completed" } : {}),
-        });
+    try {
+      await write(github, action, issueNumbers);
+    } catch (error) {
+      if (!(error instanceof GitHubError) || error.status !== 422) throw error;
+      rejected.add(action.discussionNum);
+      log(`Skipping the rest of Hugging Face discussion ${action.discussionNum}: ${error.message}`);
     }
     await sleep(WRITE_SPACING_MS);
   }
+  if (rejected.size > 0)
+    throw new Error(
+      `GitHub rejected writes for Hugging Face discussions ${[...rejected].join(", ")}`,
+    );
 }
 
 async function main(): Promise<void> {

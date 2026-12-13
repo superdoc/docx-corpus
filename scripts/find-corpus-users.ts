@@ -103,6 +103,8 @@ function githubKey(fullName: string): string {
 }
 
 function keyFor(url: string): string {
+  const hnItem = /news\.ycombinator\.com\/item\?(?:.*&)?id=(\d+)/i.exec(url);
+  if (hnItem) return `news.ycombinator.com/item/${hnItem[1]}`;
   const clean = url
     .trim()
     .replace(/^https?:\/\//, "")
@@ -439,7 +441,7 @@ async function hackerNews(collector: Collector): Promise<void> {
       kept++;
       const itemUrl = `https://news.ycombinator.com/item?id=${str(hit, "objectID")}`;
       collector.add(
-        itemUrl,
+        keyFor(itemUrl),
         {
           name: str(hit, "title") || `HN comment by ${str(hit, "author")}`,
           url: itemUrl,

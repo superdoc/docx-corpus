@@ -41,7 +41,8 @@ Examples
   corpus db migrate --baseline 012_removed_status.sql   # Record 001-012 as run
 `;
 
-const USAGE = "usage: corpus db migrate [--apply | --baseline <file>] | corpus db repair-extraction [--apply]";
+const USAGE =
+  "usage: corpus db migrate [--apply | --baseline <file>] | corpus db repair-extraction [--apply]";
 const MIGRATION_FILE = /^\d+_.+\.sql$/;
 
 export interface Migration {

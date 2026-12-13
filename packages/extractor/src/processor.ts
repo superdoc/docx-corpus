@@ -420,8 +420,13 @@ async function processBatch(
       const textKey = extractedTextKey(doc.id);
       const jsonKey = extractedJsonKey(doc.id);
       const unpublish = async () => {
-        await storage.delete(textKey);
-        await storage.delete(jsonKey);
+        const deleted = await Promise.allSettled([
+          storage.delete(textKey),
+          storage.delete(jsonKey),
+        ]);
+        for (const outcome of deleted) {
+          if (outcome.status === "rejected") throw outcome.reason;
+        }
       };
       const publish = async (): Promise<boolean> => {
         try {

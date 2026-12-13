@@ -35,7 +35,8 @@ Options
                                Lambda, which also stores documents in R2
   --region <r>      AWS region of the cc-fetch Lambda (default: us-east-1)
   --lambda-concurrency <n>
-                    Parallel cc-fetch invocations, 50 records each (default: 10)
+                    Maximum cc-fetch invocations in flight, 50 records each
+                    (default: 10)
   --verbose, -v     Show detailed logs for debugging
   --help, -h        Show this help
 
@@ -55,7 +56,8 @@ Rerun the same command to retry interrupted uploads and Lambda requests.
 When the Lambda reports that Common Crawl's bucket is throttling it (S3
 SlowDown), the run halves the invocations in flight, and when records still
 failed it also pauses new invocations, for 7.5 seconds up to 5 minutes.
-It adds an invocation back after each round of unthrottled ones.
+A failed invocation backs off the same way. It adds an invocation back
+after each round of unthrottled ones.
 
 Ctrl-C stops starting new records and waits up to 5.5 minutes, the
 Lambda's timeout plus a margin, for records in flight to finish and be

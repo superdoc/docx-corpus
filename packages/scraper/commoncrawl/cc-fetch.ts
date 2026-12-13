@@ -18,6 +18,7 @@ import {
   type CcFetchResult,
   isCcFetchPayload,
   isThrottleError,
+  MalformedCcFetchResult,
   parseCcFetchResult,
   throttleCount,
 } from "./cc-fetch-protocol";
@@ -185,12 +186,12 @@ export const MAX_INVOCATION_PAUSE_MS = 300_000;
 export const FAILED_INVOCATIONS_BEFORE_STOPPING = 5;
 
 export function congestionOf(
-  results: readonly (CcFetchResult | Error)[],
+  results: readonly (CcFetchResult | MalformedCcFetchResult)[],
   throttles: number,
 ): Congestion {
   const throttledFailure = results.some(
     (result) =>
-      !(result instanceof Error) &&
+      !(result instanceof MalformedCcFetchResult) &&
       result.status === "fetch_failed" &&
       isThrottleError(result.error),
   );
@@ -249,7 +250,7 @@ export function lambdaSource({
 
   const refusal = () => fatal ?? stopped;
 
-  function settle(items: Pending[], results: readonly (CcFetchResult | Error)[]) {
+  function settle(items: Pending[], results: readonly (CcFetchResult | MalformedCcFetchResult)[]) {
     if (results.length !== items.length) {
       const failure = new SourceError(
         `cc-fetch returned ${results.length} results for ${items.length} records`,
@@ -261,13 +262,13 @@ export function lambdaSource({
     items.forEach((item, i) => {
       try {
         const result = results[i];
-        if (result instanceof Error) throw result;
         if (result === undefined) throw new SourceError(`cc-fetch returned no result ${i}`);
-        if (result.url !== item.record.url) {
+        if (result.url !== undefined && result.url !== item.record.url) {
           throw new SourceError(
             `cc-fetch result ${i} is for ${result.url}, not ${item.record.url}`,
           );
         }
+        if (result instanceof MalformedCcFetchResult) throw result;
         item.resolve(toFetchedRecord(result, staging));
       } catch (err) {
         stopOn(err);

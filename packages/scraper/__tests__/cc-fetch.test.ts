@@ -510,18 +510,30 @@ describe("lambdaSource", () => {
     expect(invocations).toBe(1);
   });
 
-  test("rejects results that do not line up with the records sent", async () => {
+  test.each([
+    [
+      "well-formed",
+      { url: "https://other.example/", status: "exists", sha256: SHA, sizeBytes: 10 },
+    ],
+    ["malformed", { url: "https://other.example/", status: "exists", sha256: SHA }],
+  ])("stops on a %s result that does not line up with the record sent", async (_, result) => {
+    let invocations = 0;
     const source = lambdaSource({
-      invoke: async () => ({
-        results: [{ url: "https://other.example/", status: "exists", sha256: SHA, sizeBytes: 10 }],
-      }),
+      invoke: async () => {
+        invocations++;
+        return { results: [result] };
+      },
       staging,
       invocations: 1,
-      lingerMs: 1,
+      batchSize: 1,
     });
-    await expect(source.fetch(record("https://a.example/x.docx"), fetchOptions)).rejects.toThrow(
-      "is for https://other.example/",
+    const first = source.fetch(record("https://a.example/x.docx"), fetchOptions);
+    await expect(first).rejects.toThrow("is for https://other.example/");
+    await expect(first).rejects.toBeInstanceOf(SourceError);
+    await expect(source.fetch(record("https://b.example/x.docx"), fetchOptions)).rejects.toThrow(
+      "stopped",
     );
+    expect(invocations).toBe(1);
   });
 
   test.each(["staged", "exists"] as const)(

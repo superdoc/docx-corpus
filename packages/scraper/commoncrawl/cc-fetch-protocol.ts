@@ -83,13 +83,18 @@ function fieldsOf(value: unknown): Map<string, unknown> | null {
   return new Map<string, unknown>(Object.entries(value));
 }
 
-function malformedResult(value: unknown, problem: string): Error {
-  return new Error(`Unexpected cc-fetch result, ${problem}: ${JSON.stringify(value)}`);
+export class MalformedCcFetchResult extends Error {
+  readonly url: string | undefined;
+
+  constructor(value: unknown, problem: string, url?: string) {
+    super(`Unexpected cc-fetch result, ${problem}: ${JSON.stringify(value)}`);
+    this.url = url;
+  }
 }
 
-export function parseCcFetchResult(value: unknown): CcFetchResult | Error {
+export function parseCcFetchResult(value: unknown): CcFetchResult | MalformedCcFetchResult {
   const fields = fieldsOf(value);
-  if (fields === null) return malformedResult(value, "not an object");
+  if (fields === null) return new MalformedCcFetchResult(value, "not an object");
   const url = fields.get("url");
   const status = fields.get("status");
   const error = fields.get("error");
@@ -97,35 +102,38 @@ export function parseCcFetchResult(value: unknown): CcFetchResult | Error {
   const sha256 = fields.get("sha256");
   const stagingKey = fields.get("stagingKey");
   const contentDisposition = fields.get("contentDisposition");
-  if (typeof url !== "string") return malformedResult(value, "no url");
+  if (typeof url !== "string") return new MalformedCcFetchResult(value, "no url");
   if (!isOptionalString(contentDisposition)) {
-    return malformedResult(value, "contentDisposition is not a string");
+    return new MalformedCcFetchResult(value, "contentDisposition is not a string", url);
   }
   switch (status) {
     case "fetch_failed":
     case "storage_failed":
-      if (typeof error !== "string") return malformedResult(value, `${status} has no error`);
+      if (typeof error !== "string")
+        return new MalformedCcFetchResult(value, `${status} has no error`, url);
       return { url, status, error };
     case "invalid":
-      if (typeof error !== "string") return malformedResult(value, "invalid has no error");
-      if (!isSizeBytes(sizeBytes)) return malformedResult(value, "sizeBytes is not a byte count");
+      if (typeof error !== "string")
+        return new MalformedCcFetchResult(value, "invalid has no error", url);
+      if (!isSizeBytes(sizeBytes))
+        return new MalformedCcFetchResult(value, "sizeBytes is not a byte count", url);
       return { url, status, sizeBytes, error, contentDisposition };
     case "exists":
     case "staged": {
       if (typeof sha256 !== "string" || !SHA256.test(sha256)) {
-        return malformedResult(value, "sha256 is not a SHA-256 hex digest");
+        return new MalformedCcFetchResult(value, "sha256 is not a SHA-256 hex digest", url);
       }
       if (!isSizeBytes(sizeBytes) || sizeBytes === 0) {
-        return malformedResult(value, "sizeBytes is not a positive byte count");
+        return new MalformedCcFetchResult(value, "sizeBytes is not a positive byte count", url);
       }
       if (status === "exists") return { url, status, sha256, sizeBytes, contentDisposition };
       if (typeof stagingKey !== "string" || !isStagingKeyFor(stagingKey, sha256)) {
-        return malformedResult(value, "stagingKey is not under incoming/{sha256}/");
+        return new MalformedCcFetchResult(value, "stagingKey is not under incoming/{sha256}/", url);
       }
       return { url, status, sha256, sizeBytes, stagingKey, contentDisposition };
     }
   }
-  return malformedResult(value, "unknown status");
+  return new MalformedCcFetchResult(value, "unknown status", url);
 }
 
 function parseCcFetchRecord(value: unknown, index: number): CcFetchRecord {

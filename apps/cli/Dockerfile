@@ -3,7 +3,7 @@
 # Mount a volume writable by uid 1000 at /data for the state file and caches,
 # and give it time to stop: `docker stop -t 360` lets a scrape finish its
 # records in flight.
-FROM oven/bun:1.3.10
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d
 
 WORKDIR /app
 

@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test";
+import {
+  FAILURE_REASONS,
+  type FailureReason,
+  failureReasonOf,
+  INVALID_DOCX,
+  QUARANTINE_MESSAGES,
+} from "@docx-corpus/shared/failure-reasons";
+import { toFetchedRecord } from "./commoncrawl/cc-fetch";
+import { type CcFetchResult, MalformedCcFetchResult } from "./commoncrawl/cc-fetch-protocol";
+import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
+import { CommonCrawlRefusing, HttpError } from "./commoncrawl/warc";
+import type { Config } from "./config";
+import { createRateLimiter } from "./rate-limiter";
+import { type ProcessContext, processRecord } from "./scraper";
+import { type FetchedRecord, SourceError, type WarcSource } from "./source";
+
+type Outcome = Parameters<ProcessContext["db"]["recordOutcome"]>[0];
+
+const RECORD: CdxRecord = {
+  url: "https://a.example/x.docx",
+  mime: "",
+  status: "200",
+  digest: "",
+  length: 1,
+  offset: 0,
+  filename: "f",
+};
+
+const config: Config = {
+  crawl: { id: "", concurrency: 1, rateLimitRps: 1, maxRps: 1, minRps: 1, timeoutMs: 1000 },
+  storage: { localPath: "/nonexistent" },
+  database: { url: "postgres://unused" },
+  r2: null,
+};
+
+const staging = { promote: async () => true, drop: async () => {} };
+const lambda = (result: CcFetchResult) => async () => toFetchedRecord(result, staging);
+const throws = (err: unknown) => async (): Promise<FetchedRecord> => {
+  throw err;
+};
+const invalid = (error: string) => async (): Promise<FetchedRecord> => ({
+  kind: "invalid",
+  sizeBytes: 1,
+  error,
+});
+const docx = (save: () => Promise<boolean>) => async (): Promise<FetchedRecord> => ({
+  kind: "docx",
+  sha256: "0".repeat(64),
+  sizeBytes: 1,
+  save,
+  discard: async () => {},
+});
+const lambdaFailed = (error: string): CcFetchResult => ({
+  url: RECORD.url,
+  status: "fetch_failed",
+  error,
+});
+
+async function failureOf(fetch: WarcSource["fetch"], recordingFails = false): Promise<Outcome> {
+  const written: Outcome[] = [];
+  const db: ProcessContext["db"] = {
+    recordOutcome: async (doc) => {
+      if (recordingFails && doc.status === "uploaded") throw new Error("connection lost");
+      written.push(doc);
+    },
+    getDocument: async () => null,
+    findRemoved: async () => null,
+  };
+  await processRecord(RECORD, {
+    db,
+    source: { concurrency: 1, fetch },
+    config,
+    crawlId: "C1",
+    stats: { saved: 0, skipped: 0, failed: 0, retryable: 0 },
+    rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
+    processedHashes: new Set(),
+  }).catch(() => {});
+  const failed = written.find((doc) => doc.status === "failed");
+  if (!failed) throw new Error("processRecord recorded no failure");
+  return failed;
+}
+
+const S3 = "S3 GetObject failed after";
+
+const SCRAPER_PATHS: [FailureReason, WarcSource["fetch"], boolean?][] = [
+  ["warc_forbidden", throws(new HttpError(403, "WARC fetch HTTP 403 after 21 attempts"))],
+  ["warc_throttled", throws(new HttpError(503, "WARC fetch HTTP 503 after 21 attempts"))],
+  ["warc_throttled", throws(new SourceError(new CommonCrawlRefusing(503, 1_800_000).message))],
+  ["warc_http_error", throws(new HttpError(500, "WARC fetch failed: 500 Internal Server Error"))],
+  ["warc_not_found", throws(new HttpError(404, "WARC fetch failed: 404 Not Found"))],
+  ["warc_not_found", lambda(lambdaFailed(`${S3} 1 attempts: NoSuchKey: no such key`))],
+  ["warc_network", throws(new Error("WARC fetch timed out after 45000 ms"))],
+  ["warc_throttled", lambda(lambdaFailed(`${S3} 20 attempts: SlowDown: Please slow down.`))],
+  ["deadline_exceeded", lambda(lambdaFailed("The invocation ran out of time before this record"))],
+  ["warc_unparseable", throws(new Error("Invalid WARC record: no HTTP header separator found"))],
+  ["warc_unparseable", lambda(lambdaFailed("Invalid WARC byte range: offset 0, length 0"))],
+  ...Object.values(INVALID_DOCX).map((error): [FailureReason, WarcSource["fetch"]] => [
+    failureReasonOf(error, false),
+    invalid(error),
+  ]),
+  [
+    "invalid_warc_truncated",
+    invalid("File is truncated: Common Crawl cut the record short (WARC-Truncated: length)"),
+  ],
+  [
+    "stage_upload_failed",
+    lambda({
+      url: RECORD.url,
+      status: "storage_failed",
+      error: "R2 upload failed: socket hang up",
+    }),
+  ],
+  [
+    "source_unavailable",
+    throws(
+      new SourceError("The scrape stopped before this record's cc-fetch invocation", {
+        deferred: true,
+      }),
+    ),
+  ],
+  ["source_protocol_error", throws(new MalformedCcFetchResult({}, "not an object"))],
+  [
+    "store_failed",
+    docx(async () => {
+      throw new Error("socket hang up");
+    }),
+  ],
+  ["record_failed", docx(async () => true), true],
+];
+
+const LEGACY: [FailureReason, string, boolean | null][] = [
+  ...Object.values(QUARANTINE_MESSAGES).map((message): [FailureReason, string, boolean] => [
+    failureReasonOf(message, true),
+    message,
+    true,
+  ]),
+  ["legacy_not_uploaded", "backfill: valid docx but not uploaded to R2", true],
+  ["legacy_unclassified_valid", "an error no code matches", null],
+  ["legacy_unclassified_invalid", "an error no code matches", false],
+];
+
+test.each(SCRAPER_PATHS)(
+  "the scraper records %s with the is_valid_docx its retryable keeps",
+  async (code, fetch, recordingFails) => {
+    const { error_message, is_valid_docx = null } = await failureOf(fetch, recordingFails);
+    expect(error_message).toBeString();
+    expect(failureReasonOf(error_message ?? "", is_valid_docx)).toBe(code);
+    expect(FAILURE_REASONS[code].retryable).toBe(is_valid_docx !== false);
+  },
+);
+
+test.each(LEGACY)(
+  "%s, which no current path writes, keeps the retryable of its old rows",
+  (code, message, isValidDocx) => {
+    expect(failureReasonOf(message, isValidDocx)).toBe(code);
+    expect(FAILURE_REASONS[code].retryable).toBe(isValidDocx !== false);
+  },
+);
+
+test("every code is tied to the path that writes it or to its old rows", () => {
+  const tied = new Set([...SCRAPER_PATHS, ...LEGACY].map(([code]) => code));
+  expect<string[]>([...tied].sort()).toEqual(Object.keys(FAILURE_REASONS).sort());
+});

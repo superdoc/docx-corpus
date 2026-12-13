@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./document-sets": "./src/document-sets.ts",
     "./download-keys": "./src/download-keys.ts",
+    "./failure-reasons": "./src/failure-reasons.ts",
     "./is-record": "./src/is-record.ts",
     "./language": "./src/language.ts",
     "./taxonomy": "./src/taxonomy.ts",

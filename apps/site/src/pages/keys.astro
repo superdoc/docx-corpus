@@ -122,14 +122,8 @@ const BUILDING = [
       <div id="keys-keys" class="wide manage" hidden>
         <div class="manage-head">
           <div class="manage-title">
-            <h1>Your download keys</h1>
-            <p class="account-line">
-              <span>Signed in as <span id="signed-in-as"></span></span>
-              <span class="sep" aria-hidden="true">/</span>
-              <button type="button" id="edit-answers" class="link-button">Change your answers</button>
-              <span class="sep" aria-hidden="true">/</span>
-              <button type="button" id="sign-out" class="link-button">Sign out</button>
-            </p>
+            <h1 id="keys-title" tabindex="-1">Your download keys</h1>
+            <p class="account-line">Signed in as <span id="signed-in-as"></span></p>
           </div>
           <button type="button" id="create-key" class="button">
             <svg class="icon" width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2V16M2 9H16"></path></svg>
@@ -194,7 +188,7 @@ const BUILDING = [
       </div>
       <div class="privacy-copy">
         <p>The docx-corpus database stores your email, your answers, a hash of each key and daily download counts per key.</p>
-        <p>SuperDoc contacts you about your project only if you opt in. You can withdraw consent under Change your answers.</p>
+        <p>SuperDoc contacts you about your project only if you opt in. You can withdraw consent under Change your answers in the account menu.</p>
         <p>To delete your account, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
       </div>
     </section>
@@ -712,18 +706,12 @@ const BUILDING = [
     gap: 12px;
   }
   .account-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
     font-size: 15px;
     color: var(--muted);
+    overflow-wrap: anywhere;
   }
-  .account-line .link-button {
-    font-size: 15px;
-  }
-  .sep {
-    color: var(--rule);
+  #keys-title:focus {
+    outline: none;
   }
 
   .reveal {
@@ -1052,12 +1040,6 @@ const BUILDING = [
       flex-direction: column;
       align-items: stretch;
       padding: 14px;
-    }
-    .account-line > span:first-child {
-      flex-basis: 100%;
-    }
-    .account-line > .sep:nth-child(2) {
-      display: none;
     }
     .key-table :global(td),
     .key-table thead th {

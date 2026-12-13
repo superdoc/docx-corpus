@@ -57,6 +57,7 @@ export interface HeaderAccountConfig {
 
 export function runHeaderAccount(config: HeaderAccountConfig): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsaved: unknown = null;
   function hasSession(): boolean {
     const cookies = new Map<string, string>();
     for (const part of document.cookie.split(";")) {
@@ -85,7 +86,7 @@ export function runHeaderAccount(config: HeaderAccountConfig): void {
       value.expiresAt - now <= config.maxAge
     );
   }
-  function readBadge(): AccountBadge | null {
+  function readStoredBadge(): AccountBadge | null {
     let stored: string | null = null;
     try {
       stored = localStorage.getItem(config.storageKey);
@@ -107,6 +108,11 @@ export function runHeaderAccount(config: HeaderAccountConfig): void {
     }
     return null;
   }
+  function readBadge(): AccountBadge | null {
+    const stored = readStoredBadge();
+    if (stored !== null) return stored;
+    return isBadge(unsaved, Date.now()) && hasSession() ? unsaved : null;
+  }
   function render(): void {
     clearTimeout(timer);
     const badge = readBadge();
@@ -124,7 +130,10 @@ export function runHeaderAccount(config: HeaderAccountConfig): void {
     timer = setTimeout(render, badge.expiresAt - Date.now());
   }
   render();
-  window.addEventListener(config.changeEvent, render);
+  window.addEventListener(config.changeEvent, (event) => {
+    unsaved = event instanceof CustomEvent ? event.detail : null;
+    render();
+  });
   window.addEventListener("storage", (event) => {
     if (event.key === config.storageKey || event.key === null) render();
   });
@@ -136,14 +145,14 @@ export function runHeaderAccount(config: HeaderAccountConfig): void {
   });
 }
 
-function changeStorage(action: (storage: Storage) => void): void {
+function changeStorage(action: (storage: Storage) => void, unsaved: AccountBadge | null): void {
+  let detail: AccountBadge | null = null;
   try {
     action(localStorage);
   } catch {
-    return;
-  } finally {
-    window.dispatchEvent(new Event(ACCOUNT_CHANGE_EVENT));
+    detail = unsaved;
   }
+  window.dispatchEvent(new CustomEvent(ACCOUNT_CHANGE_EVENT, { detail }));
 }
 
 export function badgeExpiry(now: number, sessionExpiresAt: Date | undefined): number {
@@ -158,9 +167,9 @@ export function saveAccount(user: BadgeSource, sessionExpiresAt?: Date): void {
     imageUrl: avatarUrl(user),
     expiresAt: badgeExpiry(Date.now(), sessionExpiresAt),
   };
-  changeStorage((storage) => storage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(badge)));
+  changeStorage((storage) => storage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(badge)), badge);
 }
 
 export function clearAccount(): void {
-  changeStorage((storage) => storage.removeItem(ACCOUNT_STORAGE_KEY));
+  changeStorage((storage) => storage.removeItem(ACCOUNT_STORAGE_KEY), null);
 }

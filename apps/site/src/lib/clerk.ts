@@ -80,7 +80,7 @@ export interface Clerk {
   user?: ClerkUser | null;
   session?: { expireAt: Date; getToken(): Promise<string | null> } | null;
   setActive(params: { session: string }): Promise<void>;
-  signOut(): Promise<void>;
+  signOut(afterSignOut?: () => void): Promise<void>;
 }
 
 declare global {
@@ -96,21 +96,40 @@ export function frontendApi(publishableKey: string): string {
   return host;
 }
 
-export function loadClerk(publishableKey: string): Promise<Clerk> {
+const loading = new Map<string, Promise<Clerk>>();
+
+function startClerk(publishableKey: string): Promise<Clerk> {
   return new Promise((resolve, reject) => {
+    const ready = (clerk: Clerk): void => {
+      clerk.load().then(() => resolve(clerk), reject);
+    };
+    if (window.Clerk) return ready(window.Clerk);
     const script = document.createElement("script");
     script.async = true;
     script.crossOrigin = "anonymous";
     script.dataset.clerkPublishableKey = publishableKey;
     script.src = `https://${frontendApi(publishableKey)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`;
-    script.addEventListener("error", () => reject(new Error("Clerk failed to load")));
+    const fail = (): void => {
+      script.remove();
+      reject(new Error("Clerk failed to load"));
+    };
+    script.addEventListener("error", fail);
     script.addEventListener("load", () => {
       const clerk = window.Clerk;
-      if (!clerk) return reject(new Error("Clerk failed to load"));
-      clerk.load().then(() => resolve(clerk), reject);
+      if (clerk) ready(clerk);
+      else fail();
     });
     document.head.appendChild(script);
   });
+}
+
+export function loadClerk(publishableKey: string): Promise<Clerk> {
+  const pending = loading.get(publishableKey);
+  if (pending) return pending;
+  const started = startClerk(publishableKey);
+  loading.set(publishableKey, started);
+  started.catch(() => loading.delete(publishableKey));
+  return started;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -193,15 +212,26 @@ export async function sendEmailCode(
 
 export const OAUTH_CALLBACK_PARAM = "oauth";
 
+export function oauthReturnUrl(page: URL): URL {
+  const back = new URL(page.pathname, page.origin);
+  for (const [name, value] of page.searchParams) {
+    if (name !== OAUTH_CALLBACK_PARAM && !name.startsWith("__clerk")) {
+      back.searchParams.append(name, value);
+    }
+  }
+  return back;
+}
+
 export async function startOAuth(clerk: Clerk, strategy: OAuthStrategy, page: URL): Promise<void> {
   const client = clerk.client;
   if (!client) throw new Error("Clerk is not loaded");
-  const callback = new URL(page.pathname, page.origin);
+  const back = oauthReturnUrl(page);
+  const callback = new URL(back);
   callback.searchParams.set(OAUTH_CALLBACK_PARAM, "callback");
   await client.signIn.authenticateWithRedirect({
     strategy,
     redirectUrl: callback.href,
-    redirectUrlComplete: new URL(page.pathname, page.origin).href,
+    redirectUrlComplete: back.href,
   });
 }
 
@@ -218,7 +248,7 @@ function isOAuthStep(value: string): value is OAuthStep {
 }
 
 export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutcome> {
-  const done = new URL(page.pathname, page.origin).href;
+  const done = oauthReturnUrl(page).href;
   const step = (name: OAuthStep): string => `${done}#oauth-${name}`;
   const stopped: { at: OAuthStep | null } = { at: null };
   await clerk.handleRedirectCallback(

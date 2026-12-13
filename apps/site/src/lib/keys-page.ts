@@ -1,4 +1,4 @@
-import { clearAccount, saveAccount } from "./account";
+import { ACCOUNT_CHANGE_EVENT, clearAccount, saveAccount } from "./account";
 import {
   type Clerk,
   clerkErrors,
@@ -8,9 +8,11 @@ import {
   OAUTH_CALLBACK_PARAM,
   OAUTH_PROVIDERS,
   type OAuthStrategy,
+  oauthReturnUrl,
   sendEmailCode,
   startOAuth,
 } from "./clerk";
+import { KEY_ANSWERS_HASH, KEY_ANSWERS_PARAM } from "./routes";
 
 interface Account {
   email: string;
@@ -266,7 +268,9 @@ function providerButtons(): HTMLButtonElement[] {
   return Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-strategy]"));
 }
 
-async function finishOAuth(clerk: Clerk, page: URL): Promise<string | null> {
+type OAuthFinish = { leaving: true } | { leaving: false; problem: string | null };
+
+async function finishOAuth(clerk: Clerk, page: URL): Promise<OAuthFinish> {
   message("loading-text", "Finishing sign-in…");
   const captcha = element("clerk-captcha");
   const home = captcha.parentElement;
@@ -277,7 +281,7 @@ async function finishOAuth(clerk: Clerk, page: URL): Promise<string | null> {
     const outcome = await completeOAuth(clerk, page);
     switch (outcome.kind) {
       case "navigating":
-        return null;
+        return { leaving: true };
       case "sign-in":
         problem = outcome.error ? (outcome.error.longMessage ?? outcome.error.message) : null;
         break;
@@ -301,8 +305,9 @@ async function finishOAuth(clerk: Clerk, page: URL): Promise<string | null> {
   } finally {
     home?.insertBefore(captcha, next);
   }
-  window.history.replaceState(null, "", page.pathname);
-  return problem;
+  const back = oauthReturnUrl(page);
+  window.history.replaceState(null, "", back.pathname + back.search);
+  return { leaving: false, problem };
 }
 
 function signIn(
@@ -405,7 +410,35 @@ function signIn(
   });
 }
 
+function answersRequested(): boolean {
+  return new URL(window.location.href).searchParams.has(KEY_ANSWERS_PARAM);
+}
+
+function setAnswersRequested(requested: boolean): void {
+  const url = new URL(window.location.href);
+  url.hash = "";
+  if (requested) url.searchParams.set(KEY_ANSWERS_PARAM, "1");
+  else url.searchParams.delete(KEY_ANSWERS_PARAM);
+  window.history.replaceState(window.history.state, "", url.pathname + url.search);
+}
+
+function isAnswersLinkOnThisPage(event: MouseEvent): boolean {
+  const link = event.target instanceof Element ? event.target.closest("a") : null;
+  return (
+    link !== null &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    link.origin === window.location.origin &&
+    link.pathname === window.location.pathname &&
+    link.hash === KEY_ANSWERS_HASH
+  );
+}
+
 async function start(): Promise<void> {
+  if (window.location.hash === KEY_ANSWERS_HASH) setAnswersRequested(true);
   const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
   if (!publishableKey) {
     message("unavailable-reason", "Sign-in is not set up on this build of the site.");
@@ -422,6 +455,7 @@ async function start(): Promise<void> {
 
   let account: Account | null = null;
   let shownKeyPrefix: string | null = null;
+  let signedInShown = false;
 
   function editAnswers(editing: boolean): void {
     fillAnswers(clerk, account);
@@ -435,12 +469,15 @@ async function start(): Promise<void> {
   async function refresh(): Promise<void> {
     const data = await api(clerk, "GET", "account", isAccountResponse);
     account = data.account;
+    const wantsAnswers = answersRequested();
+    if (wantsAnswers) setAnswersRequested(false);
     if (!account) return editAnswers(false);
     renderKeys(clerk, data, refresh, (prefix) => {
       if (prefix !== shownKeyPrefix) return;
       element("new-key").hidden = true;
       shownKeyPrefix = null;
     });
+    if (wantsAnswers) return openAnswers();
     show("keys");
   }
 
@@ -457,7 +494,20 @@ async function start(): Promise<void> {
     showNewKey(created.key);
   }
 
+  function openAnswers(): void {
+    if (!account) return;
+    if (element("keys-answers").hidden) editAnswers(true);
+    element("name").focus();
+  }
+
+  function openRequestedAnswers(): void {
+    if (window.location.hash !== KEY_ANSWERS_HASH) return;
+    setAnswersRequested(!signedInShown);
+    openAnswers();
+  }
+
   async function signedIn(): Promise<void> {
+    signedInShown = true;
     if (clerk.user) saveAccount(clerk.user, clerk.session?.expireAt);
     try {
       await refresh();
@@ -486,7 +536,7 @@ async function start(): Promise<void> {
       if (firstTime) await createKey();
       else {
         await refresh();
-        element("edit-answers").focus();
+        element("keys-title").focus();
       }
     } catch (error) {
       message("answers-error", describe(error));
@@ -497,12 +547,7 @@ async function start(): Promise<void> {
 
   element("answers-cancel").addEventListener("click", () => {
     show("keys");
-    element("edit-answers").focus();
-  });
-
-  element("edit-answers").addEventListener("click", () => {
-    editAnswers(true);
-    element("name").focus();
+    element("keys-title").focus();
   });
 
   const createButton = elementOf("create-key", HTMLButtonElement);
@@ -526,23 +571,28 @@ async function start(): Promise<void> {
     }
   });
 
-  element("sign-out").addEventListener("click", async () => {
-    clearAccount();
-    await clerk.signOut();
-    window.location.reload();
+  window.addEventListener(ACCOUNT_CHANGE_EVENT, () => {
+    if (signedInShown && !clerk.user) window.location.reload();
   });
 
   signIn(clerk, providers, signedIn);
   const page = new URL(window.location.href);
   if (page.searchParams.get(OAUTH_CALLBACK_PARAM) === "callback") {
-    const problem = await finishOAuth(clerk, page);
-    if (problem) message("signin-error", problem);
+    const finished = await finishOAuth(clerk, page);
+    if (finished.leaving) return;
+    if (finished.problem) message("signin-error", finished.problem);
   }
   if (clerk.user) await signedIn();
   else {
     clearAccount();
     show("signin");
   }
+  window.addEventListener("hashchange", openRequestedAnswers);
+  document.addEventListener("click", (event) => {
+    if (!account || !isAnswersLinkOnThisPage(event)) return;
+    event.preventDefault();
+    openAnswers();
+  });
 }
 
 void start();

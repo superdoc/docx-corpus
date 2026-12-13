@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CC_FETCH_MAX_RECORDS,
   isThrottleError,
+  parseCcFetchRequest,
+  parseCcFetchResult,
   THROTTLE_ERROR_NAMES,
   throttleCount,
 } from "../commoncrawl/cc-fetch-protocol";
@@ -25,7 +28,6 @@ describe("isThrottleError", () => {
     "S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.",
     "S3 GetObject failed after 20 attempts: TimeoutError: The operation was aborted due to timeout",
     "Invalid WARC byte range: offset 0, length 0",
-    "Record has no warcFilename",
   ])("does not treat %p as throttling", (message) => {
     expect(isThrottleError(message)).toBe(false);
   });
@@ -37,5 +39,140 @@ describe("throttleCount", () => {
     for (const throttles of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, "3", null]) {
       expect(throttleCount({ results: [], throttles })).toBe(0);
     }
+  });
+});
+
+const SHA = "0123456789abcdef".repeat(4);
+const STAGED = `incoming/${SHA}/2f1c7e0a-4b7d-4c1e-9f3a-8d2b6c5e4a10.docx`;
+
+const WIRE_RESULTS = {
+  staged: `{"url":"https://a.example/x.docx","status":"staged","sha256":"${SHA}","sizeBytes":1234,"stagingKey":"${STAGED}","contentDisposition":"attachment; filename=\\"x.docx\\""}`,
+  "staged without a Content-Disposition": `{"url":"https://a.example/x.docx","status":"staged","sha256":"${SHA}","sizeBytes":1234,"stagingKey":"${STAGED}"}`,
+  exists: `{"url":"https://a.example/x.docx","status":"exists","sha256":"${SHA}","sizeBytes":1234}`,
+  invalid: `{"url":"https://a.example/x.docx","status":"invalid","sizeBytes":22,"error":"File too small to be valid docx","contentDisposition":"inline"}`,
+  "invalid and empty": `{"url":"https://a.example/x.docx","status":"invalid","sizeBytes":0,"error":"Not a docx"}`,
+  fetch_failed: `{"url":"https://a.example/x.docx","status":"fetch_failed","error":"S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist."}`,
+  storage_failed: `{"url":"https://a.example/x.docx","status":"storage_failed","error":"R2 upload failed: socket hang up"}`,
+  "fetch_failed from the first Lambda, for an upload": `{"url":"https://a.example/x.docx","status":"fetch_failed","error":"R2 upload failed: socket hang up"}`,
+};
+
+describe("parseCcFetchResult", () => {
+  test.each(Object.entries(WIRE_RESULTS))(
+    "reads a %s result as the Lambda writes it and writes it back unchanged",
+    (_, wire) => {
+      const result = parseCcFetchResult(JSON.parse(wire));
+      expect(result).not.toBeInstanceOf(Error);
+      expect(JSON.stringify(result)).toBe(wire);
+    },
+  );
+
+  test("ignores fields a status does not carry", () => {
+    expect(
+      parseCcFetchResult({ url: "u", status: "fetch_failed", error: "e", sizeBytes: 3, x: 1 }),
+    ).toEqual({ url: "u", status: "fetch_failed", error: "e" });
+  });
+
+  const staged = { url: "u", status: "staged", sha256: SHA, sizeBytes: 1234, stagingKey: STAGED };
+  test.each([
+    ["a non-object", null, "not an object"],
+    ["an array", [], "not an object"],
+    ["a result with no url", { status: "fetch_failed", error: "e" }, "no url"],
+    ["an unknown status", { url: "u", status: "skipped" }, "unknown status"],
+    ["a fetch_failed result with no error", { url: "u", status: "fetch_failed" }, "has no error"],
+    [
+      "a storage_failed result with no error",
+      { url: "u", status: "storage_failed" },
+      "has no error",
+    ],
+    ["an invalid result with no error", { url: "u", status: "invalid", sizeBytes: 1 }, "no error"],
+    ["an invalid result with no size", { url: "u", status: "invalid", error: "e" }, "byte count"],
+    ["a staged result with no sha256", { ...staged, sha256: undefined }, "sha256"],
+    [
+      "a staged result with an uppercase sha256",
+      { ...staged, sha256: SHA.toUpperCase() },
+      "sha256",
+    ],
+    ["a staged result with no size", { ...staged, sizeBytes: undefined }, "positive byte count"],
+    ["a staged result with zero bytes", { ...staged, sizeBytes: 0 }, "positive byte count"],
+    ["a staged result with a fractional size", { ...staged, sizeBytes: 1.5 }, "byte count"],
+    ["a staged result too large to store", { ...staged, sizeBytes: 2 ** 31 }, "byte count"],
+    ["a staged result with no staging key", { ...staged, stagingKey: undefined }, "stagingKey"],
+    [
+      "a staged result outside incoming/",
+      { ...staged, stagingKey: `documents/${SHA}.docx` },
+      "stagingKey",
+    ],
+    [
+      "a staged result under another hash",
+      { ...staged, stagingKey: STAGED.replace(SHA, "f".repeat(64)) },
+      "stagingKey",
+    ],
+    ["an exists result with no sha256", { url: "u", status: "exists", sizeBytes: 1 }, "sha256"],
+    [
+      "a result with a non-string Content-Disposition",
+      { ...staged, contentDisposition: 1 },
+      "contentDisposition",
+    ],
+  ])("rejects %s, naming the problem", (_, value, problem) => {
+    const result = parseCcFetchResult(value);
+    if (!(result instanceof Error)) throw new Error(`Accepted ${JSON.stringify(value)}`);
+    expect(result.message).toStartWith("Unexpected cc-fetch result, ");
+    expect(result.message).toContain(problem);
+  });
+});
+
+const WIRE_REQUESTS = {
+  "a batch": `{"crawlId":"CC-MAIN-2026-17","records":[{"url":"https://a.example/x.docx","warcFilename":"crawl-data/CC-MAIN-2026-17/segments/1/warc/a.warc.gz","offset":100,"length":50},{"url":"https://b.example/y.docx","warcFilename":"crawl-data/CC-MAIN-2026-17/segments/1/warc/b.warc.gz","offset":0,"length":1}]}`,
+  "the preflight": `{"crawlId":"preflight","records":[]}`,
+};
+
+describe("parseCcFetchRequest", () => {
+  test.each(Object.entries(WIRE_REQUESTS))(
+    "reads %s as the CLI sends it and writes it back unchanged",
+    (_, wire) => {
+      expect(JSON.stringify(parseCcFetchRequest(JSON.parse(wire)))).toBe(wire);
+    },
+  );
+
+  const record = { url: "u", warcFilename: "f.warc.gz", offset: 0, length: 1 };
+  test.each([
+    ["no event", undefined, "crawlId"],
+    ["an event with no crawlId", { records: [] }, "crawlId"],
+    ["a numeric crawlId", { crawlId: 1, records: [] }, "crawlId"],
+    ["an event with no records", { crawlId: "C" }, "records must be an array"],
+    ["records that are not an array", { crawlId: "C", records: {} }, "records must be an array"],
+    [
+      "a batch over the limit",
+      { crawlId: "C", records: Array.from({ length: CC_FETCH_MAX_RECORDS + 1 }, () => record) },
+      `at most ${CC_FETCH_MAX_RECORDS} records`,
+    ],
+    ["a record that is not an object", { crawlId: "C", records: [record, "x"] }, "records[1]"],
+    [
+      "a record with no url",
+      { crawlId: "C", records: [{ ...record, url: undefined }] },
+      "records[0]",
+    ],
+    [
+      "a record with no warcFilename",
+      { crawlId: "C", records: [{ ...record, warcFilename: undefined }] },
+      "records[0]",
+    ],
+    [
+      "a record with an empty warcFilename",
+      { crawlId: "C", records: [{ ...record, warcFilename: "" }] },
+      "records[0]",
+    ],
+    [
+      "a record with a string offset",
+      { crawlId: "C", records: [{ ...record, offset: "100" }] },
+      "records[0]",
+    ],
+    [
+      "a record whose length was NaN before JSON",
+      JSON.parse(JSON.stringify({ crawlId: "C", records: [{ ...record, length: Number.NaN }] })),
+      "records[0]",
+    ],
+  ])("rejects %s with an error that names it", (_, event, problem) => {
+    expect(() => parseCcFetchRequest(event)).toThrow(problem);
   });
 });

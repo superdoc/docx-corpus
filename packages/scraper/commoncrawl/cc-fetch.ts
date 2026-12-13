@@ -7,7 +7,7 @@ import {
   type R2Config,
 } from "@docx-corpus/shared";
 import { type Admission, type Congestion, createAdmission } from "../admission";
-import { documentKey, isStagingKeyFor } from "../core";
+import { documentKey } from "../core";
 import { isAuthError, lambdaAuthError, lambdaConfigError, r2AuthError } from "../fatal-errors";
 import { type FetchedRecord, SourceError, type WarcSource } from "../source";
 import {
@@ -17,8 +17,9 @@ import {
   type CcFetchRequest,
   type CcFetchResult,
   isCcFetchPayload,
-  isCcFetchResult,
   isThrottleError,
+  MalformedCcFetchResult,
+  parseCcFetchResult,
   throttleCount,
 } from "./cc-fetch-protocol";
 import type { CdxRecord } from "./cdx-r2";
@@ -137,62 +138,65 @@ export function r2StagingFor(r2: R2Config): Staging {
   );
 }
 
-const FILE_SIZE_BYTES_INTEGER_COLUMN_MAX = 2_147_483_647;
+function storageFailure(error: string): Error {
+  if (isAuthError(error)) {
+    return r2AuthError(error, `the ${CC_FETCH_FUNCTION} Lambda's upload to incoming/`);
+  }
+  return new SourceError(error);
+}
 
 export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
-  const { status, sha256, sizeBytes, stagingKey, contentDisposition, error } = result;
-  const malformed = () => new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
-  if (
-    sizeBytes !== undefined &&
-    (!Number.isInteger(sizeBytes) ||
-      sizeBytes < 0 ||
-      sizeBytes > FILE_SIZE_BYTES_INTEGER_COLUMN_MAX)
-  ) {
-    throw malformed();
-  }
-  if (
-    status === "storage_failed" ||
-    (status === "fetch_failed" && error?.startsWith("R2 upload failed:"))
-  ) {
-    if (error !== undefined && isAuthError(error)) {
-      throw r2AuthError(error, `the ${CC_FETCH_FUNCTION} Lambda's upload to incoming/`);
+  switch (result.status) {
+    case "storage_failed":
+      throw storageFailure(result.error);
+    case "fetch_failed":
+      if (result.error.startsWith("R2 upload failed:")) throw storageFailure(result.error);
+      throw new Error(`WARC fetch via Lambda failed: ${result.error}`);
+    case "invalid": {
+      const { sizeBytes, error, contentDisposition } = result;
+      return { kind: "invalid", sizeBytes, error, contentDisposition };
     }
-    throw new SourceError(error ?? "R2 upload failed");
+    case "exists": {
+      const { sha256, sizeBytes, contentDisposition } = result;
+      return {
+        kind: "docx",
+        sha256,
+        sizeBytes,
+        contentDisposition,
+        save: async () => false,
+        discard: async () => {},
+      };
+    }
+    case "staged": {
+      const { sha256, sizeBytes, stagingKey, contentDisposition } = result;
+      return {
+        kind: "docx",
+        sha256,
+        sizeBytes,
+        contentDisposition,
+        save: () => staging.promote(stagingKey, documentKey(sha256)),
+        discard: () => staging.drop(stagingKey),
+      };
+    }
   }
-  if (status === "fetch_failed") throw new Error(`WARC fetch via Lambda failed: ${error}`);
-  if (status === "invalid") {
-    return {
-      kind: "invalid",
-      sizeBytes: sizeBytes ?? 0,
-      error: error ?? "Not a docx",
-      contentDisposition,
-    };
-  }
-  if (!sizeBytes || sha256 === undefined || !/^[0-9a-f]{64}$/.test(sha256)) throw malformed();
-  const docx = { kind: "docx" as const, sha256, sizeBytes, contentDisposition };
-  if (status === "exists") return { ...docx, save: async () => false, discard: async () => {} };
-  if (stagingKey === undefined || !isStagingKeyFor(stagingKey, sha256)) throw malformed();
-  return {
-    ...docx,
-    save: () => staging.promote(stagingKey, documentKey(sha256)),
-    discard: () => staging.drop(stagingKey),
-  };
 }
 
 export const INVOCATION_PAUSE_MS = 15_000;
 export const MAX_INVOCATION_PAUSE_MS = 300_000;
 export const FAILED_INVOCATIONS_BEFORE_STOPPING = 5;
 
-export function congestionOf(payload: CcFetchPayload): Congestion {
-  const throttledFailure = payload.results.some(
+export function congestionOf(
+  results: readonly (CcFetchResult | MalformedCcFetchResult)[],
+  throttles: number,
+): Congestion {
+  const throttledFailure = results.some(
     (result) =>
-      isCcFetchResult(result) &&
+      !(result instanceof MalformedCcFetchResult) &&
       result.status === "fetch_failed" &&
-      result.error !== undefined &&
       isThrottleError(result.error),
   );
   if (throttledFailure) return "overloaded";
-  return throttleCount(payload) > 0 ? "congested" : "clear";
+  return throttles > 0 ? "congested" : "clear";
 }
 
 interface Pending {
@@ -246,7 +250,7 @@ export function lambdaSource({
 
   const refusal = () => fatal ?? stopped;
 
-  function settle(items: Pending[], results: readonly unknown[]) {
+  function settle(items: Pending[], results: readonly (CcFetchResult | MalformedCcFetchResult)[]) {
     if (results.length !== items.length) {
       const failure = new SourceError(
         `cc-fetch returned ${results.length} results for ${items.length} records`,
@@ -257,15 +261,14 @@ export function lambdaSource({
     }
     items.forEach((item, i) => {
       try {
-        const result: unknown = results[i];
-        if (!isCcFetchResult(result)) {
-          throw new Error(`Unexpected cc-fetch result: ${JSON.stringify(result)}`);
-        }
-        if (result.url !== item.record.url) {
+        const result = results[i];
+        if (result === undefined) throw new SourceError(`cc-fetch returned no result ${i}`);
+        if (result.url !== undefined && result.url !== item.record.url) {
           throw new SourceError(
             `cc-fetch result ${i} is for ${result.url}, not ${item.record.url}`,
           );
         }
+        if (result instanceof MalformedCcFetchResult) throw result;
         item.resolve(toFetchedRecord(result, staging));
       } catch (err) {
         stopOn(err);
@@ -311,8 +314,9 @@ export function lambdaSource({
         })),
       });
       failedInARow = 0;
-      congestion = congestionOf(response);
-      settle(items, response.results);
+      const results = response.results.map(parseCcFetchResult);
+      congestion = congestionOf(results, throttleCount(response));
+      settle(items, results);
     } catch (err) {
       if (err instanceof ConfigError) congestion = undefined;
       const failure = invocationFailed(err);

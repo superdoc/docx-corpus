@@ -16,7 +16,11 @@ import {
   type SendR2,
   type Staging,
 } from "../commoncrawl/cc-fetch";
-import type { CcFetchRequest, CcFetchResult } from "../commoncrawl/cc-fetch-protocol";
+import {
+  type CcFetchRequest,
+  type CcFetchResult,
+  parseCcFetchResult,
+} from "../commoncrawl/cc-fetch-protocol";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
@@ -506,18 +510,30 @@ describe("lambdaSource", () => {
     expect(invocations).toBe(1);
   });
 
-  test("rejects results that do not line up with the records sent", async () => {
+  test.each([
+    [
+      "well-formed",
+      { url: "https://other.example/", status: "exists", sha256: SHA, sizeBytes: 10 },
+    ],
+    ["malformed", { url: "https://other.example/", status: "exists", sha256: SHA }],
+  ])("stops on a %s result that does not line up with the record sent", async (_, result) => {
+    let invocations = 0;
     const source = lambdaSource({
-      invoke: async () => ({
-        results: [{ url: "https://other.example/", status: "exists", sha256: SHA }],
-      }),
+      invoke: async () => {
+        invocations++;
+        return { results: [result] };
+      },
       staging,
       invocations: 1,
-      lingerMs: 1,
+      batchSize: 1,
     });
-    await expect(source.fetch(record("https://a.example/x.docx"), fetchOptions)).rejects.toThrow(
-      "is for https://other.example/",
+    const first = source.fetch(record("https://a.example/x.docx"), fetchOptions);
+    await expect(first).rejects.toThrow("is for https://other.example/");
+    await expect(first).rejects.toBeInstanceOf(SourceError);
+    await expect(source.fetch(record("https://b.example/x.docx"), fetchOptions)).rejects.toThrow(
+      "stopped",
     );
+    expect(invocations).toBe(1);
   });
 
   test.each(["staged", "exists"] as const)(
@@ -572,7 +588,7 @@ describe("processRecord with cc-fetch results", () => {
 
   function run(
     url: string,
-    result: Omit<CcFetchResult, "url">,
+    result: object,
     staging: Staging,
     db: Partial<Pick<DbClient, "getDocument" | "findRemoved">> = {},
     onOutcome: (doc: Outcome) => void = () => {},
@@ -1168,26 +1184,30 @@ describe("scrape --fetch lambda stopped mid-batch", () => {
 });
 
 describe("congestionOf", () => {
-  const failed = (error: string) => ({ results: [{ url: "u", status: "fetch_failed", error }] });
+  const failed = (error: string) => [
+    parseCcFetchResult({ url: "u", status: "fetch_failed", error }),
+  ];
 
   test.each([
     "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
     "S3 GetObject failed after 3 attempts, with no time left to retry: Unknown: 503",
     "The invocation ran out of time before this record",
   ])("a record that failed under throttling overloads: %s", (error) => {
-    expect(congestionOf(failed(error))).toBe("overloaded");
+    expect(congestionOf(failed(error), 0)).toBe("overloaded");
   });
 
   test("throttled reads that were retried successfully only congest", () => {
-    expect(congestionOf({ results: [], throttles: 2 })).toBe("congested");
+    expect(congestionOf([], 2)).toBe("congested");
   });
 
-  test("other failures, and a missing or malformed throttle count, are clear", () => {
+  test("other failures, and results that do not parse, are clear", () => {
     const missing =
       "S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.";
-    expect(congestionOf(failed(missing))).toBe("clear");
-    expect(congestionOf({ results: [], throttles: "3" })).toBe("clear");
-    expect(congestionOf({ results: [] })).toBe("clear");
+    expect(congestionOf(failed(missing), 0)).toBe("clear");
+    expect(congestionOf([parseCcFetchResult({ url: "u", status: "fetch_failed" })], 0)).toBe(
+      "clear",
+    );
+    expect(congestionOf([], 0)).toBe("clear");
   });
 });
 

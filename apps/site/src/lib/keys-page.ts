@@ -496,7 +496,7 @@ async function start(): Promise<void> {
 
   function openAnswers(): void {
     if (!account) return;
-    editAnswers(true);
+    if (element("keys-answers").hidden) editAnswers(true);
     element("name").focus();
   }
 

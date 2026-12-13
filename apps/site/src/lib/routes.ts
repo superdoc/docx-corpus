@@ -8,6 +8,7 @@ export const routes = {
   quality: () => "/quality",
   download: () => "/download",
   keys: () => "/keys",
+  builtOn: () => "/built-on",
   typesIndex: () => "/types",
   type: (id: string) => `/types/${id}`,
   topicsIndex: () => "/topics",

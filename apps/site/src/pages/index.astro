@@ -2,6 +2,7 @@
 import WidePageLayout from '../layouts/WidePageLayout.astro';
 import HeroFigure from '../components/HeroFigure.astro';
 import { absoluteUrl, routes } from '../lib/routes';
+import { builtOnProjects, featuredProjects } from '../lib/corpus-users';
 import {
   getCorpusStats,
   getLanguageCount,
@@ -247,6 +248,25 @@ const bibtex = [
     </div>
   </section>
 
+  <section class="built-on" id="built-on">
+    <div class="section-head">
+      <div>
+        <div class="label">In use</div>
+        <h2>Built on the corpus</h2>
+        <p class="section-sub">Editors, converters, benchmarks and papers that test against real documents from docx-corpus.</p>
+      </div>
+      <div class="head-links"><a href={routes.builtOn()}>See all {builtOnProjects.length} projects →</a></div>
+    </div>
+    <ul class="projects">
+      {featuredProjects.map((project) => (
+        <li>
+          <a class="project-name" href={project.url}>{project.title} <span aria-hidden="true">↗</span></a>
+          <p>{project.summary}</p>
+        </li>
+      ))}
+    </ul>
+  </section>
+
   <section class="cite" id="citation">
     <div class="cite-copy">
       <div class="label">Attribution</div>
@@ -314,7 +334,8 @@ const bibtex = [
   }
   .hero-band,
   .collection,
-  .provenance {
+  .provenance,
+  .built-on {
     max-width: 1312px;
     margin: 0 auto;
     padding-left: 32px;
@@ -874,6 +895,50 @@ const bibtex = [
     font-size: 16px;
     font-weight: 500;
   }
+  .built-on {
+    display: flex;
+    flex-direction: column;
+    gap: 42px;
+    padding-bottom: 104px;
+  }
+  .built-on .section-sub {
+    color: var(--muted);
+  }
+  .projects {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0 40px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .projects li {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 22px 0 26px;
+    border-top: 1px solid var(--rule);
+  }
+  .project-name {
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .project-name:hover {
+    text-decoration: none;
+    color: var(--blue);
+  }
+  .project-name span {
+    color: var(--blue);
+  }
+  .projects p {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
   .cite {
     display: flex;
     justify-content: space-between;
@@ -1010,6 +1075,9 @@ const bibtex = [
       padding-left: 0;
       border-left: none;
     }
+    .projects {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   @media (max-width: 960px) {
     .hero-row {
@@ -1030,7 +1098,8 @@ const bibtex = [
   @media (max-width: 640px) {
     .hero-band,
     .collection,
-    .provenance {
+    .provenance,
+    .built-on {
       padding-left: 20px;
       padding-right: 20px;
     }
@@ -1043,6 +1112,16 @@ const bibtex = [
     .provenance {
       padding-top: 72px;
       padding-bottom: 72px;
+    }
+    .built-on {
+      gap: 32px;
+      padding-bottom: 72px;
+    }
+    .projects {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .projects li {
+      padding: 18px 0 20px;
     }
     .access {
       padding-top: 64px;

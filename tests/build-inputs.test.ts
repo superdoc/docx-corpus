@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -35,7 +35,9 @@ async function localImports(entrypoint: string): Promise<string[]> {
     metafile: true,
     throw: true,
   });
-  return Object.keys(build.metafile?.inputs ?? {}).filter((path) => !path.includes("node_modules"));
+  return Object.keys(build.metafile?.inputs ?? {})
+    .map((path) => relative(ROOT, resolve(path)))
+    .filter((path) => !path.includes("node_modules"));
 }
 
 test.each([

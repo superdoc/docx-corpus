@@ -46,7 +46,7 @@ const bibtex = [
   '@misc{docx_corpus,',
   '  title  = {docx-corpus: classified Word documents from the public web},',
   '  author = {{SuperDoc}},',
-  `  year   = {${new Date().getFullYear()}},`,
+  '  year   = {2026},',
   '  url    = {https://docxcorp.us}',
   '}',
 ].join('\n');
@@ -156,7 +156,7 @@ const bibtex = [
       <p class="licences">Metadata <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a> · Code <a href="https://github.com/superdoc/docx-corpus/blob/main/LICENSE">MIT</a> · Documents stay with their authors.</p>
     </div>
     <div class="bib">
-      <div class="bib-head"><span>BibTeX</span><button type="button" id="copy-bib">Copy</button></div>
+      <div class="bib-head"><span>BibTeX</span><button type="button" id="copy-bib" aria-live="polite">Copy</button></div>
       <pre id="bibtex">{bibtex}</pre>
     </div>
   </section>
@@ -167,8 +167,17 @@ const bibtex = [
   const bib = document.getElementById('bibtex');
   if (button && bib) {
     button.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(bib.textContent ?? '');
-      button.textContent = 'Copied';
+      try {
+        await navigator.clipboard.writeText(bib.textContent ?? '');
+        button.textContent = 'Copied';
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(bib);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        button.textContent = 'Selected';
+      }
       setTimeout(() => (button.textContent = 'Copy'), 1500);
     });
   }

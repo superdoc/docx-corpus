@@ -1,6 +1,7 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
-import SeeAlso from '../components/SeeAlso.astro';
+import PageIntro from '../components/PageIntro.astro';
+import CodeCard from '../components/CodeCard.astro';
 import { routes } from '../lib/routes';
 import { getCorpusStats } from '../lib/data';
 
@@ -8,9 +9,29 @@ const { totalClassified } = await getCorpusStats();
 const SIGNED_QUERY_BYTES = '?exp=1800000000&kid=0123456789ab&sig='.length + 22;
 const MANIFEST_LINE_BYTES = 'https://docxcorp.us/documents/'.length + 64 + '.docx\n'.length + SIGNED_QUERY_BYTES;
 const manifestMB = Math.round((totalClassified * MANIFEST_LINE_BYTES) / 1_000_000);
+const MANIFEST_MAX_URLS = 2_000_000;
+const ANONYMOUS_DAILY_LIMIT = 100;
+
+const huggingFace = 'https://huggingface.co/datasets/superdoc-dev/docx-corpus';
+const api = 'https://api.docxcorp.us';
+const docxUrl = 'https://docxcorp.us/documents/{id}.docx';
+const textUrl = 'https://docxcorp.us/extracted/{id}.txt';
+
+const endpoints = [
+  { path: '/stats', description: 'Collection statistics and counts', href: `${api}/stats`, arrow: '↗' },
+  { path: '/documents', description: 'Document metadata and labels', href: `${api}/documents`, arrow: '↗' },
+  { path: '/manifest', description: 'Filtered download URLs, one per line', href: '#manifest', arrow: '↓' },
+];
+
+const filters = [
+  { name: 'type', description: 'Document type' },
+  { name: 'topic', description: 'Subject area' },
+  { name: 'lang', description: 'ISO 639-1 code' },
+  { name: 'min_confidence', description: '0.0 to 1.0' },
+];
 
 const title = 'Download · docx-corpus';
-const description = 'Two ways to access docx-corpus: HuggingFace Parquet for metadata, URL manifests for bulk .docx download from R2.';
+const description = 'Get docx-corpus: the Hugging Face Parquet dataset for metadata and labels, the public API, and URL manifests for bulk .docx downloads.';
 ---
 
 <WidePageLayout
@@ -18,78 +39,476 @@ const description = 'Two ways to access docx-corpus: HuggingFace Parquet for met
   description={description}
   canonicalPath={routes.download()}
   active="download"
-  crumb={[{ name: 'Home', path: routes.home() }, { name: 'Download' }]}
+  bare
 >
-  <div class="hero">
-    <div class="kicker">Access</div>
-    <h1>Two ways to pull docx-corpus</h1>
-    <p class="sub">HuggingFace for the metadata Parquet. R2 manifest for bulk .docx files. Without a key you can download 100 files a day; a <a href={routes.keys()}>free key</a> lifts the limit.</p>
+  <div class="page">
+    <PageIntro eyebrow="Data access" title="Download & API">
+      Access metadata and the public API without an account. Download up to {ANONYMOUS_DAILY_LIMIT} Word files a day per IP address, or get a free key for larger collections.
+    </PageIntro>
+
+    <nav class="paths" aria-label="Download options">
+      <a href="#hf">
+        <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><ellipse cx="14" cy="6" rx="10" ry="4"></ellipse><path d="M4 6V21C4 26 24 26 24 21V6M4 13C4 18 24 18 24 13"></path></svg>
+        <span class="path-name">Metadata &amp; labels <span class="arrow" aria-hidden="true">↓</span></span>
+        <span class="path-sub">Load the full Parquet dataset.</span>
+      </a>
+      <a href="#api">
+        <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 7L2 14L9 21M19 7L26 14L19 21M17 3L11 25"></path></svg>
+        <span class="path-name">Public API <span class="arrow" aria-hidden="true">↓</span></span>
+        <span class="path-sub">Query records and statistics.</span>
+      </a>
+      <a href="#manifest">
+        <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M5 2H16L23 9V26H5ZM16 2V9H23M14 12V22M10 18L14 22L18 18"></path></svg>
+        <span class="path-name">Original .docx files <span class="arrow" aria-hidden="true">↓</span></span>
+        <span class="path-sub">Download individual files or a subset.</span>
+      </a>
+    </nav>
+
+    <section id="hf" class="split">
+      <div class="side">
+        <span class="label">Hugging Face</span>
+        <h2>Metadata &amp; labels</h2>
+        <p>One row per labeled document, as a Parquet dataset. The <code>url</code> field links to the original file.</p>
+        <a class="button" href={huggingFace}>Open Hugging Face <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="main">
+        <CodeCard label="Load the dataset" tool="Python">
+          <pre><code><span class="cmd">from</span> datasets <span class="cmd">import</span> load_dataset
+
+ds = load_dataset(<span class="str">"superdoc-dev/docx-corpus"</span>, split=<span class="str">"train"</span>)
+print(ds[0])</code></pre>
+        </CodeCard>
+        <div class="links">
+          <a href={routes.dataset()}>Field reference →</a>
+          <a href={`${routes.home()}#citation`}>ODC-BY 1.0 &amp; attribution →</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="api" class="split ruled">
+      <div class="side">
+        <span class="label">REST API</span>
+        <h2>Query the corpus</h2>
+        <p>Use the public endpoints directly, or explore the same records in your browser.</p>
+        <a class="text-link" href={routes.browse()}>Browse documents →</a>
+      </div>
+      <div class="main">
+        <div>
+          <p class="base-url">{api}</p>
+          <ul class="endpoints">
+            {endpoints.map((e) => (
+              <li>
+                <a href={e.href}>
+                  <span class="endpoint-path">{e.path}</span>
+                  <span class="endpoint-desc">{e.description}</span>
+                  <span class="arrow" aria-hidden="true">{e.arrow}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="manifest" class="split ruled">
+      <div class="side">
+        <span class="label">Bulk download</span>
+        <h2>Original Word files</h2>
+        <p>Build a manifest of file URLs, then download the files with wget. This example requests English legal documents with a confidence of at least 0.8.</p>
+        <div class="filters">
+          <span class="filters-title">Manifest filters</span>
+          <dl>
+            {filters.map((f) => (
+              <div><dt>{f.name}</dt><dd>{f.description}</dd></div>
+            ))}
+          </dl>
+        </div>
+        <a class="text-link" href={routes.classification()}>Look up type and topic IDs →</a>
+      </div>
+      <div class="main">
+        <CodeCard label="Signed manifest" tool="curl + wget">
+          <pre><code><span class="c"># Your free key from docxcorp.us/keys</span>
+<span class="cmd">export</span> DOCXCORPUS_KEY=dxc_...
+
+<span class="cmd">curl</span> -G <span class="str">"https://api.docxcorp.us/manifest"</span> \
+  -H <span class="str">"Authorization: Bearer $DOCXCORPUS_KEY"</span> \
+  --data-urlencode <span class="str">"type=legal"</span> \
+  --data-urlencode <span class="str">"lang=en"</span> \
+  --data-urlencode <span class="str">"min_confidence=0.8"</span> \
+  -o manifest.txt
+
+<span class="cmd">wget</span> --content-disposition -i manifest.txt -P ./corpus/</code></pre>
+        </CodeCard>
+        <div class="notes">
+          <p>Signed URLs work for 7 days without the header. Keep the manifest private: its downloads count toward your key.</p>
+          <p>For an anonymous manifest, omit the Authorization header. Its plain URLs count toward the daily download limit.</p>
+          <p>Without filters, the manifest lists all {totalClassified.toLocaleString('en-US')} labeled files, about {manifestMB} MB of text.</p>
+        </div>
+        <p class="fine">Maximum {MANIFEST_MAX_URLS.toLocaleString('en-US')} URLs per response</p>
+      </div>
+    </section>
+
+    <aside class="key-cta">
+      <svg class="key-icon" width="40" height="40" viewBox="0 0 42 42" aria-hidden="true"><circle cx="14" cy="14" r="10"></circle><circle cx="12" cy="12" r="2.5"></circle><path d="M21 21L37 37M28 28L33 23M33 33L38 28"></path></svg>
+      <div class="key-copy">
+        <h2>Downloading more than {ANONYMOUS_DAILY_LIMIT} files a day?</h2>
+        <p>A free key lifts the daily .docx download limit. Sign in with an email code to get one.</p>
+      </div>
+      <a class="button" href={routes.keys()}>Get a free key <span aria-hidden="true">→</span></a>
+    </aside>
+
+    <section id="text" class="split">
+      <div class="side">
+        <h2 class="h2-small">One document</h2>
+        <p>Use the document ID to retrieve the original file or its separately stored plain text.</p>
+      </div>
+      <div class="main">
+        <dl class="single">
+          <div><dt>Word file</dt><dd>{docxUrl}</dd></div>
+          <div><dt>Plain text</dt><dd>{textUrl}</dd></div>
+        </dl>
+        <div class="notes">
+          <p>The ID is the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their ID but serve different bytes, so check a download against the <code>sha256</code> field from <a href={`${api}/documents`}>/documents</a>, not against the ID.</p>
+          <p>With a key, send it in the same Authorization header as the manifest request.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="split ruled" aria-labelledby="limits-title">
+      <div class="side">
+        <h2 class="h2-small" id="limits-title">Download limits</h2>
+      </div>
+      <div class="main notes">
+        <p>Without a key, each IPv4 address or IPv6 /64 gets {ANONYMOUS_DAILY_LIMIT} .docx GET requests per UTC day. Failed and partial requests count. The limit resets at 00:00 UTC.</p>
+        <p>Requests over the limit return HTTP 429 with a Retry-After header. The metadata, API and Hugging Face dataset remain open.</p>
+        <p>Planning frequent large downloads? <a class="nowrap" href="mailto:help@docxcorp.us">Contact us first <span aria-hidden="true">↗</span></a></p>
+      </div>
+    </section>
   </div>
-
-  <section>
-    <div class="section-label">Pick by use case</div>
-    <table>
-      <thead><tr><th>You want&hellip;</th><th>Use</th></tr></thead>
-      <tbody>
-        <tr><td>The full dataset row by row (id, sha256, type, topic, lang, conf, url, word_count)</td><td><a href="#hf">HuggingFace</a></td></tr>
-        <tr><td>Raw .docx files in bulk, filtered by type/topic/language</td><td><a href="#manifest">Manifest + R2</a></td></tr>
-        <tr><td>Just the extracted plain text</td><td><a href="#text">Extracted text</a></td></tr>
-        <tr><td>One specific document</td><td><code>docxcorp.us/documents/&#123;id&#125;.docx</code></td></tr>
-      </tbody>
-    </table>
-  </section>
-
-  <section id="hf" class="prose">
-    <div class="section-label">HuggingFace</div>
-    <p>The full classified set as a single Parquet dataset. One row per document, with the metadata you'd use for training or filtering. The <code>url</code> column points at the raw .docx on R2 if you want to pair metadata with the original file.</p>
-    <pre is:raw>from datasets import load_dataset
-
-ds = load_dataset(<span class="c">"superdoc-dev/docx-corpus"</span>, split=<span class="c">"train"</span>)
-print(ds[0])
-<span class="c"># {'id': '...', 'sha256': '...', 'filename': '...', 'type': 'legal',</span>
-<span class="c">#  'topic': 'government', 'language': 'en',</span>
-<span class="c">#  'word_count': 1234, 'confidence': 0.94,</span>
-<span class="c">#  'url': 'https://docxcorp.us/documents/{id}.docx'}</span></pre>
-    <p>License: <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>. Credit it as <code>docx-corpus by SuperDoc (https://docxcorp.us)</code>.</p>
-  </section>
-
-  <section id="manifest" class="prose">
-    <div class="section-label">Manifest + R2</div>
-    <p>Files live on Cloudflare R2 at <code>docxcorp.us/documents/&#123;id&#125;.docx</code>. Without a key, each client can make 100 download requests per UTC day, where a client is an IPv4 address or an IPv6 /64. Every <code>GET</code> counts, including failed and partial (range) requests; after that, requests return 429 until 00:00 UTC. For more, <a href={routes.keys()}>sign in for a free key</a>. The <code>id</code> is the document's stable identifier: the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their <code>id</code> and URL but now serve different bytes, so check a download against the <code>sha256</code> field from the API or HuggingFace dataset, not against the <code>id</code>. The manifest endpoint returns a newline-delimited list of those URLs, filtered by type/topic/language/confidence. Pipe it into <code>wget</code> or <code>curl</code> for bulk transfer.</p>
-    <pre><span class="c"># Your free key from docxcorp.us/keys</span>
-export DOCXCORPUS_KEY=dxc_...
-
-<span class="c"># Signed manifest of English legal documents at 0.8+ confidence</span>
-curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en&amp;min_confidence=0.8"</span> -o manifest.txt
-
-<span class="c"># Bulk download (parallel 4)</span>
-xargs -n 1 -P 4 -a manifest.txt wget -q --content-disposition -P ./corpus/
-
-<span class="c"># Full classified set ({totalClassified.toLocaleString()} URLs, ~{manifestMB} MB text file)</span>
-curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest"</span> -o all.txt</pre>
-    <p>With a key, each manifest URL carries <code>exp</code>, <code>kid</code> and <code>sig</code> parameters: it downloads without the header, counts toward your key, and stops working after 7 days. Without a key, the manifest lists plain URLs, which count toward the anonymous limit. To fetch single files with the key, send it as a header: <code>curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO &lt;url&gt;</code>.</p>
-    <p>Manifest filter params: <code>type</code>, <code>topic</code>, <code>lang</code> (ISO 639-1), <code>min_confidence</code> (0.0 to 1.0). Capped at 2M URLs per response.</p>
-    <p>If you already have the HuggingFace dataset and just want files for a subset you've filtered in Python, skip the manifest and use the <code>url</code> column directly.</p>
-  </section>
-
-  <section id="text" class="prose">
-    <div class="section-label">Extracted text</div>
-    <p>Plain-text extraction lives alongside the raw files at <code>docxcorp.us/extracted/&#123;id&#125;.txt</code>. Useful when you only need the text and don't want to parse OOXML yourself.</p>
-    <pre>import requests
-
-text = requests.get(f<span class="c">"https://docxcorp.us/extracted/&#123;doc_id&#125;.txt"</span>).text</pre>
-    <p>Both raw .docx and extracted text return <code>X-Robots-Tag: noindex</code> so they don't compete with the corpus pages in search.</p>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">Rate limits</div>
-    <p>Metadata, the API and the HuggingFace Parquet are open. Without a key, .docx downloads are limited to 100 <code>GET</code> requests per client per UTC day, where a client is an IPv4 address or an IPv6 /64, and failed or partial requests count too. Over the limit, a request returns 429 with a <code>Retry-After</code> header. A <a href={routes.keys()}>free key</a> lifts the limit, and tells SuperDoc who uses the corpus. For full-corpus pulls, prefer the HuggingFace Parquet for metadata. For scheduled pipelines that fetch heavily, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a> first so we can plan capacity.</p>
-    <p>For interactive browsing (clicking through types/topics/filters in your browser), use the <a href={routes.browse()}>document browser</a>, which is backed by the same data.</p>
-  </section>
-
-  <SeeAlso links={[
-    { label: '/dataset', href: routes.dataset() },
-    { label: '/classification', href: routes.classification() },
-    { label: '/quality', href: routes.quality() },
-  ]} />
 </WidePageLayout>
+
+<style>
+  .paths {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 26px 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+  .paths a {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 34px;
+    border-left: 1px solid var(--border);
+    color: var(--ink);
+  }
+  .paths a:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+  .paths a:hover {
+    text-decoration: none;
+  }
+  .paths a:hover .path-name {
+    color: var(--blue);
+  }
+  .paths svg {
+    fill: none;
+    stroke: var(--blue);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .path-name {
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .path-sub {
+    font-size: 15px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .arrow {
+    color: var(--blue);
+  }
+  .split {
+    display: grid;
+    grid-template-columns: 364px minmax(0, 1fr);
+    gap: 64px;
+    align-items: start;
+  }
+  .split.ruled {
+    padding-top: 40px;
+    border-top: 1px solid var(--rule);
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .label {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 34px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  h2.h2-small {
+    font-size: 31px;
+  }
+  p {
+    margin: 0;
+  }
+  .side p {
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  pre code {
+    font-size: inherit;
+  }
+  .nowrap {
+    white-space: nowrap;
+  }
+  p code {
+    padding: 0;
+    background: none;
+    border: none;
+    font-size: 0.9em;
+    color: var(--ink);
+  }
+  .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 18px;
+    background: var(--blue);
+    color: #fff;
+    border-radius: 5px;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .button:hover {
+    text-decoration: none;
+    background: #102d8f;
+  }
+  .text-link,
+  .links a {
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+  }
+  .base-url {
+    padding-bottom: 15px;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .endpoints {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .endpoints a {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 17px 0;
+    border-bottom: 1px solid var(--border);
+    color: var(--ink);
+    font-weight: 400;
+  }
+  .endpoints a:hover {
+    text-decoration: none;
+  }
+  .endpoints a:hover .endpoint-desc {
+    color: var(--blue);
+  }
+  .endpoint-path {
+    flex: 0 0 158px;
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--blue);
+  }
+  .endpoint-desc {
+    flex: 1;
+    font-size: 15px;
+  }
+  .filters {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-self: stretch;
+    padding-top: 10px;
+  }
+  .filters-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .filters dl {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+  }
+  .filters dl div {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 14px;
+  }
+  .filters dt {
+    flex: 0 0 142px;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--blue);
+  }
+  .filters dd {
+    margin: 0;
+  }
+  .notes {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .notes p {
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .fine {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .key-cta {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 28px 30px;
+    background: var(--tint);
+    border-radius: 6px;
+  }
+  .key-icon {
+    flex-shrink: 0;
+    fill: none;
+    stroke: var(--blue);
+    stroke-width: 2.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .key-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex: 1;
+  }
+  .key-copy h2 {
+    font-family: var(--sans);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+  }
+  .key-copy p {
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .key-cta .button {
+    padding: 13px 20px;
+    font-size: 16px;
+  }
+  .single {
+    margin: 0;
+    border-top: 1px solid var(--rule);
+  }
+  .single div {
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .single dt {
+    flex: 0 0 105px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .single dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--blue);
+  }
+  @media (max-width: 960px) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 28px;
+    }
+    .paths {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+      padding: 22px 0;
+    }
+    .paths a {
+      padding: 20px 0 0;
+      border-left: none;
+      border-top: 1px solid var(--border);
+    }
+    .paths a:first-child {
+      padding-top: 0;
+      border-top: none;
+    }
+  }
+  @media (max-width: 640px) {
+    h2 {
+      font-size: 30px;
+    }
+    h2.h2-small {
+      font-size: 28px;
+    }
+    .key-cta {
+      flex-wrap: wrap;
+      padding: 24px 20px;
+    }
+    .endpoint-path {
+      flex-basis: 104px;
+    }
+    .single div {
+      flex-direction: column;
+      gap: 4px;
+    }
+    .single dt {
+      flex-basis: auto;
+    }
+  }
+</style>

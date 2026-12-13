@@ -56,12 +56,12 @@ class StatusFilterTests(unittest.TestCase):
                 cur.execute(
                     """
                     INSERT INTO documents (
-                        id, source_url, crawl_id, status, error_message,
+                        id, served_sha256, source_url, crawl_id, status, error_message,
                         removed_at, removal_reason, extracted_at, word_count, language,
                         document_type, document_topic, classification_confidence,
                         classification_model
                     ) VALUES (
-                        %s, %s, 'CC-MAIN-TEST', %s,
+                        %s, %s, %s, 'CC-MAIN-TEST', %s,
                         CASE %s WHEN 'failed'
                           THEN 'stored file is truncated: no end of central directory' END,
                         CASE %s WHEN 'removed' THEN NOW() END,
@@ -69,7 +69,15 @@ class StatusFilterTests(unittest.TestCase):
                         NOW(), 120, 'en', 'legal', 'general', 0.9, 'test-model'
                     )
                     """,
-                    (doc_id, f"https://example.com/{status}.docx", status, status, status, status),
+                    (
+                        doc_id,
+                        doc_id,
+                        f"https://example.com/{status}.docx",
+                        status,
+                        status,
+                        status,
+                        status,
+                    ),
                 )
         patched = mock.patch.dict(
             os.environ, {"DATABASE_URL": url_with_search_path(TEST_DATABASE_URL, SCHEMA)}

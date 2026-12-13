@@ -28,7 +28,7 @@ Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets
 
 ## Verify the work
 
-The pipeline runs on our infrastructure, and the code is here so you can check it. Requires [Bun](https://bun.sh). [CONTRIBUTING.md](CONTRIBUTING.md) adds the database tests.
+The pipeline runs on our infrastructure, and the code is here so you can check it. Requires [Bun](https://bun.sh). [CONTRIBUTING.md](CONTRIBUTING.md) says how to run the checks.
 
 ```bash
 bun install

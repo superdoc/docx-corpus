@@ -2,17 +2,9 @@
 
 Requires Bun, Node `^22.22.1 || >=24.11.0`, Git 2.32 or later, and uv for `bun run check:python`. [PRODUCT.md](PRODUCT.md) says what belongs in this project.
 
-## Database tests
+## Verify
 
-They run only when `TEST_DATABASE_URL` is set. Point it at a separate database:
-
-```bash
-docker compose up -d
-docker exec docx-corpus-postgres-1 createdb -U postgres docx_corpus_test 2>/dev/null || true
-docker exec -i docx-corpus-postgres-1 psql -U postgres -d docx_corpus_test < db/schema.sql
-TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun test
-TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/docx_corpus_test bun run check:python
-```
+`bun run verify` runs the checks CI runs, except the site build and its Worker check, which need the production database. It needs Docker and psql, and runs the database tests against a throwaway database in the docker compose Postgres. To use your own database instead, set `TEST_DATABASE_URL` to one loaded from `db/schema.sql`.
 
 ## Logging
 

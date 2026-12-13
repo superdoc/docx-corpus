@@ -10,20 +10,6 @@ jobs:
   check:
     runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:16-bookworm
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: docx_corpus
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
     steps:
       - uses: actions/checkout@v6
 
@@ -33,32 +19,20 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
       - run: bun install
 
-      - name: Growth attribution privacy tests
-        run: bun run test:growth
-
-      - name: Lint and format
-        run: bun run lint
-
-      - name: Type check
-        run: bun run typecheck
-
-      - name: Load schema
-        run: psql -v ON_ERROR_STOP=1 postgres://postgres:postgres@localhost:5432/docx_corpus -f db/schema.sql
-
-      - name: Test
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
-        run: bun test --coverage --coverage-reporter=lcov
+      - name: Verify
+        run: bun run verify
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
 
-      - name: Build
-        run: bun run build
-
-      - name: Build (site)
+      - name: Build site, outside verify because it reads the production database
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: bun run --cwd apps/site build
@@ -66,45 +40,3 @@ jobs:
       - name: Check site Worker config
         working-directory: apps/site
         run: bunx wrangler deploy --dry-run
-
-      - name: Check files Worker config
-        working-directory: apps/files
-        run: bunx wrangler deploy --dry-run
-
-  python:
-    runs-on: ubuntu-latest
-
-    env:
-      UV_PROJECT: ml
-
-    services:
-      postgres:
-        image: postgres:16-bookworm
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: docx_corpus
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-
-      - run: uv sync --locked
-
-      - name: Load schema
-        run: psql -v ON_ERROR_STOP=1 postgres://postgres:postgres@localhost:5432/docx_corpus -f db/schema.sql
-
-      - name: Lint, type check and test
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/docx_corpus
-        run: sh scripts/check-python.sh

@@ -26,7 +26,8 @@
     "setup:extractor": "bun run --cwd packages/extractor setup",
     "prepare": "vp config",
     "test:growth": "node --test apps/site/src/lib/growth-attribution.test.ts",
-    "check:python": "sh scripts/check-python.sh"
+    "check:python": "sh scripts/check-python.sh",
+    "verify": "sh scripts/verify.sh"
   },
   "devDependencies": {
     "@astrojs/compiler": "^2.13.1",

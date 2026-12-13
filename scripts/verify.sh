@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+fail() {
+  echo "verify: $1" >&2
+  exit 1
+}
+
+command -v psql > /dev/null || fail "needs psql, the PostgreSQL client, on the PATH."
+
+if [ -z "${TEST_DATABASE_URL:-}" ]; then
+  command -v docker > /dev/null || fail "needs Docker for its test database, or TEST_DATABASE_URL set to a database loaded from db/schema.sql."
+  docker compose up -d --wait --no-recreate postgres || fail "could not start the docker compose Postgres."
+  admin=postgres://postgres:postgres@localhost:5432/postgres
+  name="docx_corpus_test_$(date +%s)_$$"
+  trap 'psql -q "$admin" -c "DROP DATABASE IF EXISTS $name WITH (FORCE)"' EXIT
+  trap 'exit 1' INT TERM
+  psql -q -v ON_ERROR_STOP=1 "$admin" -c "CREATE DATABASE $name"
+  TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/$name"
+  psql -q -v ON_ERROR_STOP=1 "$TEST_DATABASE_URL" -f db/schema.sql > /dev/null
+  export TEST_DATABASE_URL
+  echo "verify: using the throwaway database $name"
+fi
+psql -q -v ON_ERROR_STOP=1 "$TEST_DATABASE_URL" -c "SELECT FROM documents LIMIT 1" > /dev/null ||
+  fail "cannot query the documents table at TEST_DATABASE_URL. Check that it is reachable and loaded from db/schema.sql."
+
+bun run lint
+bun run typecheck
+bun run test:growth
+bun test --coverage --coverage-reporter=lcov
+bun run check:python
+bun run build
+bun run --cwd apps/cc-fetch build
+bun run --cwd apps/cdx-filter build
+cd apps/files && bunx wrangler deploy --dry-run

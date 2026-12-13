@@ -7,7 +7,7 @@ export async function runMigration(databaseUrl: string, schema: string, file: st
   );
   const proc = Bun.spawn(cmd, {
     env: { ...process.env, ...env, PGOPTIONS: `-c search_path=${schema}` },
-    stdout: "pipe",
+    stdout: "ignore",
     stderr: "pipe",
   });
   const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);

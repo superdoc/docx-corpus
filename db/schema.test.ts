@@ -23,7 +23,7 @@ interface Snapshot {
 async function snapshot(sql: SQL, schema: string): Promise<Snapshot> {
   return {
     relations: await sql`
-      SELECT c.relname, c.relkind FROM pg_class c
+      SELECT c.relname, c.relkind, c.reloptions FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = ${schema} ORDER BY c.relname
     `,

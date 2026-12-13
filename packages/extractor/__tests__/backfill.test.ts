@@ -1,10 +1,16 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient } from "@docx-corpus/shared";
+import { type Column, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { backfillExtractions } from "../backfill";
 
 const url = testDatabaseUrl() ?? "";
+
+const real: Column<number> = {
+  expected: "a number",
+  is: (value): value is number => typeof value === "number",
+};
 
 describe.skipIf(!url)("corpus extract backfill", () => {
   let db: DbClient;
@@ -78,22 +84,25 @@ describe.skipIf(!url)("corpus extract backfill", () => {
     await insert("i-no-words-failed", { extracted_at: at, extraction_error: "Timed out" });
   }
 
-  const rows = () => sql<
-    {
-      document_id: string;
-      extractor: string;
-      status: string;
-      error: string | null;
-      word_count: number | null;
-      char_count: number | null;
-      language: string | null;
-      language_confidence: number | null;
-    }[]
-  >`
-    SELECT document_id, extractor, status, error, word_count, char_count, language,
-           language_confidence
-    FROM extractions ORDER BY document_id
-  `;
+  const recorded = async () =>
+    rows(
+      "backfilled extractions",
+      {
+        document_id: text,
+        extractor: text,
+        status: text,
+        error: nullable(text),
+        word_count: nullable(integer),
+        char_count: nullable(integer),
+        language: nullable(text),
+        language_confidence: nullable(real),
+      },
+      await sql`
+        SELECT document_id, extractor, status, error, word_count, char_count, language,
+               language_confidence
+        FROM extractions ORDER BY document_id
+      `,
+    );
 
   const run = (apply: boolean, extra: { batchSize?: number; after?: string } = {}) =>
     backfillExtractions({
@@ -115,7 +124,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
       "Skipped, no word count or a negative count: 2",
       "Dry run; pass --apply to record them.",
     ]);
-    expect(await rows()).toEqual([]);
+    expect(await recorded()).toEqual([]);
   });
 
   test("with --apply it records each document from its documents columns", async () => {
@@ -123,7 +132,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
 
     expect(await run(true)).toBe(5);
 
-    expect(await rows()).toEqual([
+    expect(await recorded()).toEqual([
       {
         document_id: "a-docling",
         extractor: "legacy:docling",
@@ -175,9 +184,11 @@ describe.skipIf(!url)("corpus extract backfill", () => {
         language_confidence: null,
       },
     ]);
-    const [doc] = await sql<{ extractor: string | null }[]>`
-      SELECT extractor FROM documents WHERE id = 'a-docling'
-    `;
+    const [doc] = rows(
+      "document extractor",
+      { extractor: nullable(text) },
+      await sql`SELECT extractor FROM documents WHERE id = 'a-docling'`,
+    );
     expect(doc?.extractor).toBeNull();
   });
 
@@ -186,7 +197,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
 
     expect(await run(true, { after: "b" })).toBe(4);
     expect(await run(true, { batchSize: 1 })).toBe(1);
-    expect((await rows()).map((r) => r.document_id)).toEqual([
+    expect((await recorded()).map((r) => r.document_id)).toEqual([
       "a-docling",
       "b-docxir",
       "c-failed",

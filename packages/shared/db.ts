@@ -565,16 +565,13 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         FROM documents d
         WHERE ${UNRECORDED}
       `);
-      const [row] = rowsOf(result);
-      if (
-        !isRow(row) ||
-        typeof row.extracted !== "number" ||
-        typeof row.failed !== "number" ||
-        typeof row.skipped !== "number"
-      ) {
-        throw new Error("Unrecorded extraction counts query returned an unexpected row");
-      }
-      return { extracted: row.extracted, failed: row.failed, skipped: row.skipped };
+      const [row] = rows(
+        "countUnrecordedExtractions",
+        { extracted: integer, failed: integer, skipped: integer },
+        result,
+      );
+      if (!row) throw new Error("Unrecorded extraction counts query returned no row");
+      return row;
     },
 
     async backfillExtractions(after, limit) {
@@ -612,15 +609,13 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
          SELECT (SELECT max(id) FROM page) AS last, (SELECT COUNT(*) FROM recorded)::int AS recorded`,
         [after, limit],
       );
-      const [row] = rowsOf(result);
-      if (
-        !isRow(row) ||
-        typeof row.recorded !== "number" ||
-        !(row.last === null || typeof row.last === "string")
-      ) {
-        throw new Error("Extraction backfill query returned an unexpected row");
-      }
-      return { last: row.last, recorded: row.recorded };
+      const [row] = rows(
+        "backfillExtractions",
+        { last: nullable(text), recorded: integer },
+        result,
+      );
+      if (!row) throw new Error("Extraction backfill query returned no row");
+      return row;
     },
 
     async hasExtractionsTable() {

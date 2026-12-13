@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./api-contract": "./src/api-contract.ts",
     "./document-sets": "./src/document-sets.ts",
     "./download-keys": "./src/download-keys.ts",
     "./failure-reasons": "./src/failure-reasons.ts",

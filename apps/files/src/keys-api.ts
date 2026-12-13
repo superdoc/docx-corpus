@@ -1,3 +1,12 @@
+import type {
+  AccountDetails,
+  AccountResponse,
+  CreatedKeyResponse,
+  ErrorResponse,
+  KeyDetails,
+  RevokedKeyResponse,
+  SavedAccountResponse,
+} from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import {
   displayPrefix,
@@ -57,10 +66,10 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
 }
 
 function error(message: string, status: number, headers: Record<string, string> = {}): Response {
-  return json({ error: message }, status, headers);
+  return json({ error: message } satisfies ErrorResponse, status, headers);
 }
 
-function accountJson(account: Account) {
+function accountJson(account: Account): AccountDetails {
   return {
     email: account.email,
     name: account.name,
@@ -72,7 +81,7 @@ function accountJson(account: Account) {
   };
 }
 
-function keyJson(key: KeySummary) {
+function keyJson(key: KeySummary): KeyDetails {
   return {
     prefix: displayPrefix(key.prefix),
     created_at: key.createdAt,
@@ -169,14 +178,14 @@ export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promis
           account: account && accountJson(account),
           keys: keys.map(keyJson),
           max_active_keys: MAX_ACTIVE_KEYS,
-        });
+        } satisfies AccountResponse);
       }
       if (method === "PUT") {
         const answers = await readAnswers(request);
         const user = await deps.lookupUser(userId);
         if (!user.email) return error("Your account has no email address", 400);
         const account = await accounts.saveAccount(userId, user.email, answers);
-        return json({ account: accountJson(account) });
+        return json({ account: accountJson(account) } satisfies SavedAccountResponse);
       }
       return error("Method not allowed", 405, { Allow: "GET, PUT" });
     }
@@ -190,7 +199,7 @@ export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promis
           ? error("Answer the questions on https://docxcorp.us/keys first", 409)
           : error(`You can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first.`, 409);
       }
-      return json({ key, ...keyJson(result.key) }, 201);
+      return json({ key, ...keyJson(result.key) } satisfies CreatedKeyResponse, 201);
     }
 
     const previewId = PREVIEW_PATH.exec(pathname)?.[1];
@@ -215,7 +224,7 @@ export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promis
       const revoked = await accounts.revokeKey(userId, prefix);
       if (!revoked) return error("No such key", 404);
       deps.keyAccess.forget(prefix, revoked.keyHash);
-      return json({ revoked: displayPrefix(prefix) });
+      return json({ revoked: displayPrefix(prefix) } satisfies RevokedKeyResponse);
     }
     return error("Not found", 404);
   } catch (err) {

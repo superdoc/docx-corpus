@@ -2,6 +2,10 @@
   "name": "@docx-corpus/site",
   "private": true,
   "type": "module",
+  "exports": {
+    "./browse-api": "./src/lib/browse-api.ts",
+    "./keys-api": "./src/lib/keys-api.ts"
+  },
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",

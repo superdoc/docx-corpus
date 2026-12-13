@@ -1,4 +1,3 @@
-import { isRecord } from "@docx-corpus/shared/is-record";
 import { ACCOUNT_CHANGE_EVENT, clearAccount, saveAccount } from "./account";
 import {
   type Clerk,
@@ -14,80 +13,20 @@ import {
   sendEmailCode,
   startOAuth,
 } from "./clerk";
+import {
+  type Account,
+  type AccountResponse,
+  isAccountResponse,
+  isCreatedKey,
+  isErrorResponse,
+} from "./keys-api";
 import { KEY_ANSWERS_HASH, KEY_ANSWERS_PARAM } from "./routes";
 import { track } from "./analytics";
-
-interface Account {
-  email: string;
-  name: string | null;
-  company: string | null;
-  building: string;
-  building_note: string | null;
-  contact_opt_in: boolean;
-}
-
-interface KeySummary {
-  prefix: string;
-  created_at: string;
-  last_used_on: string | null;
-  revoked_at: string | null;
-}
-
-interface AccountResponse {
-  account: Account | null;
-  keys: KeySummary[];
-  max_active_keys: number;
-}
-
-interface CreatedKey {
-  key: string;
-  prefix: string;
-}
 
 const STATES = ["loading", "unavailable", "signin", "answers", "keys"] as const;
 type State = (typeof STATES)[number];
 
 type Kind<T> = abstract new (...args: never[]) => T;
-
-function isStringOrNull(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
-}
-
-function isAccount(value: unknown): value is Account {
-  return (
-    isRecord(value) &&
-    typeof value.email === "string" &&
-    isStringOrNull(value.name) &&
-    isStringOrNull(value.company) &&
-    typeof value.building === "string" &&
-    isStringOrNull(value.building_note) &&
-    typeof value.contact_opt_in === "boolean"
-  );
-}
-
-function isKeySummary(value: unknown): value is KeySummary {
-  return (
-    isRecord(value) &&
-    typeof value.prefix === "string" &&
-    typeof value.created_at === "string" &&
-    isStringOrNull(value.last_used_on) &&
-    isStringOrNull(value.revoked_at)
-  );
-}
-
-function isAccountResponse(value: unknown): value is AccountResponse {
-  return (
-    isRecord(value) &&
-    (value.account === null || isAccount(value.account)) &&
-    Array.isArray(value.keys) &&
-    value.keys.every(isKeySummary) &&
-    typeof value.max_active_keys === "number"
-  );
-}
-
-function isCreatedKey(value: unknown): value is CreatedKey {
-  return isRecord(value) && typeof value.key === "string" && typeof value.prefix === "string";
-}
 
 function instance<T>(value: unknown, kind: Kind<T>, what: string): T {
   if (!(value instanceof kind)) throw new Error(`Expected ${what} to be a ${kind.name}`);
@@ -151,7 +90,7 @@ async function request(
   });
   const data: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = isRecord(data) && typeof data.error === "string" ? data.error : undefined;
+    const error = isErrorResponse(data) ? data.error : undefined;
     throw new Error(error ?? `Request failed (${response.status})`);
   }
   return data;

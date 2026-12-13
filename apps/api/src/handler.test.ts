@@ -9,6 +9,7 @@ import {
   SIGNED_URL_TTL_SECONDS,
   verifyDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
+import { parseDocumentsPage, parseStats } from "@docx-corpus/site/browse-api";
 import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
@@ -593,6 +594,18 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
     ]);
     expect(records(body.topics).map((t) => [t.id, t.count])).toEqual([["finance", 2]]);
     expect(records(body.languages).map((l) => [l.code, l.count])).toEqual([["en", 2]]);
+  });
+
+  test("the site reads /stats and /documents as the handler writes them", async () => {
+    const stats: unknown = await (await get("/stats")).json();
+    const page: unknown = await (await get("/documents")).json();
+    const facets = parseStats(stats);
+    const documents = parseDocumentsPage(page);
+    for (const list of [facets.types, facets.topics, facets.languages, documents.documents]) {
+      expect(list).not.toHaveLength(0);
+    }
+    expect(stats).toMatchObject(facets);
+    expect(page).toMatchObject(documents);
   });
 
   test("/stats counts topics only for documents /documents lists", async () => {

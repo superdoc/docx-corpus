@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/deploy-files.yml"
       - "apps/files/**"
+      - "packages/shared/src/api-contract.ts"
       - "packages/shared/src/download-keys.ts"
       - "packages/shared/src/is-record.ts"
       - "packages/shared/src/neon.ts"

@@ -730,7 +730,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 
       const API = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://api.docxcorp.us';
 
-      const BLUE_SHADES = ['#173FC8', '#3B5FD6', '#5F7FE0', '#8399E8', '#A7B6F0'];
+      const BLUE_SHADES = ['#173FC8', '#3B5FD6', '#6A88E3', '#8399E8', '#A7B6F0'];
       const GRAY_SHADES = ['#4B5563', '#434b57', '#3b424c', '#333a41', '#2b3137'];
 
       function $(id) { return document.getElementById(id); }
@@ -1054,8 +1054,9 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         let langHtml = '';
         topLangs.forEach((l, i) => {
           const color = i < 5 ? BLUE_SHADES[i] : GRAY_SHADES[i - 5];
+          const text = i >= 2 && i < 5 ? 'var(--ink)' : '#fff';
           const active = filters.lang === l.code;
-          langHtml += `<div class="lang-bar${active ? ' lang-active' : ''}" style="flex:${l.percentage};background:${color}" data-lang="${l.code}" title="${l.name} ${l.percentage}%">${l.code.toUpperCase()}</div>`;
+          langHtml += `<div class="lang-bar${active ? ' lang-active' : ''}" style="flex:${l.percentage};background:${color};color:${text}" data-lang="${l.code}" title="${l.name} ${l.percentage}%">${l.code.toUpperCase()}</div>`;
         });
         if (otherPct > 0) {
           langHtml += `<div class="lang-bar" style="flex:${otherPct};background:#d0d0d0;color:#4B5563;font-size:0.6rem">+${languages.length - 10}</div>`;

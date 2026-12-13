@@ -187,6 +187,39 @@ describe.skipIf(!url)("served_sha256", () => {
     await runMigration(databaseUrl(), schema, "021_c_retire_correction_triggers.sql");
     expect(await triggers()).toEqual([]);
   });
+
+  test("021_c waits for a scraper write that reads document_corrections through the trigger", async () => {
+    await runMigration(databaseUrl(), schema, "015_reconcile_corrected_copies.sql");
+    await sql`UPDATE document_corrections SET status = 'skipped' WHERE raw_id = ${F.unserved}`;
+    const scraper = new SQL({ url: databaseUrl(), max: 1 });
+    let migration: Promise<void> | undefined;
+    try {
+      await scraper.begin(async (tx) => {
+        await tx.unsafe(`SET LOCAL search_path TO ${schema}`);
+        await tx`DELETE FROM documents WHERE false`;
+        migration = runMigration(databaseUrl(), schema, "021_c_retire_correction_triggers.sql");
+        const deadline = Date.now() + 4000;
+        while (
+          (
+            await sql<{ waiting: number }[]>`
+              SELECT 1 AS waiting FROM pg_locks
+              WHERE NOT granted AND relation = to_regclass(${`${schema}.documents`})
+            `
+          ).length === 0
+        ) {
+          if (Date.now() > deadline) throw new Error("021_c did not wait for the scraper");
+          await Bun.sleep(10);
+        }
+        await tx`
+          INSERT INTO documents (id, source_url, crawl_id, status)
+          VALUES ('scraped', 'https://m.example/1.docx', 'C4', 'uploaded')
+        `;
+      });
+      await migration;
+    } finally {
+      await scraper.close();
+    }
+  });
 });
 
 function databaseUrl(): string {

@@ -10,8 +10,9 @@
 -- bytes through served_sha256 before it stores a copy.
 --
 -- It refuses, changing nothing, while a correction is stored but not served,
--- because serving it would need the triggers. Run it after 021_b. Rerunning
--- it is safe.
+-- because serving it would need the triggers. Run it after 021_b, and stop
+-- classifiers older than this file first: they rely on the triggers to retire
+-- copies. Rerunning it is safe.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -30,8 +31,10 @@ BEGIN
 END
 $$;
 
-DROP TRIGGER IF EXISTS reconcile_after_serving ON document_corrections;
+-- Lock documents first: a scraper write holds it, then reads
+-- document_corrections through the trigger.
 DROP TRIGGER IF EXISTS reconcile_after_classification ON documents;
+DROP TRIGGER IF EXISTS reconcile_after_serving ON document_corrections;
 DROP FUNCTION IF EXISTS check_corrected_copy();
 DROP FUNCTION IF EXISTS reconcile_corrected_copy(text);
 

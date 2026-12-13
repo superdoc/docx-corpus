@@ -1,6 +1,7 @@
 ---
 import Logo from './Logo.astro';
 import { routes } from '../lib/routes';
+import { ACCOUNT_MAX_AGE_MS, ACCOUNT_STORAGE_KEY } from '../lib/account';
 
 export interface Props {
   active?: 'dataset' | 'classification' | 'quality' | 'download' | null;
@@ -26,5 +27,50 @@ const current = (name: Props['active']) =>
       <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5"></circle><path d="M11.5 11.5L21 21M16 16L19 13M19 19L22 16"></path></svg>
       Sign in for a key
     </a>
+    <a class="account-button" href={routes.keys()}>
+      <span class="account-avatar" aria-hidden="true"><span class="account-initials"></span><img alt="" width="30" height="30" referrerpolicy="no-referrer" decoding="async" /></span>
+      <span class="account-label">Your keys</span>
+    </a>
   </div>
 </header>
+<script is:inline define:vars={{ storageKey: ACCOUNT_STORAGE_KEY, maxAge: ACCOUNT_MAX_AGE_MS }}>
+  const sessionCookies = document.cookie
+    .split(';')
+    .map((part) => part.trim().split('='))
+    .filter(([name]) => name === '__client_uat' || name.startsWith('__client_uat_'));
+  const suffixed = sessionCookies.filter(([name]) => name !== '__client_uat');
+  const hasSession = (suffixed.length > 0 ? suffixed : sessionCookies).some(
+    ([, value]) => Number.parseInt(value || '0', 10) > 0,
+  );
+  let badge = null;
+  try {
+    badge = JSON.parse(localStorage.getItem(storageKey) || 'null');
+  } catch {
+    badge = null;
+  }
+  const valid =
+    badge !== null &&
+    typeof badge === 'object' &&
+    typeof badge.initials === 'string' &&
+    badge.initials.length > 0 &&
+    badge.initials.length <= 4 &&
+    (badge.imageUrl === null ||
+      (typeof badge.imageUrl === 'string' && badge.imageUrl.startsWith('https://'))) &&
+    typeof badge.savedAt === 'number' &&
+    Date.now() - badge.savedAt < maxAge;
+  if (hasSession && valid) {
+    document.documentElement.classList.add('signed-in');
+    for (const link of document.querySelectorAll('.account-button')) {
+      link.querySelector('.account-initials').textContent = badge.initials;
+      const image = link.querySelector('img');
+      image.onerror = () => image.removeAttribute('src');
+      if (badge.imageUrl) image.src = badge.imageUrl;
+    }
+  } else if (badge !== null) {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      badge = null;
+    }
+  }
+</script>

@@ -27,7 +27,11 @@ interface SignUp {
 }
 
 export interface ClerkUser {
+  firstName: string | null;
+  lastName: string | null;
   fullName: string | null;
+  hasImage: boolean;
+  imageUrl: string;
   primaryEmailAddress: { emailAddress: string } | null;
   organizationMemberships?: { organization: { name: string } }[];
   unsafeMetadata?: Record<string, unknown>;

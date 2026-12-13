@@ -293,4 +293,22 @@ describe.skipIf(!url)("extractions", () => {
 
     expect(await extraction()).toEqual([]);
   });
+
+  test("getExtractionStats counts only published documents", async () => {
+    await sql`DELETE FROM documents`;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message, removed_at, removal_reason,
+                             extracted_at, extraction_error)
+      VALUES
+        ('extracted', 'https://example.com/1.docx', 'CC-TEST', 'uploaded', NULL, NULL, NULL, now(), NULL),
+        ('errored', 'https://example.com/2.docx', 'CC-TEST', 'uploaded', NULL, NULL, NULL, NULL, 'bad'),
+        ('pending', 'https://example.com/3.docx', 'CC-TEST', 'uploaded', NULL, NULL, NULL, NULL, NULL),
+        ('removed', 'https://example.com/4.docx', 'CC-TEST', 'removed', NULL, now(), 'test', now(), NULL),
+        ('copy', 'https://example.com/5.docx', 'CC-TEST', 'duplicate', 'duplicate content of extracted',
+         NULL, NULL, now(), NULL),
+        ('quarantined', 'https://example.com/6.docx', 'CC-TEST', 'failed',
+         'stored file is truncated: no end of central directory', NULL, NULL, NULL, 'bad')
+    `;
+    expect(await db.getExtractionStats()).toEqual({ extracted: 1, pending: 2, errors: 1 });
+  });
 });

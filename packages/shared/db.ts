@@ -766,9 +766,10 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         await sql`
           SELECT
             COUNT(*) FILTER (WHERE extracted_at IS NOT NULL AND extraction_error IS NULL)::int as extracted,
-            COUNT(*) FILTER (WHERE status = 'uploaded' AND extracted_at IS NULL)::int as pending,
+            COUNT(*) FILTER (WHERE extracted_at IS NULL)::int as pending,
             COUNT(*) FILTER (WHERE extraction_error IS NOT NULL)::int as errors
           FROM documents
+          WHERE status = 'uploaded'
         `,
       );
       if (!stats) throw new Error("Extraction stats query returned no row");

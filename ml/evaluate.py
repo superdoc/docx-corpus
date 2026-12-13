@@ -124,6 +124,11 @@ def evaluate_labels(input_path: str, taxonomy: dict):
         print(f"  Unused topics: {missing_topics}")
 
 
+# Only published documents. Removed (taken-down), quarantined and duplicate
+# rows keep their labels, so status must be checked.
+CLASSIFIED_WHERE = "status = 'uploaded' AND classification_model IS NOT NULL"
+
+
 def evaluate_corpus(languages: list[str] | None = None):
     """Evaluate classification results from the database."""
     conn = get_db_connection()
@@ -138,6 +143,7 @@ def evaluate_corpus(languages: list[str] | None = None):
                         CASE WHEN extracted_at IS NOT NULL AND extraction_error IS NULL THEN 1 END
                     )::int as extracted
                 FROM documents
+                WHERE status = 'uploaded'
             """)
             row = cur.fetchone()
             assert row is not None
@@ -171,19 +177,22 @@ def evaluate_corpus(languages: list[str] | None = None):
                 SELECT document_type, COUNT(*)::int as count,
                        ROUND(AVG(classification_confidence)::numeric, 3) as avg_conf
                 FROM documents
-                WHERE classification_model IS NOT NULL {lang_filter}
+                WHERE {CLASSIFIED_WHERE} {lang_filter}
                 GROUP BY document_type
                 ORDER BY count DESC
                 """,
                 params,
             )
             rows = cur.fetchall()
+            row_total = sum(r[1] for r in rows)
+            if row_total == 0:
+                print(f"\n  No classified documents in {','.join(languages or [])}.")
+                return
 
             scope = f" (languages: {','.join(languages)})" if languages else ""
             print(f"\nDocument Type Distribution{scope}:")
             print(f"  {'Type':<20s} {'Count':>8s} {'%':>7s} {'Avg Conf':>10s}")
             print(f"  {'-' * 47}")
-            row_total = sum(r[1] for r in rows)
             for dt, count, avg_conf in rows:
                 pct = 100 * count / row_total
                 print(f"  {dt or 'null':<20s} {count:>8,d} {pct:>6.1f}% {avg_conf or 0:>9.3f}")
@@ -194,7 +203,7 @@ def evaluate_corpus(languages: list[str] | None = None):
                 SELECT document_topic, COUNT(*)::int as count,
                        ROUND(AVG(classification_confidence)::numeric, 3) as avg_conf
                 FROM documents
-                WHERE classification_model IS NOT NULL {lang_filter}
+                WHERE {CLASSIFIED_WHERE} {lang_filter}
                 GROUP BY document_topic
                 ORDER BY count DESC
                 """,
@@ -214,7 +223,7 @@ def evaluate_corpus(languages: list[str] | None = None):
                 f"""
                 SELECT language, COUNT(*)::int as count
                 FROM documents
-                WHERE classification_model IS NOT NULL {lang_filter}
+                WHERE {CLASSIFIED_WHERE} {lang_filter}
                 GROUP BY language
                 ORDER BY count DESC
                 LIMIT 20
@@ -240,7 +249,7 @@ def evaluate_corpus(languages: list[str] | None = None):
                     COUNT(CASE WHEN classification_confidence < 0.5 THEN 1 END)::int as low,
                     ROUND(AVG(classification_confidence)::numeric, 3) as avg
                 FROM documents
-                WHERE classification_model IS NOT NULL {lang_filter}
+                WHERE {CLASSIFIED_WHERE} {lang_filter}
                 """,
                 params,
             )
@@ -257,7 +266,7 @@ def evaluate_corpus(languages: list[str] | None = None):
                 f"""
                 SELECT classification_model, COUNT(*)::int
                 FROM documents
-                WHERE classification_model IS NOT NULL {lang_filter}
+                WHERE {CLASSIFIED_WHERE} {lang_filter}
                 GROUP BY classification_model
                 """,
                 params,

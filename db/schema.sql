@@ -1,9 +1,11 @@
 -- Schema for docx-corpus document tracking.
 --
--- This is the production schema. A new database needs only this file. An
--- existing one runs the files in db/migrations/ it has not run yet, in order,
--- with `corpus db migrate`; db/schema.test.ts checks that this file already
--- contains what each does.
+-- This is the production schema. A new database needs only this file, then
+-- `corpus db migrate --baseline` with the newest file in db/migrations/ to
+-- record them all as run: 010, 014 and 015 read document_corrections, which
+-- 021_d drops. An existing one runs the files in db/migrations/ it has not run
+-- yet, in order, with `corpus db migrate`; db/schema.test.ts checks that this
+-- file already contains what each does.
 
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,                               -- SHA-256 of the file as scraped; dup-/failed-/removed- prefixed for rows without stored content

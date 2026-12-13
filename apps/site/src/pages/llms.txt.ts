@@ -1,13 +1,19 @@
 import type { APIRoute } from "astro";
 import { absoluteUrl, routes } from "../lib/routes";
-import { getTypeFacets, getTopicFacets, getCorpusStats } from "../lib/data";
+import {
+  getTypeFacets,
+  getTopicFacets,
+  getCorpusStats,
+  getPublishedExampleSlices,
+} from "../lib/data";
 import { builtOnProjects } from "../lib/corpus-users";
 
 export const GET: APIRoute = async () => {
-  const [types, topics, stats] = await Promise.all([
+  const [types, topics, stats, examples] = await Promise.all([
     getTypeFacets(),
     getTopicFacets(),
     getCorpusStats(),
+    getPublishedExampleSlices(),
   ]);
 
   const body = `# docx-corpus
@@ -47,6 +53,12 @@ ${types.map((t) => `- [${t.label}](${absoluteUrl(routes.type(t.id))}): ${t.count
 ## Topics
 
 ${topics.map((t) => `- [${t.label}](${absoluteUrl(routes.topic(t.id))}): ${t.count.toLocaleString()} documents`).join("\n")}
+
+## Document examples
+
+Real examples of specific kinds of documents, matched by words in their filenames, with measured length, language and topic mix and a CSV of the matches. Index: ${absoluteUrl(routes.examplesIndex())}
+
+${examples.map((e) => `- [${e.type.name} examples](${absoluteUrl(routes.example(e.type.slug))}): ${e.total.toLocaleString()} documents${e.quartiles ? `, median ${e.quartiles[1].toLocaleString()} words` : ""}`).join("\n")}
 
 ## Links
 

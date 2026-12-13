@@ -1,10 +1,11 @@
-import { absoluteUrl } from "./routes";
+import { absoluteUrl, routes } from "./routes";
 
 export const ROBOTS_TXT = `# https://docxcorp.us/robots.txt
 
 User-agent: *
 Allow: /
 Sitemap: ${absoluteUrl("/sitemap.xml")}
+Sitemap: ${absoluteUrl(routes.examplesSitemap())}
 
 # AI-friendly content available at /llms.txt
 # See https://llmstxt.org for the specification

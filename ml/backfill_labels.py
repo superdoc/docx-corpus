@@ -8,11 +8,11 @@ confidence and the per-axis confidences stay NULL. Rows labeled before
 migration 013 have no classified_at; their labeled_at stays NULL, unknown.
 config records {"imported_from": "documents"}.
 
-A document that already has a label by its classification_model, whether
-imported earlier or written by classify.py since migration 020, is skipped,
-so the command is safe to stop and rerun. It walks documents in id order, in
-batches that each commit; --after skips the ids a stopped run finished. Run
-one at a time.
+A document whose current label labels already holds, imported earlier or
+written by classify.py since migration 020, is skipped, so the command is
+safe to stop and rerun, and concurrent runs take turns. It walks documents in
+id order, in batches that each commit; --after skips the ids a stopped run
+finished.
 
 Without --apply it only reports what it would import.
 
@@ -33,7 +33,8 @@ DEFAULT_BATCH_SIZE = 5000
 
 LABELED = "d.classification_model IS NOT NULL"
 VALID = """
-    (d.document_type IS NOT NULL OR d.document_topic IS NOT NULL)
+    d.classification_model <> ''
+    AND (d.document_type IS NOT NULL OR d.document_topic IS NOT NULL)
     AND (d.classification_confidence IS NULL OR d.classification_confidence BETWEEN 0 AND 1)
 """
 NOT_IMPORTED = """
@@ -41,6 +42,9 @@ NOT_IMPORTED = """
         SELECT 1 FROM labels l
         WHERE l.document_id = d.id AND l.labeler = d.classification_model
           AND l.taxonomy_version = %(taxonomy)s
+          AND l.type IS NOT DISTINCT FROM d.document_type
+          AND l.topic IS NOT DISTINCT FROM d.document_topic
+          AND l.confidence IS NOT DISTINCT FROM d.classification_confidence
     )
 """
 
@@ -55,6 +59,8 @@ SURVEY = f"""
     GROUP BY d.classification_model
     ORDER BY d.classification_model
 """
+
+ONE_RUN = "SELECT pg_advisory_xact_lock(hashtextextended('docx-corpus:backfill-labels', 0))"
 
 NEXT_BATCH_END = f"""
     SELECT max(id) FROM (
@@ -90,7 +96,10 @@ def backfill(conn, apply: bool, batch_size: int, after: str = "", out=print) -> 
         out(f"{model:32} {labeled:>9,} {untimed:>9,} {invalid:>9,} {pending:>9,}")
     pending_total = sum(row[4] for row in survey)
     if any(row[3] for row in survey):
-        out("Invalid rows have no type and no topic, or a confidence outside [0, 1]; skipped.")
+        out(
+            "Invalid rows, skipped, have a blank model, no type and no topic,"
+            " or a confidence outside [0, 1]."
+        )
     if not apply:
         out(f"\nDry run: would import {pending_total:,} labels. Rerun with --apply.")
         return 0
@@ -102,6 +111,7 @@ def backfill(conn, apply: bool, batch_size: int, after: str = "", out=print) -> 
     start = time.time()
     while True:
         with conn.cursor() as cur:
+            cur.execute(ONE_RUN)
             cur.execute(NEXT_BATCH_END, {"after": after, "limit": batch_size})
             row = cur.fetchone()
             last = row[0] if row else None

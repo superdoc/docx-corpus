@@ -22,6 +22,7 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 CLASSIFIER = "test-backfill-roberta"
 LLM = "test-backfill-claude"
 PREFIX = "test-backfill-"
+IMPORTED = {"imported_from": "documents"}
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
@@ -134,6 +135,25 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(again, 0)
         self.assertIn("Nothing to import", printed)
         self.assertEqual(len(self.labels()), 4)
+
+    def test_other_labels_do_not_hide_the_current_one(self):
+        old = self.document("a-old", CLASSIFIER)
+        llm = self.document("c-llm", LLM, doc_type="forms")
+        with self.conn.cursor() as cur:
+            label_store.record_new_labels(
+                cur,
+                label_store.Labeler(LLM, "2.0.0", config={"prompt_sha256": "x"}),
+                [
+                    {"id": old, "document_type": "reports", "document_topic": "finance"},
+                    {"id": llm, "document_type": "legal", "document_topic": "finance"},
+                ],
+            )
+        imported, _ = self.backfill(apply=True)
+        self.assertEqual(imported, 2)
+        self.assertEqual(
+            [(row[0], row[1], row[3]) for row in self.labels() if row[7] == IMPORTED],
+            [(old, CLASSIFIER, "legal"), (llm, LLM, "forms")],
+        )
 
     def test_after_skips_documents_up_to_that_id(self):
         old, timed, *_ = self.fixtures()

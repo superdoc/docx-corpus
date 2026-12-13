@@ -2,7 +2,7 @@
 import WidePageLayout from '../layouts/WidePageLayout.astro';
 import PageIntro from '../components/PageIntro.astro';
 import { routes } from '../lib/routes';
-import { getTopicFacets, getTypeFacets, type TypeFacet } from '../lib/data';
+import { getTopicFacets, getTypeFacets, type TopicFacet, type TypeFacet } from '../lib/data';
 
 const [types, topics] = await Promise.all([getTypeFacets(), getTopicFacets()]);
 
@@ -19,7 +19,11 @@ const TYPE_EXAMPLES: Record<TypeFacet['id'], string> = {
   reference: 'Catalogs, directories, FAQs',
 };
 
-const example = { title: 'School application form', type: 'forms', topic: 'education' };
+const example: { title: string; type: TypeFacet['id']; topic: TopicFacet['id'] } = {
+  title: 'School application form',
+  type: 'forms',
+  topic: 'education',
+};
 const exampleHref = `${routes.browse()}?${new URLSearchParams({ type: example.type, topic: example.topic })}`;
 
 const title = 'Classification · docx-corpus';
@@ -64,7 +68,7 @@ const description = `Two-dimensional taxonomy of ${types.length} document types 
           <span class="field-value">{example.topic}</span>
         </div>
       </div>
-      <a class="example-link" href={exampleHref}>Browse this pair <span aria-hidden="true">→</span></a>
+      <a class="example-link" href={exampleHref}>Browse this pair<span class="visually-hidden">, {example.type} and {example.topic}</span> <span aria-hidden="true">→</span></a>
     </section>
 
     <div class="taxonomy">
@@ -84,7 +88,7 @@ const description = `Two-dimensional taxonomy of ${types.length} document types 
               <a class="type-grid" href={routes.type(t.id)}>
                 <span class="id">{t.id}</span>
                 <span class="examples">{TYPE_EXAMPLES[t.id]}</span>
-                <span class="num">{t.count.toLocaleString('en-US')}</span>
+                <span class="num">{t.count.toLocaleString('en-US')}<span class="visually-hidden"> documents</span></span>
               </a>
             </li>
           ))}
@@ -105,7 +109,7 @@ const description = `Two-dimensional taxonomy of ${types.length} document types 
             <li>
               <a class="topic-grid" href={routes.topic(t.id)}>
                 <span class="id">{t.id}</span>
-                <span class="num">{t.count.toLocaleString('en-US')}</span>
+                <span class="num">{t.count.toLocaleString('en-US')}<span class="visually-hidden"> documents</span></span>
               </a>
             </li>
           ))}
@@ -146,6 +150,14 @@ const description = `Two-dimensional taxonomy of ${types.length} document types 
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .text-link {
     display: inline-flex;

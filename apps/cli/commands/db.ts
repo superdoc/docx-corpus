@@ -4,7 +4,6 @@ import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
 import { boolean, type RowOf, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
 import { parseFlags } from "../flags";
-import { runRepairExtraction } from "./repair-extraction";
 
 const HELP = `
 corpus db migrate - Bring the database up to db/schema.sql
@@ -31,18 +30,13 @@ Options
 Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)
 
-Other commands
-  corpus db repair-extraction   Clear extraction_error on documents that
-                                were extracted (--help for details)
-
 Examples
   corpus db migrate                                     # List pending files
   corpus db migrate --apply                             # Run them
   corpus db migrate --baseline 012_removed_status.sql   # Record 001-012 as run
 `;
 
-const USAGE =
-  "usage: corpus db migrate [--apply | --baseline <file>] | corpus db repair-extraction [--apply]";
+const USAGE = "usage: corpus db migrate [--apply | --baseline <file>]";
 const MIGRATION_FILE = /^\d+_.+\.sql$/;
 
 export interface Migration {
@@ -191,10 +185,6 @@ async function record(sql: SQL, file: Migration): Promise<void> {
 }
 
 export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
-  if (args[0] === "repair-extraction") {
-    await runRepairExtraction(args.slice(1), { databaseUrl: deps.databaseUrl, log: deps.log });
-    return;
-  }
   if (args[0] !== "migrate") {
     if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
       writeLine(HELP);

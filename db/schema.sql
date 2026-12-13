@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS documents (
     CONSTRAINT short_removal_reason CHECK (char_length(removal_reason) <= 200),
     CONSTRAINT valid_served_sha256 CHECK (served_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT served_sha256_recorded CHECK (served_sha256 IS NOT NULL OR id !~ '^[0-9a-f]{64}$'),
+    CONSTRAINT extracted_or_failed CHECK (extracted_at IS NULL OR extraction_error IS NULL),
     -- The IDs in ml/taxonomy.json (see migration 011).
     CONSTRAINT valid_document_type CHECK (
       document_type IS NULL OR document_type IN (

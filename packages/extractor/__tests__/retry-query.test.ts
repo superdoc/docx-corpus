@@ -24,12 +24,12 @@ describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
   async function insert(
     id: string,
     extraction_error: string | null,
-    extra: { status?: string; extracted_at?: string } = {},
+    extra: { status?: string } = {},
   ) {
     await sql`
-      INSERT INTO documents (id, source_url, crawl_id, status, uploaded_at, extraction_error, extracted_at)
+      INSERT INTO documents (id, source_url, crawl_id, status, uploaded_at, extraction_error)
       VALUES (${id}, ${`https://example.com/${id}.docx`}, 'CC-TEST', ${extra.status ?? "uploaded"},
-              now() + (${id.length} || ' seconds')::interval, ${extraction_error}, ${extra.extracted_at ?? null})
+              now() + (${id.length} || ' seconds')::interval, ${extraction_error})
     `;
   }
 
@@ -41,9 +41,6 @@ describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
     await insert("docling", "Input document x.docx is not valid.");
     await insert("pending", null);
     await insert("failedrow", "Python process closed unexpectedly", { status: "failed" });
-    await insert("done", "Python process closed unexpectedly", {
-      extracted_at: new Date().toISOString(),
-    });
 
     expect(await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS.worker)).toEqual([
       { id: "uninit" },

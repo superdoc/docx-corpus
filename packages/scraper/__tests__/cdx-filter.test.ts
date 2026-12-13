@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { InvocationType, type InvokeCommand } from "@aws-sdk/client-lambda";
+import { InvocationType, InvokeCommand } from "@aws-sdk/client-lambda";
 import { ConfigError } from "@docx-corpus/shared";
 import {
   cdxFilterInvoker,
+  cdxFilterLambdaClient,
   type InvokeCdxShard,
   invokeCdxFilter,
   type SendCdxInvoke,
@@ -139,5 +140,32 @@ describe("cdxFilterInvoker", () => {
       });
     };
     await expect(cdxFilterInvoker(denied)(request)).rejects.toBeInstanceOf(ConfigError);
+  });
+});
+
+describe("cdxFilterLambdaClient", () => {
+  test("fails an invocation that outlasts the request timeout instead of only warning", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: async () => {
+        await Bun.sleep(2000);
+        return Response.json(response(shardPath(4)));
+      },
+    });
+    try {
+      const client = cdxFilterLambdaClient(
+        {
+          region: "us-east-1",
+          endpoint: `http://localhost:${server.port}`,
+          credentials: { accessKeyId: "key", secretAccessKey: "secret" },
+          maxAttempts: 1,
+        },
+        100,
+      );
+      const sent = client.send(new InvokeCommand({ FunctionName: "cdx-filter", Payload: "{}" }));
+      await expect(sent).rejects.toThrow("exceeded the configured 100 ms requestTimeout");
+    } finally {
+      await server.stop(true);
+    }
   });
 });

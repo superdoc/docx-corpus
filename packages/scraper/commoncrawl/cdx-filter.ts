@@ -1,4 +1,9 @@
-import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import {
+  InvocationType,
+  InvokeCommand,
+  LambdaClient,
+  type LambdaClientConfig,
+} from "@aws-sdk/client-lambda";
 import { ConfigError } from "@docx-corpus/shared";
 import { isAuthError, lambdaErrorMessage } from "../fatal-errors";
 import { backoffDelay, sleep } from "../retry";
@@ -80,12 +85,23 @@ export function cdxFilterInvoker(
   };
 }
 
-export function lambdaInvoker(region = "us-east-1"): InvokeCdxShard {
-  const lambda = new LambdaClient({
-    region,
+export function cdxFilterLambdaClient(
+  config: LambdaClientConfig,
+  requestTimeout = LAMBDA_REQUEST_TIMEOUT_MS,
+): LambdaClient {
+  return new LambdaClient({
     maxAttempts: 3,
-    requestHandler: { requestTimeout: LAMBDA_REQUEST_TIMEOUT_MS },
+    ...config,
+    requestHandler: {
+      requestTimeout,
+      throwOnRequestTimeout: true,
+      httpsAgent: { maxSockets: Infinity },
+    },
   });
+}
+
+export function lambdaInvoker(region = "us-east-1"): InvokeCdxShard {
+  const lambda = cdxFilterLambdaClient({ region });
   return cdxFilterInvoker((command) => lambda.send(command));
 }
 

@@ -257,7 +257,7 @@ export interface ScrapeDeps {
 
 export class ScrapeInterrupted extends Error {}
 
-export const STOP_TIMEOUT_MS = 330_000;
+const STOP_TIMEOUT_MS = 330_000;
 
 type StopSignal = "SIGINT" | "SIGTERM";
 

@@ -221,7 +221,7 @@ async function meterAnonymous(request: Request, deps: HandlerDeps): Promise<Resp
   return count > deps.anonymousLimit ? limitReached(request, deps.anonymousLimit, now) : null;
 }
 
-export function limitMessage(limit: number, url: string): string {
+function limitMessage(limit: number, url: string): string {
   return `Downloads without a key are limited to ${limit} a day per IP address, counting every GET request, and this address has reached the limit. It resets at 00:00 UTC.
 
 A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:
@@ -273,7 +273,7 @@ async function bearerMatches(header: string | null, token: string | undefined): 
   return difference === 0;
 }
 
-export function parseRange(header: string | null): ByteRange | undefined {
+function parseRange(header: string | null): ByteRange | undefined {
   const match = header ? /^bytes=(\d*)-(\d*)$/i.exec(header.trim()) : null;
   if (!match) return undefined;
   const [, first = "", last = ""] = match;

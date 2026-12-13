@@ -1,4 +1,3 @@
-export { type BackfillConfig, backfillExtractions } from "./backfill";
 export {
   type ExtractConfig,
   type ExtractDb,

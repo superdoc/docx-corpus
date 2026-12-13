@@ -2,10 +2,10 @@ import { createClerkClient } from "@clerk/backend";
 import { bearerToken } from "@docx-corpus/shared/download-keys";
 import type { ClerkUser } from "./keys-api";
 
-export const AUTHORIZED_PARTIES = ["https://docxcorp.us", "https://www.docxcorp.us"];
-export const LOCAL_SITE = "http://localhost:4321";
+const AUTHORIZED_PARTIES = ["https://docxcorp.us", "https://www.docxcorp.us"];
+const LOCAL_SITE = "http://localhost:4321";
 
-export function authorizedParties(publishableKey: string): string[] {
+function authorizedParties(publishableKey: string): string[] {
   return publishableKey.startsWith("pk_test_")
     ? [...AUTHORIZED_PARTIES, LOCAL_SITE]
     : AUTHORIZED_PARTIES;

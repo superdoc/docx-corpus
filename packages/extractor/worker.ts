@@ -19,7 +19,7 @@ export class WorkerError extends Error {
   override name = "WorkerError";
 }
 
-export const FACETS = [
+const FACETS = [
   "hasTrackedChanges",
   "hasMergedCells",
   "hasNestedTables",
@@ -102,7 +102,7 @@ function parseLine(line: string): Record<string, unknown> {
   return value;
 }
 
-export function parseExtractionResponse(line: string): ExtractionResponse {
+function parseExtractionResponse(line: string): ExtractionResponse {
   const value = parseLine(line);
   if (value.success === false && typeof value.error === "string") {
     return { success: false, error: value.error };

@@ -104,10 +104,6 @@ describe.skipIf(!url)("extractions", () => {
     return row;
   };
 
-  test("the schema has the extractions table", async () => {
-    expect(await db.hasExtractionsTable()).toBe(true);
-  });
-
   test("a successful extraction is recorded and copied to documents", async () => {
     await db.recordExtraction(success("docxir/1.0.0", 3));
 

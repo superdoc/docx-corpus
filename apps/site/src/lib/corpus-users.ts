@@ -1,9 +1,9 @@
 import entries from "../data/corpus-users.json";
 
-export const STATUSES = ["confirmed", "probable", "scored", "mention", "ignored"] as const;
+const STATUSES = ["confirmed", "probable", "scored", "mention", "ignored"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const GROUPS = [
+const GROUPS = [
   { id: "editors", label: "Editors, converters & libraries" },
   { id: "benchmarks", label: "Benchmarks & datasets" },
   { id: "research", label: "Research & papers" },

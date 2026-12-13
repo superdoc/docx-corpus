@@ -30,7 +30,6 @@ import {
 export type ExtractDb = Pick<
   DbClient,
   | "getExtractionStats"
-  | "hasExtractionsTable"
   | "getUnextractedDocuments"
   | "getDocumentsWithExtractionErrors"
   | "countExtractionTargets"
@@ -184,12 +183,6 @@ export async function processDirectory(
   verbose: boolean = false,
 ): Promise<void> {
   const { db } = config;
-
-  if (!(await db.hasExtractionsTable())) {
-    throw new ConfigError(
-      "The database has no extractions table. Run `corpus db migrate --apply` to apply migration 019, then extract again.",
-    );
-  }
 
   const stats = await db.getExtractionStats();
   if (stats.extracted > 0) {

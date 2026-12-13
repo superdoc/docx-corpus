@@ -1,11 +1,11 @@
 import { SQL } from "bun";
 import { CATALOG, UPLOADED } from "./document-sets";
-import { boolean, integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
+import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
 
 const DOCUMENT_STATUSES = ["uploaded", "failed", "duplicate", "removed"] as const;
 type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
-export const QUARANTINE_MESSAGES = [
+const QUARANTINE_MESSAGES = [
   "stored file is truncated: no end of central directory",
   "stored file is corrupt: zip integrity check failed",
   "stored file is corrupt: unexpected bytes after the zip archive",
@@ -95,28 +95,10 @@ export interface FailedExtraction {
   error: string;
 }
 
-export const LEGACY_PREFIX = "legacy:";
-
 export interface ExtractionTarget {
   extractor: string;
   errors?: readonly string[];
 }
-
-export interface UnrecordedCounts {
-  extracted: number;
-  failed: number;
-  skipped: number;
-}
-
-const LEGACY_SHAPE = "d.extracted_at IS NOT NULL AND d.word_count IS NOT NULL";
-const LEGACY_OK = `${LEGACY_SHAPE}
-  AND LEAST(d.word_count, d.char_count, d.table_count, d.image_count) >= 0`;
-const LEGACY_ERROR = `NOT (${LEGACY_SHAPE}) AND d.extraction_error IS NOT NULL`;
-const LEGACY = `d.status = 'uploaded'
-  AND (d.extracted_at IS NOT NULL OR d.extraction_error IS NOT NULL)`;
-const UNRECORDED = `${LEGACY}
-  AND NOT EXISTS (SELECT 1 FROM extractions e WHERE e.document_id = d.id)`;
-const DETECTED = "d.language IS NOT NULL AND d.language <> 'unknown'";
 
 export interface TakedownPlan {
   rows: RowOf<typeof TAKEDOWN_ROW>[];
@@ -189,18 +171,12 @@ export interface DbClient {
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<void>;
   recordExtractionError(failure: FailedExtraction): Promise<void>;
-  hasExtractionsTable(): Promise<boolean>;
-  countUnrecordedExtractions(after: string): Promise<UnrecordedCounts>;
   countExtractionTargets(target: ExtractionTarget): Promise<number>;
   getExtractionTargets(
     target: ExtractionTarget,
     after: string,
     limit: number,
   ): Promise<{ id: string }[]>;
-  backfillExtractions(
-    after: string,
-    limit: number,
-  ): Promise<{ last: string | null; recorded: number }>;
   getUnextractedDocuments(limit?: number): Promise<{ id: string }[]>;
   getDocumentsWithExtractionErrors(
     errors: readonly string[],
@@ -614,80 +590,6 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
               LIMIT ${limit}
             `,
       );
-    },
-
-    async countUnrecordedExtractions(after) {
-      const result: unknown = await sql.unsafe(
-        `
-        SELECT
-          COUNT(*) FILTER (WHERE ${LEGACY_OK})::int AS extracted,
-          COUNT(*) FILTER (WHERE ${LEGACY_ERROR})::int AS failed,
-          COUNT(*) FILTER (WHERE NOT (${LEGACY_OK}) AND NOT (${LEGACY_ERROR}))::int AS skipped
-        FROM documents d
-        WHERE d.id > $1 AND ${UNRECORDED}`,
-        [after],
-      );
-      const [row] = rows(
-        "countUnrecordedExtractions",
-        { extracted: integer, failed: integer, skipped: integer },
-        result,
-      );
-      if (!row) throw new Error("Unrecorded extraction counts query returned no row");
-      return row;
-    },
-
-    async backfillExtractions(after, limit) {
-      const result: unknown = await sql.unsafe(
-        `WITH page AS (
-           SELECT d.id, d.extractor, d.extracted_at, d.extraction_error, d.word_count,
-                  d.char_count, d.table_count, d.image_count, d.language, d.language_confidence
-           FROM documents d
-           WHERE d.id > $1 AND ${LEGACY}
-           ORDER BY d.id
-           LIMIT $2
-         ),
-         recorded AS (
-           INSERT INTO extractions (
-             document_id, extractor, status, error, extracted_at,
-             word_count, char_count, table_count, image_count, language, language_confidence
-           )
-           SELECT d.id, left('${LEGACY_PREFIX}' || COALESCE(d.extractor, 'docling'), 100),
-                  CASE WHEN ${LEGACY_OK} THEN 'ok' ELSE 'error' END,
-                  CASE WHEN ${LEGACY_OK} THEN NULL ELSE d.extraction_error END,
-                  CASE WHEN ${LEGACY_OK} THEN d.extracted_at END,
-                  CASE WHEN ${LEGACY_OK} THEN d.word_count END,
-                  CASE WHEN ${LEGACY_OK} THEN d.char_count END,
-                  CASE WHEN ${LEGACY_OK} THEN d.table_count END,
-                  CASE WHEN ${LEGACY_OK} THEN d.image_count END,
-                  CASE WHEN ${LEGACY_OK} AND ${DETECTED} THEN d.language END,
-                  CASE WHEN ${LEGACY_OK} AND ${DETECTED}
-                        AND d.language_confidence BETWEEN 0 AND 1
-                       THEN d.language_confidence END
-           FROM page d
-           WHERE (${LEGACY_OK}) OR (${LEGACY_ERROR})
-           ON CONFLICT (document_id) DO NOTHING
-           RETURNING 1
-         )
-         SELECT (SELECT max(id) FROM page) AS last, (SELECT COUNT(*) FROM recorded)::int AS recorded`,
-        [after, limit],
-      );
-      const [row] = rows(
-        "backfillExtractions",
-        { last: nullable(text), recorded: integer },
-        result,
-      );
-      if (!row) throw new Error("Extraction backfill query returned no row");
-      return row;
-    },
-
-    async hasExtractionsTable() {
-      const [row] = rows(
-        "hasExtractionsTable",
-        { present: boolean },
-        await sql`SELECT to_regclass('extractions') IS NOT NULL AS present`,
-      );
-      if (!row) throw new Error("Extractions table query returned no row");
-      return row.present;
     },
 
     async getUnextractedDocuments(limit?: number) {

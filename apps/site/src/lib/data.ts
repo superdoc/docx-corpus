@@ -428,7 +428,7 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
 
 let exampleSlices: Promise<ExampleSlice[]> | undefined;
 
-export function getExampleSlices(): Promise<ExampleSlice[]> {
+function getExampleSlices(): Promise<ExampleSlice[]> {
   exampleSlices ??= sql.query(EXAMPLES_QUERY, exampleQueryParams()).then(parseExampleRows);
   return exampleSlices;
 }

@@ -28,9 +28,9 @@ export interface ExampleType {
 }
 
 export const MIN_EXAMPLES = 100;
-export const SAMPLE_SIZE = 20;
-export const CSV_ROW_LIMIT = 1000;
-export const MIN_SAMPLE_WORDS = 50;
+const SAMPLE_SIZE = 20;
+const CSV_ROW_LIMIT = 1000;
+const MIN_SAMPLE_WORDS = 50;
 
 const LEGISLATION = ["act", "acts", "compare", "regulation*", "ordinance", "bill"];
 
@@ -1087,7 +1087,7 @@ function escapeRegex(text: string): string {
   return text.replace(/[.^$|()[\]{}*+?\\]/g, "\\$&");
 }
 
-export function termPattern(term: string): string {
+function termPattern(term: string): string {
   const openStart = term.startsWith("*");
   const openEnd = term.endsWith("*") && term.length > 1;
   const words = term
@@ -1408,7 +1408,7 @@ export function languageName(code: string): string {
   }
 }
 
-export const LENGTH_BUCKETS = [
+const LENGTH_BUCKETS = [
   "Under 250",
   "250–499",
   "500–999",
@@ -1426,7 +1426,7 @@ export function lengthHistogram(slice: ExampleSlice) {
   });
 }
 
-export const CSV_COLUMNS = [
+const CSV_COLUMNS = [
   "id",
   "filename",
   "type",

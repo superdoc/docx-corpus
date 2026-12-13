@@ -12,7 +12,6 @@ import {
 import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { backfillExtractions } from "../backfill";
 import { type ExtractConfig, processDirectory } from "../processor";
 import { pythonWorkerFactory, WORKER_CRASHED } from "../worker";
 
@@ -64,7 +63,15 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     if (legacy === "extracted") await storage.write(`extracted/${id}.txt`, "docling text");
   }
 
-  const backfill = () => backfillExtractions({ db, apply: true, batchSize: 10, log: () => {} });
+  const recordLegacyExtractions = () => sql`
+    INSERT INTO extractions (document_id, extractor, status, error, extracted_at, word_count)
+    SELECT id, 'legacy:docling',
+           CASE WHEN extraction_error IS NULL THEN 'ok' ELSE 'error' END,
+           extraction_error, extracted_at, word_count
+    FROM documents
+    WHERE extracted_at IS NOT NULL OR extraction_error IS NOT NULL
+    ON CONFLICT (document_id) DO NOTHING
+  `;
 
   const run = (options: Partial<ExtractConfig> = {}) =>
     processDirectory({
@@ -92,7 +99,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
   test("re-extracts every document not extracted by the version, including ones that failed before", async () => {
     await insert("a", "extracted");
     await insert("b", "failed");
-    await backfill();
+    await recordLegacyExtractions();
     await insert("c", "extracted");
 
     await run();
@@ -153,7 +160,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
   test("a document the version fails on keeps its earlier text and documents columns", async () => {
     await insert("a", "extracted", "fail");
-    await backfill();
+    await recordLegacyExtractions();
 
     await run();
 

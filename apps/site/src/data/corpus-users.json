@@ -18,7 +18,7 @@
     "status": "confirmed",
     "title": "docx-editor (eigenpal)",
     "group": "editors",
-    "summary": "Reproduced an Arabic right-to-left layout bug with a corpus document.",
+    "summary": "Resolved an Arabic right-to-left layout bug reported with a corpus document.",
     "featured": true
   },
   {
@@ -40,7 +40,7 @@
     "status": "confirmed",
     "title": "docx4j (Plutext)",
     "group": "editors",
-    "summary": "Ran 400 Word conversions and redline checks on corpus documents."
+    "summary": "Scored its PDF output against Word on 400 neurotic_docx_bench documents."
   },
   {
     "name": "EvotecIT/OfficeIMO",
@@ -61,17 +61,14 @@
     "status": "confirmed",
     "title": "ibisOffice",
     "group": "editors",
-    "summary": "Tests DOCX printing against Word's PDFs of neurotic_docx_bench documents."
+    "summary": "Tests comment printing against Word's PDFs of neurotic_docx_bench documents."
   },
   {
     "name": "houfu/redlines",
     "url": "https://github.com/houfu/redlines",
     "kind": "library",
     "evidence_url": "https://github.com/houfu/redlines/blob/HEAD/benchmark/fetch_neurotic.py",
-    "status": "confirmed",
-    "title": "redlines",
-    "group": "editors",
-    "summary": "Uses neurotic_docx_bench documents as source text for its comparison benchmark."
+    "status": "probable"
   },
   {
     "name": "osolmaz/f-office",
@@ -101,7 +98,7 @@
     "status": "confirmed",
     "title": "DocSpec",
     "group": "editors",
-    "summary": "Fixed nested list conversion found in a corpus document."
+    "summary": "Fixed a list inside a table cell being dropped, found in a corpus document."
   },
   {
     "name": "ChristopherVR/ooxml",
@@ -111,7 +108,7 @@
     "status": "confirmed",
     "title": "ooxml-core",
     "group": "editors",
-    "summary": "Checks its Office viewers against 240 corpus documents across languages."
+    "summary": "Checks its PDF export against Word on 240 corpus documents across languages."
   },
   {
     "name": "Ryujiyasu/oxi",
@@ -171,7 +168,7 @@
     "status": "confirmed",
     "title": "react-docx (Extend)",
     "group": "editors",
-    "summary": "Compares its rendering with Word's on corpus documents of ten types."
+    "summary": "Tests its rendering on 1,000 corpus documents, some against Word's PDFs."
   },
   {
     "name": "moonbitlang/office.mbt",
@@ -317,7 +314,7 @@
     "status": "confirmed",
     "title": "ooxml-graph-paper",
     "group": "research",
-    "summary": "Drew 6,433 corpus documents for an agentic Word-editing benchmark."
+    "summary": "Searched 6,433 corpus documents for real equations for a Word-editing benchmark."
   },
   {
     "name": "jandira-tech/neurotic_docx_bench",
@@ -383,7 +380,7 @@
     "status": "confirmed",
     "title": "Office Render Corpus",
     "group": "benchmarks",
-    "summary": "Pairs corpus documents with PDFs and page images made by Office."
+    "summary": "Its web-documents edition pairs corpus files with Office PDFs and page images."
   },
   {
     "name": "happendev/office-render-corpus-web",
@@ -412,7 +409,7 @@
     "status": "confirmed",
     "title": "docx-bench (Vespper)",
     "group": "benchmarks",
-    "summary": "Packages 919 document-engineering tasks built on real corpus files.",
+    "summary": "Packages 919 document-engineering tasks drawn mainly from corpus files.",
     "featured": true
   },
   {
@@ -481,7 +478,7 @@
     "status": "confirmed",
     "title": "Beyond the Editing Canvas (arXiv 2608.25880)",
     "group": "research",
-    "summary": "Measures OOXML-to-LLM ingestion on 2,000 DOCX files from the corpus."
+    "summary": "Measured how often its divergence mechanisms appear in 2,000 corpus DOCX files."
   },
   {
     "name": "stemma-sh/stemma",

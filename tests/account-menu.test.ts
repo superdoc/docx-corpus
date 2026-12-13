@@ -197,6 +197,12 @@ test("the menu closes when the account goes away and on back/forward restores", 
   clickOn(m.button);
   win.dispatchEvent(new Event("pageshow"));
   expect(m.panel.hidden).toBe(true);
+  clickOn(m.button);
+  page.dispatchEvent(new Event("visibilitychange"));
+  expect(m.panel.hidden).toBe(false);
+  m.state.signedIn = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  expect(m.panel.hidden).toBe(true);
 });
 
 test("signing out shows progress, closes the menu and hands focus on", async () => {
@@ -237,14 +243,30 @@ test("a failed sign-out keeps the menu open with a message, and can be retried",
   expect(m.panel.hidden).toBe(true);
 });
 
-function client(fail = false): SignOutClient & { calls: number; afterSignOut: unknown } {
+test("a sign-out that fails after the menu was closed reopens it to say why", async () => {
+  const pending = deferred();
+  const m = menu(() => pending.promise);
+  clickOn(m.button);
+  clickOn(m.signOutButton);
+  key("Escape");
+  expect(m.panel.hidden).toBe(true);
+  pending.reject();
+  await pending.promise.catch(() => undefined);
+  await Bun.sleep(0);
+  expect(m.panel.hidden).toBe(false);
+  expect(m.expanded()).toBe("true");
+  expect(m.status.textContent).toBe(SIGN_OUT_FAILED);
+});
+
+function client(fail = false): SignOutClient & { calls: number; navigated: boolean } {
   return {
     calls: 0,
-    afterSignOut: null,
+    navigated: false,
     async signOut(afterSignOut) {
       this.calls += 1;
-      this.afterSignOut = afterSignOut();
       if (fail) throw new Error("network");
+      if (typeof afterSignOut === "function") afterSignOut();
+      else this.navigated = true;
     },
   };
 }
@@ -261,7 +283,7 @@ test("signing out ends the Clerk session without leaving the page, then forgets 
   });
   expect(keys).toEqual(["pk_test_abc"]);
   expect(clerk.calls).toBe(1);
-  expect(clerk.afterSignOut).toBeUndefined();
+  expect(clerk.navigated).toBe(false);
   expect(storage.getItem(ACCOUNT_STORAGE_KEY)).toBeNull();
   expect(changes).toBe(1);
 });

@@ -87,6 +87,7 @@ export function setupAccountMenu(parts: AccountMenuParts, signOut: () => Promise
   };
   window.addEventListener(ACCOUNT_CHANGE_EVENT, syncWithAccount);
   window.addEventListener("storage", syncWithAccount);
+  document.addEventListener("visibilitychange", syncWithAccount);
   window.addEventListener("pageshow", () => close(false));
 
   parts.signOut.addEventListener("click", async () => {
@@ -100,6 +101,7 @@ export function setupAccountMenu(parts: AccountMenuParts, signOut: () => Promise
       close(false);
       parts.afterSignOut();
     } catch {
+      setOpen(true);
       status.textContent = SIGN_OUT_FAILED;
     } finally {
       busy = false;

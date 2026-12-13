@@ -269,6 +269,7 @@ function providerButtons(): HTMLButtonElement[] {
 function offerProviders(clerk: Clerk, providers: OAuthStrategy[]): void {
   element("oauth").hidden = providers.length === 0;
   element("oauth-note").hidden = providers.length === 0;
+  element("email-intro").hidden = providers.length > 0;
   element("oauth-names").textContent = providers
     .map((strategy) => OAUTH_PROVIDERS[strategy])
     .join(" or ");

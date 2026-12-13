@@ -3,6 +3,8 @@ import WidePageLayout from '../layouts/WidePageLayout.astro';
 import CodeCard from '../components/CodeCard.astro';
 import { routes } from '../lib/routes';
 
+const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=keys';
+
 const title = 'Download keys · docx-corpus';
 const description = 'Get a free key for bulk .docx downloads from docx-corpus. Without one, downloads are limited to 100 files a day; metadata and the API stay open.';
 
@@ -30,6 +32,7 @@ const BUILDING = [
         <div class="card-head">
           <span class="label">Sign in</span>
           <h2>Get or manage your keys</h2>
+          <p id="email-intro">We'll send a six-digit sign-in code to your email address.</p>
         </div>
 
         <div id="keys-loading" class="card-state">
@@ -74,7 +77,7 @@ const BUILDING = [
             <button type="button" id="change-email" class="link-button">Use another email</button>
           </form>
           <p id="signin-error" class="error" role="alert"></p>
-          <p class="card-foot">Before your first key, we'll ask what you're building.<span id="oauth-note" hidden> With <span id="oauth-names">GitHub or Google</span>, your name is filled in for you.</span></p>
+          <p class="card-foot">Before your first key, we'll ask what you're building.<span id="oauth-note" hidden> With <span id="oauth-names">GitHub or Google</span>, your name is filled in for you.</span> This helps <a href={superdoc}>SuperDoc</a> understand who uses the corpus.</p>
         </div>
       </div>
 

@@ -15,8 +15,10 @@
 --
 -- `corpus db migrate` runs this file with psql, which runs each statement in
 -- its own transaction; the \if lines are psql commands. Rerunning it is safe:
--- each step checks whether it is done. A failed concurrent build leaves an
--- invalid index, which a rerun drops and builds again.
+-- each step checks whether it is done, and a rerun after all of them takes
+-- no ACCESS EXCLUSIVE lock. A rerun keeps the check a failed run left and
+-- validates it again. A failed concurrent build leaves an invalid index,
+-- which a rerun drops and builds again.
 --
 -- Undo:
 --   ALTER TABLE documents ALTER COLUMN status DROP NOT NULL;
@@ -26,18 +28,25 @@
 
 SET lock_timeout = '5s';
 
-SELECT NOT attnotnull AS status_nullable
-FROM pg_attribute
-WHERE attrelid = 'documents'::regclass AND attname = 'status' \gset
+SELECT NOT a.attnotnull AS status_nullable,
+       NOT a.attnotnull AND k.oid IS NULL AS add_status_check,
+       NOT a.attnotnull OR k.oid IS NOT NULL AS drop_status_check
+FROM pg_attribute a
+LEFT JOIN pg_constraint k
+  ON k.conrelid = a.attrelid AND k.conname = 'documents_status_not_null'
+WHERE a.attrelid = 'documents'::regclass AND a.attname = 'status' \gset
 
-\if :status_nullable
-  ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_status_not_null;
+\if :add_status_check
   ALTER TABLE documents
     ADD CONSTRAINT documents_status_not_null CHECK (status IS NOT NULL) NOT VALID;
+\endif
+\if :status_nullable
   ALTER TABLE documents VALIDATE CONSTRAINT documents_status_not_null;
   ALTER TABLE documents ALTER COLUMN status SET NOT NULL;
 \endif
-ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_status_not_null;
+\if :drop_status_check
+  ALTER TABLE documents DROP CONSTRAINT documents_status_not_null;
+\endif
 
 ALTER TABLE documents SET (
   autovacuum_vacuum_scale_factor = 0.02,
@@ -53,13 +62,15 @@ SELECT EXISTS (
   WHERE i.indexrelid = to_regclass('idx_documents_confidence_id') AND NOT i.indisvalid
 ) AS listing_index_invalid \gset
 
+-- DROP and CREATE INDEX CONCURRENTLY wait for transactions already running,
+-- such as an export, but block only other DDL and vacuum meanwhile, so they
+-- may wait longer.
+SET lock_timeout = '15min';
+
 \if :listing_index_invalid
   DROP INDEX CONCURRENTLY idx_documents_confidence_id;
 \endif
 
--- The build waits for transactions already running, such as an export, but
--- blocks only other DDL and vacuum meanwhile, so it may wait longer.
-SET lock_timeout = '15min';
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_confidence_id
   ON documents (classification_confidence DESC NULLS LAST, id)
   WHERE status = 'uploaded' AND document_type IS NOT NULL;

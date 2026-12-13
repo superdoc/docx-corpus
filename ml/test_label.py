@@ -37,6 +37,8 @@ def record(doc_id: str, model: str, **fields) -> dict:
         "confidence": 0.7,
         "reasoning": "A lease.",
         "model": model,
+        "taxonomy_version": TAXONOMY["version"],
+        "prompt_sha256": label.prompt_sha256(TAXONOMY),
         **fields,
     }
 
@@ -54,9 +56,11 @@ class LabelerTests(unittest.TestCase):
         results = {
             "a": record("a", "claude-haiku-4-5"),
             "b": record("b", "claude-sonnet-4", reasoning=""),
+            "c": record("c", "claude-haiku-4-5", prompt_sha256="0" * 64),
+            "d": record("d", "claude-haiku-4-5", taxonomy_version="1.0.0"),
         }
         self.assertEqual(
-            label.db_labels(results, "claude-haiku-4-5"),
+            label.db_labels(results, label.llm_labeler(TAXONOMY, "claude-haiku-4-5")),
             [
                 {
                     "id": "a",
@@ -69,7 +73,8 @@ class LabelerTests(unittest.TestCase):
                 }
             ],
         )
-        self.assertIsNone(label.db_labels(results, "claude-sonnet-4")[0]["rationale"])
+        sonnet = label.llm_labeler(TAXONOMY, "claude-sonnet-4")
+        self.assertIsNone(label.db_labels(results, sonnet)[0]["rationale"])
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")

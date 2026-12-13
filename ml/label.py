@@ -13,8 +13,11 @@ retried on the next run.
 
 With --db, the labels by --model in the output file are also recorded in the
 database's labels table (ml/label_store.py), without becoming the documents'
-current labels. Labels it already holds from the same model, prompt and
-taxonomy are not recorded twice, so rerunning, or resuming, is safe.
+current labels. Only labels from the current prompt and taxonomy are
+recorded: each label in the file says which it came from, and files written
+before --db existed don't. Labels the database already holds from the same
+model, prompt and taxonomy are not recorded twice, so rerunning, or
+resuming, is safe.
 
 Usage:
     python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl
@@ -81,19 +84,25 @@ Respond with ONLY this JSON:
 {{"document_type": {{"id": "<type_id>", "confidence": <0.0-1.0>}}, "topic": {{"id": "<topic_id>", "confidence": <0.0-1.0>}}, "reasoning": "<1 sentence>"}}"""  # noqa: E501 -- one-line JSON the model is asked to reproduce
 
 
+def prompt_sha256(taxonomy: dict) -> str:
+    """SHA-256 of the prompt for taxonomy, without a document's text."""
+    return sha256_json(build_classification_prompt(taxonomy, "{text}", "{filename}"))
+
+
 def llm_labeler(taxonomy: dict, model: str) -> Labeler:
     """model, labeling with this prompt and taxonomy."""
-    prompt = build_classification_prompt(taxonomy, "{text}", "{filename}")
     return Labeler(
         name=model,
         taxonomy_version=taxonomy["version"],
         input_view=f"first_{MAX_CHARS}_chars",
-        config={"prompt_sha256": sha256_json(prompt), "max_tokens": MAX_TOKENS},
+        config={"prompt_sha256": prompt_sha256(taxonomy), "max_tokens": MAX_TOKENS},
     )
 
 
-def db_labels(results: dict[str, dict], model: str) -> list[dict]:
-    """The labels model wrote, as label_store takes them."""
+def db_labels(results: dict[str, dict], labeler: Labeler) -> list[dict]:
+    """The labels labeler wrote with its taxonomy and prompt, as label_store
+    takes them."""
+    prompt = (labeler.config or {}).get("prompt_sha256")
     return [
         {
             "id": r["id"],
@@ -105,17 +114,20 @@ def db_labels(results: dict[str, dict], model: str) -> list[dict]:
             "rationale": r.get("reasoning") or None,
         }
         for r in results.values()
-        if r.get("model") == model
+        if r.get("model") == labeler.name
+        and r.get("taxonomy_version") == labeler.taxonomy_version
+        and r.get("prompt_sha256") == prompt
     ]
 
 
 def save_to_db(taxonomy: dict, model: str, output_path: str) -> int:
     """Record model's labels in output_path that the database lacks."""
-    labels = db_labels(load_existing_results(output_path), model)
+    labeler = llm_labeler(taxonomy, model)
+    labels = db_labels(load_existing_results(output_path), labeler)
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            recorded = record_new_labels(cur, llm_labeler(taxonomy, model), labels)
+            recorded = record_new_labels(cur, labeler, labels)
         conn.commit()
     finally:
         conn.close()
@@ -233,7 +245,11 @@ async def label_documents(
                     block = response.content[0]
                     if not isinstance(block, anthropic.types.TextBlock):
                         raise TypeError(f"expected a text block, got {block.type}")
-                    result = label_record(doc, block.text, taxonomy, model)
+                    result = {
+                        **label_record(doc, block.text, taxonomy, model),
+                        "taxonomy_version": taxonomy["version"],
+                        "prompt_sha256": prompt_sha256(taxonomy),
+                    }
                     pbar.update(1)
                     if is_failure(result):
                         append_result(failures_path, result)

@@ -330,6 +330,35 @@ class SaveLabelsTests(unittest.TestCase):
             locking.result()
             self.assertEqual(reader.fetchall(), [(self.COPY,), (self.IDS[0],), (self.IDS[1],)])
 
+    def test_writing_labels_waits_for_serving(self):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as batch,
+            batch.cursor() as cur,
+            contextlib.closing(psycopg2.connect(TEST_DATABASE_URL)) as serving,
+            serving.cursor() as writer,
+        ):
+            writer.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended('docx-corpus:serving', 0))"
+            )
+            writing = pool.submit(
+                label_store.write_labels, cur, LABELER, [self.label(self.IDS[0])], True
+            )
+            batch_pid = batch.get_backend_pid()
+            deadline = time.monotonic() + 2
+            while True:
+                writer.execute(
+                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
+                    (batch_pid,),
+                )
+                if writer.fetchone() == (True,):
+                    break
+                if time.monotonic() > deadline:
+                    self.fail("Writing labels did not wait for serving")
+                time.sleep(0.005)
+            serving.commit()
+            self.assertEqual(writing.result(), 1)
+
     def label(self, doc_id, document_type="legal", confidence=0.8):
         return {
             "id": doc_id,
@@ -362,6 +391,27 @@ class SaveLabelsTests(unittest.TestCase):
         self.assertEqual(
             self.query("SELECT document_id FROM labels WHERE document_id IN %s", (self.IDS,)),
             [(self.IDS[1],)],
+        )
+
+    def test_a_copy_retired_by_its_raw_document_in_the_same_batch_is_not_labeled(self):
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO documents (id, source_url, crawl_id, status, document_type)"
+                " VALUES (%s, 'https://example.org/c.docx', 'CC-MAIN-TEST', 'uploaded', 'legal')",
+                (self.COPY,),
+            )
+            cur.execute(
+                "INSERT INTO document_corrections (raw_id, corrected_id, status, served_at)"
+                " VALUES (%s, %s, 'corrected', NOW())",
+                (self.IDS[0], self.COPY),
+            )
+        self.assertEqual(self.save([self.label(self.IDS[0]), self.label(self.COPY)]), 1)
+        self.assertEqual(
+            self.query(
+                "SELECT document_id FROM labels WHERE document_id IN %s",
+                ((self.IDS[0], self.COPY),),
+            ),
+            [(self.IDS[0],)],
         )
 
     def test_labeling_a_document_records_when(self):

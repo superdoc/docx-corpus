@@ -1,9 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { type CrawlDeps, ScrapeInterrupted, type scrape } from "@docx-corpus/scraper";
 import { filterMissingShards, runCdxFilter } from "./commands/cdx-filter";
+import { runCrawls } from "./commands/crawls";
 import { retryKind } from "./commands/extract";
 import { parseCrawlSpec, parseFetchFlags, runScrape } from "./commands/scrape";
 import { parseFlags, positiveInt } from "./flags";
+import { version } from "./package.json";
 
 describe("filterMissingShards", () => {
   const shard = (n: number) => `cc-index/collections/C/indexes/cdx-0000${n}.gz`;
@@ -43,6 +45,54 @@ describe("runCdxFilter", () => {
         await expect(runCdxFilter(flags)).rejects.toThrow("unset R2_ENDPOINT to filter crawls");
       }
     } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+});
+
+describe("runCrawls", () => {
+  test("the header names the CLI version", async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "localhost",
+      fetch: () =>
+        new Response(
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>bucket</Name><IsTruncated>false</IsTruncated></ListBucketResult>`,
+          { headers: { "content-type": "application/xml" } },
+        ),
+    });
+    const keys = [
+      "CLOUDFLARE_ACCOUNT_ID",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+      "R2_BUCKET_NAME",
+      "R2_ENDPOINT",
+    ];
+    const saved = keys.map((k) => [k, process.env[k]] as const);
+    for (const k of keys) delete process.env[k];
+    Object.assign(process.env, {
+      R2_ACCESS_KEY_ID: "key",
+      R2_SECRET_ACCESS_KEY: "secret",
+      R2_BUCKET_NAME: "bucket",
+      R2_ENDPOINT: `http://localhost:${server.port}`,
+    });
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    const exit = spyOn(process, "exit").mockImplementation((code): never => {
+      throw new Error(`exit ${code}`);
+    });
+    try {
+      await expect(runCrawls([])).rejects.toThrow("exit 0");
+      expect(lines[0]).toBe(`\ndocx-corpus v${version}\n`);
+    } finally {
+      exit.mockRestore();
+      log.mockRestore();
+      await server.stop(true);
       for (const [k, v] of saved) {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;

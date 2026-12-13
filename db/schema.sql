@@ -128,7 +128,6 @@ CREATE TABLE IF NOT EXISTS extractions (
 CREATE INDEX IF NOT EXISTS idx_extractions_extractor_document_id
   ON extractions(extractor, document_id) WHERE status = 'error';
 
-
 -- One row per inspected documents/{raw_id}.docx for the pre-477d1b9 WARC
 -- trailing-bytes bug. The corrected bytes were stored at
 -- documents/{corrected_id}.docx and then copied over documents/{raw_id}.docx,

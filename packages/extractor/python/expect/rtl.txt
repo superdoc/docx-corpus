@@ -1,0 +1,90 @@
+{
+ "success": true,
+ "text": "مرحبا بالعالم\nשלום עולם Latinmix\n",
+ "wordCount": 5,
+ "charCount": 33,
+ "tableCount": 0,
+ "imageCount": 0,
+ "language": "unknown",
+ "languageConfidence": 0.0,
+ "extraction": {
+  "schema_name": "DoclingDocument",
+  "version": "1.9.0",
+  "name": "rtl",
+  "origin": {
+   "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "binary_hash": 5464551575287930601,
+   "filename": "rtl.docx"
+  },
+  "furniture": {
+   "self_ref": "#/furniture",
+   "children": [],
+   "content_layer": "furniture",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "body": {
+   "self_ref": "#/body",
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    },
+    {
+     "$ref": "#/texts/1"
+    }
+   ],
+   "content_layer": "body",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+   {
+    "self_ref": "#/texts/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "مرحبا بالعالم",
+    "text": "مرحبا بالعالم"
+   },
+   {
+    "self_ref": "#/texts/1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "שלום עולם Latinmix",
+    "text": "שלום עולם Latinmix"
+   }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+ },
+ "pageCount": null,
+ "sectionCount": 1,
+ "facets": {
+  "hasTrackedChanges": false,
+  "hasMergedCells": false,
+  "hasNestedTables": false,
+  "hasContentControls": false,
+  "hasFields": false,
+  "hasTextBoxes": false,
+  "hasFootnotes": false,
+  "hasComments": false,
+  "hasRtl": true,
+  "hasEquations": false,
+  "isProtected": false
+ },
+ "docProps": {},
+ "extractor": "docxir/1.0.0"
+}

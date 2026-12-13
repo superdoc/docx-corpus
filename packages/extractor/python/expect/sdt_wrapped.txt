@@ -1,0 +1,254 @@
+{
+ "success": true,
+ "text": "Sdtblockone\nSdtblocktwo\nPlainmiddle\nName: Sdtrunvalue end\nSdtcellvalue\tPlaincell\nSdtrowvalue\tRowtwo\n",
+ "wordCount": 10,
+ "charCount": 100,
+ "tableCount": 1,
+ "imageCount": 0,
+ "language": "en",
+ "languageConfidence": 0.3239,
+ "extraction": {
+  "schema_name": "DoclingDocument",
+  "version": "1.9.0",
+  "name": "sdt_wrapped",
+  "origin": {
+   "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "binary_hash": 3169909289284945494,
+   "filename": "sdt_wrapped.docx"
+  },
+  "furniture": {
+   "self_ref": "#/furniture",
+   "children": [],
+   "content_layer": "furniture",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "body": {
+   "self_ref": "#/body",
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    },
+    {
+     "$ref": "#/texts/1"
+    },
+    {
+     "$ref": "#/texts/2"
+    },
+    {
+     "$ref": "#/texts/3"
+    },
+    {
+     "$ref": "#/tables/0"
+    }
+   ],
+   "content_layer": "body",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+   {
+    "self_ref": "#/texts/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Sdtblockone",
+    "text": "Sdtblockone"
+   },
+   {
+    "self_ref": "#/texts/1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Sdtblocktwo",
+    "text": "Sdtblocktwo"
+   },
+   {
+    "self_ref": "#/texts/2",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Plainmiddle",
+    "text": "Plainmiddle"
+   },
+   {
+    "self_ref": "#/texts/3",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Name: Sdtrunvalue end",
+    "text": "Name: Sdtrunvalue end"
+   }
+  ],
+  "pictures": [],
+  "tables": [
+   {
+    "self_ref": "#/tables/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "table",
+    "prov": [],
+    "captions": [],
+    "references": [],
+    "footnotes": [],
+    "data": {
+     "table_cells": [
+      {
+       "row_span": 1,
+       "col_span": 1,
+       "start_row_offset_idx": 0,
+       "end_row_offset_idx": 1,
+       "start_col_offset_idx": 0,
+       "end_col_offset_idx": 1,
+       "text": "Sdtcellvalue",
+       "column_header": false,
+       "row_header": false,
+       "row_section": false,
+       "fillable": false
+      },
+      {
+       "row_span": 1,
+       "col_span": 1,
+       "start_row_offset_idx": 0,
+       "end_row_offset_idx": 1,
+       "start_col_offset_idx": 1,
+       "end_col_offset_idx": 2,
+       "text": "Plaincell",
+       "column_header": false,
+       "row_header": false,
+       "row_section": false,
+       "fillable": false
+      },
+      {
+       "row_span": 1,
+       "col_span": 1,
+       "start_row_offset_idx": 1,
+       "end_row_offset_idx": 2,
+       "start_col_offset_idx": 0,
+       "end_col_offset_idx": 1,
+       "text": "Sdtrowvalue",
+       "column_header": false,
+       "row_header": false,
+       "row_section": false,
+       "fillable": false
+      },
+      {
+       "row_span": 1,
+       "col_span": 1,
+       "start_row_offset_idx": 1,
+       "end_row_offset_idx": 2,
+       "start_col_offset_idx": 1,
+       "end_col_offset_idx": 2,
+       "text": "Rowtwo",
+       "column_header": false,
+       "row_header": false,
+       "row_section": false,
+       "fillable": false
+      }
+     ],
+     "num_rows": 2,
+     "num_cols": 2,
+     "grid": [
+      [
+       {
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Sdtcellvalue",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "Plaincell",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       }
+      ],
+      [
+       {
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Sdtrowvalue",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "Rowtwo",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       }
+      ]
+     ]
+    },
+    "annotations": []
+   }
+  ],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+ },
+ "pageCount": null,
+ "sectionCount": 1,
+ "facets": {
+  "hasTrackedChanges": false,
+  "hasMergedCells": false,
+  "hasNestedTables": false,
+  "hasContentControls": true,
+  "hasFields": false,
+  "hasTextBoxes": false,
+  "hasFootnotes": false,
+  "hasComments": false,
+  "hasRtl": false,
+  "hasEquations": false,
+  "isProtected": false
+ },
+ "docProps": {},
+ "extractor": "docxir/1.0.0"
+}

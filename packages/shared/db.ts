@@ -55,18 +55,6 @@ interface DocumentRecord {
   removal_reason: string | null;
 }
 
-interface ExtractionData {
-  id: string;
-  word_count: number;
-  char_count: number;
-  table_count: number;
-  image_count: number;
-  language: string;
-  language_confidence: number;
-  extractor: string;
-  extracted_at?: string;
-}
-
 const TAKEDOWN_ROW = { id: text, source_url: text, status: nullable(oneOf(DOCUMENT_STATUSES)) };
 
 export interface ExtractionFacets {
@@ -178,8 +166,6 @@ export interface DbClient {
   recordExtraction(extraction: SuccessfulExtraction): Promise<void>;
   recordExtractionError(failure: FailedExtraction): Promise<void>;
   hasExtractionsTable(): Promise<boolean>;
-  updateExtraction(data: ExtractionData): Promise<void>;
-  updateExtractionError(id: string, error: string): Promise<void>;
   getUnextractedDocuments(limit?: number): Promise<{ id: string }[]>;
   getDocumentsWithExtractionErrors(
     errors: readonly string[],
@@ -194,7 +180,6 @@ export interface DbClient {
     byType: Record<string, number>;
   }>;
   getExtractionStats(): Promise<{ extracted: number; pending: number; errors: number }>;
-  hasExtractorColumn(): Promise<boolean>;
 
   getDownloadAccounts(days: number): Promise<DownloadAccount[]>;
 
@@ -558,31 +543,6 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       return row.present;
     },
 
-    async updateExtraction(data: ExtractionData) {
-      const extractedAt = data.extracted_at || new Date().toISOString();
-      await sql`
-        UPDATE documents SET
-          extracted_at = ${extractedAt},
-          word_count = ${data.word_count},
-          char_count = ${data.char_count},
-          table_count = ${data.table_count},
-          image_count = ${data.image_count},
-          language = ${data.language},
-          language_confidence = ${data.language_confidence},
-          extractor = ${data.extractor},
-          extraction_error = NULL
-        WHERE id = ${data.id}
-      `;
-    },
-
-    async updateExtractionError(id: string, error: string) {
-      await sql`
-        UPDATE documents SET
-          extraction_error = ${error}
-        WHERE id = ${id}
-      `;
-    },
-
     async getUnextractedDocuments(limit?: number) {
       return rows(
         "getUnextractedDocuments",
@@ -668,21 +628,6 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       );
       if (!stats) throw new Error("Extraction stats query returned no row");
       return stats;
-    },
-
-    async hasExtractorColumn() {
-      const [row] = rows(
-        "hasExtractorColumn",
-        { present: boolean },
-        await sql`
-          SELECT EXISTS (
-            SELECT FROM pg_attribute
-            WHERE attrelid = to_regclass('documents') AND attname = 'extractor' AND NOT attisdropped
-          ) AS present
-        `,
-      );
-      if (!row) throw new Error("Extractor column query returned no row");
-      return row.present;
     },
 
     async getDownloadAccounts(days) {

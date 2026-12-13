@@ -1,4 +1,4 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -6,6 +6,7 @@ import {
   type DbClient,
   DOCUMENTS_PREFIX,
   EXTRACTED_PREFIX,
+  type ExtractionFacets,
   formatProgress,
   type Storage,
   writeErrorLine,
@@ -20,6 +21,7 @@ import {
   timeoutMessage,
   WORKER_CRASHED,
   WORKER_NOT_INITIALIZED,
+  type ExtractionResponse,
   WorkerError,
   type WorkerFactory,
 } from "./worker";
@@ -27,11 +29,11 @@ import {
 export type ExtractDb = Pick<
   DbClient,
   | "getExtractionStats"
-  | "hasExtractorColumn"
+  | "hasExtractionsTable"
   | "getUnextractedDocuments"
   | "getDocumentsWithExtractionErrors"
-  | "updateExtraction"
-  | "updateExtractionError"
+  | "recordExtraction"
+  | "recordExtractionError"
 >;
 
 export interface Timeouts {
@@ -86,9 +88,9 @@ export async function processDirectory(
 ): Promise<void> {
   const { db, limit, retryErrors } = config;
 
-  if (!(await db.hasExtractorColumn())) {
+  if (!(await db.hasExtractionsTable())) {
     throw new ConfigError(
-      "documents has no extractor column. Run `corpus db migrate --apply` to apply migration 017, then extract again.",
+      "The database has no extractions table. Run `corpus db migrate --apply` to apply migration 019, then extract again.",
     );
   }
 
@@ -116,8 +118,7 @@ export async function processDirectory(
 
   writeLine(`Found ${documents.length} documents to extract`);
 
-  const tempDir = join(tmpdir(), `docx-extract-${Date.now()}`);
-  await mkdir(tempDir, { recursive: true });
+  const tempDir = await mkdtemp(join(tmpdir(), "docx-extract-"));
 
   let result: BatchResult;
   try {
@@ -152,6 +153,26 @@ type Attempt =
   | { kind: "abandoned" };
 
 class AttemptAbandoned extends Error {}
+
+type Success = Extract<ExtractionResponse, { success: true }>;
+
+function facetColumns({ facets: f }: Success): ExtractionFacets {
+  return {
+    has_tracked_changes: f.hasTrackedChanges,
+    has_merged_cells: f.hasMergedCells,
+    has_nested_tables: f.hasNestedTables,
+    has_content_controls: f.hasContentControls,
+    has_fields: f.hasFields,
+    has_text_boxes: f.hasTextBoxes,
+    has_footnotes: f.hasFootnotes,
+    has_comments: f.hasComments,
+    has_rtl: f.hasRtl,
+    has_equations: f.hasEquations,
+    is_protected: f.isProtected,
+  };
+}
+
+const UNKNOWN_LANGUAGE = "unknown";
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -250,22 +271,30 @@ async function processBatch(
       if (!result.success) {
         throw new Error(result.error || "Extraction failed");
       }
+      if (result.extractor !== worker.extractor) {
+        throw new Error(`${result.extractor} answered for ${worker.extractor}`);
+      }
 
       guard();
       await storage.write(`${EXTRACTED_PREFIX}/${doc.id}.txt`, result.text);
       guard();
       await storage.write(`${EXTRACTED_PREFIX}/${doc.id}.json`, JSON.stringify(result.extraction));
       guard();
-      await db.updateExtraction({
-        id: doc.id,
+      const detected = result.language && result.language !== UNKNOWN_LANGUAGE;
+      await db.recordExtraction({
+        document_id: doc.id,
+        extractor: worker.extractor,
+        extracted_at: new Date().toISOString(),
         word_count: result.wordCount,
         char_count: result.charCount,
         table_count: result.tableCount,
         image_count: result.imageCount,
-        language: result.language || "unknown",
-        language_confidence: result.languageConfidence || 0,
-        extractor: result.extractor,
-        extracted_at: new Date().toISOString(),
+        page_count: result.pageCount,
+        section_count: result.sectionCount,
+        language: detected ? result.language : null,
+        language_confidence: detected ? result.languageConfidence : null,
+        facets: facetColumns(result),
+        doc_props: result.docProps,
       });
       return result.wordCount;
     } finally {
@@ -294,7 +323,7 @@ async function processBatch(
     return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs / 1000) };
   };
 
-  const record = async (doc: { id: string }, outcome: Attempt) => {
+  const record = async (doc: { id: string }, extractor: string, outcome: Attempt) => {
     if (outcome.kind === "abandoned") {
       if (verbose) writeErrorLine(`  Abandoned: ${doc.id}: attempt did not stop after timing out`);
       return;
@@ -305,14 +334,21 @@ async function processBatch(
       return;
     }
     const saved = await within(
-      db.updateExtractionError(doc.id, outcome.error).then(
-        () => true,
-        (err) => {
-          if (verbose)
-            writeErrorLine(`  Could not record error for ${doc.id}: ${errorMessage(err)}`);
-          return false;
-        },
-      ),
+      db
+        .recordExtractionError({
+          document_id: doc.id,
+          extractor,
+          extracted_at: new Date().toISOString(),
+          error: outcome.error,
+        })
+        .then(
+          () => true,
+          (err) => {
+            if (verbose)
+              writeErrorLine(`  Could not record error for ${doc.id}: ${errorMessage(err)}`);
+            return false;
+          },
+        ),
       timeouts.errorWriteMs,
     );
     if (!saved) {
@@ -329,6 +365,7 @@ async function processBatch(
       while (worker && !fatal) {
         const doc = queue.shift();
         if (!doc) break;
+        const { extractor } = worker;
 
         let outcome = await attempt(doc, worker);
         if (outcome.kind === "worker-failed") {
@@ -342,7 +379,7 @@ async function processBatch(
         if (!workerUsable) {
           worker = await replace(worker);
         }
-        await record(doc, outcome);
+        await record(doc, extractor, outcome);
       }
     } finally {
       await worker?.stop().catch(() => {});

@@ -4,12 +4,15 @@
 Takes the time limit for each document, in seconds, as its only argument. Reads file paths
 from stdin, one per line, and writes one JSON line per document to stdout: the faithful text,
 its word and character counts, the table and image counts, the detected language, the document
-as a DoclingDocument, and the extractor's name and version. A document that fails after its
-time limit has passed is reported as timed out, in the same words as the worker's own timeout.
+as a DoclingDocument, its facets, page and section counts and document properties, and the
+extractor's name and version, which the initialized signal also carries. A document that fails
+after its time limit has passed is reported as timed out, in the same words as the worker's own
+timeout.
 """
 
 import hashlib
 import json
+import re
 import sys
 import time
 from importlib.metadata import version
@@ -23,6 +26,17 @@ from lingua import LanguageDetectorBuilder
 EXTRACTOR = f"docxir/{version('docxir')}"
 LANGUAGE_SAMPLE_CHARS = 2000
 LANGUAGE_MIN_CHARS = 50
+TRACKED_CHANGES = (
+    "ins",
+    "del",
+    "move_to",
+    "move_from",
+    "del_blocks",
+    "del_para_marks",
+    "ins_para_marks",
+    "del_rows",
+)
+DOC_PROPS = ("title", "application", "template", "attached_template")
 
 
 class LanguageDetector:
@@ -37,6 +51,55 @@ class LanguageDetector:
             return "unknown", 0.0
         top = values[0]
         return top.language.iso_code_639_1.name.lower(), round(top.value, 4)
+
+
+def has_merged_cells(node: Any) -> bool:
+    if isinstance(node, list):
+        return any(has_merged_cells(item) for item in node)
+    if not isinstance(node, dict):
+        return False
+    cells = node.get("cells")
+    if isinstance(cells, list) and any(
+        isinstance(cell, dict) and ("vm" in cell or "span" in cell) for cell in cells
+    ):
+        return True
+    return any(has_merged_cells(value) for value in node.values())
+
+
+def facets(ir: dict[str, Any]) -> dict[str, bool]:
+    stats = ir["stats"]
+    protection = ir["meta"].get("protection")
+
+    def counted(*keys: str) -> bool:
+        return any(stats.get(key, 0) for key in keys)
+
+    return {
+        "hasTrackedChanges": counted(*TRACKED_CHANGES),
+        "hasMergedCells": has_merged_cells(
+            [ir[key] for key in ("body", "parts", "footnotes", "endnotes", "comments")]
+        ),
+        "hasNestedTables": counted("nested_tables"),
+        "hasContentControls": counted("sdt"),
+        "hasFields": any(stats.get("fields", {}).values()),
+        "hasTextBoxes": counted("textboxes"),
+        "hasFootnotes": counted("footnotes", "endnotes"),
+        "hasComments": counted("comments"),
+        "hasRtl": counted("rtl_paragraphs"),
+        "hasEquations": counted("equations"),
+        "isProtected": bool(protection) and protection != "none",
+    }
+
+
+def page_count(ir: dict[str, Any]) -> int | None:
+    pages = ir["meta"].get("pages", "")
+    return int(pages) if pages.isdigit() and len(pages) <= 6 else None
+
+
+def doc_props(ir: dict[str, Any]) -> dict[str, str]:
+    props = {key: ir["meta"][key] for key in DOC_PROPS if ir["meta"].get(key)}
+    if "template" in props:
+        props["template"] = re.split(r"[\\/]", props["template"])[-1]
+    return props
 
 
 def extract(detector: LanguageDetector, path: Path, time_limit: float) -> dict[str, Any]:
@@ -56,6 +119,10 @@ def extract(detector: LanguageDetector, path: Path, time_limit: float) -> dict[s
         "language": language,
         "languageConfidence": confidence,
         "extraction": document.export_to_dict(),
+        "pageCount": page_count(ir),
+        "sectionCount": ir["stats"].get("sections", 0),
+        "facets": facets(ir),
+        "docProps": doc_props(ir),
         "extractor": EXTRACTOR,
     }
 
@@ -85,7 +152,7 @@ def main() -> None:
     time_limit = float(sys.argv[1])
     respond({"ready": True})
     detector = LanguageDetector()
-    respond({"initialized": True})
+    respond({"initialized": True, "extractor": EXTRACTOR})
 
     for line in sys.stdin:
         file_path = line.strip()

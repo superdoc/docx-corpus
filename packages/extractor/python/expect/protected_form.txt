@@ -1,0 +1,77 @@
+{
+ "success": true,
+ "text": "Protectedbody\n",
+ "wordCount": 1,
+ "charCount": 14,
+ "tableCount": 0,
+ "imageCount": 0,
+ "language": "unknown",
+ "languageConfidence": 0.0,
+ "extraction": {
+  "schema_name": "DoclingDocument",
+  "version": "1.9.0",
+  "name": "protected_form",
+  "origin": {
+   "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "binary_hash": 2238180840978080156,
+   "filename": "protected_form.docx"
+  },
+  "furniture": {
+   "self_ref": "#/furniture",
+   "children": [],
+   "content_layer": "furniture",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "body": {
+   "self_ref": "#/body",
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    }
+   ],
+   "content_layer": "body",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+   {
+    "self_ref": "#/texts/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Protectedbody",
+    "text": "Protectedbody"
+   }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+ },
+ "pageCount": 1,
+ "sectionCount": 1,
+ "facets": {
+  "hasTrackedChanges": false,
+  "hasMergedCells": false,
+  "hasNestedTables": false,
+  "hasContentControls": false,
+  "hasFields": false,
+  "hasTextBoxes": false,
+  "hasFootnotes": false,
+  "hasComments": false,
+  "hasRtl": false,
+  "hasEquations": false,
+  "isProtected": true
+ },
+ "docProps": {
+  "application": "Microsoft Office Word"
+ },
+ "extractor": "docxir/1.0.0"
+}

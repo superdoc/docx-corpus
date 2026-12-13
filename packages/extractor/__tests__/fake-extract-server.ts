@@ -13,7 +13,7 @@ if (process.argv[2] === "hang-on-start") {
 }
 
 out({ ready: true });
-out({ initialized: true });
+out({ initialized: true, extractor: "fake/1" });
 
 for await (const line of console) {
   const path = line.trim();
@@ -48,9 +48,25 @@ for await (const line of console) {
     charCount: 20,
     tableCount: 0,
     imageCount: 0,
+    pageCount: 2,
+    sectionCount: 1,
     language: "en",
     languageConfidence: 0.9,
     extraction: { name: "doc" },
+    facets: {
+      hasTrackedChanges: behavior === "tracked",
+      hasMergedCells: false,
+      hasNestedTables: false,
+      hasContentControls: false,
+      hasFields: false,
+      hasTextBoxes: false,
+      hasFootnotes: false,
+      hasComments: false,
+      hasRtl: false,
+      hasEquations: false,
+      isProtected: false,
+    },
+    docProps: { title: "Doc" },
     extractor: "fake/1",
   });
 }

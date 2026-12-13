@@ -19,6 +19,22 @@ export class WorkerError extends Error {
   override name = "WorkerError";
 }
 
+export const FACETS = [
+  "hasTrackedChanges",
+  "hasMergedCells",
+  "hasNestedTables",
+  "hasContentControls",
+  "hasFields",
+  "hasTextBoxes",
+  "hasFootnotes",
+  "hasComments",
+  "hasRtl",
+  "hasEquations",
+  "isProtected",
+] as const;
+
+export type Facets = Record<(typeof FACETS)[number], boolean>;
+
 export type ExtractionResponse =
   | {
       success: true;
@@ -27,14 +43,19 @@ export type ExtractionResponse =
       charCount: number;
       tableCount: number;
       imageCount: number;
+      pageCount: number | null;
+      sectionCount: number;
       language: string;
       languageConfidence: number;
       extraction: Record<string, unknown>;
+      facets: Facets;
+      docProps: Record<string, string>;
       extractor: string;
     }
   | { success: false; error: string };
 
 export interface ExtractionWorker {
+  readonly extractor: string;
   extract(filePath: string): Promise<ExtractionResponse>;
   stop(): Promise<void>;
 }
@@ -43,6 +64,31 @@ export type WorkerFactory = (signal?: AbortSignal) => Promise<ExtractionWorker>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseFacets(value: unknown): Facets | undefined {
+  if (!isRecord(value)) return undefined;
+  const facets: Partial<Facets> = {};
+  for (const name of FACETS) {
+    const flag = value[name];
+    if (typeof flag !== "boolean") return undefined;
+    facets[name] = flag;
+  }
+  return isComplete(facets) ? facets : undefined;
+}
+
+function isComplete(facets: Partial<Facets>): facets is Facets {
+  return FACETS.every((name) => facets[name] !== undefined);
+}
+
+function parseDocProps(value: unknown): Record<string, string> | undefined {
+  if (!isRecord(value)) return undefined;
+  const props: Record<string, string> = {};
+  for (const [key, prop] of Object.entries(value)) {
+    if (typeof prop !== "string") return undefined;
+    props[key] = prop;
+  }
+  return props;
 }
 
 function parseLine(line: string): Record<string, unknown> {
@@ -67,11 +113,15 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
     charCount,
     tableCount,
     imageCount,
+    pageCount,
+    sectionCount,
     language,
     languageConfidence,
     extraction,
     extractor,
   } = value;
+  const facets = parseFacets(value.facets);
+  const docProps = parseDocProps(value.docProps);
   if (
     value.success === true &&
     typeof text === "string" &&
@@ -79,9 +129,13 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
     typeof charCount === "number" &&
     typeof tableCount === "number" &&
     typeof imageCount === "number" &&
+    (typeof pageCount === "number" || pageCount === null) &&
+    typeof sectionCount === "number" &&
     typeof language === "string" &&
     typeof languageConfidence === "number" &&
     isRecord(extraction) &&
+    facets !== undefined &&
+    docProps !== undefined &&
     typeof extractor === "string"
   ) {
     return {
@@ -91,9 +145,13 @@ export function parseExtractionResponse(line: string): ExtractionResponse {
       charCount,
       tableCount,
       imageCount,
+      pageCount,
+      sectionCount,
       language,
       languageConfidence,
       extraction,
+      facets,
+      docProps,
       extractor,
     };
   }
@@ -116,6 +174,7 @@ async function* readLines(stream: ReadableStream<Uint8Array>): AsyncGenerator<st
 
 class PythonWorker implements ExtractionWorker {
   private readonly lines: AsyncGenerator<string>;
+  extractor = "";
 
   private constructor(private readonly proc: Bun.Subprocess<"pipe", "pipe", "inherit">) {
     this.lines = readLines(proc.stdout);
@@ -128,8 +187,8 @@ class PythonWorker implements ExtractionWorker {
     signal?.addEventListener("abort", cancel, { once: true });
     try {
       if (signal?.aborted) throw new WorkerError("Worker start was cancelled");
-      await worker.expectSignal("ready");
-      await worker.expectSignal("initialized");
+      await worker.expectReady();
+      worker.extractor = await worker.expectInitialized();
     } catch (err) {
       await worker.stop();
       throw err;
@@ -139,10 +198,21 @@ class PythonWorker implements ExtractionWorker {
     return worker;
   }
 
-  private async expectSignal(key: "ready" | "initialized"): Promise<void> {
-    if (parseLine(await this.readLine())[key] !== true) {
-      throw new WorkerError(`Python extractor did not signal ${key}`);
+  private async expectReady(): Promise<void> {
+    if (parseLine(await this.readLine()).ready !== true) {
+      throw new WorkerError("Python extractor did not signal ready");
     }
+  }
+
+  private async expectInitialized(): Promise<string> {
+    const signal = parseLine(await this.readLine());
+    if (signal.initialized !== true) {
+      throw new WorkerError("Python extractor did not signal initialized");
+    }
+    if (typeof signal.extractor !== "string") {
+      throw new WorkerError("Python extractor did not name itself when initialized");
+    }
+    return signal.extractor;
   }
 
   private async readLine(): Promise<string> {

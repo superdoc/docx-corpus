@@ -25,11 +25,14 @@ Storage is auto-selected based on environment:
   - With R2 credentials: reads from r2://documents/, writes to r2://extracted/
   - Without R2 credentials: reads from ./corpus/documents/, writes to ./corpus/extracted/
 
-Extraction progress is tracked in the database (extracted_at column). A document
-whose extraction fails is recorded with its error and skipped by later runs. If the
-Python worker crashes, the document is retried once on a fresh worker; if no worker
-can start, the run stops. The command exits non-zero when any document was left
-unprocessed.
+Each document's text and JSON go to extracted/{id}.txt and .json. The
+extractions table records each document's latest extraction: the extractor's
+name and version, its counts, language and facets, or its error. The documents
+table keeps the counts, language and extractor of the last successful one. A
+document whose extraction fails is recorded with its error and skipped by later
+runs. If the Python worker crashes, the document is retried once on a fresh
+worker; if no worker can start, the run stops. The command exits non-zero when
+any document was left unprocessed.
 
 Options
   --batch, -b <n>         Limit to n documents (default: all)

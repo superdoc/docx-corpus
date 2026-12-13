@@ -494,6 +494,15 @@ describe("cc-fetch's event", () => {
     expect(calls.puts).toEqual([]);
   });
 
+  test("answers the CLI's preflight, an empty batch, without reading anything", async () => {
+    const { deps, calls } = fakeDeps();
+    expect(await createHandler(deps)({ crawlId: "preflight", records: [] })).toEqual({
+      results: [],
+      throttles: 0,
+    });
+    expect(calls.gets).toEqual([]);
+  });
+
   test("returns only results the CLI reads back unchanged", async () => {
     const html = new TextEncoder().encode("<html>Not found</html>");
     const header = 'Content-Disposition: attachment; filename="a.docx"\r\n';

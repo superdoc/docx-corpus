@@ -159,7 +159,7 @@ describe("crawl completeness", () => {
     const delays: number[] = [];
     const replies = [403, 429, 200];
     const deps: CrawlDeps = {
-      ...fakeDeps({}, ["cdx-filtered/C/cdx-00000.jsonl"]),
+      ...fakeDeps({}, ["cdx-filtered/v2/C/cdx-00000.jsonl"]),
       fetch: async () => {
         const status = replies.shift() ?? 200;
         return status === 200 ? new Response(pathsFile("C", 1)) : new Response(null, { status });
@@ -190,7 +190,7 @@ describe("crawl completeness", () => {
     const ids = ["A", "B", "C", "D"];
     const deps = fakeDeps(
       Object.fromEntries(ids.map((id) => [id, 1])),
-      ids.map((id) => `cdx-filtered/${id}/cdx-00000.jsonl`),
+      ids.map((id) => `cdx-filtered/v2/${id}/cdx-00000.jsonl`),
     );
     let inFlight = 0;
     let most = 0;
@@ -246,7 +246,7 @@ describe("shard paths cache", () => {
   }
 
   test("fetches a published crawl's paths file once, then reads it from disk", async () => {
-    const { deps, fetched } = countingDeps([`cdx-filtered/${ID}/cdx-00000.jsonl`]);
+    const { deps, fetched } = countingDeps([`cdx-filtered/v2/${ID}/cdx-00000.jsonl`]);
     const first = await getCrawlCompleteness(ID, deps);
     const second = await getCrawlCompleteness(ID, deps);
     expect(second).toEqual(first);

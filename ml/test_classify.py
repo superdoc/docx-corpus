@@ -1,7 +1,8 @@
 """
 stdlib unittest tests for classify.py's pending query, error handling, text
 fetching, and label writes. The label write tests run only when
-TEST_DATABASE_URL is set; they insert and delete their own rows.
+TEST_DATABASE_URL is set, and refuse any database that is not local or
+named with "test"; they insert and delete their own rows.
 
 Run with:
   uv run --project ml --locked python -I ml/test_classify.py
@@ -21,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote, urlsplit
 
 import psycopg2
 
@@ -29,7 +31,46 @@ sys.path.insert(0, str(HERE))
 import classify  # noqa: E402
 import common  # noqa: E402
 
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def database_url_for_tests():
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        return None
+    parts = urlsplit(url)
+    if parts.hostname in LOCAL_HOSTS or "test" in unquote(parts.path).lower():
+        return url
+    raise ValueError(
+        f"TEST_DATABASE_URL points at {parts.hostname}{parts.path}. The tests delete rows,"
+        ' so use a local database or one whose name contains "test".'
+    )
+
+
+TEST_DATABASE_URL = database_url_for_tests()
+
+
+class DatabaseUrlForTestsTests(unittest.TestCase):
+    def url_for(self, value):
+        with mock.patch.dict(os.environ, {"TEST_DATABASE_URL": value}):
+            return database_url_for_tests()
+
+    def test_unset_skips_the_database_tests(self):
+        self.assertIsNone(self.url_for(""))
+
+    def test_local_or_test_named_databases_are_allowed(self):
+        for url in [
+            "postgres://postgres:postgres@localhost:5432/docx_corpus",
+            "postgres://u:p@127.0.0.1/docx_corpus",
+            "postgres://u:p@[::1]:5432/docx_corpus",
+            "postgres://u:p@db.example.com/docx_corpus_test",
+            "postgres://u:p@db.example.com/%54EST",
+        ]:
+            self.assertEqual(self.url_for(url), url)
+
+    def test_a_remote_database_without_test_in_its_name_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "db.example.com/docx_corpus"):
+            self.url_for("postgres://u:p@db.example.com/docx_corpus?sslmode=require")
 
 
 class PendingQueryTests(unittest.TestCase):

@@ -9,7 +9,7 @@ import {
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
-import { version } from "../package.json";
+import { version } from "../../../package.json";
 import { describeCompleteness } from "./cdx-filter";
 
 const HELP = `

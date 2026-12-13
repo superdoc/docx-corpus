@@ -16,7 +16,7 @@ import {
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
-import { version } from "../package.json";
+import { version } from "../../../package.json";
 
 const HELP = `
 corpus incoming - Find and delete staged files a stopped scrape left in incoming/

@@ -20,6 +20,7 @@ import {
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
+import { version } from "../package.json";
 
 const HELP = `
 corpus cdx-filter - Filter Common Crawl indexes for .docx URLs via Lambda
@@ -115,7 +116,7 @@ export async function runCdxFilter(args: string[]) {
   }
   const deps = r2CrawlDeps(r2);
 
-  header("docx-corpus", "cdx-filter");
+  header("docx-corpus", version);
 
   writeLine("Fetching crawl index from Common Crawl...");
   const allCrawlIds = await getAllCrawlIds();

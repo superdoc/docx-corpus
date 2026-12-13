@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { IncomingBucket } from "@docx-corpus/scraper";
 import { cleanIncoming, parseOlderThan, runIncoming } from "./commands/incoming";
+import { version } from "./package.json";
 
 const NOW = new Date("2026-12-12T12:00:00Z");
 const key = `incoming/${"b".repeat(64)}/00000000-0000-0000-0000-000000000001.docx`;
@@ -143,6 +144,16 @@ describe("runIncoming", () => {
       expect(deleted).toEqual([]);
       expect(output).toContain("2 (2.0 MB)");
       expect(output).toContain("Pass --delete to delete them");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("the header names the CLI version", async () => {
+    const { server } = fakeR2(objects);
+    try {
+      const { output } = await quietly(() => runIncoming([]));
+      expect(output.split("\n").slice(0, 3)).toEqual(["", `docx-corpus v${version}`, ""]);
     } finally {
       await server.stop(true);
     }

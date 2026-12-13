@@ -13,6 +13,7 @@ import {
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags, positiveInt } from "../flags";
+import { version } from "../package.json";
 
 const HELP = `
 corpus classify - Classify documents by type and topic
@@ -99,7 +100,7 @@ export async function runClassify(args: string[]) {
 
   try {
     const stats = await db.getClassificationStats(minWords);
-    header("docx-corpus", "classify");
+    header("docx-corpus", version);
     section("Current state");
     printStats(stats);
     blank();

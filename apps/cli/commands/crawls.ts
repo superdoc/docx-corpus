@@ -9,6 +9,7 @@ import {
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
+import { version } from "../package.json";
 import { describeCompleteness } from "./cdx-filter";
 
 const HELP = `
@@ -44,7 +45,7 @@ export async function runCrawls(args: string[]) {
     process.exit(1);
   }
 
-  header("docx-corpus", "crawls");
+  header("docx-corpus", version);
 
   const crawls = await listFilteredCrawls(r2CrawlDeps(r2));
 

@@ -16,6 +16,7 @@ import {
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
+import { version } from "../package.json";
 
 const HELP = `
 corpus incoming - Find and delete staged files a stopped scrape left in incoming/
@@ -100,7 +101,7 @@ export async function runIncoming(args: string[]) {
       "R2 credentials are required. Set CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY",
     );
   }
-  header("docx-corpus", "incoming");
+  header("docx-corpus", version);
   keyValue("Storage", describeR2(r2));
   blank();
   await cleanIncoming(r2IncomingBucketFor(r2), {

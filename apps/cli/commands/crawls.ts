@@ -22,6 +22,9 @@ Lists every Common Crawl index the cdx-filter Lambda has written to R2.
 A crawl is complete when every CDX shard Common Crawl lists for it has
 been filtered; complete crawls are ready to scrape. A partial crawl is
 missing shards: run 'corpus cdx-filter --crawl <id>' to filter them.
+Common Crawl's list of CDX shards for each crawl is fetched one crawl at
+a time and kept in $XDG_CACHE_HOME/docx-corpus/cc-index-paths (default
+~/.cache), so later runs only fetch the lists of new crawls.
 
 Options
   --help, -h    Show this help

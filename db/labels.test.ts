@@ -58,11 +58,65 @@ describe.skipIf(!url)("labels", () => {
     await expect(sql`UPDATE labels SET type = 'forms'`).rejects.toThrow(/append-only/);
   });
 
-  test("reject a confidence outside [0, 1] and a label with no axis", async () => {
-    await expect(insert("classifier", "legal", 1.5)).rejects.toThrow(/valid_confidences/);
-    await expect(sql`
-      INSERT INTO labels (document_id, labeler, taxonomy_version) VALUES ('doc-1', 'x', '2.0.0')
-    `).rejects.toThrow(/has_a_label/);
+  const insertRow = (columns: Record<string, string | number | null>) => {
+    const row = { document_id: "doc-1", labeler: "x", taxonomy_version: "2.0.0", ...columns };
+    return sql`INSERT INTO labels ${sql(row)}`;
+  };
+  const axes = ["type", "topic", "issuer"];
+
+  test("accept a label on every axis", async () => {
+    await insertRow({
+      type: "legal",
+      type_secondary: "forms",
+      type_confidence: 0.9,
+      topic: "finance",
+      topic_secondary: "general",
+      topic_confidence: 0,
+      issuer: "government",
+      issuer_secondary: "nonprofit",
+      issuer_confidence: 1,
+      confidence: 0,
+    });
+    const rows: unknown = await sql`SELECT count(*)::int AS n FROM labels`;
+    expect(rows).toEqual([{ n: 1 }]);
+  });
+
+  test("reject a label with no axis", async () => {
+    await expect(insertRow({})).rejects.toThrow(/has_a_label/);
+  });
+
+  test.each(["type_confidence", "topic_confidence", "issuer_confidence", "confidence"])(
+    "reject %s outside [0, 1]",
+    async (column) => {
+      for (const value of [-0.1, 1.5]) {
+        await expect(
+          insertRow({ type: "legal", topic: "finance", issuer: "government", [column]: value }),
+        ).rejects.toThrow(/valid_confidences/);
+      }
+    },
+  );
+
+  test.each(axes)("reject %s_secondary without a different primary", async (axis) => {
+    const other = axis === "type" ? "topic" : "type";
+    for (const primary of [null, "legal"]) {
+      await expect(
+        insertRow({ [other]: "finance", [axis]: primary, [`${axis}_secondary`]: "legal" }),
+      ).rejects.toThrow(/secondary_after_primary/);
+    }
+  });
+
+  test.each(axes)("reject %s_confidence without its code", async (axis) => {
+    const other = axis === "type" ? "topic" : "type";
+    await expect(insertRow({ [other]: "finance", [`${axis}_confidence`]: 0.5 })).rejects.toThrow(
+      /confidence_of_a_label/,
+    );
+  });
+
+  test("reject a blank labeler or taxonomy version", async () => {
+    await expect(insertRow({ type: "legal", labeler: "" })).rejects.toThrow(/named_labeler/);
+    await expect(insertRow({ type: "legal", taxonomy_version: "" })).rejects.toThrow(
+      /named_labeler/,
+    );
   });
 
   test("go with the document when it is deleted", async () => {

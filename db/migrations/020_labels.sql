@@ -45,11 +45,21 @@ CREATE TABLE IF NOT EXISTS labels (
     CONSTRAINT valid_confidences CHECK (
       type_confidence BETWEEN 0 AND 1 AND topic_confidence BETWEEN 0 AND 1
       AND issuer_confidence BETWEEN 0 AND 1 AND confidence BETWEEN 0 AND 1
-    )
+    ),
+    CONSTRAINT secondary_after_primary CHECK (
+      (type_secondary IS NULL OR (type IS NOT NULL AND type_secondary <> type))
+      AND (topic_secondary IS NULL OR (topic IS NOT NULL AND topic_secondary <> topic))
+      AND (issuer_secondary IS NULL OR (issuer IS NOT NULL AND issuer_secondary <> issuer))
+    ),
+    CONSTRAINT confidence_of_a_label CHECK (
+      (type_confidence IS NULL OR type IS NOT NULL)
+      AND (topic_confidence IS NULL OR topic IS NOT NULL)
+      AND (issuer_confidence IS NULL OR issuer IS NOT NULL)
+    ),
+    CONSTRAINT named_labeler CHECK (labeler <> '' AND taxonomy_version <> '')
 );
 
 CREATE INDEX IF NOT EXISTS idx_labels_document_id ON labels(document_id);
-CREATE INDEX IF NOT EXISTS idx_labels_labeler_taxonomy_version ON labels(labeler, taxonomy_version);
 
 CREATE OR REPLACE FUNCTION reject_label_update()
 RETURNS trigger LANGUAGE plpgsql AS $$

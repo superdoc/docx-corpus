@@ -33,7 +33,7 @@ const width = (share: number) => `width:${(share * 100).toFixed(2)}%`;
 const browseAt = (min: number) => `${routes.browse()}?min_confidence=${min}`;
 
 const title = 'Quality · docx-corpus';
-const description = 'Validation rules, deduplication, classification confidence distribution, and known limitations.';
+const description = 'How docx-corpus validates and deduplicates files, how much of the corpus each classifier confidence threshold keeps, and known limitations.';
 ---
 
 <WidePageLayout
@@ -69,14 +69,14 @@ const description = 'Validation rules, deduplication, classification confidence 
             <li class="retention-row baseline">
               <span class="threshold">All scores</span>
               <span class="track"><span class="fill"></span></span>
-              <span class="kept">100%</span>
+              <span class="kept"><span class="visually-hidden"> keeps </span>100%<span class="visually-hidden"> of labeled records</span></span>
             </li>
             {thresholds.map((t) => (
               <li>
                 <a class="retention-row" href={browseAt(t.min)}>
-                  <span class="threshold">≥ {t.min.toFixed(1)}</span>
+                  <span class="threshold"><span class="visually-hidden">Minimum confidence </span>≥ {t.min.toFixed(1)}</span>
                   <span class="track"><span class="fill" style={width(t.share)}></span></span>
-                  <span class="kept">≈{percent(t.share)}</span>
+                  <span class="kept"><span class="visually-hidden"> keeps </span>≈{percent(t.share)}<span class="visually-hidden"> of labeled records</span></span>
                 </a>
               </li>
             ))}
@@ -87,7 +87,7 @@ const description = 'Validation rules, deduplication, classification confidence 
           <h3>How to read the score</h3>
           <p>Each record takes the lower of its type and topic confidence scores. Higher thresholds keep fewer records.</p>
           <p class="caution"><span class="mark" aria-hidden="true"></span>Use confidence to rank records. A score of 0.8 does not establish 80% accuracy.</p>
-          <a href={routes.classification()}>How the classifiers work →</a>
+          <a href={routes.classification()}>How the classifiers work <span aria-hidden="true">→</span></a>
         </div>
       </div>
     </section>
@@ -123,7 +123,7 @@ const description = 'Validation rules, deduplication, classification confidence 
         <li>
           <h3>Reuse rights</h3>
           <p>The dataset license covers metadata. Copyright for each original document remains with its author.</p>
-          <a class="limit-link" href={`${routes.home()}#citation`}>View licenses →</a>
+          <a class="limit-link" href={`${routes.home()}#citation`}>View licenses <span aria-hidden="true">→</span></a>
         </li>
       </ul>
     </section>
@@ -131,7 +131,7 @@ const description = 'Validation rules, deduplication, classification confidence 
     <section class="checks" aria-labelledby="checks-title">
       <div class="checks-head">
         <h2 id="checks-title">File quality checks</h2>
-        <a href="https://github.com/superdoc/docx-corpus">Inspect the pipeline ↗</a>
+        <a href="https://github.com/superdoc/docx-corpus">Inspect the pipeline <span aria-hidden="true">↗</span></a>
       </div>
       <div class="check-cards">
         <div class="check">
@@ -189,6 +189,14 @@ const description = 'Validation rules, deduplication, classification confidence 
   }
   li {
     margin: 0;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .mark {
     flex-shrink: 0;

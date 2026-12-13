@@ -12,8 +12,9 @@ import {
   loadStorage,
   writeErrorLine,
   writeLine,
+  positiveInt,
 } from "@docx-corpus/shared";
-import { parseFlags, positiveInt } from "../flags";
+import { parseFlags } from "../flags";
 
 const HELP = `
 corpus extract - Extract text from DOCX files with docxir

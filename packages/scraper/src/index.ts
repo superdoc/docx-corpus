@@ -7,7 +7,11 @@ export {
   type SendCdxInvoke,
 } from "./commoncrawl/cdx-filter";
 export { lambdaSource } from "./commoncrawl/cc-fetch";
-export { CDX_FILTER_VERSION, type CdxFilterResponse } from "./commoncrawl/cdx-filter-protocol";
+export {
+  CDX_FILTER_VERSION,
+  type CdxFilterResponse,
+  isCrawlId,
+} from "./commoncrawl/cdx-filter-protocol";
 export {
   type CrawlCompleteness,
   type CrawlDeps,

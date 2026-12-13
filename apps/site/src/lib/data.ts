@@ -255,14 +255,14 @@ async function countBy<C extends FacetColumn>(
         FROM documents
         WHERE ${catalog} AND ${col(where.column)} = ${where.value} AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
-        ORDER BY count DESC
+        ORDER BY count DESC, id
       `
       : await sql`
         SELECT ${col(column)} AS id, COUNT(*)::int AS count
         FROM documents
         WHERE ${catalog} AND ${col(column)} IS NOT NULL
         GROUP BY ${col(column)}
-        ORDER BY count DESC
+        ORDER BY count DESC, id
       `,
     isIdCount,
     "facet count",
@@ -309,7 +309,7 @@ async function getSamples(column: FacetColumn, value: string, limit: number) {
            classification_confidence AS confidence
     FROM documents
     WHERE ${catalog} AND ${col(column)} = ${value} AND ${col(other(column))} IS NOT NULL
-    ORDER BY classification_confidence DESC NULLS LAST
+    ORDER BY classification_confidence DESC NULLS LAST, id
     LIMIT ${limit}
   `;
   return checkRows(rows, isSampleDocument, "sample document");
@@ -347,7 +347,7 @@ async function getLanguagesForFacet(
       FROM documents
       WHERE ${catalog} AND ${col(column)} = ${value}
       GROUP BY 1
-      ORDER BY count DESC
+      ORDER BY count DESC, code
       LIMIT ${limit}
     `,
     sql`

@@ -476,6 +476,12 @@ describe("runBackfill", () => {
     }
   }
 
+  test("rejects a --from that is not a crawl ID before reading any config", async () => {
+    await expect(runBackfill(["--from", "../CC-MAIN-2026-08"])).rejects.toThrow(
+      new ConfigError('--from got an invalid crawl ID "../CC-MAIN-2026-08"'),
+    );
+  });
+
   test("refuses an R2_ENDPOINT, since the Lambdas write to their own bucket", async () => {
     await withEnv(
       {

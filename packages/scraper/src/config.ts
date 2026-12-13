@@ -1,4 +1,11 @@
-import { ConfigError, loadDatabaseUrl, loadR2Config, type R2Config } from "@docx-corpus/shared";
+import {
+  ConfigError,
+  loadDatabaseUrl,
+  loadR2Config,
+  positiveInt,
+  type R2Config,
+} from "@docx-corpus/shared";
+import { isCrawlId } from "./commoncrawl/cdx-filter-protocol";
 
 export interface Config {
   crawl: {
@@ -18,36 +25,24 @@ export interface Config {
   r2: R2Config | null;
 }
 
-type Env = Record<string, string | undefined>;
-
 const MAX_TIMEOUT_MS = 2_147_483_647;
-
-export function positiveIntEnv(
-  env: Env,
-  name: string,
-  fallback: number,
-  max = Number.POSITIVE_INFINITY,
-): number {
-  const value = env[name];
-  if (value === undefined || value === "") return fallback;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 1) {
-    throw new ConfigError(`${name} must be a positive integer, got "${value}"`);
-  }
-  if (n > max) throw new ConfigError(`${name} must be at most ${max}, got "${value}"`);
-  return n;
-}
 
 export function loadConfig(): Config {
   const env = process.env;
+  const positiveIntEnv = (name: string, fallback: number, max?: number): number =>
+    positiveInt(env[name] || undefined, name, max) ?? fallback;
+  const crawlId = env.CRAWL_ID || "";
+  if (crawlId && !isCrawlId(crawlId)) {
+    throw new ConfigError(`CRAWL_ID got an invalid crawl ID "${crawlId}"`);
+  }
   return {
     crawl: {
-      id: env.CRAWL_ID || "",
-      concurrency: positiveIntEnv(env, "CONCURRENCY", 1),
-      rateLimitRps: positiveIntEnv(env, "RATE_LIMIT_RPS", 2),
-      maxRps: positiveIntEnv(env, "MAX_RPS", 5),
-      minRps: positiveIntEnv(env, "MIN_RPS", 1),
-      timeoutMs: positiveIntEnv(env, "TIMEOUT_MS", 45000, MAX_TIMEOUT_MS),
+      id: crawlId,
+      concurrency: positiveIntEnv("CONCURRENCY", 1),
+      rateLimitRps: positiveIntEnv("RATE_LIMIT_RPS", 2),
+      maxRps: positiveIntEnv("MAX_RPS", 5),
+      minRps: positiveIntEnv("MIN_RPS", 1),
+      timeoutMs: positiveIntEnv("TIMEOUT_MS", 45000, MAX_TIMEOUT_MS),
     },
     storage: {
       localPath: env.STORAGE_PATH || "./corpus",

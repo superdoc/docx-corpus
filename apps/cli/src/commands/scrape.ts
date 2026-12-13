@@ -1,18 +1,25 @@
-import { getCrawlIds, loadConfig, ScrapeInterrupted, scrape } from "@docx-corpus/scraper";
-import { ConfigError, writeErrorLine } from "@docx-corpus/shared";
-import { parseFlags, positiveInt } from "../flags";
+import {
+  getCrawlIds,
+  isCrawlId,
+  loadConfig,
+  ScrapeInterrupted,
+  scrape,
+} from "@docx-corpus/scraper";
+import { ConfigError, writeErrorLine, positiveInt } from "@docx-corpus/shared";
+import { parseFlags } from "../flags";
 import { version } from "../../../../package.json";
 
 export type CrawlSpec = { count: number } | { ids: string[] };
 
 export function parseCrawlSpec(value: string): CrawlSpec {
   if (/^\d+$/.test(value)) return { count: parseInt(value, 10) };
-  return {
-    ids: value
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0),
-  };
+  const ids = value
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  const invalid = ids.find((id) => !isCrawlId(id));
+  if (invalid !== undefined) throw new ConfigError(`--crawl got an invalid crawl ID "${invalid}"`);
+  return { ids };
 }
 
 const HELP = `

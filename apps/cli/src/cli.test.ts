@@ -5,6 +5,7 @@ import {
   ScrapeInterrupted,
   type scrape,
 } from "@docx-corpus/scraper";
+import { ConfigError } from "@docx-corpus/shared";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { filterMissingShards, runCdxFilter } from "./commands/cdx-filter";
@@ -12,7 +13,7 @@ import { runClassify } from "./commands/classify";
 import { runCrawls } from "./commands/crawls";
 import { retryKind } from "./commands/extract";
 import { parseCrawlSpec, parseFetchFlags, runScrape } from "./commands/scrape";
-import { parseFlags, positiveInt } from "./flags";
+import { parseFlags } from "./flags";
 import { version } from "../../../package.json";
 
 const testUrl = testDatabaseUrl() ?? "";
@@ -51,6 +52,12 @@ describe("filterMissingShards", () => {
 });
 
 describe("runCdxFilter", () => {
+  test("rejects a --crawl that is not a crawl ID before reading any config", async () => {
+    await expect(runCdxFilter(["--crawl", "../CC-MAIN-2026-08"])).rejects.toThrow(
+      new ConfigError('--crawl got an invalid crawl ID "../CC-MAIN-2026-08"'),
+    );
+  });
+
   test("refuses to queue the Lambda when R2_ENDPOINT points at another store", async () => {
     const env = {
       R2_ACCESS_KEY_ID: "key",
@@ -187,6 +194,12 @@ describe("parseCrawlSpec", () => {
   test("a list of only commas has no IDs", () => {
     expect(parseCrawlSpec(",,,")).toEqual({ ids: [] });
   });
+
+  test("rejects an ID that is not a crawl ID", () => {
+    expect(() => parseCrawlSpec("CC-MAIN-2025-51,CC MAIN")).toThrow(
+      new ConfigError('--crawl got an invalid crawl ID "CC MAIN"'),
+    );
+  });
 });
 
 describe("parseFetchFlags", () => {
@@ -233,19 +246,6 @@ describe("parseFlags", () => {
 
   test("reports multi-line parseArgs errors on one line", () => {
     expect(() => parseFlags(["--crawl", "--force"], "", options)).toThrow(/^[^\n]*$/);
-  });
-});
-
-describe("positiveInt", () => {
-  test("parses positive integers and passes through an absent value", () => {
-    expect(positiveInt("50", "--batch")).toBe(50);
-    expect(positiveInt(undefined, "--batch")).toBeUndefined();
-  });
-
-  test("rejects empty, zero, negatives, and non-numbers", () => {
-    for (const value of ["", "0", "-1", "abc", "1.5"]) {
-      expect(() => positiveInt(value, "--batch")).toThrow("--batch must be a positive integer");
-    }
   });
 });
 

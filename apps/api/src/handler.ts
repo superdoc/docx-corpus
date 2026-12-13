@@ -290,7 +290,7 @@ function withHeaders(response: Response, origin: string, isHead: boolean): Respo
   headers.set("Access-Control-Allow-Origin", origin);
   headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Content-Type");
-  headers.set("Access-Control-Expose-Headers", "Link");
+  headers.set("Access-Control-Expose-Headers", "Link, Content-Disposition");
   const vary = response.headers.get("Vary");
   headers.set("Vary", vary ? `Origin, ${vary}` : "Origin");
   return new Response(isHead ? null : response.body, { status: response.status, headers });
@@ -391,17 +391,17 @@ async function handleStats(query: QueryFn): Promise<Response> {
     query(`
       SELECT document_type AS id, COUNT(*)::int AS count
       FROM documents WHERE ${CATALOG}
-      GROUP BY document_type ORDER BY count DESC
+      GROUP BY document_type ORDER BY count DESC, id
     `),
     query(`
       SELECT document_topic AS id, COUNT(*)::int AS count
       FROM documents WHERE ${CATALOG} AND document_topic IS NOT NULL
-      GROUP BY document_topic ORDER BY count DESC
+      GROUP BY document_topic ORDER BY count DESC, id
     `),
     query(`
       SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
       FROM documents WHERE ${UPLOADED}
-      GROUP BY 1 ORDER BY count DESC LIMIT 20
+      GROUP BY 1 ORDER BY count DESC, code LIMIT 20
     `),
   ]);
 
@@ -494,19 +494,19 @@ async function handleDocuments(
     query(
       `SELECT document_type AS id, COUNT(*)::int AS count
        FROM documents WHERE ${typeFacet.where}
-       GROUP BY document_type ORDER BY count DESC`,
+       GROUP BY document_type ORDER BY count DESC, id`,
       typeFacet.params,
     ),
     query(
       `SELECT document_topic AS id, COUNT(*)::int AS count
        FROM documents WHERE ${topicFacet.where} AND document_topic IS NOT NULL
-       GROUP BY document_topic ORDER BY count DESC`,
+       GROUP BY document_topic ORDER BY count DESC, id`,
       topicFacet.params,
     ),
     query(
       `SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
        FROM documents WHERE ${langFacet.where}
-       GROUP BY 1 ORDER BY count DESC LIMIT 20`,
+       GROUP BY 1 ORDER BY count DESC, code LIMIT 20`,
       langFacet.params,
     ),
   ]);

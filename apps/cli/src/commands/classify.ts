@@ -12,8 +12,9 @@ import {
   section,
   writeErrorLine,
   writeLine,
+  positiveInt,
 } from "@docx-corpus/shared";
-import { parseFlags, positiveInt } from "../flags";
+import { parseFlags } from "../flags";
 import { version } from "../../../../package.json";
 
 const HELP = `

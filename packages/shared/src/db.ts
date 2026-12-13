@@ -1,5 +1,6 @@
 import { SQL } from "bun";
 import { CATALOG, UPLOADED } from "./document-sets";
+import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
 
 const DOCUMENT_STATUSES = ["uploaded", "failed", "duplicate", "removed"] as const;
@@ -515,7 +516,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
             char_count = ${e.char_count},
             table_count = ${e.table_count},
             image_count = ${e.image_count},
-            language = ${e.language ?? "unknown"},
+            language = ${e.language ?? UNKNOWN_LANGUAGE},
             language_confidence = ${e.language_confidence ?? 0},
             extractor = ${e.extractor},
             extraction_error = NULL

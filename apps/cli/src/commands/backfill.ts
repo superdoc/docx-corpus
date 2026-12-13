@@ -7,6 +7,7 @@ import {
   getAllCrawlIds,
   getCrawlCompleteness,
   type InvokeCdxShard,
+  isCrawlId,
   lambdaInvoker,
   loadConfig,
   processStopSignals,
@@ -22,11 +23,12 @@ import {
   createDb,
   formatDuration,
   header,
+  positiveInt,
   writeErrorLine,
   writeLine,
 } from "@docx-corpus/shared";
 import { isRecord } from "@docx-corpus/shared/is-record";
-import { parseFlags, positiveInt } from "../flags";
+import { parseFlags } from "../flags";
 import { version } from "../../../../package.json";
 import { filterMissingShards } from "./cdx-filter";
 
@@ -496,6 +498,9 @@ export async function runBackfill(
   const filterConcurrency = positiveInt(flags["filter-concurrency"], "--filter-concurrency") ?? 5;
   const invocations = positiveInt(flags["lambda-concurrency"], "--lambda-concurrency") ?? 5;
   const { region } = flags;
+  if (flags.from !== undefined && !isCrawlId(flags.from)) {
+    throw new ConfigError(`--from got an invalid crawl ID "${flags.from}"`);
+  }
 
   const config = loadConfig();
   const { r2 } = config;

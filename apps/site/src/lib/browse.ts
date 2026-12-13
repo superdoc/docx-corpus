@@ -40,6 +40,11 @@ export function createBrowse(
   let latestRequest = 0;
   let latestFailed = false;
   let facetsDrawn = false;
+  let corpusFacets: Facets | null = null;
+
+  function showCorpusFacetsIfNoneDrawn(): void {
+    if (corpusFacets && latestFailed && !facetsDrawn) view.showFacets(corpusFacets, filters);
+  }
 
   async function loadDocuments(): Promise<void> {
     const request = ++latestRequest;
@@ -56,6 +61,7 @@ export function createBrowse(
       if (request !== latestRequest) return;
       latestFailed = true;
       view.showDocumentsError();
+      showCorpusFacetsIfNoneDrawn();
     }
   }
 
@@ -90,9 +96,9 @@ export function createBrowse(
     async start() {
       view.showSkeletons();
       view.showLoading();
-      const [stats] = await Promise.all([api.stats(), loadDocuments()]);
-      const stillSkeletons = latestFailed && !facetsDrawn;
-      if (stats && (stillSkeletons || !hasActiveFilters(filters))) view.showFacets(stats, filters);
+      [corpusFacets] = await Promise.all([api.stats(), loadDocuments()]);
+      if (corpusFacets && !hasActiveFilters(filters)) view.showFacets(corpusFacets, filters);
+      else showCorpusFacetsIfNoneDrawn();
     },
   };
 }

@@ -206,3 +206,23 @@ test("/stats does not replace facets an earlier filtered response drew when a la
   expect(view.calls).toContain("error");
   expect(view.shownFacets).toEqual([FILTERED]);
 });
+
+test("a replacement request that fails after /stats arrived still replaces the skeleton facets", async () => {
+  const { promise: original, resolve: resolveOriginal } = Promise.withResolvers<DocumentsPage>();
+  const { promise: replacement, reject: rejectReplacement } =
+    Promise.withResolvers<DocumentsPage>();
+  const { api } = fakeApi(Promise.resolve(CORPUS), ({ filters }) =>
+    filters.topic ? original : replacement,
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, { ...NONE, type: "legal", topic: "finance" });
+  const started = browse.start();
+  browse.clear("topic");
+  resolveOriginal(page(30));
+  await started;
+  expect(view.shownFacets).toEqual([]);
+  rejectReplacement(new Error("HTTP 500"));
+  await Bun.sleep(0);
+  expect(view.calls).toContain("error");
+  expect(view.shownFacets).toEqual([CORPUS]);
+});

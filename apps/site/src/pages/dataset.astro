@@ -25,7 +25,7 @@ const fields = [
   { name: 'language', type: 'ISO 639-1', description: 'Language detected by Lingua, or unknown.' },
   { name: 'word_count', type: 'int', description: 'Number of words in the extracted text.' },
   { name: 'confidence', type: 'float', description: 'Lower of the type and topic confidence scores.' },
-  { name: 'url', type: 'string', description: 'Direct URL for the original .docx file.' },
+  { name: 'url', type: 'string', description: 'Download URL for the .docx file on docxcorp.us.' },
 ];
 
 const title = 'Dataset · docx-corpus';
@@ -35,7 +35,7 @@ const structuredData = {
   '@context': 'https://schema.org',
   '@type': 'Dataset',
   name: 'docx-corpus',
-  description: `The largest open corpus of classified Word documents. ${fmt(labeled)} real .docx files from the public web, classified into ${types.length} document types and ${topics.length} topics across ${languages} languages.`,
+  description: `The largest open corpus of classified Word documents. ${fmt(total)} real .docx files from the public web in ${languages} languages, ${fmt(labeled)} of them classified into ${types.length} document types and ${topics.length} topics.`,
   url: absoluteUrl(routes.dataset()),
   license: 'https://opendatacommons.org/licenses/by/1-0/',
   creator: { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' },

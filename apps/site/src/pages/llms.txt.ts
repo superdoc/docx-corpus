@@ -15,7 +15,7 @@ export const GET: APIRoute = async () => {
 
 The largest open corpus of classified Word documents. ${stats.totalClassified.toLocaleString()} real .docx files from the public web, classified into ${types.length} document types and ${topics.length} topics across ${stats.languageCount} languages. Built for document processing research, NLP benchmarking, and training models that work with real-world Word documents.
 
-Documents are classified using fine-tuned XLM-RoBERTa text classifiers. See ${absoluteUrl(routes.classification())} for full methodology and ${absoluteUrl(routes.quality())} for the confidence distribution.
+Documents are classified using fine-tuned XLM-RoBERTa text classifiers. See ${absoluteUrl(routes.classification())} for full methodology and ${absoluteUrl(routes.quality())} for confidence thresholds and known limitations.
 
 Built by [SuperDoc](https://superdoc.dev), the open source DOCX Editor and Agent SDK for reviewing, filling, and editing documents.
 
@@ -34,7 +34,7 @@ If DOCXCORPUS_KEY isn't set and the task needs more than 100 files, ask the user
 
 - [Dataset](${absoluteUrl(routes.dataset())}): schema, coverage, access methods, license
 - [Classification](${absoluteUrl(routes.classification())}): taxonomy, model, training procedure
-- [Quality](${absoluteUrl(routes.quality())}): validation, dedup, confidence distribution, known limitations
+- [Quality](${absoluteUrl(routes.quality())}): validation, dedup, confidence thresholds, known limitations
 - [Download](${absoluteUrl(routes.download())}): Hugging Face, REST API, manifest, code examples
 - [Keys](${absoluteUrl(routes.keys())}): free download keys for bulk .docx downloads
 

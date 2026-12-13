@@ -227,7 +227,7 @@ async function runBackfill(args: string[], deps: DbDeps) {
 export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
   if (args[0] === "backfill-served-sha256") return runBackfill(args.slice(1), deps);
   if (args[0] === "repair-extraction") {
-    await runRepairExtraction(args.slice(1));
+    await runRepairExtraction(args.slice(1), { databaseUrl: deps.databaseUrl, log: deps.log });
     return;
   }
   if (args[0] !== "migrate") {

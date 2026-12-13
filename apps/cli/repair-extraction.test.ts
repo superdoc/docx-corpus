@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
+import { runDb } from "./commands/db";
 import { runRepairExtraction } from "./commands/repair-extraction";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
@@ -69,6 +70,16 @@ describe.skipIf(!url)("corpus db repair-extraction", () => {
       "Documents with both extracted_at and extraction_error: 0",
       "Cleared extraction_error on 0 documents.",
     ]);
+  });
+
+  test("corpus db repair-extraction runs against the database and log it is given", async () => {
+    await runDb(["repair-extraction"], {
+      databaseUrl: () => url,
+      migrationsDir: "",
+      runFile: async () => {},
+      log: (line) => output.push(line),
+    });
+    expect(output[0]).toBe("Documents with both extracted_at and extraction_error: 3");
   });
 
   test("--batch must be a positive integer", async () => {

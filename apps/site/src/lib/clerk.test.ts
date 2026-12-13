@@ -8,7 +8,7 @@ import {
   oauthReturnUrl,
   sendEmailCode,
   startOAuth,
-} from "../apps/site/src/lib/clerk.ts";
+} from "./clerk.ts";
 
 class FakeScript extends EventTarget {
   async = false;

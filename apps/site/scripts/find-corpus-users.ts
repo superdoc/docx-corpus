@@ -1,4 +1,4 @@
-import { corpusUsers } from "../apps/site/src/lib/corpus-users";
+import { corpusUsers } from "../src/lib/corpus-users";
 
 type Hit = {
   source: string;

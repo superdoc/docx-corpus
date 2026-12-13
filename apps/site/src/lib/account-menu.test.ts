@@ -1,11 +1,11 @@
 import { beforeEach, expect, test } from "bun:test";
-import { ACCOUNT_CHANGE_EVENT, ACCOUNT_STORAGE_KEY } from "../apps/site/src/lib/account.ts";
+import { ACCOUNT_CHANGE_EVENT, ACCOUNT_STORAGE_KEY } from "./account.ts";
 import {
   SIGN_OUT_FAILED,
   type SignOutClient,
   setupAccountMenu,
   signOutEverywhere,
-} from "../apps/site/src/lib/account-menu.ts";
+} from "./account-menu.ts";
 
 class FakeNode extends EventTarget {
   children: FakeNode[] = [];

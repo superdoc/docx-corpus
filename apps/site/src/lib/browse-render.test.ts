@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { BrowseDocument, LanguageFacet } from "../apps/site/src/lib/browse-api.ts";
+import type { BrowseDocument, LanguageFacet } from "./browse-api.ts";
 import {
   activeFiltersHtml,
   barWidth,
@@ -15,7 +15,7 @@ import {
   tableHtml,
   taxonomyGridHtml,
   truncHash,
-} from "../apps/site/src/lib/browse-render.ts";
+} from "./browse-render.ts";
 
 const DOC: BrowseDocument = {
   id: "0123456789abcdef",

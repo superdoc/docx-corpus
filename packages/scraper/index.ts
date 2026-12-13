@@ -1,9 +1,12 @@
 export {
   type CdxFilterInvocation,
+  cdxFilterInvoker,
   type InvokeCdxShard,
   invokeCdxFilter,
   lambdaInvoker,
+  type SendCdxInvoke,
 } from "./commoncrawl/cdx-filter";
+export { CDX_FILTER_VERSION, type CdxFilterResponse } from "./commoncrawl/cdx-filter-protocol";
 export {
   type CrawlCompleteness,
   type CrawlDeps,

@@ -1,57 +1,165 @@
-import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import {
+  InvocationType,
+  InvokeCommand,
+  LambdaClient,
+  type LambdaClientConfig,
+} from "@aws-sdk/client-lambda";
+import { ConfigError } from "@docx-corpus/shared";
+import { isAuthError, lambdaErrorMessage } from "../fatal-errors";
+import { backoffDelay, sleep } from "../retry";
+import {
+  CDX_FILTER_FUNCTION,
+  CDX_FILTER_VERSION,
+  type CdxFilterRequest,
+  type CdxFilterResponse,
+  filteredShardKey,
+  isCdxFilterResponse,
+} from "./cdx-filter-protocol";
 
-export type InvokeCdxShard = (payload: { cdxPath: string; crawlId: string }) => Promise<void>;
+const LAMBDA_REQUEST_TIMEOUT_MS = 16 * 60_000;
 
-export function lambdaInvoker(region = "us-east-1"): InvokeCdxShard {
-  const lambda = new LambdaClient({ region });
-  return async (payload) => {
-    const { StatusCode } = await lambda.send(
-      new InvokeCommand({
-        FunctionName: "cdx-filter",
-        InvocationType: InvocationType.Event,
-        Payload: JSON.stringify(payload),
-      }),
-    );
-    if (StatusCode !== 202) throw new Error(`Lambda returned status ${StatusCode}`);
+export type InvokeCdxShard = (request: CdxFilterRequest) => Promise<CdxFilterResponse>;
+
+export type SendCdxInvoke = (
+  command: InvokeCommand,
+) => Promise<{ StatusCode?: number; FunctionError?: string; Payload?: Uint8Array }>;
+
+const redeploy = (functionName: string, detail: string) =>
+  new ConfigError(
+    `The deployed ${functionName} Lambda is not filter version ${CDX_FILTER_VERSION}: ${detail}. ` +
+      `Deploy it with 'bun run --cwd apps/cdx-filter deploy', then re-run.`,
+  );
+
+export function cdxFilterInvoker(
+  send: SendCdxInvoke,
+  functionName = CDX_FILTER_FUNCTION,
+): InvokeCdxShard {
+  return async (request) => {
+    let response: Awaited<ReturnType<SendCdxInvoke>>;
+    try {
+      response = await send(
+        new InvokeCommand({
+          FunctionName: functionName,
+          InvocationType: InvocationType.RequestResponse,
+          Payload: JSON.stringify(request),
+        }),
+      );
+    } catch (err) {
+      if (isAuthError(err)) {
+        throw new ConfigError(
+          `AWS refused to run the ${functionName} Lambda: ${err instanceof Error ? err.message : String(err)}. ` +
+            `Check that the AWS credentials in use can invoke ${functionName} in the --region you passed.`,
+          { cause: err },
+        );
+      }
+      throw err;
+    }
+    const { StatusCode, FunctionError, Payload } = response;
+    const payload = Payload ? new TextDecoder().decode(Payload) : "";
+    if (FunctionError) {
+      const message = lambdaErrorMessage(payload);
+      if (/^[A-Z0-9_]+ is not set$/.test(message)) {
+        throw new ConfigError(`The ${functionName} Lambda is misconfigured: ${message}`);
+      }
+      throw new Error(`${functionName} Lambda failed: ${message}`);
+    }
+    if (StatusCode !== 200) throw new Error(`${functionName} Lambda returned status ${StatusCode}`);
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      parsed = undefined;
+    }
+    if (!isCdxFilterResponse(parsed)) {
+      throw redeploy(functionName, `it returned ${payload.slice(0, 200)}`);
+    }
+    const expectedKey = filteredShardKey(request.crawlId, request.cdxPath);
+    if (parsed.filterVersion !== CDX_FILTER_VERSION || parsed.outputKey !== expectedKey) {
+      throw redeploy(
+        functionName,
+        `it reported version ${parsed.filterVersion} and wrote ${parsed.outputKey}`,
+      );
+    }
+    return parsed;
   };
 }
 
+export function cdxFilterLambdaClient(
+  config: LambdaClientConfig,
+  requestTimeout = LAMBDA_REQUEST_TIMEOUT_MS,
+): LambdaClient {
+  return new LambdaClient({
+    maxAttempts: 1,
+    ...config,
+    requestHandler: {
+      requestTimeout,
+      throwOnRequestTimeout: true,
+      httpsAgent: { maxSockets: Infinity },
+    },
+  });
+}
+
+export function lambdaInvoker(region = "us-east-1"): InvokeCdxShard {
+  const lambda = cdxFilterLambdaClient({ region });
+  return cdxFilterInvoker((command) => lambda.send(command));
+}
+
 export interface CdxFilterInvocation {
-  queued: string[];
+  filtered: CdxFilterResponse[];
   failed: { path: string; error: string }[];
 }
+
+export interface InvokeCdxFilterOptions {
+  invoke: InvokeCdxShard;
+  concurrency?: number;
+  attempts?: number;
+  maxBackoffMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  onProgress?: (done: number, total: number) => void;
+}
+
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export async function invokeCdxFilter(
   crawlId: string,
   shardPaths: string[],
-  options: { invoke: InvokeCdxShard; concurrency?: number },
+  options: InvokeCdxFilterOptions,
 ): Promise<CdxFilterInvocation> {
   const concurrency = options.concurrency || 10;
-  const result: CdxFilterInvocation = { queued: [], failed: [] };
+  const attempts = options.attempts || 3;
+  const wait = options.sleep ?? sleep;
+  const result: CdxFilterInvocation = { filtered: [], failed: [] };
+  const queue = [...shardPaths];
+  let fatal: { error: unknown } | undefined;
 
-  for (let i = 0; i < shardPaths.length; i += concurrency) {
-    const batch = shardPaths.slice(i, i + concurrency);
-    const settled = await Promise.allSettled(
-      batch.map((cdxPath) => options.invoke({ cdxPath, crawlId })),
-    );
-    batch.forEach((path, j) => {
-      const outcome = settled[j];
-      if (!outcome) throw new Error(`No invocation outcome for ${path}`);
-      if (outcome.status === "fulfilled") {
-        result.queued.push(path);
-      } else {
-        const reason: unknown = outcome.reason;
-        result.failed.push({
-          path,
-          error: reason instanceof Error ? reason.message : String(reason),
-        });
+  const filterShard = async (cdxPath: string) => {
+    for (let attempt = 0; !fatal; attempt++) {
+      try {
+        result.filtered.push(await options.invoke({ cdxPath, crawlId }));
+        return;
+      } catch (err) {
+        if (err instanceof ConfigError) {
+          fatal ??= { error: err };
+          return;
+        }
+        if (attempt + 1 >= attempts) {
+          result.failed.push({ path: cdxPath, error: errorMessage(err) });
+          return;
+        }
+        await wait(backoffDelay(attempt, options.maxBackoffMs ?? 60_000));
       }
-    });
-    process.stdout.write(
-      `\r  Invoked ${result.queued.length + result.failed.length}/${shardPaths.length} lambdas`,
-    );
-  }
-  if (shardPaths.length > 0) process.stdout.write("\n");
+    }
+  };
 
+  const worker = async () => {
+    for (let path = queue.shift(); path !== undefined && !fatal; path = queue.shift()) {
+      await filterShard(path);
+      options.onProgress?.(result.filtered.length + result.failed.length, shardPaths.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, shardPaths.length) }, worker));
+
+  if (fatal) throw fatal.error;
   return result;
 }

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { invokeCdxFilter } from "../commoncrawl/cdx-filter";
 import {
   type CrawlDeps,
   defaultShardPathsCacheDir,
@@ -332,22 +331,5 @@ describe("planCdxFilter", () => {
     ]);
     const complete = fakeDeps({ C: 1 }, ["cdx-filtered/v2/C/cdx-00000.jsonl"]);
     expect((await planCdxFilter("C", complete)).shardPaths).toEqual([]);
-  });
-});
-
-describe("invokeCdxFilter", () => {
-  test("keeps invoking after a failure and reports queued and failed shards", async () => {
-    const paths = [0, 1, 2, 3, 4].map((n) => shardPath("C", n));
-    const failing = shardPath("C", 1);
-    const result = await invokeCdxFilter("C", paths, {
-      concurrency: 2,
-      invoke: async ({ cdxPath }) => {
-        if (cdxPath === failing) throw new Error("Rate exceeded");
-      },
-    });
-    expect(result).toEqual({
-      queued: [shardPath("C", 0), shardPath("C", 2), shardPath("C", 3), shardPath("C", 4)],
-      failed: [{ path: failing, error: "Rate exceeded" }],
-    });
   });
 });

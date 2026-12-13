@@ -44,6 +44,22 @@ export function isAuthError(err: unknown): boolean {
   return AUTH_MESSAGE.test(message);
 }
 
+export function lambdaErrorMessage(payload: string): string {
+  try {
+    const parsed: unknown = JSON.parse(payload);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "errorMessage" in parsed &&
+      typeof parsed.errorMessage === "string" &&
+      parsed.errorMessage
+    ) {
+      return parsed.errorMessage;
+    }
+  } catch {}
+  return payload || "no error message";
+}
+
 export function lambdaAuthError(err: unknown, functionName: string) {
   const { message } = nameAndMessage(err);
   return new ConfigError(

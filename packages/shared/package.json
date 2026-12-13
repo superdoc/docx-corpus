@@ -5,6 +5,7 @@
   "exports": {
     ".": "./index.ts",
     "./download-keys": "./download-keys.ts",
+    "./language": "./language.ts",
     "./taxonomy": "./taxonomy.ts",
     "./neon": "./neon.ts",
     "./rows": "./rows.ts",

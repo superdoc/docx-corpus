@@ -1,4 +1,9 @@
 import {
+  KNOWN_LANGUAGE_SQL,
+  LANGUAGE_CODE_SQL,
+  UNKNOWN_LANGUAGE,
+} from "@docx-corpus/shared/language";
+import {
   type DocumentType,
   isDocumentType,
   isTopic,
@@ -1137,7 +1142,7 @@ anchors AS (
 candidates AS MATERIALIZED (
   SELECT id, original_filename AS filename, lower(original_filename) AS lowered,
          document_type AS type, document_topic AS topic,
-         COALESCE(NULLIF(language, ''), 'unknown') AS language, word_count,
+         ${LANGUAGE_CODE_SQL} AS language, word_count,
          classification_confidence::float8 AS confidence
   FROM documents, anchors
   WHERE status = 'uploaded' AND document_type IS NOT NULL
@@ -1165,7 +1170,7 @@ corpus AS (
 totals AS (
   SELECT slug,
          COUNT(*)::int AS total,
-         (COUNT(DISTINCT language) FILTER (WHERE language <> 'unknown'))::int AS languages,
+         (COUNT(DISTINCT language) FILTER (WHERE ${KNOWN_LANGUAGE_SQL}))::int AS languages,
          (COUNT(*) FILTER (WHERE language = 'en'))::int AS english,
          (COUNT(*) FILTER (WHERE word_count > 0))::int AS measured,
          percentile_disc(ARRAY[0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY word_count)
@@ -1394,7 +1399,7 @@ export function publishedSlices(slices: readonly ExampleSlice[]): ExampleSlice[]
 const LANGUAGE_NAMES = new Intl.DisplayNames(["en"], { type: "language" });
 
 export function languageName(code: string): string {
-  if (code === "unknown") return "Unknown";
+  if (code === UNKNOWN_LANGUAGE) return "Unknown";
   try {
     return LANGUAGE_NAMES.of(code) ?? code;
   } catch {

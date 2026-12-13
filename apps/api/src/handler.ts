@@ -7,6 +7,12 @@ import {
   signDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
 import {
+  KNOWN_LANGUAGE_SQL,
+  LANGUAGE_CODE_SQL,
+  languageCodeIsSql,
+  UNKNOWN_LANGUAGE,
+} from "@docx-corpus/shared/language";
+import {
   DOCUMENT_TYPES,
   type DocumentType,
   isDocumentType,
@@ -50,7 +56,7 @@ interface DocumentRow {
   filename: string | null;
   document_type: DocumentType;
   document_topic: Topic | null;
-  language: string | null;
+  language: string;
   word_count: number | null;
   classification_confidence: number | null;
 }
@@ -103,7 +109,7 @@ function isDocumentRow(value: unknown): value is DocumentRow {
     isStringOrNull(value.filename) &&
     isDocumentType(value.document_type) &&
     (value.document_topic === null || isTopic(value.document_topic)) &&
-    isStringOrNull(value.language) &&
+    typeof value.language === "string" &&
     isNumberOrNull(value.word_count) &&
     isNumberOrNull(value.classification_confidence)
   );
@@ -163,7 +169,7 @@ const LANG_NAMES: Record<string, string> = {
 
 const CACHE_CONTROL = "public, max-age=3600";
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
-const LANG_PATTERN = /^(?:[a-z]{2}|unknown)$/;
+const LANG_PATTERN = new RegExp(`^(?:[a-z]{2}|${UNKNOWN_LANGUAGE})$`);
 const MAX_PAGE = 100_000;
 const MAX_LIMIT = 100;
 const R2_BASE = "https://docxcorp.us/documents/";
@@ -243,7 +249,7 @@ function parseFilters(params: URLSearchParams): Filters {
   const lang = params.get("lang");
   if (lang) {
     if (!LANG_PATTERN.test(lang)) {
-      throw new InvalidParameter("lang", 'a two-letter ISO 639-1 code or "unknown"');
+      throw new InvalidParameter("lang", `a two-letter ISO 639-1 code or "${UNKNOWN_LANGUAGE}"`);
     }
     filters.lang = lang;
   }
@@ -383,7 +389,7 @@ async function handleStats(query: QueryFn): Promise<Response> {
     query(`
       SELECT
         COUNT(*)::int AS total,
-        COUNT(DISTINCT language) FILTER (WHERE language IS NOT NULL)::int AS languages,
+        COUNT(DISTINCT language) FILTER (WHERE ${KNOWN_LANGUAGE_SQL})::int AS languages,
         ROUND(AVG(classification_confidence)::numeric, 2)::float AS avg_confidence,
         COUNT(*) FILTER (WHERE document_type IS NOT NULL)::int AS classified
       FROM documents
@@ -400,17 +406,9 @@ async function handleStats(query: QueryFn): Promise<Response> {
       GROUP BY document_topic ORDER BY count DESC
     `),
     query(`
-      SELECT
-        COALESCE(NULLIF(language, 'unknown'), 'unknown') AS code,
-        SUM(count)::int AS count
-      FROM (
-        SELECT COALESCE(language, 'unknown') AS language, COUNT(*) AS count
-        FROM documents WHERE status = 'uploaded'
-        GROUP BY language
-      ) sub
-      GROUP BY COALESCE(NULLIF(language, 'unknown'), 'unknown')
-      ORDER BY count DESC
-      LIMIT 20
+      SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
+      FROM documents WHERE status = 'uploaded'
+      GROUP BY 1 ORDER BY count DESC LIMIT 20
     `),
   ]);
 
@@ -458,29 +456,21 @@ async function handleStats(query: QueryFn): Promise<Response> {
   );
 }
 
-const FILTER_COLUMNS = [
-  ["type", "document_type"],
-  ["topic", "document_topic"],
-  ["lang", "language"],
-] as const;
-
 function buildFilters(
   filters: Filters,
-  exclude?: (typeof FILTER_COLUMNS)[number][0],
+  exclude?: "type" | "topic" | "lang",
 ): { where: string; params: unknown[]; paramIndex: number } {
   const conditions: string[] = ["status = 'uploaded'", "document_type IS NOT NULL"];
   const params: unknown[] = [];
+  const bind = (value: unknown) => `$${params.push(value)}`;
 
-  for (const [key, column] of FILTER_COLUMNS) {
-    const value = key === exclude ? undefined : filters[key];
-    if (value) {
-      params.push(value);
-      conditions.push(`${column} = $${params.length}`);
-    }
+  if (filters.type && exclude !== "type") conditions.push(`document_type = ${bind(filters.type)}`);
+  if (filters.topic && exclude !== "topic") {
+    conditions.push(`document_topic = ${bind(filters.topic)}`);
   }
+  if (filters.lang && exclude !== "lang") conditions.push(languageCodeIsSql(filters.lang, bind));
   if (filters.minConfidence) {
-    params.push(filters.minConfidence);
-    conditions.push(`classification_confidence >= $${params.length}`);
+    conditions.push(`classification_confidence >= ${bind(filters.minConfidence)}`);
   }
 
   return { where: conditions.join(" AND "), params, paramIndex: params.length + 1 };
@@ -501,7 +491,8 @@ async function handleDocuments(
     query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
     query(
       `SELECT id, served_sha256 AS sha256, original_filename AS filename, document_type,
-              document_topic, language, word_count, classification_confidence
+              document_topic, ${LANGUAGE_CODE_SQL} AS language, word_count,
+              classification_confidence
        FROM documents WHERE ${where}
        ORDER BY classification_confidence DESC NULLS LAST, id
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
@@ -520,10 +511,9 @@ async function handleDocuments(
       topicFacet.params,
     ),
     query(
-      `SELECT COALESCE(NULLIF(language, 'unknown'), 'unknown') AS code, COUNT(*)::int AS count
+      `SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
        FROM documents WHERE ${langFacet.where}
-       GROUP BY COALESCE(NULLIF(language, 'unknown'), 'unknown')
-       ORDER BY count DESC LIMIT 20`,
+       GROUP BY 1 ORDER BY count DESC LIMIT 20`,
       langFacet.params,
     ),
   ]);

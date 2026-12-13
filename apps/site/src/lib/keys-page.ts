@@ -175,6 +175,9 @@ function fillAnswers(clerk: Clerk, account: Account | null): void {
     `input[name="building"][value="${account?.building ?? ""}"]`,
   );
   if (choice) choice.checked = true;
+  const email = account?.email ?? clerk.user?.primaryEmailAddress?.emailAddress ?? "";
+  element("answers-email").textContent = email;
+  element("answers-account").hidden = email === "";
 }
 
 function renderKeys(
@@ -188,18 +191,19 @@ function renderKeys(
   for (const key of data.keys) {
     const row = body.insertRow();
     const prefix = row.insertCell();
-    prefix.className = "mono";
+    prefix.className = "key-cell";
     prefix.textContent = `${key.prefix}_…`;
     row.insertCell().textContent = key.created_at.slice(0, 10);
     row.insertCell().textContent = key.last_used_on ?? "—";
     const status = row.insertCell();
     if (key.revoked_at) {
+      row.className = "revoked";
       status.textContent = `Revoked ${key.revoked_at.slice(0, 10)}`;
       continue;
     }
     const revoke = document.createElement("button");
     revoke.type = "button";
-    revoke.className = "link-button";
+    revoke.className = "revoke-button";
     revoke.textContent = "Revoke";
     revoke.setAttribute("aria-label", `Revoke ${key.prefix}`);
     revoke.addEventListener("click", async () => {
@@ -221,7 +225,18 @@ function renderKeys(
   }
   element("keys-empty").hidden = data.keys.length > 0;
   const active = data.keys.filter((key) => !key.revoked_at).length;
-  elementOf("create-key", HTMLButtonElement).disabled = active >= data.max_active_keys;
+  const full = active >= data.max_active_keys;
+  elementOf("create-key", HTMLButtonElement).disabled = full;
+  element("keys-meter").replaceChildren(
+    ...Array.from({ length: data.max_active_keys }, (_, index) => {
+      const segment = document.createElement("span");
+      if (index < active) segment.className = "on";
+      return segment;
+    }),
+  );
+  element("keys-count").textContent =
+    `${active} of ${data.max_active_keys} active keys` +
+    (full ? ". Revoke one to create another." : "");
   element("signed-in-as").textContent = data.account?.email ?? "";
 }
 

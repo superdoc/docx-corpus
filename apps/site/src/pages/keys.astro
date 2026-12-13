@@ -1,5 +1,6 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
+import CodeCard from '../components/CodeCard.astro';
 import { routes } from '../lib/routes';
 
 const title = 'Download keys · docx-corpus';
@@ -12,151 +13,978 @@ const BUILDING = [
   ['internal_tooling', 'Internal tooling'],
   ['other', 'Something else'],
 ] as const;
+
+const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=keys';
 ---
 
-<WidePageLayout
-  title={title}
-  description={description}
-  canonicalPath={routes.keys()}
-  active="download"
-  crumb={[{ name: 'Home', path: routes.home() }, { name: 'Download', path: routes.download() }, { name: 'Keys' }]}
->
-  <div class="hero">
-    <div class="kicker">Access</div>
-    <h1>Free download keys</h1>
-    <p class="sub">Without a key, you can download 100 .docx files a day. Sign in to get a free key that lifts the limit. The metadata and the API stay open without one.</p>
-    <p class="byline">docx-corpus is built by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=keys">SuperDoc</a>, the DOCX Editor and Agent SDK. Keys tell us who uses the corpus.</p>
+<WidePageLayout title={title} description={description} canonicalPath={routes.keys()} bare>
+  <div class="page">
+    <section class="keys-app" aria-label="Download keys">
+      <div class="intro">
+        <svg class="intro-icon" width="45" height="45" viewBox="0 0 42 42" aria-hidden="true"><circle cx="14" cy="14" r="10"></circle><circle cx="12" cy="12" r="2.5"></circle><path d="M21 21L37 37M28 28L33 23M33 33L38 28"></path></svg>
+        <h1>Free download keys</h1>
+        <p class="lede">A free key lifts the limit of 100 Word file downloads per day. You can have up to five active keys.</p>
+        <p class="intro-note">Metadata, the public API and Hugging Face remain open without signing in.</p>
+        <a class="text-link" href={routes.download()}>Read the download guide <span aria-hidden="true">→</span></a>
+      </div>
+
+      <div class="signin-card">
+        <div class="card-head">
+          <span class="label">Email sign-in</span>
+          <h2>Get or manage your keys</h2>
+          <p>We'll send a six-digit sign-in code to your email address.</p>
+        </div>
+
+        <div id="keys-loading" class="card-state">
+          <p class="status-line"><span class="pulse" aria-hidden="true"></span>Loading sign-in…</p>
+          <noscript><p class="status-line">This page needs JavaScript to sign you in.</p></noscript>
+        </div>
+
+        <div id="keys-unavailable" class="card-state" hidden>
+          <p class="problem"><span class="mark" aria-hidden="true"></span><span id="unavailable-reason"></span></p>
+          <p class="card-foot">If this keeps happening, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
+        </div>
+
+        <div id="keys-signin" class="card-state" hidden>
+          <form id="email-form" class="stack-form">
+            <div class="field">
+              <label for="email">Email</label>
+              <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@company.com" />
+            </div>
+            <div id="clerk-captcha"></div>
+            <button type="submit" class="button arrow">Email me a code</button>
+          </form>
+          <form id="code-form" class="stack-form" hidden>
+            <p class="code-sent">Enter the six-digit code we sent to <strong id="code-email"></strong>.</p>
+            <div class="field">
+              <label for="code">Code</label>
+              <input id="code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
+            </div>
+            <button type="submit" class="button arrow">Continue</button>
+            <button type="button" id="change-email" class="link-button">Use another email</button>
+          </form>
+          <p id="signin-error" class="error" role="alert"></p>
+          <p class="card-foot">Before your first key, we'll ask what you're building. This helps <a href={superdoc}>SuperDoc</a> understand who uses the corpus.</p>
+        </div>
+      </div>
+
+      <div id="keys-answers" class="wide answers" hidden>
+        <div class="answers-aside">
+          <span class="label">Account details</span>
+          <h1>About you</h1>
+          <p id="answers-intro" class="aside-lede">Tell us what you're building to create your first download key. SuperDoc uses your answers to understand who uses the corpus.</p>
+          <p id="answers-account" class="account" hidden><span>Signed in as</span><span id="answers-email" class="email"></span></p>
+          <p class="once-note"><span class="mark" aria-hidden="true"></span>Your new key will appear once. Save it when you create it. We store only a hash.</p>
+        </div>
+        <form id="answers-form" class="answers-form">
+          <div class="field-row">
+            <div class="field">
+              <label for="name">Name <span class="optional">(optional)</span></label>
+              <input id="name" name="name" autocomplete="name" maxlength="200" />
+            </div>
+            <div class="field">
+              <label for="company">Company or organization <span class="optional">(optional)</span></label>
+              <input id="company" name="company" autocomplete="organization" maxlength="200" />
+            </div>
+          </div>
+          <fieldset class="choices">
+            <legend>What are you building?</legend>
+            {BUILDING.map(([value, label]) => (
+              <label class="choice"><input type="radio" name="building" value={value} required />{label}</label>
+            ))}
+          </fieldset>
+          <div class="field">
+            <label for="building_note">Anything to add? <span class="optional">(optional)</span></label>
+            <textarea id="building_note" name="building_note" rows="3" maxlength="500"></textarea>
+          </div>
+          <label class="choice opt-in"><input type="checkbox" name="contact_opt_in" />SuperDoc may email me about what I'm building.</label>
+          <div class="form-actions">
+            <button type="submit" id="answers-submit" class="button arrow">Get my key</button>
+            <button type="button" id="answers-cancel" class="link-button" hidden>Cancel</button>
+          </div>
+          <p id="answers-error" class="error" role="alert"></p>
+        </form>
+      </div>
+
+      <div id="keys-keys" class="wide manage" hidden>
+        <div class="manage-head">
+          <div class="manage-title">
+            <h1>Your download keys</h1>
+            <p class="account-line">
+              <span>Signed in as <span id="signed-in-as"></span></span>
+              <span class="sep" aria-hidden="true">/</span>
+              <button type="button" id="edit-answers" class="link-button">Change your answers</button>
+              <span class="sep" aria-hidden="true">/</span>
+              <button type="button" id="sign-out" class="link-button">Sign out</button>
+            </p>
+          </div>
+          <button type="button" id="create-key" class="button">
+            <svg class="icon" width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2V16M2 9H16"></path></svg>
+            Create another key
+          </button>
+        </div>
+
+        <div id="new-key" class="reveal" hidden>
+          <div class="reveal-copy">
+            <h2><span class="mark" aria-hidden="true"></span>Your new key</h2>
+            <p>Copy it now. We store only a hash, so this page can't show it again.</p>
+          </div>
+          <div class="reveal-key">
+            <div class="key-box">
+              <code id="new-key-value"></code>
+              <button type="button" id="copy-key" class="button">Copy key</button>
+            </div>
+            <span id="copy-status" class="copy-status" role="status"></span>
+            <pre class="export">export DOCXCORPUS_KEY=<span data-key-example></span></pre>
+          </div>
+        </div>
+
+        <div class="key-list">
+          <div class="table-scroll">
+            <table class="key-table">
+              <thead><tr><th scope="col">Key</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col" class="action-head">Action</th></tr></thead>
+              <tbody id="keys-rows"></tbody>
+            </table>
+          </div>
+          <p id="keys-empty" class="empty" hidden>You have no keys yet. Create one to lift the daily limit.</p>
+          <div class="list-foot">
+            <div class="usage">
+              <span id="keys-meter" class="meter" aria-hidden="true"></span>
+              <span id="keys-count"></span>
+            </div>
+            <span>Full keys are visible only when created.</span>
+          </div>
+          <p id="keys-error" class="error" role="alert"></p>
+        </div>
+
+        <div class="use-panel">
+          <div class="use-copy">
+            <h2>Use your key</h2>
+            <p>Store the key in an environment variable and send it as a Bearer token when downloading a file.</p>
+            <a class="text-link" href={`${routes.download()}#manifest`}>Download in bulk <span aria-hidden="true">→</span></a>
+          </div>
+          <div class="use-code">
+            <CodeCard label="One file" tool="curl">
+              <pre><code><span class="cmd">curl</span> -H <span class="str">"Authorization: Bearer $DOCXCORPUS_KEY"</span> \
+  -fO <span class="str">"https://docxcorp.us/documents/&#123;id&#125;.docx"</span></code></pre>
+            </CodeCard>
+            <p>Signed manifest URLs count as your downloads, so keep them private. If a key or manifest leaks, revoke the key here. Downloads stop within a few minutes.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="privacy" aria-labelledby="privacy-title">
+      <div class="privacy-head">
+        <span class="label">Privacy</span>
+        <h2 id="privacy-title">What we store</h2>
+      </div>
+      <div class="privacy-copy">
+        <p>The docx-corpus database stores your email, your answers, a hash of each key and daily download counts per key.</p>
+        <p>SuperDoc contacts you about your project only if you opt in. You can withdraw consent under Change your answers.</p>
+        <p>To delete your account, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
+      </div>
+    </section>
   </div>
-
-  <section class="prose keys-app">
-    <noscript><p>This page needs JavaScript to sign you in.</p></noscript>
-
-    <div id="keys-loading"><p class="muted">Loading sign-in…</p></div>
-
-    <div id="keys-unavailable" hidden>
-      <p id="unavailable-reason"></p>
-      <p>If this keeps happening, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
-    </div>
-
-    <div id="keys-signin" hidden>
-      <div class="section-label">Sign in</div>
-      <form id="email-form" class="key-form">
-        <label for="email">Email</label>
-        <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@company.com" />
-        <div id="clerk-captcha"></div>
-        <button type="submit">Email me a code</button>
-      </form>
-      <form id="code-form" class="key-form" hidden>
-        <p>Enter the six-digit code we sent to <strong id="code-email"></strong>.</p>
-        <label for="code">Code</label>
-        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
-        <button type="submit">Continue</button>
-        <button type="button" id="change-email" class="link-button">Use another email</button>
-      </form>
-      <p id="signin-error" class="error" role="alert"></p>
-    </div>
-
-    <div id="keys-answers" hidden>
-      <div class="section-label">About you</div>
-      <p id="answers-intro">A few questions before your first key. SuperDoc uses the answers to see who uses the corpus.</p>
-      <form id="answers-form" class="key-form">
-        <label for="name">Name <span class="muted">(optional)</span></label>
-        <input id="name" name="name" autocomplete="name" maxlength="200" />
-        <label for="company">Company or organization <span class="muted">(optional)</span></label>
-        <input id="company" name="company" autocomplete="organization" maxlength="200" />
-        <fieldset>
-          <legend>What are you building?</legend>
-          {BUILDING.map(([value, label]) => (
-            <label class="choice"><input type="radio" name="building" value={value} required /> {label}</label>
-          ))}
-        </fieldset>
-        <label for="building_note">Anything to add? <span class="muted">(optional)</span></label>
-        <textarea id="building_note" name="building_note" rows="3" maxlength="500"></textarea>
-        <label class="choice"><input type="checkbox" name="contact_opt_in" /> SuperDoc may email me about what I'm building.</label>
-        <button type="submit" id="answers-submit">Get my key</button>
-        <button type="button" id="answers-cancel" class="link-button" hidden>Cancel</button>
-      </form>
-      <p id="answers-error" class="error" role="alert"></p>
-    </div>
-
-    <div id="keys-keys" hidden>
-      <div id="new-key" hidden>
-        <div class="section-label">Your new key</div>
-        <p>Copy it now. We store only a hash, so this page can't show it again.</p>
-        <pre class="key-value"><code id="new-key-value"></code></pre>
-        <button type="button" id="copy-key">Copy key</button>
-        <span id="copy-status" class="muted" role="status"></span>
-        <pre class="key-value">export DOCXCORPUS_KEY=<span data-key-example></span></pre>
-      </div>
-
-      <div class="section-label">Your keys</div>
-      <p class="muted">Signed in as <span id="signed-in-as"></span>. <button type="button" id="edit-answers" class="link-button">Change your answers</button> · <button type="button" id="sign-out" class="link-button">Sign out</button></p>
-      <div class="table-scroll">
-        <table>
-          <thead><tr><th>Key</th><th>Created</th><th>Last used</th><th><span class="visually-hidden">Status</span></th></tr></thead>
-          <tbody id="keys-rows"></tbody>
-        </table>
-      </div>
-      <p id="keys-empty" hidden>No keys yet.</p>
-      <button type="button" id="create-key">Create another key</button>
-      <p id="keys-error" class="error" role="alert"></p>
-    </div>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">Use your key</div>
-    <p>Send the key as a Bearer token. Keep it in an environment variable, not in code.</p>
-    <pre><span class="c"># One file</span>
-curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> -fO https://docxcorp.us/documents/&#123;id&#125;.docx
-
-<span class="c"># Python</span>
-requests.get(url, headers=&#123;<span class="c">"Authorization"</span>: f<span class="c">"Bearer &#123;os.environ['DOCXCORPUS_KEY']&#125;"</span>&#125;)</pre>
-    <p>For <code>wget -i</code>, ask the API for a signed manifest. Each URL in it carries your key's ID and a signature, so it downloads without the header. The URLs stop working after 7 days; get a fresh manifest then.</p>
-    <pre>curl -H <span class="c">"Authorization: Bearer $DOCXCORPUS_KEY"</span> <span class="c">"https://api.docxcorp.us/manifest?type=legal&amp;lang=en"</span> -o manifest.txt
-wget --content-disposition -i manifest.txt -P ./corpus/</pre>
-    <p>Downloads through a signed manifest count as yours, so don't publish one. If a key or manifest leaks, revoke the key here; downloads with it stop within a few minutes.</p>
-  </section>
-
-  <section class="prose">
-    <div class="section-label">What we store</div>
-    <p>Your email from sign-in, your answers above, a hash of each key, and how many files each key downloads per day. They stay in the docx-corpus database. SuperDoc emails you only if you tick the box, and you can untick it under Change your answers. To delete your account, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
-  </section>
 </WidePageLayout>
 
 <script>
   import '../lib/keys-page';
 </script>
 
-<style is:global>
-  .keys-app [hidden] { display: none !important; }
-  .keys-app .visually-hidden {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+<style>
+  section {
+    overflow: visible;
   }
-  .keys-app .muted { color: var(--muted); }
-  .keys-app .error { color: #b3261e; min-height: 1em; }
-  .keys-app .key-form { display: flex; flex-direction: column; gap: 8px; max-width: 420px; margin-bottom: 12px; }
-  .keys-app .key-form label { font-size: 13px; font-weight: 500; }
-  .keys-app .key-form input:not([type='radio']):not([type='checkbox']),
-  .keys-app .key-form textarea {
-    font: inherit; font-size: 14px; padding: 8px 10px;
-    border: 1px solid var(--border); border-radius: 0; background: var(--bg); color: var(--text);
+  [hidden] {
+    display: none !important;
   }
-  .keys-app .key-form input:focus,
-  .keys-app .key-form textarea:focus { outline: 2px solid var(--blue); outline-offset: 0; }
-  .keys-app .key-form fieldset { border: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
-  .keys-app .key-form legend { font-size: 13px; font-weight: 500; margin-bottom: 6px; }
-  .keys-app .key-form .choice { font-weight: 400; display: flex; gap: 8px; align-items: baseline; }
-  .keys-app button {
-    font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
-    padding: 8px 14px; border: 1px solid var(--text); border-radius: 0;
-    background: var(--text); color: var(--bg); align-self: flex-start;
+  h1,
+  h2,
+  p {
+    margin: 0;
   }
-  .keys-app button:disabled { opacity: 0.5; cursor: not-allowed; }
-  .keys-app button.link-button { border: none; background: none; padding: 0; color: var(--blue); }
-  .keys-app button.link-button:hover { text-decoration: underline; }
-  .keys-app button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-  .keys-app #new-key { margin-bottom: 40px; }
-  .keys-app .key-value { word-break: break-all; white-space: pre-wrap; }
-  .keys-app table { margin-bottom: 16px; }
+  .label {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  .mark {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    background: var(--vermilion);
+  }
+  .icon {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+  .text-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    font-weight: 500;
+  }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 13px 20px;
+    border: 0;
+    border-radius: 5px;
+    background: var(--blue);
+    color: #fff;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .button.arrow::after {
+    content: '→' / '';
+  }
+  .button:hover:not(:disabled) {
+    background: #102d8f;
+  }
+  .button:disabled {
+    background: #8d9ccf;
+    cursor: not-allowed;
+  }
+  .link-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--blue);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .link-button:hover {
+    text-decoration: underline;
+  }
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 3px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .field label {
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .optional {
+    margin-left: 4px;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  input:not([type='radio']):not([type='checkbox']),
+  textarea {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #818a9d;
+    border-radius: 4px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+  textarea {
+    min-height: 88px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  input::placeholder {
+    color: #7d8597;
+  }
+  input:not([type='radio']):not([type='checkbox']):focus,
+  textarea:focus {
+    border-color: var(--blue);
+    outline: 2px solid var(--blue);
+    outline-offset: -1px;
+  }
+  input[type='radio'],
+  input[type='checkbox'] {
+    flex-shrink: 0;
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    accent-color: var(--blue);
+  }
+  input[type='radio']:focus-visible,
+  input[type='checkbox']:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+
+  .error {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .error:not(:empty)::before {
+    content: '';
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    background: var(--vermilion);
+  }
+
+  .keys-app {
+    display: grid;
+    grid-template-columns: minmax(0, 500px) minmax(0, 428px);
+    justify-content: space-between;
+    align-items: center;
+    column-gap: 88px;
+    padding-top: 12px;
+  }
+  .keys-app:has(> .wide:not([hidden])) > .intro,
+  .keys-app:has(> .wide:not([hidden])) > .signin-card {
+    display: none;
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+
+  .intro {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 22px;
+  }
+  .intro-icon {
+    fill: none;
+    stroke: var(--blue);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 56px;
+    font-weight: 450;
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+  }
+  .lede {
+    font-size: 19px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .intro-note {
+    line-height: 1.65;
+    color: var(--muted);
+  }
+
+  .signin-card {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: 36px;
+    background: var(--tint);
+    border-radius: 7px;
+  }
+  .card-head {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card-head .label {
+    font-size: 11px;
+  }
+  .card-head h2 {
+    font-family: var(--serif);
+    font-size: 33px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  .card-head p {
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .card-state {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .status-line {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-top: 16px;
+    border-top: 1px solid #c9d1e6;
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    background: var(--blue);
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.25;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse {
+      animation: none;
+    }
+  }
+  .problem {
+    display: flex;
+    align-items: baseline;
+    gap: 11px;
+    padding-top: 16px;
+    border-top: 1px solid #c9d1e6;
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.55;
+  }
+  .card-foot {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .stack-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .stack-form .button {
+    width: 100%;
+  }
+  #clerk-captcha:empty {
+    display: none;
+  }
+  .code-sent {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  .code-sent strong {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .field .code-input {
+    font-family: var(--mono);
+    font-size: 22px;
+    letter-spacing: 0.3em;
+  }
+  .stack-form .link-button {
+    align-self: flex-start;
+    font-size: 15px;
+  }
+
+  .answers {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 88px;
+  }
+  .answers-aside {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+    flex: 0 1 380px;
+  }
+  .answers-aside h1,
+  .manage-title h1 {
+    font-family: var(--serif);
+    font-size: 42px;
+    font-weight: 450;
+    line-height: 1.15;
+    letter-spacing: -0.035em;
+  }
+  .aside-lede {
+    font-size: 17px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .account {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 12px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .email {
+    font-family: var(--mono);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  .once-note {
+    display: flex;
+    align-items: baseline;
+    gap: 11px;
+    align-self: stretch;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  #keys-answers:has(#answers-intro[hidden]) .once-note {
+    display: none;
+  }
+  .answers-form {
+    display: flex;
+    flex-direction: column;
+    gap: 25px;
+    flex: 0 1 620px;
+    min-width: 0;
+  }
+  .field-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+  .choices {
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .choices legend {
+    margin-bottom: 13px;
+    padding: 0;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .choices .choice:has(input:checked) {
+    color: var(--blue);
+    font-weight: 500;
+  }
+  .opt-in {
+    font-size: 15px;
+  }
+  .form-actions {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding-top: 2px;
+  }
+
+  .manage {
+    display: flex;
+    flex-direction: column;
+    gap: 34px;
+  }
+  .manage-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 20px 40px;
+  }
+  .manage-title {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .account-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .account-line .link-button {
+    font-size: 15px;
+  }
+  .sep {
+    color: var(--rule);
+  }
+
+  .reveal {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px 52px;
+    padding: 30px 32px;
+    border: 1px solid var(--blue);
+    border-radius: 6px;
+    background: var(--tint);
+  }
+  .reveal-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 0 1 300px;
+  }
+  .reveal h2,
+  .use-copy h2 {
+    font-family: var(--serif);
+    font-size: 28px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  .reveal h2 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .reveal-copy p,
+  .use-copy p {
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .reveal-key {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+  }
+  .key-box {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 10px 10px 18px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+  }
+  .key-box code {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 15px;
+    color: var(--ink);
+    word-break: break-all;
+  }
+  .key-box .button {
+    padding: 10px 16px;
+    font-size: 15px;
+  }
+  .copy-status {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .copy-status:empty {
+    display: none;
+  }
+  .export {
+    margin: 0;
+    padding: 14px 18px;
+    border: 0;
+    border-radius: 5px;
+    background: #0b226f;
+    color: #f9f8f2;
+    font-size: 13px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  .key-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .table-scroll:has(#keys-rows:empty) {
+    display: none;
+  }
+  .key-table {
+    margin: 0;
+  }
+  .key-table thead th {
+    padding: 0 24px 13px 0;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.09em;
+    white-space: nowrap;
+  }
+  .key-table thead th.action-head {
+    padding-right: 0;
+    text-align: right;
+  }
+  .key-table :global(td) {
+    height: 74px;
+    padding: 0 24px 0 0;
+    border-bottom: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--ink);
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  .key-table :global(tr:last-child td) {
+    border-bottom: 1px solid var(--border);
+  }
+  .key-table :global(td:first-child) {
+    width: 42%;
+    font-size: 15px;
+  }
+  .key-table :global(td:last-child) {
+    padding-right: 0;
+    text-align: right;
+    font-family: var(--sans);
+    color: var(--muted);
+  }
+  .key-table :global(td.key-cell::before) {
+    content: '';
+    display: inline-block;
+    width: 20px;
+    height: 20px;
+    margin-right: 13px;
+    vertical-align: -5px;
+    background: var(--blue);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='5'/%3E%3Cpath d='M11.5 11.5L21 21M16 16L19 13M19 19L22 16'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  .key-table :global(tr.revoked td) {
+    color: var(--muted);
+  }
+  .key-table :global(tr.revoked td.key-cell::before) {
+    background: var(--rule);
+  }
+  .key-table :global(.revoke-button) {
+    padding: 7px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .key-table :global(.revoke-button:hover:not(:disabled)) {
+    border-color: var(--ink);
+  }
+  .key-table :global(.revoke-button:focus-visible) {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  .key-table :global(.revoke-button:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .empty {
+    padding: 22px 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .list-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 24px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .usage {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+  .meter {
+    display: flex;
+    gap: 4px;
+  }
+  .meter:empty {
+    display: none;
+  }
+  .meter :global(span) {
+    width: 18px;
+    height: 5px;
+    background: var(--border);
+  }
+  .meter :global(span.on) {
+    background: var(--blue);
+  }
+
+  .use-panel {
+    display: flex;
+    align-items: flex-start;
+    gap: 52px;
+    padding: 30px 32px;
+    background: var(--tint);
+    border-radius: 6px;
+  }
+  .use-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    flex: 0 0 340px;
+  }
+  .use-copy .text-link {
+    font-size: 15px;
+  }
+  .use-code {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    flex: 1;
+    min-width: 0;
+  }
+  .use-code p {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .use-code :global(pre) {
+    font-size: 13px;
+  }
+
+  .privacy {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 32px 88px;
+    padding-top: 38px;
+    border-top: 1px solid var(--rule);
+  }
+  .privacy-head {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 0 1 380px;
+  }
+  .privacy-head .label {
+    font-size: 11px;
+  }
+  .privacy h2 {
+    font-family: var(--serif);
+    font-size: 31px;
+    font-weight: 450;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  .privacy-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    flex: 0 1 620px;
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+
+  @media (max-width: 960px) {
+    .keys-app {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 40px;
+    }
+    .signin-card {
+      max-width: 520px;
+    }
+    .answers,
+    .privacy,
+    .use-panel,
+    .reveal {
+      flex-direction: column;
+      gap: 28px;
+    }
+    .answers-aside,
+    .answers-form,
+    .privacy-head,
+    .privacy-copy,
+    .use-copy,
+    .reveal-copy,
+    .use-code,
+    .reveal-key {
+      flex: none;
+      width: 100%;
+    }
+  }
+  @media (max-width: 640px) {
+    h1 {
+      font-size: 40px;
+    }
+    .lede {
+      font-size: 17px;
+    }
+    .signin-card {
+      padding: 28px 22px;
+    }
+    .card-head h2 {
+      font-size: 28px;
+    }
+    .answers-aside h1,
+    .manage-title h1 {
+      font-size: 34px;
+    }
+    .field-row {
+      grid-template-columns: 1fr;
+    }
+    .use-panel,
+    .reveal {
+      padding: 24px 20px;
+    }
+    .key-box {
+      flex-direction: column;
+      align-items: stretch;
+      padding: 14px;
+    }
+    .account-line > span:first-child {
+      flex-basis: 100%;
+    }
+    .account-line > .sep:nth-child(2) {
+      display: none;
+    }
+    .key-table :global(td),
+    .key-table thead th {
+      padding-right: 14px;
+    }
+    .key-table :global(td) {
+      font-size: 13px;
+    }
+    .key-table :global(td:first-child) {
+      width: auto;
+      font-size: 13px;
+    }
+    .key-table :global(td:last-child) {
+      white-space: normal;
+    }
+    .key-table thead th:nth-child(3),
+    .key-table :global(td:nth-child(3)),
+    .key-table :global(td.key-cell::before) {
+      display: none;
+    }
+  }
 </style>

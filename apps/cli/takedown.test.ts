@@ -161,6 +161,8 @@ describe("corpus takedown", () => {
 });
 
 const url = testDatabaseUrl() ?? "";
+const CLEAN = "c".repeat(64);
+const OTHER_CLEAN = "0".repeat(64);
 
 describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
   let db: DbClient;
@@ -170,23 +172,16 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     db ??= await createDb(url);
     sql ??= new SQL({ url: url });
     await sql`DELETE FROM documents`;
-    await sql`DELETE FROM document_corrections`;
     await sql`
-      INSERT INTO documents (id, source_url, crawl_id, status, error_message) VALUES
-        ('raw', ${URL_A}, 'C1', 'uploaded', NULL),
-        ('clean', 'https://b.example/clean.docx', 'C2', 'duplicate', 'duplicate content of raw'),
-        ('sibling', 'https://s.example/1.docx', 'C1', 'uploaded', NULL),
-        ('dup-copy', ${URL_B}, 'C2', 'duplicate', 'duplicate content of raw'),
-        ('dup-crawl', ${URL_A}, 'C2', 'duplicate', 'cross-crawl duplicate'),
-        ('failed-a', ${URL_A}, 'C3', 'failed', 'WARC fetch failed: 404'),
-        ('other', 'https://o.example/1.docx', 'C1', 'uploaded', NULL),
-        ('dup-other', 'https://p.example/1.docx', 'C2', 'duplicate', 'duplicate content of other')
-    `;
-    await sql`
-      INSERT INTO document_corrections (raw_id, corrected_id, status, served_at) VALUES
-        ('raw', 'clean', 'corrected', NOW()),
-        ('sibling', 'clean', 'corrected', NOW()),
-        ('other', 'other-clean', 'corrected', NOW())
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message, served_sha256) VALUES
+        ('raw', ${URL_A}, 'C1', 'uploaded', NULL, ${CLEAN}),
+        (${CLEAN}, 'https://b.example/clean.docx', 'C2', 'duplicate', 'duplicate content of raw', ${CLEAN}),
+        ('sibling', 'https://s.example/1.docx', 'C1', 'uploaded', NULL, ${CLEAN}),
+        ('dup-copy', ${URL_B}, 'C2', 'duplicate', 'duplicate content of raw', NULL),
+        ('dup-crawl', ${URL_A}, 'C2', 'duplicate', 'cross-crawl duplicate', NULL),
+        ('failed-a', ${URL_A}, 'C3', 'failed', 'WARC fetch failed: 404', NULL),
+        ('other', 'https://o.example/1.docx', 'C1', 'uploaded', NULL, ${OTHER_CLEAN}),
+        ('dup-other', 'https://p.example/1.docx', 'C2', 'duplicate', 'duplicate content of other', NULL)
     `;
   });
 
@@ -196,16 +191,16 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
   });
 
   const ids = (p: TakedownPlan) => p.rows.map((r) => r.id);
-  const sameFile = ["clean", "dup-copy", "raw", "sibling"];
+  const sameFile = [CLEAN, "dup-copy", "raw", "sibling"];
 
   test("an id removes the file's document, its copies, and documents serving the same bytes", async () => {
     const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
     expect(ids(p)).toEqual(sameFile);
-    expect(p.fileIds).toEqual(["clean", "raw", "sibling"]);
+    expect(p.fileIds).toEqual([CLEAN, "raw", "sibling"]);
   });
 
   test("the SHA-256 of the served bytes finds the same file", async () => {
-    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(
+    expect(await db.getTakedownPlan({ ids: [CLEAN], urls: [] })).toEqual(
       await db.getTakedownPlan({ ids: ["raw"], urls: [] }),
     );
   });
@@ -217,7 +212,7 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
 
   test("a URL removes every row scraped from it", async () => {
     const p = await db.getTakedownPlan({ ids: [], urls: [URL_A] });
-    expect(ids(p)).toEqual(["clean", "dup-copy", "dup-crawl", "failed-a", "raw", "sibling"]);
+    expect(ids(p)).toEqual([CLEAN, "dup-copy", "dup-crawl", "failed-a", "raw", "sibling"]);
   });
 
   test("marks rows removed once, and a rerun plans the same files", async () => {
@@ -248,20 +243,20 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
 
   test("a URL or id of an uploaded clean copy removes the documents serving its bytes", async () => {
     const cleanUrl = "https://b.example/clean.docx";
-    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = 'clean'`;
+    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = ${CLEAN}`;
     const byUrl = await db.getTakedownPlan({ ids: [], urls: [cleanUrl] });
     expect(ids(byUrl)).toEqual(sameFile);
-    expect(byUrl.fileIds).toEqual(["clean", "raw", "sibling"]);
-    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(byUrl);
+    expect(byUrl.fileIds).toEqual([CLEAN, "raw", "sibling"]);
+    expect(await db.getTakedownPlan({ ids: [CLEAN], urls: [] })).toEqual(byUrl);
   });
 
-  test("a clean copy leaves out documents whose correction is not served yet", async () => {
-    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = 'clean'`;
-    await sql`UPDATE document_corrections SET served_at = NULL WHERE raw_id = 'sibling'`;
+  test("a clean copy leaves out documents that serve other bytes", async () => {
+    await sql`UPDATE documents SET status = 'uploaded', error_message = NULL WHERE id = ${CLEAN}`;
+    await sql`UPDATE documents SET served_sha256 = NULL WHERE id = 'sibling'`;
     const byUrl = await db.getTakedownPlan({ ids: [], urls: ["https://b.example/clean.docx"] });
-    expect(ids(byUrl)).toEqual(["clean", "dup-copy", "raw"]);
-    expect(byUrl.fileIds).toEqual(["clean", "raw"]);
-    expect(await db.getTakedownPlan({ ids: ["clean"], urls: [] })).toEqual(byUrl);
+    expect(ids(byUrl)).toEqual([CLEAN, "dup-copy", "raw"]);
+    expect(byUrl.fileIds).toEqual([CLEAN, "raw"]);
+    expect(await db.getTakedownPlan({ ids: [CLEAN], urls: [] })).toEqual(byUrl);
   });
 
   test("names nothing for an unknown id or URL", async () => {

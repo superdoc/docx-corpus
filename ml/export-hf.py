@@ -193,6 +193,15 @@ def dataset_card(document_count: int, language_count: int, year: int) -> str:
     )
 
 
+EXPORT_QUERY = """
+    SELECT id, original_filename, document_type, document_topic,
+           language, word_count, classification_confidence, served_sha256
+    FROM documents
+    WHERE status = 'uploaded' AND document_type IS NOT NULL
+    ORDER BY id
+"""
+
+
 def export_parquet(output_path: str) -> tuple[int, int]:
     """Query Neon and write metadata to a Parquet file. Returns the row and language counts."""
     database_url = os.getenv("DATABASE_URL")
@@ -203,16 +212,7 @@ def export_parquet(output_path: str) -> tuple[int, int]:
     try:
         with conn.cursor("export_cursor") as cur:
             cur.itersize = 10_000
-            cur.execute("""
-                SELECT d.id, d.original_filename, d.document_type, d.document_topic,
-                       d.language, d.word_count, d.classification_confidence,
-                       COALESCE(c.corrected_id, d.id)
-                FROM documents d
-                LEFT JOIN document_corrections c
-                  ON c.raw_id = d.id AND c.status = 'corrected' AND c.served_at IS NOT NULL
-                WHERE d.status = 'uploaded' AND d.document_type IS NOT NULL
-                ORDER BY d.id
-            """)
+            cur.execute(EXPORT_QUERY)
 
             ids, filenames, types, topics = [], [], [], []
             languages, word_counts, confidences, urls, hashes = [], [], [], [], []

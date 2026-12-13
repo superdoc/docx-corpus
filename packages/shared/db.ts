@@ -243,10 +243,8 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         { id: text, source_url: text },
         await sql`
         SELECT id, source_url FROM (
-          SELECT d.id, d.source_url, 0 AS rank
-          FROM document_corrections c JOIN documents d ON d.id = c.raw_id
-          WHERE c.corrected_id = ${sha256} AND c.status = 'corrected' AND c.served_at IS NOT NULL
-            AND d.status = 'uploaded'
+          SELECT id, source_url, 0 AS rank FROM documents
+          WHERE served_sha256 = ${sha256} AND id <> ${sha256} AND status = 'uploaded'
           UNION ALL
           SELECT id, source_url, 1 AS rank FROM documents WHERE id = ${sha256}
         ) matches
@@ -263,9 +261,8 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
         { id: text, removal_reason: text, match: oneOf(["content", "url"]) },
         await sql`
         SELECT id, removal_reason, match FROM (
-          SELECT d.id, d.removal_reason, 'content' AS match, 0 AS rank
-          FROM document_corrections c JOIN documents d ON d.id = c.raw_id
-          WHERE c.corrected_id = ${sha256} AND c.status = 'corrected' AND d.status = 'removed'
+          SELECT id, removal_reason, 'content' AS match, 0 AS rank FROM documents
+          WHERE served_sha256 = ${sha256} AND id <> ${sha256} AND status = 'removed'
           UNION ALL
           SELECT id, removal_reason, 'content', 1 FROM documents
           WHERE id = ${sha256} AND status = 'removed'
@@ -367,10 +364,8 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           SELECT id, status, error_message FROM documents
           WHERE id = ANY(${idList}) OR source_url = ANY(${urlList})
           UNION
-          SELECT d.id, d.status, d.error_message
-          FROM document_corrections c JOIN documents d ON d.id = c.raw_id
-          WHERE c.status = 'corrected' AND c.served_at IS NOT NULL
-            AND c.corrected_id = ANY(${idList})
+          SELECT id, status, error_message FROM documents
+          WHERE served_sha256 = ANY(${idList}) AND served_sha256 <> id
         ),
         seeds AS (
           SELECT CASE
@@ -381,18 +376,18 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
           WHERE error_message LIKE 'duplicate content of %'
              OR (status IN ('uploaded', 'failed', 'removed') AND id !~ '^(dup|failed|removed)-')
         ),
-        corrected AS (
-          SELECT corrected_id FROM document_corrections
-          WHERE status = 'corrected' AND raw_id IN (SELECT id FROM seeds)
+        served AS (
+          SELECT id FROM seeds
+          UNION
+          SELECT served_sha256 FROM documents
+          WHERE id IN (SELECT id FROM seeds) AND served_sha256 <> id
         )
-        SELECT d.id, c.corrected_id
-        FROM documents d
-        LEFT JOIN document_corrections c ON c.raw_id = d.id AND c.status = 'corrected'
-        WHERE d.status IN ('uploaded', 'failed', 'removed')
-          AND (d.id IN (SELECT id FROM seeds)
-               OR (c.served_at IS NOT NULL
-                   AND (c.corrected_id IN (SELECT id FROM seeds)
-                        OR c.corrected_id IN (SELECT corrected_id FROM corrected))))
+        SELECT id, NULLIF(served_sha256, id) AS corrected_id FROM documents
+        WHERE status IN ('uploaded', 'failed', 'removed') AND id IN (SELECT id FROM seeds)
+        UNION
+        SELECT id, served_sha256 FROM documents
+        WHERE status IN ('uploaded', 'failed', 'removed') AND served_sha256 <> id
+          AND served_sha256 IN (SELECT id FROM served)
       `,
       );
       const fileIds = [

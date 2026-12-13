@@ -112,7 +112,7 @@ const structuredData = {
           </div>
           <p>The browser and API serve the {fmt(labeled)} labeled records. The Hugging Face dataset is a periodic export of them.</p>
           <p>The collection grows as more files are extracted and classified.</p>
-          <a href="https://api.docxcorp.us/stats">View API statistics ↗</a>
+          <a href="https://api.docxcorp.us/stats">View API statistics <span aria-hidden="true">↗</span></a>
         </div>
         <div class="note">
           <h2><span class="mark" aria-hidden="true"></span>Verifying a download</h2>
@@ -208,6 +208,7 @@ const structuredData = {
     gap: 20px;
     flex: 0 1 696px;
     min-width: 0;
+    overflow: visible;
   }
   .schema-head {
     display: flex;

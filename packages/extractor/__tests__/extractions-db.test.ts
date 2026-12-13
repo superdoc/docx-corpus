@@ -26,10 +26,10 @@ function success(extractor: string, words: number): SuccessfulExtraction {
     extracted_at: "2026-12-01T00:00:00Z",
     word_count: words,
     char_count: words * 5,
-    table_count: 1,
-    image_count: 0,
+    table_count: 7,
+    image_count: 8,
     page_count: 2,
-    section_count: 1,
+    section_count: 9,
     language: "en",
     language_confidence: 0.9,
     facets: { ...NO_FACETS, has_tracked_changes: true },
@@ -124,6 +124,62 @@ describe.skipIf(!url)("extractions", () => {
       ["docxir/1.1.0", 4],
     ]);
     expect((await mirrored())?.word_count).toBe(4);
+  });
+
+  test("every value is written to its own column, on insert and on update", async () => {
+    const expected = (extractor: string, words: number) => ({
+      extractor,
+      status: "ok",
+      error: null,
+      extracted_at: "2026-12-01T00:00:00+00:00",
+      word_count: words,
+      char_count: words * 5,
+      table_count: 7,
+      image_count: 8,
+      page_count: 2,
+      section_count: 9,
+      language: "en",
+      language_confidence: 0.9,
+      ...NO_FACETS,
+      has_tracked_changes: true,
+      doc_props: { title: "A title" },
+    });
+    const row = async () => {
+      const [r] = await sql<{ row: unknown }[]>`
+        SELECT to_jsonb(e) - 'document_id' AS row FROM extractions e WHERE document_id = 'doc'
+      `;
+      return r?.row;
+    };
+
+    await db.recordExtraction(success("docxir/1.0.0", 3));
+    expect(await row()).toEqual(expected("docxir/1.0.0", 3));
+    await db.recordExtraction(success("docxir/1.1.0", 4));
+    expect(await row()).toEqual(expected("docxir/1.1.0", 4));
+  });
+
+  test("each facet is written to its own column", async () => {
+    for (const facet of Object.keys(NO_FACETS)) {
+      await db.recordExtraction({
+        ...success("docxir/1.0.0", 3),
+        facets: { ...NO_FACETS, [facet]: true },
+      });
+      const [row] = await sql<{ facets: string[] }[]>`
+        SELECT array_agg(key ORDER BY key) AS facets
+        FROM extractions e, jsonb_each(to_jsonb(e))
+        WHERE document_id = 'doc' AND value = 'true'::jsonb
+      `;
+      expect(row?.facets).toEqual([facet]);
+    }
+  });
+
+  test("a document that does not exist gets no extraction", async () => {
+    await expect(
+      db.recordExtraction({ ...success("docxir/1.0.0", 3), document_id: "missing" }),
+    ).rejects.toThrow("no document missing");
+    await expect(
+      db.recordExtractionError({ ...failure("docxir/1.0.0", "boom"), document_id: "missing" }),
+    ).rejects.toThrow("no document missing");
+    expect(await sql<{ document_id: string }[]>`SELECT document_id FROM extractions`).toEqual([]);
   });
 
   test("an error with no earlier success is copied to documents, and a retry clears it", async () => {

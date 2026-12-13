@@ -1033,6 +1033,42 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
     expect(calls.outcomes).toEqual([]);
   });
 
+  test("a promotion R2 refuses stops the run without invoking the batches still queued", async () => {
+    const invoked: string[] = [];
+    const invoke: InvokeCcFetch = async ({ records }) => {
+      invoked.push(...records.map((r) => r.url));
+      await Bun.sleep(5);
+      return {
+        results: records.map(({ url }) => ({
+          url,
+          status: "staged",
+          sha256: SHA,
+          sizeBytes: 10,
+          stagingKey: STAGED,
+        })),
+      };
+    };
+    const { deps, calls } = lambdaDeps(invoke, urls.slice(0, 4));
+    deps.createSource = () =>
+      lambdaSource({
+        invoke,
+        staging: {
+          promote: async () => {
+            throw awsError("AccessDenied", "Access Denied");
+          },
+          drop: async () => {},
+        },
+        invocations: 4,
+        batchSize: 1,
+        lingerMs: 1,
+        admission: createAdmission({ max: 1 }),
+      });
+    const err = await scrape(options, deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect(invoked).toEqual(urls.slice(0, 2));
+    expect(calls.manifest).toBe(0);
+  });
+
   test("a 403 with no body from R2's HeadObject before the promotion stops the run", async () => {
     const invoke: InvokeCcFetch = async ({ records }) => ({
       results: records.map(({ url }) => ({

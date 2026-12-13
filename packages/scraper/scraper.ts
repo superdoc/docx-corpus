@@ -539,6 +539,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           await db.upsertDuplicateBatch(batch);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          source.stop?.();
           processingFailure ??= new Error(
             `Recording duplicates for ${crawlId} failed: ${message}. The manifest was not regenerated.`,
             { cause: err },
@@ -598,6 +599,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
               crawlUrls.add(record.url);
               updateProgress();
             } catch (err) {
+              source.stop?.();
               if (err instanceof ConfigError) {
                 processingFailure ??= err;
                 return;

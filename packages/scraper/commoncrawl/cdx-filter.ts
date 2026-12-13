@@ -1,6 +1,6 @@
 import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { ConfigError } from "@docx-corpus/shared";
-import { isAuthError } from "../fatal-errors";
+import { isAuthError, lambdaErrorMessage } from "../fatal-errors";
 import { backoffDelay, sleep } from "../retry";
 import {
   CDX_FILTER_FUNCTION,
@@ -18,22 +18,6 @@ export type InvokeCdxShard = (request: CdxFilterRequest) => Promise<CdxFilterRes
 export type SendCdxInvoke = (
   command: InvokeCommand,
 ) => Promise<{ StatusCode?: number; FunctionError?: string; Payload?: Uint8Array }>;
-
-function lambdaErrorMessage(payload: string): string {
-  try {
-    const parsed: unknown = JSON.parse(payload);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "errorMessage" in parsed &&
-      typeof parsed.errorMessage === "string" &&
-      parsed.errorMessage
-    ) {
-      return parsed.errorMessage;
-    }
-  } catch {}
-  return payload || "no error message";
-}
 
 const redeploy = (functionName: string, detail: string) =>
   new ConfigError(

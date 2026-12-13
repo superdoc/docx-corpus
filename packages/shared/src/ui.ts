@@ -29,19 +29,42 @@ function progressBar(current: number, total: number, width = 20): string {
   return "━".repeat(filled) + "░".repeat(empty);
 }
 
-export function clearLines(count: number) {
-  for (let i = 0; i < count; i++) {
-    process.stdout.write("\x1b[2K");
-    if (i < count - 1) {
-      process.stdout.write("\x1b[1A");
-    }
-  }
-  process.stdout.write("\r");
+export interface ProgressOutput {
+  isTTY?: boolean;
+  write(text: string): unknown;
 }
 
-export function writeMultiLineProgress(lines: string[], prevLineCount: number) {
-  clearLines(prevLineCount);
-  process.stdout.write(lines.join("\n"));
+export const PLAIN_PROGRESS_INTERVAL_MS = 60_000;
+
+const lastPlainProgress = new WeakMap<ProgressOutput, number>();
+
+export function clearLines(count: number, out: ProgressOutput = process.stdout) {
+  if (!out.isTTY) return;
+  for (let i = 0; i < count; i++) {
+    out.write("\x1b[2K");
+    if (i < count - 1) {
+      out.write("\x1b[1A");
+    }
+  }
+  out.write("\r");
+}
+
+export function writeMultiLineProgress(
+  lines: string[],
+  prevLineCount: number,
+  out: ProgressOutput = process.stdout,
+  now = Date.now(),
+) {
+  if (!out.isTTY) {
+    const last = lastPlainProgress.get(out);
+    if (last === undefined || now - last >= PLAIN_PROGRESS_INTERVAL_MS) {
+      lastPlainProgress.set(out, now);
+      out.write(`${lines.join("\n")}\n`);
+    }
+    return 0;
+  }
+  clearLines(prevLineCount, out);
+  out.write(lines.join("\n"));
   return lines.length;
 }
 

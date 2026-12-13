@@ -6,6 +6,7 @@ export {
   lambdaInvoker,
   type SendCdxInvoke,
 } from "./commoncrawl/cdx-filter";
+export { lambdaSource } from "./commoncrawl/cc-fetch";
 export { CDX_FILTER_VERSION, type CdxFilterResponse } from "./commoncrawl/cdx-filter-protocol";
 export {
   type CrawlCompleteness,
@@ -27,4 +28,12 @@ export {
   r2IncomingBucketFor,
   type StagedObject,
 } from "./incoming";
-export { ScrapeInterrupted, scrape } from "./scraper";
+export {
+  defaultScrapeDeps,
+  processStopSignals,
+  type ScrapeDeps,
+  ScrapeInterrupted,
+  type ScrapeOptions,
+  type ScrapeResult,
+  scrape,
+} from "./scraper";

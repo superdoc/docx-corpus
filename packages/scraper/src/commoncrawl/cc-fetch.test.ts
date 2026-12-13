@@ -356,6 +356,43 @@ describe("lambdaSource", () => {
     expect(admission.state().limit).toBe(3);
   });
 
+  test("after records fail under throttling, recovers through invocations the Lambda retried past throttling", async () => {
+    const admission = createAdmission({ max: 4, backOffOn: "overloaded" });
+    let failing = true;
+    const source = lambdaSource({
+      invoke: async (request) => {
+        await Bun.sleep(1);
+        if (!failing) return { ...existsAll(request), throttles: 7 };
+        return {
+          results: request.records.map(({ url }) => ({
+            url,
+            status: "fetch_failed",
+            error: "S3 GetObject failed after 13 attempts, with no time left to retry: SlowDown",
+          })),
+          throttles: 13,
+        };
+      },
+      staging,
+      invocations: 4,
+      batchSize: 1,
+      lingerMs: 1,
+      admission,
+    });
+    const fetchAll = (n: number) =>
+      Promise.allSettled(
+        Array.from({ length: n }, (_, i) =>
+          source.fetch(record(`https://a.example/${i}.docx`), fetchOptions),
+        ),
+      );
+    await fetchAll(4);
+    expect(admission.state().limit).toBe(2);
+    failing = false;
+    await fetchAll(2);
+    expect(admission.state().limit).toBe(3);
+    await fetchAll(3);
+    expect(admission.state().limit).toBe(4);
+  });
+
   test("keeps every invocation in flight when the Lambda retried past throttling", async () => {
     let inFlight = 0;
     let maxInFlight = 0;
@@ -625,7 +662,7 @@ describe("processRecord with cc-fetch results", () => {
     onOutcome: (doc: Outcome) => void = () => {},
   ) {
     const outcomes: Outcome[] = [];
-    const stats = { saved: 0, skipped: 0, failed: 0 };
+    const stats = { saved: 0, skipped: 0, failed: 0, retryable: 0 };
     const source = lambdaSource({
       invoke: async ({ records }) => ({ results: records.map(() => ({ url, ...result })) }),
       staging,
@@ -674,7 +711,7 @@ describe("processRecord with cc-fetch results", () => {
         original_filename: "F2020L01234.docx",
       },
     ]);
-    expect(stats).toEqual({ saved: 1, skipped: 0, failed: 0 });
+    expect(stats).toEqual({ saved: 1, skipped: 0, failed: 0, retryable: 0 });
     expect(bucket.log).toEqual([`copy ${STAGED} documents/${SHA}.docx`, `delete ${STAGED}`]);
     expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
   });
@@ -689,7 +726,7 @@ describe("processRecord with cc-fetch results", () => {
     expect(outcomes).toMatchObject([
       { id: SHA, status: "uploaded", original_filename: "unknown.docx" },
     ]);
-    expect(stats).toEqual({ saved: 0, skipped: 1, failed: 0 });
+    expect(stats).toEqual({ saved: 0, skipped: 1, failed: 0, retryable: 0 });
     expect(bucket.log).toEqual([]);
   });
 
@@ -709,12 +746,12 @@ describe("processRecord with cc-fetch results", () => {
       },
     ]);
     expect(outcomes[0]?.id).toStartWith("failed-");
-    expect(stats.failed).toBe(1);
+    expect(stats).toEqual({ saved: 0, skipped: 0, failed: 1, retryable: 0 });
     expect(bucket.log).toEqual([]);
   });
 
-  test("a record the Lambda could not fetch is a failed row that names the cause", async () => {
-    const { outcomes } = await run(
+  test("a record the Lambda could not fetch is a failed row that names the cause, and retryable", async () => {
+    const { outcomes, stats } = await run(
       WORD,
       {
         status: "fetch_failed",
@@ -727,8 +764,10 @@ describe("processRecord with cc-fetch results", () => {
         status: "failed",
         error_message:
           "WARC fetch via Lambda failed: S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
+        is_valid_docx: null,
       },
     ]);
+    expect(stats).toEqual({ saved: 0, skipped: 0, failed: 1, retryable: 1 });
   });
 
   test.each(["storage_failed", "fetch_failed"] as const)(
@@ -936,6 +975,65 @@ describe("scrape --fetch lambda --retry-failed", () => {
     await scrape({ ...options, retryFailed: true }, deps);
     expect(invoked).toEqual([failedUrl]);
     expect(statuses).toEqual([`uploaded ${failedUrl}`]);
+  });
+});
+
+describe("scrape --fetch lambda result", () => {
+  test("counts records that failed under throttling as retryable, and invalid ones as not", async () => {
+    const throttled = "https://throttled.example/x.docx";
+    const invalid = "https://invalid.example/x.docx";
+    const saved = "https://saved.example/x.docx";
+    const results: Record<string, object> = {
+      [throttled]: {
+        status: "fetch_failed",
+        error: "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
+      },
+      [invalid]: { status: "invalid", sizeBytes: 50, error: "File too small to be valid docx" },
+      [saved]: { status: "staged", sha256: SHA, sizeBytes: 10, stagingKey: STAGED },
+    };
+    const deps: ScrapeDeps = {
+      createDb: async () => ({
+        recordOutcome: async () => {},
+        getDocument: async () => null,
+        findRemoved: async () => null,
+        getProcessedUrlHashes: async () => new Set(),
+        getPermanentlyFailedUrlHashes: async () => new Set(),
+        getUrlsForCrawl: async () => new Set(),
+        upsertDuplicateBatch: async () => {},
+      }),
+      createStorage: () => ({
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      }),
+      createSource: () =>
+        lambdaSource({
+          invoke: async ({ records }) => ({
+            results: records.map(({ url }) => ({ url, ...results[url] })),
+          }),
+          staging: fakeBucket([STAGED]).staging,
+          invocations: 1,
+          lingerMs: 1,
+          admission: createAdmission({ max: 1, backOffOn: "overloaded", pauseMs: 1 }),
+        }),
+      streamCdx: async function* () {
+        for (const url of Object.keys(results)) yield record(url);
+      },
+      crawlCompleteness: async () => ({
+        crawlId: "C",
+        status: "complete",
+        expected: [],
+        present: [],
+        missing: [],
+      }),
+      generateManifest: async () => null,
+    };
+    const result = await scrape(
+      { config, crawlIds: ["C"], version: "test", lambda: { region: "r", invocations: 1 } },
+      deps,
+    );
+    expect(result).toEqual({ saved: 1, skipped: 0, failed: 2, retryable: 1 });
   });
 });
 

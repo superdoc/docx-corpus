@@ -78,8 +78,8 @@ export function createAdmission({
   };
 
   function settle(started: number, congestion: Congestion) {
-    if (congestion === "clear") {
-      pauses = 0;
+    if (congestion === "clear" || (congestion === "congested" && backOffOn === "overloaded")) {
+      if (congestion === "clear") pauses = 0;
       clearStreak++;
       if (clearStreak >= limit) {
         clearStreak = 0;
@@ -88,7 +88,6 @@ export function createAdmission({
       return;
     }
     clearStreak = 0;
-    if (congestion === "congested" && backOffOn === "overloaded") return;
     if (started === epoch) {
       limit = Math.max(min, Math.floor(limit / 2));
       epoch++;

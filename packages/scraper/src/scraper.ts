@@ -45,7 +45,7 @@ export interface ProcessContext {
   source: WarcSource;
   config: Config;
   crawlId: string;
-  stats: { saved: number; skipped: number; failed: number };
+  stats: { saved: number; skipped: number; failed: number; retryable: number };
   rateLimiter: RateLimiter;
   processedHashes: Set<string>;
   onError?: (status: number, url: string, message: string) => void;
@@ -77,8 +77,12 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       is_valid_docx: null,
     });
     if (err instanceof SourceError && !err.deferred) throw err;
-    if (err instanceof SourceError) onDeferred?.(err);
-    else stats.failed++;
+    if (err instanceof SourceError) {
+      onDeferred?.(err);
+      return;
+    }
+    stats.failed++;
+    stats.retryable++;
     return;
   }
 
@@ -255,6 +259,13 @@ export interface ScrapeDeps {
   onStopSignal?: (stop: () => void) => () => void;
 }
 
+export interface ScrapeResult {
+  saved: number;
+  skipped: number;
+  failed: number;
+  retryable: number;
+}
+
 export class ScrapeInterrupted extends Error {}
 
 const STOP_TIMEOUT_MS = 330_000;
@@ -323,7 +334,7 @@ function stoppedCleanly() {
   );
 }
 
-const defaultDeps: ScrapeDeps = {
+export const defaultScrapeDeps: ScrapeDeps = {
   createDb,
   createStorage: createR2Storage,
   createSource: (storage, r2, { config, lambda }) => {
@@ -355,7 +366,10 @@ function keepBunAliveWhileAsyncGeneratorsRun(): () => void {
   return () => clearInterval(timer);
 }
 
-export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultDeps) {
+export async function scrape(
+  options: ScrapeOptions,
+  deps: ScrapeDeps = defaultScrapeDeps,
+): Promise<ScrapeResult> {
   const { config, verbose, force, retryFailed, allowPartial, crawlIds, version } = options;
   const startTime = Date.now();
   const { r2 } = config;
@@ -385,7 +399,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         "for records in flight. Press Ctrl-C again to quit now.",
     );
   });
-  const run = async () => {
+  const run = async (): Promise<ScrapeResult> => {
     header("docx-corpus", version);
 
     let resolvedCrawlIds: string[];
@@ -447,7 +461,14 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       keyValue("Permanent", `${permanentFailures.size} failed URLs will not be retried`);
     }
 
-    const totalStats = { saved: 0, skipped: 0, failed: 0, invalidCdx: 0, permanent: 0 };
+    const totalStats = {
+      saved: 0,
+      skipped: 0,
+      failed: 0,
+      retryable: 0,
+      invalidCdx: 0,
+      permanent: 0,
+    };
     const streamFailures: string[] = [];
     const deferred = { count: 0, first: "" };
     const onDeferred = (err: SourceError) => {
@@ -469,6 +490,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
         saved: 0,
         skipped: 0,
         failed: 0,
+        retryable: 0,
         discovered: 0,
         invalidCdx: 0,
         permanent: 0,
@@ -644,6 +666,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       totalStats.saved += stats.saved;
       totalStats.skipped += stats.skipped;
       totalStats.failed += stats.failed;
+      totalStats.retryable += stats.retryable;
       totalStats.invalidCdx += stats.invalidCdx;
       totalStats.permanent += stats.permanent;
     }
@@ -653,6 +676,13 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
     keyValue("Saved", totalStats.saved);
     keyValue("Skipped", totalStats.skipped);
     keyValue("Failed", totalStats.failed);
+    if (totalStats.retryable > 0) {
+      keyValue(
+        "Retryable",
+        `${totalStats.retryable} failed for a reason that may pass, such as throttling; ` +
+          "--retry-failed fetches them again",
+      );
+    }
     if (retryFailed && !force) {
       keyValue(
         "Not retried",
@@ -689,6 +719,8 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
 
     const duration = Date.now() - startTime;
     writeLine(`Done in ${formatDuration(duration)}`);
+    const { saved, skipped, failed, retryable } = totalStats;
+    return { saved, skipped, failed, retryable };
   };
   try {
     const finished = await gaveUp.race(run());
@@ -699,6 +731,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           "lists them once they are old enough. The manifest was not regenerated.",
       );
     }
+    return finished.value;
   } finally {
     clearTimeout(stopTimer);
     stopKeepingAlive();

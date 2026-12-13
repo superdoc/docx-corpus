@@ -57,8 +57,9 @@ When the Lambda reports that Common Crawl's bucket is throttling it (S3
 SlowDown) and records still failed after its retries, the run halves the
 invocations in flight and pauses new ones, for 7.5 seconds up to 5 minutes.
 A failed invocation backs off the same way. Throttling the Lambda retried
-past holds the count without lowering it. The run adds an invocation back
-only after a full round of unthrottled invocations.
+past does not lower the count. The run adds an invocation back after a
+full round of invocations in a row that did not fail and in which no
+record failed under throttling.
 
 Ctrl-C stops starting new records and waits up to 5.5 minutes, the
 Lambda's timeout plus a margin, for records in flight to finish and be

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { ConfigError } from "@docx-corpus/shared";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import {
   getCrawlCompleteness,
   listFilteredCrawls,
   planCdxFilter,
+  r2CrawlDeps,
 } from "./crawls";
 
 const shardPath = (crawlId: string, n: number) =>
@@ -342,5 +344,41 @@ describe("planCdxFilter", () => {
     ]);
     const complete = fakeDeps({ C: 1 }, ["cdx-filtered/v2/C/cdx-00000.jsonl"]);
     expect((await planCdxFilter("C", complete)).shardPaths).toEqual([]);
+  });
+});
+
+describe("r2CrawlDeps listObjects", () => {
+  async function listFrom(status: number, code: string) {
+    using server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(
+          `<?xml version="1.0"?><Error><Code>${code}</Code><Message>${code}</Message></Error>`,
+          {
+            status,
+            headers: { "content-type": "application/xml" },
+          },
+        ),
+    });
+    const deps = r2CrawlDeps({
+      accountId: "",
+      accessKeyId: "key",
+      secretAccessKey: "secret",
+      bucket: "bucket",
+      endpoint: server.url.origin,
+    });
+    return await deps.listObjects("cdx-filtered/v2/").catch((e: unknown) => e);
+  }
+
+  test("a listing R2 refuses is a configuration error", async () => {
+    const err = await listFrom(403, "AccessDenied");
+    expect(err).toBeInstanceOf(ConfigError);
+    expect(String(err)).toContain("R2 refused to list cdx-filtered/v2/: AccessDenied");
+  });
+
+  test("any other failed listing is not", async () => {
+    const err = await listFrom(404, "NoSuchBucket");
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(ConfigError);
   });
 });

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createR2Client, type R2Config } from "@docx-corpus/shared";
+import { isAuthError, r2ListingAuthError } from "../fatal-errors";
 import { isSlowDown } from "../rate-limiter";
 import { backoffDelay, sleep } from "../retry";
 import { CDX_FILTERED_PREFIX, cdxShardName, isCrawlId } from "./cdx-filter-protocol";
@@ -68,13 +69,17 @@ export function r2CrawlDeps(r2: R2Config): CrawlDeps {
       const objects: R2Object[] = [];
       let continuationToken: string | undefined;
       do {
-        const response = await client.send(
-          new ListObjectsV2Command({
-            Bucket: r2.bucket,
-            Prefix: prefix,
-            ContinuationToken: continuationToken,
-          }),
-        );
+        const response = await client
+          .send(
+            new ListObjectsV2Command({
+              Bucket: r2.bucket,
+              Prefix: prefix,
+              ContinuationToken: continuationToken,
+            }),
+          )
+          .catch((err: unknown) => {
+            throw isAuthError(err) ? r2ListingAuthError(err, prefix) : err;
+          });
         for (const obj of response.Contents || []) {
           if (obj.Key) objects.push({ key: obj.Key, size: obj.Size || 0 });
         }

@@ -867,7 +867,7 @@ describe("processRecord filenames", () => {
       source: httpsSource({ writeIfNotExists: async () => true }, 1, fetch),
       config,
       crawlId: "C",
-      stats: { saved: 0, skipped: 0, failed: 0 },
+      stats: { saved: 0, skipped: 0, failed: 0, retryable: 0 },
       rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
       processedHashes: new Set(),
     });

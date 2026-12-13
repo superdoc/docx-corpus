@@ -74,7 +74,6 @@ CREATE INDEX IF NOT EXISTS idx_documents_crawl_url ON documents(crawl_id, source
 
 CREATE INDEX IF NOT EXISTS idx_documents_extracted ON documents(extracted_at) WHERE extracted_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_language ON documents(language) WHERE language IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_documents_doc_type ON documents(document_type) WHERE document_type IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_topic ON documents(document_topic) WHERE document_topic IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, document_topic) WHERE document_type IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_served_sha256 ON documents(served_sha256) WHERE served_sha256 IS NOT NULL;

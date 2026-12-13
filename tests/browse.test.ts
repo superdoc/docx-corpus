@@ -64,8 +64,14 @@ test("start draws skeletons, loads the first page and shows its facets", async (
   const view = recordingView();
   await createBrowse(api, view.view, { ...NONE, type: "legal" }).start();
   expect(requests).toEqual([{ filters: { ...NONE, type: "legal" }, page: 1 }]);
-  expect(view.calls[0]).toBe("skeletons");
-  expect(view.calls).toContain("documents 30");
+  expect(view.calls).toEqual([
+    "skeletons",
+    "loading",
+    "loading",
+    `filters ${JSON.stringify({ ...NONE, type: "legal" })}`,
+    "documents 30",
+    "facets",
+  ]);
   expect(view.shownFacets).toEqual([FILTERED]);
 });
 

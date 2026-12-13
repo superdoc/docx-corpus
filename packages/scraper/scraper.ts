@@ -48,10 +48,12 @@ export interface ProcessContext {
   rateLimiter: RateLimiter;
   processedHashes: Set<string>;
   onError?: (status: number, url: string, message: string) => void;
+  onDeferred?: (err: SourceError) => void;
 }
 
 export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
-  const { db, source, config, crawlId, stats, rateLimiter, processedHashes, onError } = ctx;
+  const { db, source, config, crawlId, stats, rateLimiter, processedHashes, onError, onDeferred } =
+    ctx;
   const scopedId = urlCrawlHash(record.url, crawlId);
 
   let fetched: FetchedRecord;
@@ -73,8 +75,9 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       error_message: err instanceof Error ? err.message : String(err),
       is_valid_docx: null,
     });
-    if (err instanceof SourceError) throw err;
-    stats.failed++;
+    if (err instanceof SourceError && !err.deferred) throw err;
+    if (err instanceof SourceError) onDeferred?.(err);
+    else stats.failed++;
     return;
   }
 
@@ -367,10 +370,12 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
   let recordsInFlight = 0;
   let progressLines = 0;
+  let activeSource: WarcSource | undefined;
   const stopKeepingAlive = keepBunAliveWhileAsyncGeneratorsRun();
   const unsubscribe = (deps.onStopSignal ?? processStopSignals)(() => {
     if (stop.fired) return;
     stop.fire();
+    activeSource?.stop?.();
     stopTimer = setTimeout(() => gaveUp.fire(), stopTimeoutMs);
     clearLines(progressLines);
     progressLines = 0;
@@ -396,6 +401,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
 
     const storage = deps.createStorage(r2);
     const source = deps.createSource(storage, r2, options);
+    activeSource = source;
 
     section("Configuration");
     keyValue("Storage", describeR2(r2));
@@ -442,6 +448,11 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
 
     const totalStats = { saved: 0, skipped: 0, failed: 0, invalidCdx: 0, permanent: 0 };
     const streamFailures: string[] = [];
+    const deferred = { count: 0, first: "" };
+    const onDeferred = (err: SourceError) => {
+      deferred.count++;
+      deferred.first ||= err.message;
+    };
 
     for (const crawlId of resolvedCrawlIds) {
       const loaded = await stop.race(
@@ -528,6 +539,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           await db.upsertDuplicateBatch(batch);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          source.stop?.();
           processingFailure ??= new Error(
             `Recording duplicates for ${crawlId} failed: ${message}. The manifest was not regenerated.`,
             { cause: err },
@@ -582,10 +594,12 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
                 rateLimiter,
                 processedHashes,
                 onError,
+                onDeferred,
               });
               crawlUrls.add(record.url);
               updateProgress();
             } catch (err) {
+              source.stop?.();
               if (err instanceof ConfigError) {
                 processingFailure ??= err;
                 return;
@@ -645,11 +659,21 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
       );
     }
     if (totalStats.invalidCdx > 0) keyValue("Bad CDX", `${totalStats.invalidCdx} lines skipped`);
+    if (deferred.count > 0) keyValue("Deferred", `${deferred.count} records, retried on rerun`);
     blank();
 
     if (streamFailures.length > 0) {
       throw new Error(
         `CDX stream failed, so the manifest was not regenerated:\n  ${streamFailures.join("\n  ")}`,
+      );
+    }
+
+    if (deferred.count > 0) {
+      throw new Error(
+        `${deferred.count} records were not fetched because their cc-fetch invocation failed ` +
+          `(first error: ${deferred.first}). They are recorded as interrupted, so rerunning the ` +
+          "same command retries them. Files those invocations staged in incoming/ can be " +
+          "deleted with `corpus incoming` an hour later. The manifest was not regenerated.",
       );
     }
 

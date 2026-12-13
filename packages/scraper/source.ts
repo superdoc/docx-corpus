@@ -22,11 +22,19 @@ export type FetchedRecord =
       discard(): Promise<void>;
     };
 
-export class SourceError extends Error {}
+export class SourceError extends Error {
+  readonly deferred: boolean;
+
+  constructor(message: string, options?: ErrorOptions & { deferred?: boolean }) {
+    super(message, options);
+    this.deferred = options?.deferred ?? false;
+  }
+}
 
 export interface WarcSource {
   concurrency: number;
   preflight?(): Promise<void>;
+  stop?(): void;
   fetch(record: CdxRecord, options: SourceFetchOptions): Promise<FetchedRecord>;
 }
 

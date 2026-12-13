@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { InvokeCommand } from "@aws-sdk/client-lambda";
 import { HeadObjectCommand } from "@aws-sdk/client-s3";
-import { ConfigError, type DbClient } from "@docx-corpus/shared";
+import { ConfigError, createDb, type DbClient, INTERRUPTED_PREFIX } from "@docx-corpus/shared";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { SQL } from "bun";
+import { createAdmission } from "../admission";
 import {
   ccFetchInvoker,
+  congestionOf,
+  FAILED_INVOCATIONS_BEFORE_STOPPING,
   type InvokeCcFetch,
   lambdaSource,
   r2Staging,
@@ -16,6 +21,7 @@ import type { CdxRecord } from "../commoncrawl/cdx-r2";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { processRecord, type ScrapeDeps, ScrapeInterrupted, scrape } from "../scraper";
+import { SourceError } from "../source";
 
 const SHA = "a".repeat(64);
 const config = {
@@ -184,7 +190,7 @@ describe("r2Staging", () => {
 });
 
 describe("lambdaSource", () => {
-  function recordingInvoke(respond: (request: CcFetchRequest) => CcFetchResult[]) {
+  function recordingInvoke(respond: (request: CcFetchRequest) => { results: CcFetchResult[] }) {
     const requests: CcFetchRequest[] = [];
     let inFlight = 0;
     let maxInFlight = 0;
@@ -193,13 +199,19 @@ describe("lambdaSource", () => {
       maxInFlight = Math.max(maxInFlight, ++inFlight);
       await Bun.sleep(5);
       inFlight--;
-      return { results: respond(request) };
+      return respond(request);
     };
     return { invoke, requests, maxInFlight: () => maxInFlight };
   }
 
-  const existsAll = (request: CcFetchRequest): CcFetchResult[] =>
-    request.records.map(({ url }) => ({ url, status: "exists", sha256: SHA, sizeBytes: 10 }));
+  const existsAll = (request: CcFetchRequest): { results: CcFetchResult[] } => ({
+    results: request.records.map(({ url }) => ({
+      url,
+      status: "exists",
+      sha256: SHA,
+      sizeBytes: 10,
+    })),
+  });
 
   const fetchOptions = { crawlId: "C" };
   const { staging } = fakeBucket();
@@ -235,20 +247,229 @@ describe("lambdaSource", () => {
     ]);
   });
 
-  test("rejects every record of a batch whose invocation fails", async () => {
+  test("defers every record of a batch whose invocation fails", async () => {
     const source = lambdaSource({
       invoke: async () => {
-        throw new Error("Rate exceeded");
+        throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
       },
       staging,
       invocations: 1,
       lingerMs: 1,
+      admission: createAdmission({ max: 1 }),
     });
     const settled = await Promise.allSettled([
       source.fetch(record("https://a.example/x.docx"), fetchOptions),
       source.fetch(record("https://b.example/x.docx"), fetchOptions),
     ]);
-    expect(settled.map((s) => s.status)).toEqual(["rejected", "rejected"]);
+    const reasons = settled.map((s): unknown => (s.status === "rejected" ? s.reason : s.value));
+    for (const reason of reasons) {
+      expect(reason).toBeInstanceOf(SourceError);
+      expect(reason).toMatchObject({
+        deferred: true,
+        message: "cc-fetch Lambda failed: Task timed out after 300.00 seconds",
+      });
+    }
+  });
+
+  test("keeps invoking after a failed batch and stops after five failures in a row", async () => {
+    const outcomes: string[] = [];
+    const stoppedWith: string[] = [];
+    let calls = 0;
+    const source = lambdaSource({
+      invoke: async (request) => {
+        calls++;
+        if (calls === 1 || calls > 2) throw new Error(`invocation ${calls} failed`);
+        return existsAll(request);
+      },
+      staging,
+      invocations: 1,
+      batchSize: 1,
+      lingerMs: 1,
+      admission: createAdmission({ max: 1 }),
+    });
+    const urls = Array.from({ length: 9 }, (_, i) => `https://a.example/${i}.docx`);
+    await Promise.all(
+      urls.map((url) =>
+        source.fetch(record(url), fetchOptions).then(
+          () => outcomes.push("fetched"),
+          (err: unknown) => {
+            if (err instanceof SourceError && err.deferred) return outcomes.push("deferred");
+            stoppedWith.push(String(err));
+            return outcomes.push("stopped");
+          },
+        ),
+      ),
+    );
+    expect(FAILED_INVOCATIONS_BEFORE_STOPPING).toBe(5);
+    expect(outcomes).toEqual([
+      "deferred",
+      "fetched",
+      "deferred",
+      "deferred",
+      "deferred",
+      "deferred",
+      "stopped",
+      "deferred",
+      "deferred",
+    ]);
+    expect(stoppedWith).toEqual([
+      "Error: 5 cc-fetch invocations in a row failed, the last with: invocation 7 failed",
+    ]);
+    expect(calls).toBe(7);
+    await expect(source.fetch(record("https://z.example/"), fetchOptions)).rejects.toMatchObject({
+      deferred: true,
+    });
+  });
+
+  test("runs fewer invocations at once after one reports throttling, and recovers slowly", async () => {
+    const admission = createAdmission({ max: 4 });
+    let throttled = true;
+    const source = lambdaSource({
+      invoke: async (request) => {
+        await Bun.sleep(1);
+        return { ...existsAll(request), throttles: throttled ? 3 : 0 };
+      },
+      staging,
+      invocations: 4,
+      batchSize: 1,
+      lingerMs: 1,
+      admission,
+    });
+    const fetchAll = (n: number) =>
+      Promise.all(
+        Array.from({ length: n }, (_, i) =>
+          source.fetch(record(`https://a.example/${i}.docx`), fetchOptions),
+        ),
+      );
+    await fetchAll(4);
+    expect(admission.state().limit).toBe(2);
+    throttled = false;
+    await fetchAll(2);
+    expect(admission.state().limit).toBe(3);
+  });
+
+  test("pauses every invocation after records fail under throttling", async () => {
+    const clock = { now: 0 };
+    const admission = createAdmission({
+      max: 2,
+      pauseMs: 15_000,
+      now: () => clock.now,
+      sleep: async (ms) => {
+        clock.now += ms;
+      },
+      random: () => 1,
+    });
+    const started: number[] = [];
+    const source = lambdaSource({
+      invoke: async ({ records }) => {
+        started.push(clock.now);
+        return {
+          results: records.map(({ url }) => ({
+            url,
+            status: "fetch_failed",
+            error: "S3 GetObject failed after 13 attempts, with no time left to retry: SlowDown",
+          })),
+        };
+      },
+      staging,
+      invocations: 2,
+      batchSize: 1,
+      lingerMs: 1,
+      admission,
+    });
+    await source.fetch(record("https://a.example/1.docx"), fetchOptions).catch(() => {});
+    await source.fetch(record("https://a.example/2.docx"), fetchOptions).catch(() => {});
+    expect(started).toEqual([0, 15_000]);
+  });
+
+  test("on stop, defers records whose invocation has not started and invokes nothing more", async () => {
+    const admission = createAdmission({ max: 1 });
+    const release = Promise.withResolvers<void>();
+    const invoked: string[] = [];
+    const source = lambdaSource({
+      invoke: async (request) => {
+        invoked.push(...request.records.map((r) => r.url));
+        await release.promise;
+        return existsAll(request);
+      },
+      staging,
+      invocations: 1,
+      batchSize: 1,
+      lingerMs: 1,
+      admission,
+    });
+    const first = source.fetch(record("https://a.example/1.docx"), fetchOptions);
+    const second = source.fetch(record("https://a.example/2.docx"), fetchOptions);
+    await Bun.sleep(5);
+    source.stop?.();
+    release.resolve();
+    expect(await first).toMatchObject({ kind: "docx" });
+    expect(await second.catch((e: unknown) => e)).toMatchObject({ deferred: true });
+    expect(invoked).toEqual(["https://a.example/1.docx"]);
+  });
+
+  test("after five failures in a row, rejects batches waiting behind a pause at once", async () => {
+    const paused: number[] = [];
+    const admission = createAdmission({
+      max: FAILED_INVOCATIONS_BEFORE_STOPPING,
+      pauseMs: 15_000,
+      sleep: (ms) => {
+        paused.push(ms);
+        return new Promise(() => {});
+      },
+    });
+    let calls = 0;
+    const source = lambdaSource({
+      invoke: async () => {
+        calls++;
+        await Bun.sleep(1);
+        throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+      },
+      staging,
+      invocations: FAILED_INVOCATIONS_BEFORE_STOPPING,
+      batchSize: 1,
+      lingerMs: 1,
+      admission,
+    });
+    const settled = await Promise.allSettled(
+      Array.from({ length: FAILED_INVOCATIONS_BEFORE_STOPPING + 1 }, (_, i) =>
+        source.fetch(record(`https://a.example/${i}.docx`), fetchOptions),
+      ),
+    );
+    expect(calls).toBe(FAILED_INVOCATIONS_BEFORE_STOPPING);
+    expect(paused.length).toBeGreaterThan(0);
+    expect(settled.at(-1)).toMatchObject({ status: "rejected", reason: { deferred: true } });
+  });
+
+  test("after a result that stops the run, invokes no batch that has not started", async () => {
+    const invoked: string[] = [];
+    const source = lambdaSource({
+      invoke: async ({ records }) => {
+        invoked.push(...records.map((r) => r.url));
+        return {
+          results: records.map(({ url }) => ({
+            url,
+            status: "storage_failed",
+            error: "R2 upload failed: socket hang up",
+          })),
+        };
+      },
+      staging,
+      invocations: 1,
+      batchSize: 1,
+      lingerMs: 1,
+      admission: createAdmission({ max: 1 }),
+    });
+    const [first, second] = await Promise.allSettled([
+      source.fetch(record("https://a.example/1.docx"), fetchOptions),
+      source.fetch(record("https://a.example/2.docx"), fetchOptions),
+    ]);
+    expect(first).toMatchObject({
+      status: "rejected",
+      reason: { deferred: false, message: "R2 upload failed: socket hang up" },
+    });
+    expect(second).toMatchObject({ status: "rejected", reason: { deferred: true } });
+    expect(invoked).toEqual(["https://a.example/1.docx"]);
   });
 
   test("preflight sends an empty batch", async () => {
@@ -812,6 +1033,42 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
     expect(calls.outcomes).toEqual([]);
   });
 
+  test("a promotion R2 refuses stops the run without invoking the batches still queued", async () => {
+    const invoked: string[] = [];
+    const invoke: InvokeCcFetch = async ({ records }) => {
+      invoked.push(...records.map((r) => r.url));
+      await Bun.sleep(5);
+      return {
+        results: records.map(({ url }) => ({
+          url,
+          status: "staged",
+          sha256: SHA,
+          sizeBytes: 10,
+          stagingKey: STAGED,
+        })),
+      };
+    };
+    const { deps, calls } = lambdaDeps(invoke, urls.slice(0, 4));
+    deps.createSource = () =>
+      lambdaSource({
+        invoke,
+        staging: {
+          promote: async () => {
+            throw awsError("AccessDenied", "Access Denied");
+          },
+          drop: async () => {},
+        },
+        invocations: 4,
+        batchSize: 1,
+        lingerMs: 1,
+        admission: createAdmission({ max: 1 }),
+      });
+    const err = await scrape(options, deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect(invoked).toEqual(urls.slice(0, 2));
+    expect(calls.manifest).toBe(0);
+  });
+
   test("a 403 with no body from R2's HeadObject before the promotion stops the run", async () => {
     const invoke: InvokeCcFetch = async ({ records }) => ({
       results: records.map(({ url }) => ({
@@ -907,5 +1164,276 @@ describe("scrape --fetch lambda stopped mid-batch", () => {
     expect(batches).toBe(1);
     expect(outcomes).toEqual(["uploaded", "uploaded"]);
     expect([...objects].filter((key) => key.startsWith("incoming/"))).toEqual([]);
+  });
+});
+
+describe("congestionOf", () => {
+  const failed = (error: string) => ({ results: [{ url: "u", status: "fetch_failed", error }] });
+
+  test.each([
+    "S3 GetObject failed after 6 attempts: SlowDown: Please reduce your request rate.",
+    "S3 GetObject failed after 3 attempts, with no time left to retry: Unknown: 503",
+    "The invocation ran out of time before this record",
+  ])("a record that failed under throttling overloads: %s", (error) => {
+    expect(congestionOf(failed(error))).toBe("overloaded");
+  });
+
+  test("throttled reads that were retried successfully only congest", () => {
+    expect(congestionOf({ results: [], throttles: 2 })).toBe("congested");
+  });
+
+  test("other failures, and a missing or malformed throttle count, are clear", () => {
+    const missing =
+      "S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.";
+    expect(congestionOf(failed(missing))).toBe("clear");
+    expect(congestionOf({ results: [], throttles: "3" })).toBe("clear");
+    expect(congestionOf({ results: [] })).toBe("clear");
+  });
+});
+
+describe("scrape --fetch lambda with a failed invocation", () => {
+  const url = (i: number) => `https://a.example/${i}.docx`;
+
+  async function scrapeTwoCrawls(invoke: InvokeCcFetch, c1Records: number) {
+    const outcomes: { id: string; status: string; url: string; crawl: string }[] = [];
+    const invoked: string[] = [];
+    let manifests = 0;
+    const deps: ScrapeDeps = {
+      createDb: async () => ({
+        recordOutcome: async (doc) => {
+          outcomes.push({
+            id: doc.id,
+            status: doc.status,
+            url: doc.source_url,
+            crawl: doc.crawl_id,
+          });
+        },
+        getDocument: async () => null,
+        findRemoved: async () => null,
+        getProcessedUrlHashes: async () => new Set(),
+        getPermanentlyFailedUrlHashes: async () => new Set(),
+        getUrlsForCrawl: async () => new Set(),
+        upsertDuplicateBatch: async () => {},
+      }),
+      createStorage: () => ({
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      }),
+      createSource: () =>
+        lambdaSource({
+          invoke: async (request) => {
+            invoked.push(...request.records.map((r) => r.url));
+            return invoke(request);
+          },
+          staging: fakeBucket().staging,
+          invocations: 1,
+          batchSize: 2,
+          lingerMs: 1,
+          admission: createAdmission({ max: 1 }),
+        }),
+      streamCdx: async function* (_, crawlId) {
+        const urls = Array.from({ length: c1Records }, (_, i) => url(i));
+        for (const each of crawlId === "C1" ? urls : ["https://b.example/x.docx"]) {
+          yield record(each);
+        }
+      },
+      crawlCompleteness: async (_, crawlId) => ({
+        crawlId,
+        status: "complete",
+        expected: [],
+        present: [],
+        missing: [],
+      }),
+      generateManifest: async () => {
+        manifests++;
+        return null;
+      },
+    };
+    const err = await scrape(
+      {
+        config,
+        crawlIds: ["C1", "C2"],
+        version: "test",
+        lambda: { region: "us-east-1", invocations: 1 },
+      },
+      deps,
+    ).catch((e: unknown) => e);
+    return { err, outcomes, invoked, manifests };
+  }
+
+  test("fails only that batch: the run goes on, leaves the batch to a rerun, and skips the manifest", async () => {
+    const { err, outcomes, manifests } = await scrapeTwoCrawls(async ({ crawlId, records }) => {
+      if (records.length === 0) return { results: [] };
+      if (crawlId === "C1" && records.some((r) => r.url === url(2))) {
+        throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+      }
+      return {
+        results: records.map(({ url }) => ({ url, status: "exists", sha256: SHA, sizeBytes: 10 })),
+      };
+    }, 6);
+    expect(String(err)).toContain(
+      "2 records were not fetched because their cc-fetch invocation failed " +
+        "(first error: cc-fetch Lambda failed: Task timed out after 300.00 seconds)",
+    );
+    expect(String(err)).toContain("The manifest was not regenerated.");
+    expect(err).not.toBeInstanceOf(ScrapeInterrupted);
+    expect(manifests).toBe(0);
+    const interrupted = outcomes.filter((o) => o.id.startsWith(INTERRUPTED_PREFIX));
+    expect(interrupted.map((o) => [o.status, o.url])).toEqual([
+      ["failed", url(2)],
+      ["failed", url(3)],
+    ]);
+    expect(outcomes.filter((o) => o.status === "uploaded").map((o) => o.url)).toEqual([
+      url(0),
+      url(1),
+      url(4),
+      url(5),
+      "https://b.example/x.docx",
+    ]);
+  });
+
+  test("five failed invocations in a row stop the run before the next crawl", async () => {
+    const { err, outcomes, invoked, manifests } = await scrapeTwoCrawls(async ({ records }) => {
+      if (records.length === 0) return { results: [] };
+      throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+    }, 14);
+    expect(String(err)).toContain(
+      "5 cc-fetch invocations in a row failed, the last with: cc-fetch Lambda failed",
+    );
+    expect(String(err)).toContain("The manifest was not regenerated.");
+    expect(manifests).toBe(0);
+    expect(invoked).toEqual(Array.from({ length: 10 }, (_, i) => url(i)));
+    expect(outcomes.every((o) => o.id.startsWith(INTERRUPTED_PREFIX))).toBe(true);
+    expect(invoked.filter((u) => !outcomes.some((o) => o.url === u))).toEqual([]);
+  });
+});
+
+describe.skipIf(!testDatabaseUrl())("scrape --fetch lambda failures in the database", () => {
+  const slowDown =
+    "S3 GetObject failed after 13 attempts, with no time left to retry: SlowDown: Please reduce your request rate.";
+
+  async function scrapeWith(
+    db: DbClient,
+    url: string,
+    respond: () => "throttled" | "timed out" | "exists",
+    retryFailed = false,
+  ) {
+    const fetched: string[] = [];
+    const deps: ScrapeDeps = {
+      createDb: async () => db,
+      createStorage: () => ({
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      }),
+      createSource: () =>
+        lambdaSource({
+          invoke: async ({ records }) => {
+            if (records.length === 0) return { results: [] };
+            fetched.push(...records.map((r) => r.url));
+            const outcome = respond();
+            if (outcome === "timed out") {
+              throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+            }
+            return {
+              results: records.map((r) =>
+                outcome === "throttled"
+                  ? { url: r.url, status: "fetch_failed" as const, error: slowDown }
+                  : { url: r.url, status: "exists" as const, sha256: SHA, sizeBytes: 10 },
+              ),
+              throttles: outcome === "throttled" ? 13 : 0,
+            };
+          },
+          staging: fakeBucket().staging,
+          invocations: 1,
+          lingerMs: 1,
+          admission: createAdmission({ max: 1 }),
+        }),
+      streamCdx: async function* () {
+        yield record(url);
+      },
+      crawlCompleteness: async (_, crawlId) => ({
+        crawlId,
+        status: "complete",
+        expected: [],
+        present: [],
+        missing: [],
+      }),
+      generateManifest: async () => null,
+    };
+    const options = {
+      config,
+      crawlIds: ["C"],
+      version: "test",
+      lambda: { region: "us-east-1", invocations: 1 },
+      retryFailed,
+    };
+    const error = await scrape(options, deps).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    return { fetched, error };
+  }
+
+  const md5 = (u: string) => new Bun.CryptoHasher("md5").update(u).digest("hex");
+
+  async function selectRows(query: Promise<unknown>): Promise<unknown[]> {
+    const rows = await query;
+    if (!Array.isArray(rows)) throw new Error("Query did not return rows");
+    return Array.from<unknown>(rows);
+  }
+
+  test("a record throttled until the Lambda gave up is never permanent and --retry-failed fetches it again", async () => {
+    const databaseUrl = testDatabaseUrl() ?? "";
+    const db = await createDb(databaseUrl);
+    const sql = new SQL(databaseUrl);
+    const url = `https://example.org/${crypto.randomUUID()}.docx`;
+    try {
+      expect((await scrapeWith(db, url, () => "throttled")).fetched).toEqual([url]);
+      const [row] = await selectRows(
+        sql`SELECT status, is_valid_docx, error_message FROM documents WHERE source_url = ${url}`,
+      );
+      expect(row).toMatchObject({
+        status: "failed",
+        is_valid_docx: null,
+        error_message: `WARC fetch via Lambda failed: ${slowDown}`,
+      });
+      expect((await db.getPermanentlyFailedUrlHashes()).has(md5(url))).toBe(false);
+      expect((await scrapeWith(db, url, () => "exists")).fetched).toEqual([]);
+      expect((await scrapeWith(db, url, () => "exists", true)).fetched).toEqual([url]);
+      const rows = await selectRows(sql`SELECT status FROM documents WHERE source_url = ${url}`);
+      expect(rows).toEqual([{ status: "uploaded" }]);
+    } finally {
+      await sql`DELETE FROM documents WHERE source_url = ${url}`;
+      await sql.close();
+      await db.close();
+    }
+  });
+
+  test("a record in a timed-out invocation is interrupted, and a plain rerun fetches it again", async () => {
+    const databaseUrl = testDatabaseUrl() ?? "";
+    const db = await createDb(databaseUrl);
+    const sql = new SQL(databaseUrl);
+    const url = `https://example.org/${crypto.randomUUID()}.docx`;
+    try {
+      const first = await scrapeWith(db, url, () => "timed out");
+      expect(String(first.error)).toContain("The manifest was not regenerated.");
+      const [row] = await selectRows(
+        sql`SELECT id, status FROM documents WHERE source_url = ${url}`,
+      );
+      expect(row).toMatchObject({ status: "failed" });
+      expect(JSON.stringify(row)).toContain(`"id":"${INTERRUPTED_PREFIX}`);
+      const rerun = await scrapeWith(db, url, () => "exists");
+      expect(rerun).toEqual({ fetched: [url], error: undefined });
+      const rows = await selectRows(sql`SELECT status FROM documents WHERE source_url = ${url}`);
+      expect(rows).toEqual([{ status: "uploaded" }]);
+    } finally {
+      await sql`DELETE FROM documents WHERE source_url = ${url}`;
+      await sql.close();
+      await db.close();
+    }
   });
 });

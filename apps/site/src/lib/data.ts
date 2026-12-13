@@ -359,7 +359,6 @@ export const getLanguagesForTopic = (topicId: Topic, limit = 20) =>
 export interface HistogramBin {
   range: string;
   count: number;
-  percent: number;
 }
 
 function isBucketCount(value: unknown): value is { bucket: string; count: number } {
@@ -397,11 +396,8 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
     "below 0.3",
   ];
   const byBucket = new Map(rows.map((r) => [r.bucket, r.count]));
-  const total = rows.reduce((s, r) => s + r.count, 0);
   return order.flatMap((b) => {
     const count = byBucket.get(b);
-    return count === undefined
-      ? []
-      : [{ range: b, count, percent: Math.round((1000 * count) / total) / 10 }];
+    return count === undefined ? [] : [{ range: b, count }];
   });
 }

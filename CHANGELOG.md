@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.19.0](https://github.com/superdoc/docx-corpus/compare/v0.18.0...v0.19.0) (2026-12-13)
+
+
+### Features
+
+* **cdx-filter:** bound running Lambdas and retry failed shards ([#140](https://github.com/superdoc/docx-corpus/issues/140)) ([97b80e8](https://github.com/superdoc/docx-corpus/commit/97b80e82424715dc29871c5d338c27e88a1c7f21))
+* **cdx-filter:** match docx by field, keep capture time, stream versioned output ([#139](https://github.com/superdoc/docx-corpus/issues/139)) ([b7ff7a2](https://github.com/superdoc/docx-corpus/commit/b7ff7a28b765cedb64c600e21b78d3db9c33b4b3))
+* **db:** forbid a document that both extracted and failed extraction ([#168](https://github.com/superdoc/docx-corpus/issues/168)) ([6fa4c8e](https://github.com/superdoc/docx-corpus/commit/6fa4c8e884b48617fdc5905691b500a97796082a))
+* **site:** add a page for projects built on the corpus ([#148](https://github.com/superdoc/docx-corpus/issues/148)) ([652dee9](https://github.com/superdoc/docx-corpus/commit/652dee996069b683d1221418ad2f9c9045ad111e))
+* **site:** add a privacy page ([#155](https://github.com/superdoc/docx-corpus/issues/155)) ([2f819fd](https://github.com/superdoc/docx-corpus/commit/2f819fda4d43caa22164acdf49e5557b5731123a))
+* **site:** add real-example pages for 42 document types ([#152](https://github.com/superdoc/docx-corpus/issues/152)) ([aa9557a](https://github.com/superdoc/docx-corpus/commit/aa9557adcce36cbc0e07695add2efa4c92ea67fb))
+* **site:** show the account button as avatar and chevron ([#157](https://github.com/superdoc/docx-corpus/issues/157)) ([7b3a95e](https://github.com/superdoc/docx-corpus/commit/7b3a95eb3562177e126cd547cda1e51b211c18b0))
+* **site:** show the signed-in account in the header ([#149](https://github.com/superdoc/docx-corpus/issues/149)) ([a7099f5](https://github.com/superdoc/docx-corpus/commit/a7099f5c3e3d23acd9f35fc668c9b36f2118afc8))
+* **site:** sign in with GitHub or Google for a key ([#150](https://github.com/superdoc/docx-corpus/issues/150)) ([f8d38f4](https://github.com/superdoc/docx-corpus/commit/f8d38f48ff3e2babc4ba88c5db7c78f82deee138))
+* **site:** sign out from an account menu in the header ([#156](https://github.com/superdoc/docx-corpus/issues/156)) ([98475c1](https://github.com/superdoc/docx-corpus/commit/98475c138ff4b21000592d6510a4b1173b7a6ef4))
+
+
+### Bug Fixes
+
+* **api:** count and filter unknown languages the same way ([#170](https://github.com/superdoc/docx-corpus/issues/170)) ([88e5687](https://github.com/superdoc/docx-corpus/commit/88e568721213182a0e2f3ac6f3efbcec539c85b8))
+* **cc-fetch:** retry throttled WARC reads for the invocation's time budget ([#142](https://github.com/superdoc/docx-corpus/issues/142)) ([7a0b389](https://github.com/superdoc/docx-corpus/commit/7a0b389b93cb53c68dad6bb43a0c29cab459fc8e))
+* **ci:** derive Worker deploy paths, Python checks and Docker workspaces from the repo ([#166](https://github.com/superdoc/docx-corpus/issues/166)) ([36e064a](https://github.com/superdoc/docx-corpus/commit/36e064a10f241f9438887ee639f424162649f934))
+* **scraper:** back off cc-fetch invocations on throttling and fail only the broken batch ([#143](https://github.com/superdoc/docx-corpus/issues/143)) ([97036e0](https://github.com/superdoc/docx-corpus/commit/97036e0c5c0790c92436fdffac21ef26bf86f56d))
+* **scraper:** keep cc-fetch Lambdas busy and default to 5 in flight ([#173](https://github.com/superdoc/docx-corpus/issues/173)) ([583bda5](https://github.com/superdoc/docx-corpus/commit/583bda59283d83be1beccffd89faad4c1ba43b6c))
+* **scraper:** reject malformed numeric config ([#164](https://github.com/superdoc/docx-corpus/issues/164)) ([b0ca54e](https://github.com/superdoc/docx-corpus/commit/b0ca54efd331c5e2c6d355bdfd1006c59d1b45db))
+* **site:** keep Browse facets in step with the active filters ([#160](https://github.com/superdoc/docx-corpus/issues/160)) ([2512983](https://github.com/superdoc/docx-corpus/commit/2512983640758d4ac6eb5d749669d89cfe8dfbd1))
+* **site:** stop featuring eigenpal's docx-editor on the homepage ([#153](https://github.com/superdoc/docx-corpus/issues/153)) ([7e6814e](https://github.com/superdoc/docx-corpus/commit/7e6814ea77de9752d9e4d89b54ec471ef6bede7b))
+
 ## [0.18.0](https://github.com/superdoc/docx-corpus/compare/v0.17.0...v0.18.0) (2026-12-13)
 
 

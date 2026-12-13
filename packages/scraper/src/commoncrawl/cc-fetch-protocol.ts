@@ -1,3 +1,8 @@
+import {
+  FAILURE_REASONS,
+  type FailureReason,
+  isFailureReason,
+} from "@docx-corpus/shared/failure-reasons";
 import { isCrawlId } from "./cdx-filter-protocol";
 
 export const CC_FETCH_FUNCTION = "cc-fetch";
@@ -36,10 +41,16 @@ export type CcFetchResult =
       status: "invalid";
       sizeBytes: number;
       error: string;
+      reason?: FailureReason;
       contentDisposition?: string;
     }
-  | { url: string; status: "fetch_failed"; error: string }
-  | { url: string; status: "storage_failed"; error: string };
+  | {
+      url: string;
+      status: "fetch_failed" | "storage_failed";
+      error: string;
+      reason?: FailureReason;
+      httpStatus?: number;
+    };
 
 export type CcFetchStatus = CcFetchResult["status"];
 
@@ -80,6 +91,26 @@ const isSizeBytes = (value: unknown): value is number =>
 const isOptionalString = (value: unknown): value is string | undefined =>
   value === undefined || typeof value === "string";
 
+const REASON_CATEGORY = {
+  invalid: "invalid",
+  fetch_failed: "fetch",
+  storage_failed: "infra",
+} as const;
+
+const reasonFor = (
+  status: keyof typeof REASON_CATEGORY,
+  value: string | undefined,
+): FailureReason | undefined =>
+  value !== undefined &&
+  isFailureReason(value) &&
+  FAILURE_REASONS[value].category === REASON_CATEGORY[status]
+    ? value
+    : undefined;
+
+const isOptionalHttpStatus = (value: unknown): value is number | undefined =>
+  value === undefined ||
+  (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599);
+
 function fieldsOf(value: unknown): Map<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   return new Map<string, unknown>(Object.entries(value));
@@ -104,6 +135,8 @@ export function parseCcFetchResult(value: unknown): CcFetchResult | MalformedCcF
   const sha256 = fields.get("sha256");
   const stagingKey = fields.get("stagingKey");
   const contentDisposition = fields.get("contentDisposition");
+  const reason = fields.get("reason");
+  const httpStatus = fields.get("httpStatus");
   if (typeof url !== "string") return new MalformedCcFetchResult(value, "no url");
   if (!isOptionalString(contentDisposition)) {
     return new MalformedCcFetchResult(value, "contentDisposition is not a string", url);
@@ -113,13 +146,26 @@ export function parseCcFetchResult(value: unknown): CcFetchResult | MalformedCcF
     case "storage_failed":
       if (typeof error !== "string")
         return new MalformedCcFetchResult(value, `${status} has no error`, url);
-      return { url, status, error };
+      if (!isOptionalString(reason))
+        return new MalformedCcFetchResult(value, "reason is not a string", url);
+      if (!isOptionalHttpStatus(httpStatus))
+        return new MalformedCcFetchResult(value, "httpStatus is not an HTTP status", url);
+      return { url, status, error, reason: reasonFor(status, reason), httpStatus };
     case "invalid":
       if (typeof error !== "string")
         return new MalformedCcFetchResult(value, "invalid has no error", url);
       if (!isSizeBytes(sizeBytes))
         return new MalformedCcFetchResult(value, "sizeBytes is not a byte count", url);
-      return { url, status, sizeBytes, error, contentDisposition };
+      if (!isOptionalString(reason))
+        return new MalformedCcFetchResult(value, "reason is not a string", url);
+      return {
+        url,
+        status,
+        sizeBytes,
+        error,
+        reason: reasonFor(status, reason),
+        contentDisposition,
+      };
     case "exists":
     case "staged": {
       if (typeof sha256 !== "string" || !SHA256.test(sha256)) {

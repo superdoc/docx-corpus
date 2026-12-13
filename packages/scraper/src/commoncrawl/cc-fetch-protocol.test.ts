@@ -54,6 +54,10 @@ const WIRE_RESULTS = {
   fetch_failed: `{"url":"https://a.example/x.docx","status":"fetch_failed","error":"S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist."}`,
   storage_failed: `{"url":"https://a.example/x.docx","status":"storage_failed","error":"R2 upload failed: socket hang up"}`,
   "fetch_failed from the first Lambda, for an upload": `{"url":"https://a.example/x.docx","status":"fetch_failed","error":"R2 upload failed: socket hang up"}`,
+  "coded invalid": `{"url":"https://a.example/x.docx","status":"invalid","sizeBytes":22,"error":"File too small to be valid docx","reason":"invalid_too_small","contentDisposition":"inline"}`,
+  "coded fetch_failed with an HTTP status": `{"url":"https://a.example/x.docx","status":"fetch_failed","error":"S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.","reason":"warc_not_found","httpStatus":404}`,
+  "coded fetch_failed without an HTTP status": `{"url":"https://a.example/x.docx","status":"fetch_failed","error":"The invocation ran out of time before this record","reason":"deadline_exceeded"}`,
+  "coded storage_failed": `{"url":"https://a.example/x.docx","status":"storage_failed","error":"R2 upload failed: Forbidden: UnknownError","reason":"stage_upload_failed","httpStatus":403}`,
 };
 
 describe("parseCcFetchResult", () => {
@@ -70,6 +74,28 @@ describe("parseCcFetchResult", () => {
     expect(
       parseCcFetchResult({ url: "u", status: "fetch_failed", error: "e", sizeBytes: 3, x: 1 }),
     ).toEqual({ url: "u", status: "fetch_failed", error: "e" });
+  });
+
+  test("drops a reason code it does not know, so a newer Lambda's codes cannot fail a record", () => {
+    const result = parseCcFetchResult({
+      url: "u",
+      status: "fetch_failed",
+      error: "e",
+      reason: "x",
+    });
+    expect(JSON.stringify(result)).toBe('{"url":"u","status":"fetch_failed","error":"e"}');
+  });
+
+  test.each([
+    ["invalid", "stage_upload_failed"],
+    ["invalid", "warc_forbidden"],
+    ["fetch_failed", "invalid_not_zip"],
+    ["fetch_failed", "stage_upload_failed"],
+    ["storage_failed", "warc_network"],
+  ])("drops a reason whose category does not fit a %s result: %s", (status, reason) => {
+    const result = parseCcFetchResult({ url: "u", status, sizeBytes: 1, error: "e", reason });
+    expect(result).not.toBeInstanceOf(Error);
+    expect(result).toHaveProperty("reason", undefined);
   });
 
   const staged = { url: "u", status: "staged", sha256: SHA, sizeBytes: 1234, stagingKey: STAGED };
@@ -112,6 +138,26 @@ describe("parseCcFetchResult", () => {
       "a result with a non-string Content-Disposition",
       { ...staged, contentDisposition: 1 },
       "contentDisposition",
+    ],
+    [
+      "a numeric reason",
+      { url: "u", status: "invalid", sizeBytes: 1, error: "e", reason: 1 },
+      "reason",
+    ],
+    [
+      "a string HTTP status",
+      { url: "u", status: "fetch_failed", error: "e", httpStatus: "403" },
+      "httpStatus",
+    ],
+    [
+      "a fractional HTTP status",
+      { url: "u", status: "fetch_failed", error: "e", httpStatus: 403.5 },
+      "httpStatus",
+    ],
+    [
+      "an HTTP status out of range",
+      { url: "u", status: "storage_failed", error: "e", httpStatus: 1000 },
+      "httpStatus",
     ],
   ])("rejects %s, naming the problem", (_, value, problem) => {
     const result = parseCcFetchResult(value);

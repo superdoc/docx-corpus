@@ -406,6 +406,21 @@ function signIn(
   });
 }
 
+function isAnswersLinkOnThisPage(event: MouseEvent): boolean {
+  const link = event.target instanceof Element ? event.target.closest("a") : null;
+  return (
+    link !== null &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    link.origin === window.location.origin &&
+    link.pathname === window.location.pathname &&
+    link.hash === KEY_ANSWERS_HASH
+  );
+}
+
 async function start(): Promise<void> {
   const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
   if (!publishableKey) {
@@ -459,13 +474,17 @@ async function start(): Promise<void> {
     showNewKey(created.key);
   }
 
+  function openAnswers(): void {
+    if (!account) return;
+    editAnswers(true);
+    element("name").focus();
+  }
+
   function openRequestedAnswers(): void {
     if (window.location.hash !== KEY_ANSWERS_HASH) return;
     const { pathname, search } = window.location;
     window.history.replaceState(window.history.state, "", pathname + search);
-    if (!account) return;
-    editAnswers(true);
-    element("name").focus();
+    openAnswers();
   }
 
   async function signedIn(): Promise<void> {
@@ -550,6 +569,11 @@ async function start(): Promise<void> {
   }
   openRequestedAnswers();
   window.addEventListener("hashchange", openRequestedAnswers);
+  document.addEventListener("click", (event) => {
+    if (!account || !isAnswersLinkOnThisPage(event)) return;
+    event.preventDefault();
+    openAnswers();
+  });
 }
 
 void start();

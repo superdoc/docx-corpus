@@ -14,6 +14,7 @@ import {
 } from "@docx-corpus/scraper";
 import {
   ConfigError,
+  createDb,
   formatDuration,
   header,
   writeErrorLine,
@@ -381,6 +382,22 @@ export async function runBackfillLoop(
   return "stopped";
 }
 
+export async function closingWhatItOpens<D extends { close(): Promise<void> }, T>(
+  open: (url: string) => Promise<D>,
+  run: (open: (url: string) => Promise<D>) => Promise<T>,
+): Promise<T> {
+  const opened: D[] = [];
+  try {
+    return await run(async (url) => {
+      const client = await open(url);
+      opened.push(client);
+      return client;
+    });
+  } finally {
+    await Promise.allSettled(opened.map((client) => client.close()));
+  }
+}
+
 export async function runBackfill(
   args: string[],
   { exit = (code) => process.exit(code) }: { exit?: (code: number) => never } = {},
@@ -432,15 +449,17 @@ export async function runBackfill(
           return { shards: expected.length, missing: missing.length };
         },
         scrape: (crawlId, onStopSignal) =>
-          scrape(
-            {
-              config,
-              retryFailed: true,
-              crawlIds: [crawlId],
-              version,
-              lambda: { region, invocations },
-            },
-            { ...defaultScrapeDeps, onStopSignal },
+          closingWhatItOpens(createDb, (openDb) =>
+            scrape(
+              {
+                config,
+                retryFailed: true,
+                crawlIds: [crawlId],
+                version,
+                lambda: { region, invocations },
+              },
+              { ...defaultScrapeDeps, createDb: openDb, onStopSignal },
+            ),
           ),
         state: flags.state ? fileStateStore(flags.state) : memoryStateStore(),
         stop,

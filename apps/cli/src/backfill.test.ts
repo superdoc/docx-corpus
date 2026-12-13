@@ -7,6 +7,7 @@ import { ConfigError } from "@docx-corpus/shared";
 import {
   type BackfillDeps,
   type BackfillOptions,
+  closingWhatItOpens,
   FAILURE_BACKOFF_MS,
   type FilterResult,
   failureBackoff,
@@ -288,6 +289,40 @@ describe("runBackfillLoop", () => {
       reached = true;
     });
     expect(reached).toBe(true);
+  });
+});
+
+describe("closingWhatItOpens", () => {
+  function opener() {
+    const closed: string[] = [];
+    const open = async (url: string) => ({
+      close: async () => {
+        closed.push(url);
+      },
+    });
+    return { open, closed };
+  }
+
+  test("closes every client the run opened once the run finishes", async () => {
+    const { open, closed } = opener();
+    const result = await closingWhatItOpens(open, async (openDb) => {
+      await openDb("postgres://a");
+      await openDb("postgres://b");
+      expect(closed).toEqual([]);
+      return "scraped";
+    });
+    expect(result).toBe("scraped");
+    expect(closed).toEqual(["postgres://a", "postgres://b"]);
+  });
+
+  test("closes them when the run fails too, and rethrows its error", async () => {
+    const { open, closed } = opener();
+    const run = closingWhatItOpens(open, async (openDb) => {
+      await openDb("postgres://a");
+      throw new ScrapeInterrupted("Stopped.");
+    });
+    await expect(run).rejects.toBeInstanceOf(ScrapeInterrupted);
+    expect(closed).toEqual(["postgres://a"]);
   });
 });
 

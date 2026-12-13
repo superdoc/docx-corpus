@@ -50,7 +50,7 @@ ERROR_EXAMPLES = 5
 # Documents still waiting for a classifier label, with {min_words} and
 # {min_chars} filled in by pending_where. `corpus status` and `corpus classify`
 # count pending documents with classificationPendingWhere in
-# packages/shared/db.ts; apps/cli/classification.test.ts keeps them,
+# packages/shared/src/db.ts; apps/cli/src/classification.test.ts keeps them,
 # DEFAULT_MIN_WORDS and CHARS_PER_WORD equal.
 PENDING_WHERE = """
     status = 'uploaded'

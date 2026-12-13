@@ -48,7 +48,7 @@
     "apps/cli": {
       "name": "@docx-corpus/cli",
       "bin": {
-        "corpus": "./index.ts",
+        "corpus": "./src/index.ts",
       },
       "dependencies": {
         "@docx-corpus/extractor": "workspace:*",

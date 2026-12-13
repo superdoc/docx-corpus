@@ -2,14 +2,14 @@
   "name": "@docx-corpus/cli",
   "private": true,
   "bin": {
-    "corpus": "./index.ts"
+    "corpus": "./src/index.ts"
   },
   "type": "module",
   "scripts": {
-    "start": "bun run index.ts",
+    "start": "bun run src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "build": "bun build index.ts --outdir dist --target bun"
+    "build": "bun build src/index.ts --outdir dist --target bun"
   },
   "dependencies": {
     "@docx-corpus/extractor": "workspace:*",

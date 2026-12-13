@@ -1138,7 +1138,7 @@ candidates AS MATERIALIZED (
   SELECT id, original_filename AS filename, lower(original_filename) AS lowered,
          document_type AS type, document_topic AS topic,
          COALESCE(NULLIF(language, ''), 'unknown') AS language, word_count,
-         round(classification_confidence::numeric, 3)::float8 AS confidence
+         classification_confidence::float8 AS confidence
   FROM documents, anchors
   WHERE status = 'uploaded' AND document_type IS NOT NULL
     AND lower(original_filename) LIKE ANY (anchors.patterns)
@@ -1208,14 +1208,14 @@ picks AS (
 samples AS (
   SELECT slug, jsonb_agg(jsonb_build_object(
            'id', id, 'filename', filename, 'type', type, 'topic', topic,
-           'language', language, 'words', word_count, 'confidence', confidence
+           'language', language, 'words', word_count, 'confidence', round(confidence::numeric, 3)::float8
          ) ORDER BY pick) AS samples
   FROM picks
   WHERE pick <= $2
   GROUP BY slug
 ),
 listed AS (
-  SELECT slug, jsonb_agg(jsonb_build_array(id, filename, type, topic, language, word_count, confidence)
+  SELECT slug, jsonb_agg(jsonb_build_array(id, filename, type, topic, language, word_count, round(confidence::numeric, 3)::float8)
            ORDER BY confidence DESC NULLS LAST, id) AS rows
   FROM (
     SELECT *, row_number() OVER (PARTITION BY slug ORDER BY confidence DESC NULLS LAST, id) AS n

@@ -38,8 +38,10 @@ export function fileShardPathsCache(dir: string): ShardPathsCache {
       if (!PUBLISHED_CRAWL_ID.test(crawlId)) return undefined;
       const file = Bun.file(fileFor(crawlId));
       if (!(await file.exists())) return undefined;
-      const lines = (await file.text()).split("\n");
-      if (lines.pop() !== "" || lines.length === 0) return undefined;
+      const [count, ...lines] = (await file.text()).split("\n");
+      if (lines.pop() !== "" || lines.length === 0 || count !== String(lines.length)) {
+        return undefined;
+      }
       return lines.every((l) => CDX_SHARD_PATH.test(l)) ? lines : undefined;
     },
     async write(crawlId, paths) {
@@ -48,7 +50,7 @@ export function fileShardPathsCache(dir: string): ShardPathsCache {
       const partial = `${target}.${process.pid}.partial`;
       await mkdir(dir, { recursive: true });
       try {
-        await Bun.write(partial, `${paths.join("\n")}\n`);
+        await Bun.write(partial, `${paths.length}\n${paths.join("\n")}\n`);
         await rename(partial, target);
       } catch (err) {
         await rm(partial, { force: true });

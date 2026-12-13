@@ -236,7 +236,7 @@ describe("shard paths cache", () => {
     expect(first.missing).toEqual(["cdx-00001"]);
     expect(fetched).toEqual([ID]);
     expect(await Bun.file(join(dir, `${ID}.txt`)).text()).toBe(
-      `${shardPath(ID, 0)}\n${shardPath(ID, 1)}\n`,
+      `2\n${shardPath(ID, 0)}\n${shardPath(ID, 1)}\n`,
     );
   });
 
@@ -251,15 +251,20 @@ describe("shard paths cache", () => {
 
   test("refetches a cache file that was cut short or holds anything but shard paths", async () => {
     const { deps, fetched } = countingDeps([]);
-    for (const text of [
-      shardPath(ID, 0),
-      `${shardPath(ID, 0)}\ncc-index/coll`,
-      `${shardPath(ID, 0)}\nnot a shard\n`,
-    ]) {
+    const texts = [
+      `${shardPath(ID, 0)}\n`,
+      "2\n",
+      `2\n${shardPath(ID, 0)}\n`,
+      `2\n${shardPath(ID, 0)}`,
+      `2\n${shardPath(ID, 0)}\ncc-index/coll`,
+      `3\n${shardPath(ID, 0)}\n${shardPath(ID, 1)}\n`,
+      `2\n${shardPath(ID, 0)}\nnot a shard\n`,
+    ];
+    for (const text of texts) {
       await Bun.write(join(dir, `${ID}.txt`), text);
       expect((await getCrawlCompleteness(ID, deps)).expected).toEqual(["cdx-00000", "cdx-00001"]);
     }
-    expect(fetched).toEqual([ID, ID, ID]);
+    expect(fetched).toEqual(texts.map(() => ID));
   });
 
   test("keeps the cache under XDG_CACHE_HOME only when it is an absolute path", () => {

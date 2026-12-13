@@ -217,6 +217,32 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     expect(await captures()).toEqual([`C1 failed ${URL_A}`, `C2 uploaded ${URL_A}`]);
   });
 
+  test("a stored file serves its own SHA-256, and rows without a file serve none", async () => {
+    await run(URL_A, "C1", returns(DOCX));
+    await run(URL_B, "C1", returns(DOCX));
+    await run(URL_C, "C1", fails);
+    const result = await sql<{ status: string; served: boolean | null }[]>`
+      SELECT status, (served_sha256 = id) AS served FROM documents ORDER BY status
+    `;
+    expect(result.map((r) => `${r.status} ${r.served}`)).toEqual([
+      "duplicate null",
+      "failed null",
+      "uploaded true",
+    ]);
+  });
+
+  test("recording a file again keeps the hash it serves", async () => {
+    const hash = await computeHash(DOCX);
+    const other = "f".repeat(64);
+    await run(URL_A, "C1", returns(DOCX));
+    await sql`UPDATE documents SET served_sha256 = ${other} WHERE id = ${hash}`;
+    await run(URL_A, "C1", returns(DOCX));
+    const [row] = await sql<{ served_sha256: string }[]>`
+      SELECT served_sha256 FROM documents WHERE id = ${hash}
+    `;
+    expect(row).toEqual({ served_sha256: other });
+  });
+
   test("a download failure followed by invalid content leaves one failed record", async () => {
     await run(URL_A, "C1", fails);
     await run(URL_A, "C1", returns(INVALID));
@@ -327,8 +353,9 @@ describe.skipIf(!url)("processRecord outcomes", () => {
 
     test("do not revive a copy already marked as a duplicate", async () => {
       await sql`
-        INSERT INTO documents (id, source_url, crawl_id, status, error_message)
-        VALUES (${correctedId}, ${URL_B}, 'C0', 'duplicate', ${`duplicate content of ${RAW_ID}`})
+        INSERT INTO documents (id, source_url, crawl_id, status, error_message, served_sha256)
+        VALUES (${correctedId}, ${URL_B}, 'C0', 'duplicate', ${`duplicate content of ${RAW_ID}`},
+                ${correctedId})
       `;
       await run(URL_B, "C1", returns(DOCX));
       await run(URL_C, "C1", returns(DOCX));
@@ -360,8 +387,8 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       stored.length = 0;
       await sql`DELETE FROM document_corrections`;
       await sql`
-        INSERT INTO documents (id, source_url, crawl_id, status, removed_at, removal_reason)
-        VALUES (${removedId}, ${URL_A}, 'C0', 'removed', NOW(), 'Owner request')
+        INSERT INTO documents (id, source_url, crawl_id, status, removed_at, removal_reason, served_sha256)
+        VALUES (${removedId}, ${URL_A}, 'C0', 'removed', NOW(), 'Owner request', ${removedId})
       `;
     });
 

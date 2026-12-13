@@ -12,8 +12,8 @@ Adds an extractions row for each uploaded document that was extracted, or
 failed to extract, before migration 019 and has none, from the documents
 table's columns: ok with its counts and language, or error with its error. The
 extractor is documents.extractor, or docling/legacy where that is NULL. It
-skips documents with extracted_at but no word count, or a negative count. It
-changes neither documents nor R2.
+skips documents with a negative count, and those with extracted_at but neither
+a word count nor an error. It changes neither documents nor R2.
 
 Without --apply it only counts. With --apply it records the documents in id
 order, a batch per statement, and can be stopped and rerun: a rerun skips the

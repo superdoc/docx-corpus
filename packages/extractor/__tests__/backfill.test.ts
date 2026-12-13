@@ -75,6 +75,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
     await insert("f-failed-row", { status: "failed", extracted_at: at, word_count: 3 });
     await insert("g-no-words", { extracted_at: at });
     await insert("h-negative", { extracted_at: at, word_count: -1 });
+    await insert("i-no-words-failed", { extracted_at: at, extraction_error: "Timed out" });
   }
 
   const rows = () => sql<
@@ -110,7 +111,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
 
     expect(log).toEqual([
       "Extracted documents to record: 3",
-      "Failed documents to record:    1",
+      "Failed documents to record:    2",
       "Skipped, no word count or a negative count: 2",
       "Dry run; pass --apply to record them.",
     ]);
@@ -120,7 +121,7 @@ describe.skipIf(!url)("corpus extract backfill", () => {
   test("with --apply it records each document from its documents columns", async () => {
     await seed();
 
-    expect(await run(true)).toBe(4);
+    expect(await run(true)).toBe(5);
 
     expect(await rows()).toEqual([
       {
@@ -163,6 +164,16 @@ describe.skipIf(!url)("corpus extract backfill", () => {
         language: "fr",
         language_confidence: null,
       },
+      {
+        document_id: "i-no-words-failed",
+        extractor: "docling/legacy",
+        status: "error",
+        error: "Timed out",
+        word_count: null,
+        char_count: null,
+        language: null,
+        language_confidence: null,
+      },
     ]);
     const [doc] = await sql<{ extractor: string | null }[]>`
       SELECT extractor FROM documents WHERE id = 'a-docling'
@@ -173,13 +184,14 @@ describe.skipIf(!url)("corpus extract backfill", () => {
   test("a rerun records nothing twice, and --after skips ahead", async () => {
     await seed();
 
-    expect(await run(true, { after: "b" })).toBe(3);
+    expect(await run(true, { after: "b" })).toBe(4);
     expect(await run(true, { batchSize: 1 })).toBe(1);
     expect((await rows()).map((r) => r.document_id)).toEqual([
       "a-docling",
       "b-docxir",
       "c-failed",
       "d-both",
+      "i-no-words-failed",
     ]);
     log = [];
     await run(false);

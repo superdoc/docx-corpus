@@ -106,8 +106,9 @@ const LEGACY_SHAPE = "d.extracted_at IS NOT NULL AND d.word_count IS NOT NULL";
 const LEGACY_OK = `${LEGACY_SHAPE}
   AND LEAST(d.word_count, d.char_count, d.table_count, d.image_count) >= 0`;
 const LEGACY_ERROR = `NOT (${LEGACY_SHAPE}) AND d.extraction_error IS NOT NULL`;
-const UNRECORDED = `d.status = 'uploaded'
-  AND (d.extracted_at IS NOT NULL OR d.extraction_error IS NOT NULL)
+const LEGACY = `d.status = 'uploaded'
+  AND (d.extracted_at IS NOT NULL OR d.extraction_error IS NOT NULL)`;
+const UNRECORDED = `${LEGACY}
   AND NOT EXISTS (SELECT 1 FROM extractions e WHERE e.document_id = d.id)`;
 const DETECTED = "d.language IS NOT NULL AND d.language <> 'unknown'";
 
@@ -579,8 +580,10 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     async backfillExtractions(after, limit) {
       const result: unknown = await sql.unsafe(
         `WITH page AS (
-           SELECT d.id FROM documents d
-           WHERE d.id > $1 AND ${UNRECORDED}
+           SELECT d.id, d.extractor, d.extracted_at, d.extraction_error, d.word_count,
+                  d.char_count, d.table_count, d.image_count, d.language, d.language_confidence
+           FROM documents d
+           WHERE d.id > $1 AND ${LEGACY}
            ORDER BY d.id
            LIMIT $2
          ),
@@ -601,7 +604,7 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
                   CASE WHEN ${LEGACY_OK} AND ${DETECTED}
                         AND d.language_confidence BETWEEN 0 AND 1
                        THEN d.language_confidence END
-           FROM documents d JOIN page ON page.id = d.id
+           FROM page d
            WHERE (${LEGACY_OK}) OR (${LEGACY_ERROR})
            ON CONFLICT (document_id) DO NOTHING
            RETURNING 1

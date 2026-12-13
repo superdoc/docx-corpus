@@ -1,3 +1,4 @@
+import { CATALOG, UPLOADED } from "@docx-corpus/shared/document-sets";
 import {
   bearerToken,
   hashKey,
@@ -390,24 +391,23 @@ async function handleStats(query: QueryFn): Promise<Response> {
       SELECT
         COUNT(*)::int AS total,
         COUNT(DISTINCT language) FILTER (WHERE ${KNOWN_LANGUAGE_SQL})::int AS languages,
-        ROUND(AVG(classification_confidence)::numeric, 2)::float AS avg_confidence,
-        COUNT(*) FILTER (WHERE document_type IS NOT NULL)::int AS classified
+        ROUND(AVG(classification_confidence)::numeric, 2)::float AS avg_confidence
       FROM documents
-      WHERE status = 'uploaded'
+      WHERE ${UPLOADED}
     `),
     query(`
       SELECT document_type AS id, COUNT(*)::int AS count
-      FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL
+      FROM documents WHERE ${CATALOG}
       GROUP BY document_type ORDER BY count DESC
     `),
     query(`
       SELECT document_topic AS id, COUNT(*)::int AS count
-      FROM documents WHERE status = 'uploaded' AND document_topic IS NOT NULL
+      FROM documents WHERE ${CATALOG} AND document_topic IS NOT NULL
       GROUP BY document_topic ORDER BY count DESC
     `),
     query(`
       SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
-      FROM documents WHERE status = 'uploaded'
+      FROM documents WHERE ${UPLOADED}
       GROUP BY 1 ORDER BY count DESC LIMIT 20
     `),
   ]);
@@ -460,7 +460,7 @@ function buildFilters(
   filters: Filters,
   exclude?: "type" | "topic" | "lang",
 ): { where: string; params: unknown[]; paramIndex: number } {
-  const conditions: string[] = ["status = 'uploaded'", "document_type IS NOT NULL"];
+  const conditions: string[] = [CATALOG];
   const params: unknown[] = [];
   const bind = (value: unknown) => `$${params.push(value)}`;
 

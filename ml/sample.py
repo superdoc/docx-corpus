@@ -20,14 +20,15 @@ from collections.abc import Collection
 from urllib.parse import urlparse
 
 from common import get_db_connection
+from document_sets import UPLOADED
 
 # Default top 5 languages and their approximate sample allocation
 DEFAULT_LANGUAGES = ["en", "ru", "cs", "pl", "es"]
 
 # Only published documents with text. Removed (taken-down), quarantined and
 # duplicate rows keep their extraction and labels, so status must be checked.
-CANDIDATE_WHERE = """
-    status = 'uploaded'
+CANDIDATE_WHERE = f"""
+    {UPLOADED}
     AND extracted_at IS NOT NULL
     AND extraction_error IS NULL
     AND word_count > 0

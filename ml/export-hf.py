@@ -24,6 +24,8 @@ import pyarrow.parquet as pq
 from dotenv import load_dotenv
 from tqdm import tqdm
 
+from document_sets import CATALOG
+
 # Load .env from project root
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -193,11 +195,11 @@ def dataset_card(document_count: int, language_count: int, year: int) -> str:
     )
 
 
-EXPORT_QUERY = """
+EXPORT_QUERY = f"""
     SELECT id, original_filename, document_type, document_topic,
            language, word_count, classification_confidence, served_sha256
     FROM documents
-    WHERE status = 'uploaded' AND document_type IS NOT NULL
+    WHERE {CATALOG}
     ORDER BY id
 """
 

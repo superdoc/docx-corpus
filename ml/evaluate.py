@@ -19,6 +19,7 @@ import os
 import sys
 
 from common import get_db_connection, load_taxonomy
+from document_sets import UPLOADED
 from label_records import is_failure
 
 
@@ -126,7 +127,7 @@ def evaluate_labels(input_path: str, taxonomy: dict):
 
 # Only published documents. Removed (taken-down), quarantined and duplicate
 # rows keep their labels, so status must be checked.
-CLASSIFIED_WHERE = "status = 'uploaded' AND classification_model IS NOT NULL"
+CLASSIFIED_WHERE = f"{UPLOADED} AND classification_model IS NOT NULL"
 
 
 def evaluate_corpus(languages: list[str] | None = None):
@@ -135,7 +136,7 @@ def evaluate_corpus(languages: list[str] | None = None):
     try:
         with conn.cursor() as cur:
             # Overall stats
-            cur.execute("""
+            cur.execute(f"""
                 SELECT
                     COUNT(*)::int as total,
                     COUNT(CASE WHEN classification_model IS NOT NULL THEN 1 END)::int as classified,
@@ -143,7 +144,7 @@ def evaluate_corpus(languages: list[str] | None = None):
                         CASE WHEN extracted_at IS NOT NULL AND extraction_error IS NULL THEN 1 END
                     )::int as extracted
                 FROM documents
-                WHERE status = 'uploaded'
+                WHERE {UPLOADED}
             """)
             row = cur.fetchone()
             assert row is not None

@@ -8,15 +8,16 @@ Run with:
 
 import importlib.util
 import os
+import sys
 import unittest
 from pathlib import Path
 
 import psycopg2
 import yaml
 
-spec = importlib.util.spec_from_file_location(
-    "export_hf", Path(__file__).resolve().parent / "export-hf.py"
-)
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+spec = importlib.util.spec_from_file_location("export_hf", HERE / "export-hf.py")
 assert spec and spec.loader
 export_hf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(export_hf)

@@ -23,6 +23,15 @@ from common import get_db_connection
 # Default top 5 languages and their approximate sample allocation
 DEFAULT_LANGUAGES = ["en", "ru", "cs", "pl", "es"]
 
+# Only published documents with text. Removed (taken-down), quarantined and
+# duplicate rows keep their extraction and labels, so status must be checked.
+CANDIDATE_WHERE = """
+    status = 'uploaded'
+    AND extracted_at IS NOT NULL
+    AND extraction_error IS NULL
+    AND word_count > 0
+"""
+
 
 def get_documents_for_language(
     language: str, seed: int, limit: int = 100000, exclude_ids: Collection[str] = ()
@@ -36,13 +45,11 @@ def get_documents_for_language(
     try:
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT id, source_url, original_filename, word_count, file_size_bytes
                 FROM documents
-                WHERE extracted_at IS NOT NULL
-                  AND extraction_error IS NULL
+                WHERE {CANDIDATE_WHERE}
                   AND language = %s
-                  AND word_count > 0
                   AND NOT (id = ANY(%s::text[]))
                 ORDER BY md5(%s || ':' || id), id
                 LIMIT %s
@@ -74,10 +81,8 @@ def get_language_counts(languages: list[str]) -> dict[str, int]:
                 f"""
                 SELECT language, COUNT(*)::int as count
                 FROM documents
-                WHERE extracted_at IS NOT NULL
-                  AND extraction_error IS NULL
+                WHERE {CANDIDATE_WHERE}
                   AND language IN ({placeholders})
-                  AND word_count > 0
                 GROUP BY language
                 ORDER BY count DESC
                 """,

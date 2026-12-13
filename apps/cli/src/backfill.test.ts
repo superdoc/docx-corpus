@@ -137,6 +137,37 @@ describe("runBackfillLoop", () => {
     expect(await readdir(join(path, ".."))).toEqual(["state.json"]);
   });
 
+  test("a state file it cannot write stops the run before the first crawl", async () => {
+    const dir = await tempDir();
+    await Bun.write(join(dir, "file"), "");
+    const { run, events } = harness({ state: fileStateStore(join(dir, "file", "state.json")) });
+    const err = await run({ once: true }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect(String(err)).toContain("The backfill state cannot be saved");
+    expect(events).toEqual([]);
+  });
+
+  test("a save that fails after the start is logged, and the run goes on", async () => {
+    const saved = memoryStateStore();
+    let saves = 0;
+    const state: StateStore = {
+      load: saved.load,
+      async save(next) {
+        if (++saves === 2) throw new Error("ENOSPC: no space left on device");
+        await saved.save(next);
+      },
+    };
+    const { run, events, errors } = harness({ state });
+    expect(await run({ once: true })).toBe("complete");
+    expect(events).toEqual(steps(...CRAWLS));
+    expect(await completedIds(saved)).toEqual(CRAWLS);
+    expect(errors).toEqual([
+      "2026-12-13T00:00:00.000Z backfill: saving the backfill state failed: ENOSPC: no space " +
+        `left on device. ${NEWEST} counts as complete for this run, but a restart before the ` +
+        "next successful save does it again.",
+    ]);
+  });
+
   test("a crawl left with missing shards is not scraped or recorded, and is retried next pass", async () => {
     const { run, events, sleeps, state, errors } = harness({
       passesBeforeStop: 2,

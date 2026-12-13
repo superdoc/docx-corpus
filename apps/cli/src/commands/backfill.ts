@@ -1,4 +1,4 @@
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   CDX_FILTER_VERSION,
@@ -43,7 +43,8 @@ each within the AWS account's Lambda concurrency limit (10).
 A crawl is complete when filtering leaves no shard missing and its scrape
 finishes without an error. With --state, completed crawls are recorded in
 that file with the filter version, so a restart skips them. A crawl
-completed under an older filter version is done again.
+completed under an older filter version is done again. The run stops
+before the first crawl if it cannot write the file.
 
 A crawl that fails, in either step, is logged and retried on the next
 pass. The run backs off, from 1 minute doubling up to 30, and goes on with
@@ -153,7 +154,13 @@ export function fileStateStore(path: string): StateStore {
       const partial = `${path}.${process.pid}.partial`;
       await mkdir(dirname(path), { recursive: true });
       try {
-        await Bun.write(partial, `${JSON.stringify(state, null, 2)}\n`);
+        const file = await open(partial, "w");
+        try {
+          await file.writeFile(`${JSON.stringify(state, null, 2)}\n`);
+          await file.sync();
+        } finally {
+          await file.close();
+        }
         await rename(partial, path);
       } catch (err) {
         await rm(partial, { force: true });
@@ -302,6 +309,14 @@ export async function runBackfillLoop(
   };
 
   const state = await store.load();
+  try {
+    await store.save(state);
+  } catch (err) {
+    throw new ConfigError(
+      `The backfill state cannot be saved, so no crawl would be recorded complete: ${errorMessage(err)}`,
+      { cause: err },
+    );
+  }
   let from = options.from;
   let failuresInARow = 0;
 
@@ -352,7 +367,14 @@ export async function runBackfillLoop(
           filterVersion: CDX_FILTER_VERSION,
           completedAt: timestamp(),
         };
-        await store.save(state);
+        try {
+          await store.save(state);
+        } catch (err) {
+          logError(
+            `saving the backfill state failed: ${errorMessage(err)}. ${crawlId} counts as complete ` +
+              "for this run, but a restart before the next successful save does it again.",
+          );
+        }
         failuresInARow = 0;
         completed++;
         log(`${crawlId} complete in ${took}: ${outcome.detail}`);

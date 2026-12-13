@@ -131,8 +131,6 @@ describe.skipIf(!url)("getClassificationStats", () => {
     await insert("zero-words", { extracted: true, word_count: 0 });
     await insert("no-word-count", { extracted: true, word_count: null });
     await insert("extraction-error", {
-      extracted: true,
-      word_count: 0,
       extraction_error: "Document processing timed out after 30s",
     });
     await insert("not-extracted", {});
@@ -165,11 +163,7 @@ describe.skipIf(!url)("getClassificationStats", () => {
       document_type: "creative",
       classification_model: "xlm-roberta-base-2.0.0",
     });
-    await insert("short-with-error", {
-      extracted: true,
-      word_count: 3,
-      extraction_error: "Python process closed unexpectedly",
-    });
+    await insert("short-with-error", { extraction_error: "Python process closed unexpectedly" });
     await insert("zero-words", { extracted: true, word_count: 0 });
 
     const stats = await db.getClassificationStats();

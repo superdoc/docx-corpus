@@ -1,5 +1,10 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { type CrawlDeps, ScrapeInterrupted, type scrape } from "@docx-corpus/scraper";
+import {
+  CDX_FILTER_VERSION,
+  type CrawlDeps,
+  ScrapeInterrupted,
+  type scrape,
+} from "@docx-corpus/scraper";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { filterMissingShards, runCdxFilter } from "./commands/cdx-filter";
@@ -25,13 +30,22 @@ describe("filterMissingShards", () => {
     const failed = await filterMissingShards(
       "C",
       deps,
-      async ({ cdxPath }) => {
+      async ({ cdxPath, crawlId }) => {
         invoked.push(cdxPath);
         if (cdxPath === shard(2)) throw new Error("throttled");
+        return {
+          filterVersion: CDX_FILTER_VERSION,
+          cdxPath,
+          outputKey: `cdx-filtered/v2/${crawlId}/cdx-00000.jsonl`,
+          records: 2,
+          docx: 1,
+          ooxml: 1,
+          invalid: 0,
+        };
       },
-      10,
+      { concurrency: 10, attempts: 2, sleep: async () => {} },
     );
-    expect(invoked).toEqual([shard(0), shard(2)]);
+    expect(invoked).toEqual([shard(0), shard(2), shard(2)]);
     expect(failed).toEqual([shard(2)]);
   });
 });

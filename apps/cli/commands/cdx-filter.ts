@@ -37,15 +37,20 @@ Common Crawl lists for it.
 
 Filtering a crawl invokes the Lambda only for its missing shards: all of
 them for an unfiltered crawl, the missing ones for a partial crawl, none
-for a complete crawl. Invocations run asynchronously, so wait for them
-to finish before re-running, or in-flight shards are invoked again.
+for a complete crawl. Each invocation waits for its shard to finish, so
+--concurrency is the number of Lambdas running at once. A shard that
+fails is retried, then reported; re-run the same command to resume.
+
+Only shards written by the current filter version count. Shards an
+older version wrote stay in R2 but are filtered again.
 
 Options
   --crawl <id>      Filter a specific crawl (e.g. CC-MAIN-2026-08)
   --all             Filter every crawl that is not complete
   --latest <n>      Filter the latest N crawls that are not complete
   --region <r>      AWS region for Lambda (default: us-east-1)
-  --concurrency <n> Parallel Lambda invocations per crawl (default: 10)
+  --concurrency <n> Lambdas running at once (default: 10)
+  --attempts <n>    Invocations per shard before it is reported failed (default: 3)
   --help, -h        Show this help
 
 Environment Variables
@@ -71,20 +76,39 @@ export function describeCompleteness({ status, expected, present, missing }: Cra
   return `partial, ${present.length}/${expected.length} shards (${missing.length} missing)`;
 }
 
+export interface FilterOptions {
+  concurrency: number;
+  attempts?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 export async function filterMissingShards(
   crawlId: string,
   deps: CrawlDeps,
   invoke: InvokeCdxShard,
-  concurrency: number,
+  { concurrency, attempts, sleep }: FilterOptions,
 ): Promise<string[]> {
   const { completeness, shardPaths } = await planCdxFilter(crawlId, deps);
   writeLine(`  ${crawlId}: ${describeCompleteness(completeness)}`);
   if (shardPaths.length === 0) return [];
 
-  const { queued, failed } = await invokeCdxFilter(crawlId, shardPaths, { invoke, concurrency });
-  writeLine(`  Queued ${queued.length} Lambda invocations`);
+  const { filtered, failed } = await invokeCdxFilter(crawlId, shardPaths, {
+    invoke,
+    concurrency,
+    attempts,
+    sleep,
+    onProgress: (done, total) => process.stdout.write(`\r  Filtered ${done}/${total} shards`),
+  });
+  process.stdout.write("\n");
+  const total = (key: "records" | "docx" | "ooxml" | "invalid") =>
+    filtered.reduce((sum, shard) => sum + shard[key], 0);
+  writeLine(
+    `  Filtered ${filtered.length} shards: ${total("records")} candidates ` +
+      `(${total("docx")} labeled docx, ${total("ooxml")} detected OOXML), ` +
+      `${total("invalid")} malformed lines`,
+  );
   for (const { path, error } of failed) {
-    writeErrorLine(`  Failed to queue ${path}: ${error}`);
+    writeErrorLine(`  Failed ${path}: ${error}`);
   }
   return failed.map((f) => f.path);
 }
@@ -96,10 +120,12 @@ export async function runCdxFilter(args: string[]) {
     latest: { type: "string" },
     region: { type: "string", default: "us-east-1" },
     concurrency: { type: "string", default: "10" },
+    attempts: { type: "string", default: "3" },
   });
   const { crawl: crawlId, all: filterAll, region } = flags;
   const latest = positiveInt(flags.latest, "--latest");
   const concurrency = positiveInt(flags.concurrency, "--concurrency") ?? 10;
+  const attempts = positiveInt(flags.attempts, "--attempts") ?? 3;
 
   const r2 = loadR2Config();
   if (!r2) {
@@ -173,15 +199,15 @@ export async function runCdxFilter(args: string[]) {
   const invoke = lambdaInvoker(region);
   const failed: string[] = [];
   section(`Filtering ${toProcess.length} crawl${toProcess.length === 1 ? "" : "s"}`);
+  writeLine(`  Lambda logs: ${MONITOR}`);
   for (const id of toProcess) {
-    failed.push(...(await filterMissingShards(id, deps, invoke, concurrency)));
+    failed.push(...(await filterMissingShards(id, deps, invoke, { concurrency, attempts })));
   }
 
   blank();
-  writeLine(`Monitor: ${MONITOR}`);
   if (failed.length > 0) {
     writeErrorLine(
-      `${failed.length} Lambda invocation(s) failed to queue. Re-run the same command to retry the missing shards.`,
+      `${failed.length} shard(s) failed after retries. Re-run the same command to filter the missing shards.`,
     );
     process.exit(1);
   }

@@ -8,6 +8,7 @@ import {
   confStr,
   escHtml,
   languageStrip,
+  languageStripHtml,
   pagination,
   rowHtml,
   tableHtml,
@@ -57,6 +58,7 @@ test("document rows escape filenames and fall back for missing fields", () => {
   expect(row).toContain('class="mono conf-y"');
   expect(rowHtml({ ...DOC, filename: null })).toContain('data-doc-name="unknown.docx"');
   expect(tableHtml([])).toContain("No documents found");
+  expect(rowHtml({ ...DOC, id: "<script>x</script>" })).not.toContain("<script>");
 });
 
 test("pagination shows five pages around the current one and a jump to the last", () => {
@@ -131,7 +133,29 @@ test("the language strip shows ten languages and folds the rest into one bar", (
   ]);
   expect(strip.bars.filter((b) => b.active).map((b) => b.code)).toEqual(["l3"]);
   expect(strip.other).toEqual({ flex: 3, more: 2 });
+  expect(strip.bars.map((b) => b.color)).toEqual([
+    "#173FC8",
+    "#3B5FD6",
+    "#6A88E3",
+    "#8399E8",
+    "#A7B6F0",
+    "#4B5563",
+    "#434b57",
+    "#3b424c",
+    "#333a41",
+    "#2b3137",
+  ]);
   expect(strip.legend).toHaveLength(12);
-  expect(strip.legend.at(-1)?.color).toBe("#d0d0d0");
+  expect(strip.legend.map((l) => l.color).slice(9)).toEqual(["#2b3137", "#d0d0d0", "#d0d0d0"]);
   expect(languageStrip(languages.slice(0, 3), "").other).toBeNull();
+});
+
+test("language codes and names are escaped in the strip and its legend", () => {
+  const { row, legend } = languageStripHtml(
+    [{ code: '"x', name: "<i>Lang</i>", count: 1, percentage: 100 }],
+    "",
+  );
+  expect(row).toContain('data-lang="&quot;x" title="&lt;i&gt;Lang&lt;/i&gt; 100%">&quot;X</div>');
+  expect(legend).toContain("&lt;i&gt;Lang&lt;/i&gt; 100%");
+  expect(`${row}${legend}`).not.toContain("<i>");
 });

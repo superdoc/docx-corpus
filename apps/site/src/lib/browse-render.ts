@@ -46,7 +46,7 @@ export function documentName(doc: BrowseDocument): string {
 export function rowHtml(doc: BrowseDocument): string {
   const name = documentName(doc);
   return `<tr>
-      <td><a href="#" class="doc-link" data-doc-id="${escHtml(doc.id)}" data-doc-name="${escHtml(name)}"><div class="fname">${escHtml(name)}</div><div class="fhash">${truncHash(doc.id)}</div></a></td>
+      <td><a href="#" class="doc-link" data-doc-id="${escHtml(doc.id)}" data-doc-name="${escHtml(name)}"><div class="fname">${escHtml(name)}</div><div class="fhash">${escHtml(truncHash(doc.id))}</div></a></td>
       <td><span class="label label-type">${escHtml(doc.type)}</span></td>
       <td><span class="label label-topic">${escHtml(doc.topic)}</span></td>
       <td class="mono">${escHtml(doc.language || "—")}</td>

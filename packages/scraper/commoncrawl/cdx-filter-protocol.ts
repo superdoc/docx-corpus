@@ -27,8 +27,7 @@ const REQUIRED_FIELDS = ["url", "mime", "status", "digest", "length", "offset", 
 const OPTIONAL_FIELDS = ["mime-detected", "truncated"];
 const CDX_LINE = /^\S+ (\d{14}) (\{.*\})$/;
 
-const mayBeCandidate = (line: string) =>
-  line.includes("wordprocessingml.document") || line.includes("x-tika-ooxml");
+const mayBeCandidate = (line: string) => line.includes(DOCX_MIME) || line.includes(TIKA_OOXML_MIME);
 
 export type CdxLineResult = { kind: CdxCandidate; record: string } | { kind: "invalid" } | null;
 

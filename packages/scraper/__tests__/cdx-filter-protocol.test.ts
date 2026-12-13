@@ -58,6 +58,7 @@ describe("cdxCandidate", () => {
     ["HTML page", "text/html", "text/html", null],
   ])("%s", (_, mime, detected, expected) => {
     expect(cdxCandidate({ status: "200", mime, "mime-detected": detected })).toBe(expected);
+    expect(kindOf(cdxLine(mime, detected))).toBe(expected);
   });
 
   test("only successful captures are candidates", () => {

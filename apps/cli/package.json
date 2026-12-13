@@ -8,8 +8,7 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test",
-    "build": "bun build src/index.ts --outdir dist --target bun"
+    "test": "bun test"
   },
   "dependencies": {
     "@docx-corpus/extractor": "workspace:*",

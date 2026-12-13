@@ -22,7 +22,6 @@
     "lint": "sh scripts/check-suppressions.sh && sh scripts/check-markdown.sh && bun scripts/check-astro-comments.ts && bun scripts/check-imports.ts && bun scripts/check-layout.ts && vp check",
     "typecheck": "tsc && bun run --filter '*' typecheck",
     "test": "bun test",
-    "build": "bun run --cwd apps/cli build",
     "setup:extractor": "bun run --cwd packages/extractor setup",
     "prepare": "vp config",
     "test:growth": "node --test apps/site/src/lib/growth-attribution.test.ts",

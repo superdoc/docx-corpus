@@ -173,16 +173,11 @@ function companyGuess(clerk: Clerk): string {
   return clerk.user?.organizationMemberships?.[0]?.organization.name ?? "";
 }
 
-function userName(clerk: Clerk): string {
-  const user = clerk.user;
-  if (!user) return "";
-  const parts = [user.firstName, user.lastName].map((part) => part?.trim() ?? "");
-  return parts.filter((part) => part !== "").join(" ") || (user.fullName ?? "");
-}
-
 function fillAnswers(clerk: Clerk, account: Account | null): void {
   const form = elementOf("answers-form", HTMLFormElement);
-  formField(form, "name", HTMLInputElement).value = account?.name || userName(clerk);
+  formField(form, "name", HTMLInputElement).value = account
+    ? (account.name ?? "")
+    : (clerk.user?.fullName ?? "");
   formField(form, "company", HTMLInputElement).value = account
     ? (account.company ?? "")
     : companyGuess(clerk);

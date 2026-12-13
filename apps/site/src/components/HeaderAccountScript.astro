@@ -1,0 +1,21 @@
+---
+import {
+  ACCOUNT_CHANGE_EVENT,
+  ACCOUNT_MAX_AGE_MS,
+  ACCOUNT_STORAGE_KEY,
+  clerkCookieSuffix,
+  runHeaderAccount,
+} from '../lib/account';
+
+const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
+const suffixedCookie = publishableKey ? `__client_uat_${await clerkCookieSuffix(publishableKey)}` : null;
+const accountConfig = JSON.stringify({
+  storageKey: ACCOUNT_STORAGE_KEY,
+  changeEvent: ACCOUNT_CHANGE_EVENT,
+  maxAge: ACCOUNT_MAX_AGE_MS,
+  suffixedCookie,
+});
+const accountScript = `(${runHeaderAccount.toString()})(${accountConfig});`;
+---
+
+<script is:inline set:html={accountScript}></script>

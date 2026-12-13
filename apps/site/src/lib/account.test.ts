@@ -35,6 +35,7 @@ class FakeLink {
 
 class FakeDocument extends EventTarget {
   cookie = "";
+  readyState = "complete";
   visibilityState = "visible";
   classes = new Set<string>();
   links = [new FakeLink()];
@@ -318,6 +319,25 @@ test("initials are set as text, the avatar falls back to initials when it fails"
   store({ imageUrl: null });
   win.dispatchEvent(new Event(ACCOUNT_CHANGE_EVENT));
   expect(link().image?.src).toBeUndefined();
+});
+
+test("run from the page head, the account shows before the header exists and fills in once parsed", () => {
+  page.cookie = `${OWN_COOKIE}=${live()}`;
+  page.readyState = "loading";
+  const header = page.links;
+  page.links = [];
+  store({ initials: "AL", imageUrl: "https://img.clerk.com/a" });
+  start();
+  expect(page.signedIn).toBe(true);
+  page.links = header;
+  page.readyState = "interactive";
+  page.dispatchEvent(new Event("readystatechange"));
+  expect(link().initials?.textContent).toBe("AL");
+  expect(link().image?.src).toBe("https://img.clerk.com/a");
+  page.readyState = "complete";
+  link().initials = { textContent: "" };
+  page.dispatchEvent(new Event("readystatechange"));
+  expect(link().initials?.textContent).toBe("");
 });
 
 test("a header without the avatar parts still shows the account", () => {

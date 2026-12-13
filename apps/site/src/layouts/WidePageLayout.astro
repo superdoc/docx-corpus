@@ -1,5 +1,6 @@
 ---
 import Header from '../components/Header.astro';
+import HeaderAccountScript from '../components/HeaderAccountScript.astro';
 import Footer from '../components/Footer.astro';
 import { absoluteUrl } from '../lib/routes';
 import '../styles/design.css';
@@ -47,6 +48,7 @@ const structuredDataJson = structuredData && JSON.stringify(structuredData).repl
     </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <HeaderAccountScript />
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />

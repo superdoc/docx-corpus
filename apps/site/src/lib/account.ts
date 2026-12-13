@@ -130,6 +130,8 @@ export function runHeaderAccount(config: HeaderAccountConfig): void {
     timer = setTimeout(render, badge.expiresAt - Date.now());
   }
   render();
+  if (document.readyState === "loading")
+    document.addEventListener("readystatechange", render, { once: true });
   window.addEventListener(config.changeEvent, (event) => {
     unsaved = event instanceof CustomEvent ? event.detail : null;
     render();

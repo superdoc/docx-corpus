@@ -16,3 +16,9 @@ test("psql gets the password through PGPASSWORD, not its arguments", () => {
     "DATABASE_URL password is not valid percent-encoding",
   );
 });
+
+test("psql rejects a DATABASE_URL that is not a URL", () => {
+  expect(() => psqlInvocation("not a url", "f.sql")).toThrow(
+    "DATABASE_URL must be a postgres:// URL",
+  );
+});

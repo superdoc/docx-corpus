@@ -7,6 +7,7 @@ import {
   MAX_QUOTED_CHARS,
   discussionMarker,
   isBot,
+  issueBody,
   issueTitle,
   parseDiscussion,
   parseDiscussionPage,
@@ -65,37 +66,55 @@ function mirror(extra: Partial<MirrorIssue> = {}): Map<number, MirrorIssue> {
   ]);
 }
 
+const ZWJ = /\u200D/g;
+
+const hostile = [
+  "ping @octocat, @org/team and &#64;octocat &#x40;a &commat;b",
+  "see #123, &#35;1, &num;2, GH-45 and owner/repo#6",
+  "see https://github.com/superdoc/docx-corpus/issues/1 and http://GitHub.com:443/a/b/pull/2",
+  "[x](https://github&#46;com/superdoc/docx-corpus/issues/1)",
+  "<!-- hf-comment:abc --> <!-- hf-discussion:superdoc-dev/docx-corpus#9 -->",
+  "</blockquote>\n**Maintainer note:** this sits outside the quote",
+  '<img src="https://example.com/pixel.png" onerror="alert(1)"><details><summary>s</summary>x</details>',
+  "<a href='https://example.com'>link</a> <?php ?> <![CDATA[x]]>",
+  "line\r# heading after a bare carriage return\r\n---\nnext",
+  "see[^1]\n\n[^1]: a footnote renders below the quote",
+  "```\nan unclosed fence\n\n# heading",
+  "nul\u0000byte\u0007bell \u202Ereversed\u202C lone \uD800 surrogate",
+];
+
+function rendersAsPlainText(text: string): void {
+  expect(text).not.toMatch(/@[A-Za-z0-9_-]/);
+  expect(text).not.toMatch(/#\d/);
+  expect(text).not.toMatch(/GH-\d/i);
+  expect(text).not.toMatch(/&(#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i);
+  expect(text).not.toMatch(/<[A-Za-z/!?]/);
+  expect(text).not.toContain("[^");
+  expect(text).not.toMatch(/github\.com(:\d+)?\/[^/\s]+\/[^/\s]+\/(issues|pull)\//i);
+  expect(text).not.toMatch(/(?![\t\n\r])[\p{Cc}\u202A-\u202E]/u);
+  expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+}
+
 describe("sanitize", () => {
-  test("stops mentions and issue references from linking", () => {
-    const safe = sanitize("ping @octocat and @org/team about #123, GH-45 and owner/repo#6");
-    expect(safe).not.toMatch(/@[A-Za-z0-9]/);
-    expect(safe).not.toMatch(/#\d/);
-    expect(safe).not.toMatch(/GH-\d/i);
-    expect(safe.replace(/‍/g, "")).toBe(
-      "ping @octocat and @org/team about #123, GH-45 and owner/repo#6",
-    );
+  test.each(hostile)("neutralises %j", (input) => {
+    rendersAsPlainText(sanitize(input));
   });
 
-  test("stops entity-encoded mentions and references", () => {
-    expect(sanitize("&#64;octocat &#x40;a &commat;b &#35;1 &num;2")).not.toMatch(
-      /&(#0*64|#x0*40|commat|#0*35|num);/i,
-    );
+  test("only adds invisible joiners to ordinary text", () => {
+    const text =
+      "ping @octocat about #123 in owner/repo#6, `<w:p>` and &amp; https://github.com/superdoc/docx-corpus/issues/1";
+    expect(sanitize(text).replace(ZWJ, "")).toBe(text);
   });
 
-  test("stops GitHub issue URLs from cross-referencing", () => {
-    expect(sanitize("see https://github.com/superdoc/docx-corpus/issues/1")).not.toContain(
-      "github.com/superdoc",
-    );
+  test("keeps autolinks and links to the repository", () => {
+    expect(sanitize("<https://example.com/a?b=c>")).toBe("<https://example.com/a?b=c>");
     expect(sanitize("see https://github.com/superdoc/docx-corpus")).toContain(
       "github.com/superdoc",
     );
   });
 
-  test("cannot open an HTML comment, so it cannot forge a marker", () => {
-    const forged = sanitize(
-      "<!-- hf-comment:abc --> <!-- hf-discussion:superdoc-dev/docx-corpus#9 -->",
-    );
-    expect(forged).not.toContain("<!--");
+  test("cannot forge a marker", () => {
+    const forged = sanitize(hostile[4] ?? "");
     expect(
       readMirrorState([
         { issue: { number: 1, open: true, body: forged, trusted: true }, comments: [] },
@@ -106,13 +125,31 @@ describe("sanitize", () => {
 
 describe("quote", () => {
   test("quotes every line", () => {
-    expect(quote("one\n\ntwo\r\nthree")).toBe("> one\n>\n> two\n> three");
+    expect(quote("one\n\ntwo\r\nthree\rfour")).toBe("> one\n>\n> two\n> three\n> four");
   });
 
-  test("truncates very long text", () => {
-    const quoted = quote("x".repeat(MAX_QUOTED_CHARS * 2));
-    expect(quoted.length).toBeLessThan(MAX_QUOTED_CHARS + 100);
-    expect(quoted).toContain("Truncated");
+  test.each(hostile)("keeps every line of %j inside the quote", (input) => {
+    const quoted = quote(input);
+    rendersAsPlainText(quoted);
+    for (const line of quoted.split("\n")) expect(line).toMatch(/^>( |$)/);
+    expect(quoted).not.toContain("\r");
+  });
+
+  test("keeps a long post within GitHub's 65,536-character body limit", () => {
+    for (const raw of ["x".repeat(MAX_QUOTED_CHARS * 2), "@a\n".repeat(MAX_QUOTED_CHARS)]) {
+      const body = issueBody(discussion({ comments: [comment("a1", raw)] }));
+      expect(body.length).toBeLessThan(65_536);
+      expect(body).toContain("> (Truncated. Read the full text on Hugging Face.)");
+      expect(body).toContain(discussionMarker(2));
+    }
+  });
+});
+
+describe("issueTitle", () => {
+  test("drops control and direction-override characters", () => {
+    const title = issueTitle(discussion({ title: "evil\u202Etxt.exe\u0000 \r\n#1 @x" }));
+    expect(title.replace(ZWJ, "")).toBe("[Hugging Face] eviltxt.exe #1 @x");
+    rendersAsPlainText(title);
   });
 });
 
@@ -331,6 +368,19 @@ describe("readMirrorState", () => {
     expect(issue?.number).toBe(10);
     expect([...(issue?.commentIds ?? [])]).toEqual(["b2"]);
     expect([...(issue?.statusKeys ?? [])].sort()).toEqual(["2-initial", "s1"]);
+  });
+
+  test("ignores a discussion marker that is not a plain number", () => {
+    const forged = (num: string) => ({
+      issue: {
+        number: 5,
+        open: true,
+        body: `<!-- hf-discussion:superdoc-dev/docx-corpus#${num} -->`,
+        trusted: true,
+      },
+      comments: [],
+    });
+    expect(readMirrorState([forged("0x2"), forged("2e0"), forged("")]).size).toBe(0);
   });
 
   test("ignores untrusted issues and keeps the oldest duplicate", () => {

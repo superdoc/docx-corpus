@@ -11,6 +11,8 @@ const ZWJ = "‍";
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 const SAFE_USERNAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 const MARKER = /<!-- hf-(discussion|comment|status):(\S+) -->/g;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const INVISIBLE_CONTROLS = /(?![\t\n\r])[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
 
 export type HfAuthor = { name: string; fullname: string; type: string };
 
@@ -217,14 +219,17 @@ export function isClosedStatus(status: string): boolean {
 
 export function sanitize(text: string): string {
   return text
-    .replace(/<!--/g, "&lt;!--")
-    .replace(/&(#0*64|#x0*40|commat|#0*35|#x0*23|num);/gi, "&amp;$1;")
+    .replace(LONE_SURROGATE, "\uFFFD")
+    .replace(INVISIBLE_CONTROLS, "")
+    .replace(/&(?=#\d+;|#x[0-9a-f]+;|[a-z][a-z0-9]*;)/gi, `&${ZWJ}`)
+    .replace(/<(?=[A-Za-z/!?])(?![A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>)/g, `<${ZWJ}`)
+    .replace(/\[(?=\^)/g, `[${ZWJ}`)
     .replace(/@(?=[A-Za-z0-9_-])/g, `@${ZWJ}`)
     .replace(/#(?=\d)/g, `#${ZWJ}`)
     .replace(/\b(GH)-(?=\d)/gi, `$1${ZWJ}-`)
     .replace(
-      /github\.com\/(?=[^\s/]+\/[^\s/]+\/(?:issues|pull|discussions)\/\d)/gi,
-      `github${ZWJ}.com/`,
+      /github\.com(?=(?::\d+)?\/[^\s/]+\/[^\s/]+\/(?:issues|pull|discussions)\/\d)/gi,
+      `github${ZWJ}.com`,
     );
 }
 
@@ -236,17 +241,14 @@ export function truncate(text: string, max: number, suffix: string): string {
 }
 
 export function quote(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed === "") return "> (No text.)";
-  const safe = truncate(
-    sanitize(trimmed),
-    MAX_QUOTED_CHARS,
-    "\n\n(Truncated. Read the full text on Hugging Face.)",
-  );
-  return safe
-    .split(/\r?\n/)
+  const safe = sanitize(text).trim();
+  if (safe === "") return "> (No text.)";
+  const quoted = safe
+    .split(/\r\n|\r|\n/)
     .map((line) => (line === "" ? ">" : `> ${line}`))
     .join("\n");
+  if (quoted.length <= MAX_QUOTED_CHARS) return quoted;
+  return `${truncate(quoted, MAX_QUOTED_CHARS, "").trimEnd()}\n>\n> (Truncated. Read the full text on Hugging Face.)`;
 }
 
 export function formatDate(iso: string): string {
@@ -350,8 +352,9 @@ export function readMirrorState(
       (m) => m.kind === "discussion" && m.value.startsWith(prefix),
     );
     if (discussion === undefined) continue;
-    const num = Number(discussion.value.slice(prefix.length));
-    if (!Number.isInteger(num)) continue;
+    const digits = discussion.value.slice(prefix.length);
+    if (!/^\d+$/.test(digits)) continue;
+    const num = Number(digits);
     const mirror = byDiscussion.get(num) ?? {
       number: issue.number,
       open: issue.open,

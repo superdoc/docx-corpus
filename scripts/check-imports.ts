@@ -1,4 +1,5 @@
-import { dirname, join, normalize, relative } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, normalize, relative, resolve } from "node:path";
 import { convertToTSX } from "@astrojs/compiler";
 import ts from "typescript";
 
@@ -76,7 +77,7 @@ const report = (file: string, specifier: string, reason: string): void => {
 const tracked = async (...patterns: string[]): Promise<string[]> =>
   (await Bun.$`git ls-files -z --cached --others --exclude-standard -- ${patterns}`.text())
     .split("\0")
-    .filter(Boolean);
+    .filter((path) => path !== "" && existsSync(path));
 
 const sources = await tracked(
   "*.ts",
@@ -123,21 +124,35 @@ const projects = (await tracked("tsconfig*.json", "*/tsconfig*.json"))
   .filter((path) => path !== "tsconfig.base.json")
   .map((path) => ({ dir: dirname(path), config: tsconfig(path) }));
 
+const outsideNodeModules = (path: string): boolean => !path.includes("/node_modules/");
+
+async function resolvedImports(file: string, options: ts.CompilerOptions): Promise<string[]> {
+  return (await specifiers(file))
+    .map(
+      (specifier) =>
+        ts.resolveModuleName(specifier, resolve(file), options, ts.sys).resolvedModule
+          ?.resolvedFileName,
+    )
+    .filter((path): path is string => path !== undefined && outsideNodeModules(path));
+}
+
 for (const { dir, config } of projects) {
   if (config.fileNames.length === 0 || (config.options.types ?? []).includes("bun")) continue;
-  const program = ts.createProgram(config.fileNames, config.options);
-  const runtimeFiles = new Set(
-    program
+  const astroFiles = sources.filter(
+    (file) => file.endsWith(".astro") && file.startsWith(`${dir}/`),
+  );
+  const astroImports = await Promise.all(
+    astroFiles.map((file) => resolvedImports(file, config.options)),
+  );
+  const program = ts.createProgram([...config.fileNames, ...astroImports.flat()], config.options);
+  const runtimeFiles = new Set([
+    ...astroFiles,
+    ...program
       .getSourceFiles()
       .map((source) => source.fileName)
-      .filter((name) => !name.includes("/node_modules/") && !name.endsWith(".d.ts"))
+      .filter(outsideNodeModules)
       .map((name) => relative(process.cwd(), name)),
-  );
-  for (const file of sources) {
-    if (file.endsWith(".astro") && file.startsWith(`${dir}/`)) {
-      runtimeFiles.add(file);
-    }
-  }
+  ]);
   for (const file of runtimeFiles) {
     for (const specifier of await specifiers(file)) {
       const reason = runsOutsideBun(specifier);

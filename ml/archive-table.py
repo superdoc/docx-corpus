@@ -38,9 +38,6 @@ ARROW_TYPES = {
     "text": pa.string(),
     "character varying": pa.string(),
     "bigint": pa.int64(),
-    "integer": pa.int32(),
-    "boolean": pa.bool_(),
-    "real": pa.float32(),
     "timestamp with time zone": pa.timestamp("us", tz="UTC"),
     "_text": pa.list_(pa.string()),
 }

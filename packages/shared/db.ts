@@ -460,13 +460,16 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
     },
 
     async markRemoved(ids: string[], reason: string) {
-      const changed: unknown = await sql`
-        UPDATE documents
-        SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
-        WHERE id = ANY(${sql.array(ids, "TEXT")}) AND status IS DISTINCT FROM 'removed'
-      `;
-      if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
-      return changed.count;
+      return sql.begin(async (tx) => {
+        const changed: unknown = await tx`
+          UPDATE documents
+          SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
+          WHERE id = ANY(${sql.array(ids, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+        `;
+        if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
+        await tx`DELETE FROM extractions WHERE document_id = ANY(${sql.array(ids, "TEXT")})`;
+        return changed.count;
+      });
     },
 
     async recordExtraction(e) {

@@ -287,10 +287,10 @@ export interface SampleDocument {
   type: string;
   topic: string;
   language: string;
-  confidence: number;
+  confidence: number | null;
 }
 
-function isSampleDocument(value: unknown): value is SampleDocument {
+export function isSampleDocument(value: unknown): value is SampleDocument {
   return (
     isRecord(value) &&
     typeof value.id === "string" &&
@@ -298,7 +298,7 @@ function isSampleDocument(value: unknown): value is SampleDocument {
     typeof value.type === "string" &&
     typeof value.topic === "string" &&
     typeof value.language === "string" &&
-    typeof value.confidence === "number"
+    (value.confidence === null || typeof value.confidence === "number")
   );
 }
 

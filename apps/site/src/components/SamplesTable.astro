@@ -1,10 +1,12 @@
 ---
+import { confStr } from '../lib/browse-render';
+
 export interface SampleRow {
   id: string;
   filename: string;
   otherLabel: string;
   language: string;
-  confidence: number;
+  confidence: number | null;
 }
 export interface Props {
   rows: SampleRow[];
@@ -31,7 +33,7 @@ const { rows, otherHeader } = Astro.props;
           <td class="filename" title={r.filename}>{r.filename}</td>
           <td class="nowrap">{r.otherLabel}</td>
           <td class="mono nowrap">{r.language}</td>
-          <td class="right mono nowrap">{r.confidence.toFixed(2)}</td>
+          <td class="right mono nowrap">{confStr(r.confidence)}</td>
         </tr>
       ))}
     </tbody>

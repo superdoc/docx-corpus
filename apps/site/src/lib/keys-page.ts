@@ -310,6 +310,10 @@ async function finishOAuth(clerk: Clerk, page: URL): Promise<string | null> {
       case "sign-in":
         problem = outcome.error ? (outcome.error.longMessage ?? outcome.error.message) : null;
         break;
+      case "email":
+        problem =
+          "This account needs another sign-in step that this page does not support. Sign in with your email instead.";
+        break;
       case "unsupported":
         problem = "This account needs another sign-in step that this page does not support.";
         break;

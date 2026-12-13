@@ -208,9 +208,9 @@ export async function startOAuth(clerk: Clerk, strategy: OAuthStrategy, page: UR
 export type OAuthOutcome =
   | { kind: "navigating" }
   | { kind: "sign-in"; error: ClerkErrorItem | null }
-  | { kind: "unsupported" | "more-info" | "check" };
+  | { kind: "email" | "unsupported" | "more-info" | "check" };
 
-const OAUTH_STEPS = ["sign-in", "unsupported", "more-info", "check"] as const;
+const OAUTH_STEPS = ["sign-in", "email", "unsupported", "more-info", "check"] as const;
 type OAuthStep = (typeof OAUTH_STEPS)[number];
 
 function isOAuthStep(value: string): value is OAuthStep {
@@ -225,7 +225,7 @@ export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutco
     {
       signInUrl: step("sign-in"),
       signUpUrl: step("sign-in"),
-      firstFactorUrl: step("unsupported"),
+      firstFactorUrl: step("email"),
       secondFactorUrl: step("unsupported"),
       resetPasswordUrl: step("unsupported"),
       enterpriseConnectionsUrl: step("unsupported"),
@@ -254,6 +254,7 @@ export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutco
           client?.signUp.verifications.externalAccount.error ??
           null,
       };
+    case "email":
     case "unsupported":
     case "more-info":
     case "check":

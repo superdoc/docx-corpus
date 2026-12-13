@@ -8,6 +8,13 @@ import {
   TYPE_LABELS,
 } from "@docx-corpus/shared/taxonomy";
 import { neon, neonConfig } from "@neondatabase/serverless";
+import {
+  EXAMPLES_QUERY,
+  type ExampleSlice,
+  exampleQueryParams,
+  parseExampleRows,
+  publishedSlices,
+} from "./examples";
 
 const DATABASE_URL = import.meta.env.DATABASE_URL;
 if (!DATABASE_URL) {
@@ -401,3 +408,13 @@ export async function getConfidenceHistogram(): Promise<HistogramBin[]> {
     return count === undefined ? [] : [{ range: b, count }];
   });
 }
+
+let exampleSlices: Promise<ExampleSlice[]> | undefined;
+
+export function getExampleSlices(): Promise<ExampleSlice[]> {
+  exampleSlices ??= sql.query(EXAMPLES_QUERY, exampleQueryParams()).then(parseExampleRows);
+  return exampleSlices;
+}
+
+export const getPublishedExampleSlices = async (): Promise<ExampleSlice[]> =>
+  publishedSlices(await getExampleSlices());

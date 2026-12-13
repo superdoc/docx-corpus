@@ -13,6 +13,10 @@ export const routes = {
   type: (id: string) => `/types/${id}`,
   topicsIndex: () => "/topics",
   topic: (id: string) => `/topics/${id}`,
+  examplesIndex: () => "/examples",
+  example: (slug: string) => `/examples/${slug}`,
+  exampleCsv: (slug: string) => `/examples/${slug}.csv`,
+  examplesSitemap: () => "/sitemap-examples.xml",
 } as const;
 
 export function absoluteUrl(path: string): string {

@@ -6,7 +6,7 @@ import {
   keyPrefix,
   verifyDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
-import { DOCUMENTS_PREFIX } from "@docx-corpus/shared/storage/keys";
+import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { logWorkerError } from "@docx-corpus/shared/worker-log";
 import type { KeyAccess } from "./key-access";
 import { clientKind, type Meter, utcDay } from "./metering";
@@ -71,7 +71,7 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
   if (!id) return notFound(request);
   const downloader = await identify(request, url, id, deps);
   if (downloader instanceof Response) return downloader;
-  return serveDocument(request, `${DOCUMENTS_PREFIX}/${id}.docx`, deps, downloader);
+  return serveDocument(request, documentKey(id), deps, downloader);
 }
 
 async function keysApi(request: Request, deps: HandlerDeps): Promise<Response> {

@@ -4,7 +4,8 @@ import WidePageLayout from '../../layouts/WidePageLayout.astro';
 import PageIntro from '../../components/PageIntro.astro';
 import { absoluteUrl, routes } from '../../lib/routes';
 import { getPublishedExampleSlices, isDocumentType, isTopic, TOPIC_LABELS, TYPE_LABELS } from '../../lib/data';
-import { documentUrl, languageName, lengthHistogram, textUrl } from '../../lib/examples';
+import { documentUrl, extractedTextUrl } from '@docx-corpus/shared/storage/keys';
+import { languageName, lengthHistogram } from '../../lib/examples';
 
 export async function getStaticPaths() {
   const slices = await getPublishedExampleSlices();
@@ -243,7 +244,7 @@ const structuredData = {
                 <td class="doc-topic">{doc.topic ? TOPIC_LABELS[doc.topic] : '–'}</td>
                 <td class="doc-files">
                   <a href={documentUrl(doc.id)}>Word<span class="visually-hidden"> file of {doc.filename}</span></a>
-                  <a href={textUrl(doc.id)}>Text<span class="visually-hidden"> of {doc.filename}</span></a>
+                  <a href={extractedTextUrl(doc.id)}>Text<span class="visually-hidden"> of {doc.filename}</span></a>
                 </td>
               </tr>
             ))}

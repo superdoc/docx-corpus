@@ -4,8 +4,6 @@ import { join } from "node:path";
 import {
   ConfigError,
   type DbClient,
-  DOCUMENTS_PREFIX,
-  EXTRACTED_PREFIX,
   type ExtractionFacets,
   type ExtractionTarget,
   formatProgress,
@@ -14,6 +12,7 @@ import {
   writeLine,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
+import { documentKey, extractedJsonKey, extractedTextKey } from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
   type ExtractionWorker,
@@ -222,7 +221,7 @@ export async function processDirectory(
   }
 
   writeLine("\nExtraction complete!");
-  writeLine(`  Output: ${EXTRACTED_PREFIX}/{hash}.txt, ${EXTRACTED_PREFIX}/{hash}.json`);
+  writeLine(`  Output: ${extractedTextKey("{hash}")}, ${extractedJsonKey("{hash}")}`);
 }
 
 interface BatchResult {
@@ -382,7 +381,7 @@ async function processBatch(
     const guard = () => {
       if (signal.aborted) throw new AttemptAbandoned();
     };
-    const sourceKey = `${DOCUMENTS_PREFIX}/${doc.id}.docx`;
+    const sourceKey = documentKey(doc.id);
 
     const content = await storage.read(sourceKey);
     if (!content) {
@@ -402,9 +401,9 @@ async function processBatch(
       }
 
       guard();
-      await storage.write(`${EXTRACTED_PREFIX}/${doc.id}.txt`, result.text);
+      await storage.write(extractedTextKey(doc.id), result.text);
       guard();
-      await storage.write(`${EXTRACTED_PREFIX}/${doc.id}.json`, JSON.stringify(result.extraction));
+      await storage.write(extractedJsonKey(doc.id), JSON.stringify(result.extraction));
       guard();
       const detected = result.language && result.language !== UNKNOWN_LANGUAGE;
       await db.recordExtraction({

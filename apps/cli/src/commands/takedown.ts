@@ -3,8 +3,6 @@ import {
   createDb,
   createR2Storage,
   type DbClient,
-  DOCUMENTS_PREFIX,
-  EXTRACTED_PREFIX,
   loadDatabaseUrl,
   loadR2Config,
   MANIFEST_KEY,
@@ -14,6 +12,12 @@ import {
   type TakedownPlan,
   writeLine,
 } from "@docx-corpus/shared";
+import {
+  documentKey,
+  extractedJsonKey,
+  extractedTextKey,
+  publicUrl,
+} from "@docx-corpus/shared/storage/keys";
 import { parseFlags } from "../flags";
 
 const HELP = `
@@ -57,7 +61,6 @@ Examples
   corpus takedown --url https://example.com/a.docx --reason "Author request" --delete
 `;
 
-const PUBLIC_BASE = "https://docxcorp.us/";
 const MAX_REASON_LENGTH = 200;
 
 export interface TakedownDeps {
@@ -86,11 +89,7 @@ const defaultDeps: TakedownDeps = {
 };
 
 function publishedKeys(fileId: string): string[] {
-  return [
-    `${DOCUMENTS_PREFIX}/${fileId}.docx`,
-    `${EXTRACTED_PREFIX}/${fileId}.txt`,
-    `${EXTRACTED_PREFIX}/${fileId}.json`,
-  ];
+  return [documentKey(fileId), extractedTextKey(fileId), extractedJsonKey(fileId)];
 }
 
 function unmatched(plan: TakedownPlan, ids: string[], urls: string[]): string[] {
@@ -153,7 +152,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     log(`Marked ${marked} rows removed and deleted ${keys.length} files.`);
     log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
-    for (const key of [...keys, MANIFEST_KEY]) log(`  ${PUBLIC_BASE}${key}`);
+    for (const key of [...keys, MANIFEST_KEY]) log(`  ${publicUrl(key)}`);
     log("The next `corpus export --push` drops them from Hugging Face.");
   } finally {
     await db.close();

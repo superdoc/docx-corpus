@@ -4,18 +4,19 @@ import PageIntro from '../components/PageIntro.astro';
 import CodeCard from '../components/CodeCard.astro';
 import { routes } from '../lib/routes';
 import { getCorpusStats } from '../lib/data';
+import { documentUrl, extractedTextUrl } from '@docx-corpus/shared/storage/keys';
 
 const { totalClassified } = await getCorpusStats();
 const SIGNED_QUERY_BYTES = '?exp=1800000000&kid=0123456789ab&sig='.length + 22;
-const MANIFEST_LINE_BYTES = 'https://docxcorp.us/documents/'.length + 64 + '.docx\n'.length + SIGNED_QUERY_BYTES;
+const MANIFEST_LINE_BYTES = documentUrl('0'.repeat(64)).length + '\n'.length + SIGNED_QUERY_BYTES;
 const manifestMB = Math.round((totalClassified * MANIFEST_LINE_BYTES) / 1_000_000);
 const MANIFEST_MAX_URLS = 2_000_000;
 const ANONYMOUS_DAILY_LIMIT = 100;
 
 const huggingFace = 'https://huggingface.co/datasets/superdoc-dev/docx-corpus';
 const api = 'https://api.docxcorp.us';
-const docxUrl = 'https://docxcorp.us/documents/{id}.docx';
-const textUrl = 'https://docxcorp.us/extracted/{id}.txt';
+const docxUrl = documentUrl('{id}');
+const textUrl = extractedTextUrl('{id}');
 
 const endpoints = [
   { path: '/stats', description: 'Collection statistics and counts', href: `${api}/stats`, arrow: '↗' },

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import type { CdxRecord } from "../commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, type Fetch, fetchWarcRecord } from "../commoncrawl/warc";
 import {
   decodeWarcBytes,
@@ -54,25 +54,23 @@ describe("findPattern", () => {
 
 describe("warcRange", () => {
   test("covers length bytes starting at offset, inclusive of the last byte", () => {
-    expect(warcRange("1000", "500")).toBe("bytes=1000-1499");
+    expect(warcRange(1000, 500)).toBe("bytes=1000-1499");
     expect(warcRange(0, 1)).toBe("bytes=0-0");
   });
 
   test("handles offsets beyond 32 bits", () => {
-    expect(warcRange("5368709120", "2048")).toBe("bytes=5368709120-5368711167");
+    expect(warcRange(5368709120, 2048)).toBe("bytes=5368709120-5368711167");
   });
 
-  test("rejects offsets and lengths that are not byte counts", () => {
-    expect(() => warcRange("-1", "10")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange("10", "0")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange("1.5", "10")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange("abc", "10")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange("", "10")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange(" ", "10")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange("1e3", "10")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange("0x10", "10")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange("10", "")).toThrow("Invalid WARC byte range");
-    expect(() => warcRange(-1, 10)).toThrow("Invalid WARC byte range");
+  test.each([
+    [-1, 10],
+    [10, 0],
+    [1.5, 10],
+    [10, Number.NaN],
+    [Number.POSITIVE_INFINITY, 10],
+    [2 ** 53, 10],
+  ])("rejects offset %p and length %p", (offset, length) => {
+    expect(() => warcRange(offset, length)).toThrow("Invalid WARC byte range");
   });
 });
 
@@ -216,8 +214,8 @@ describe("fetchWarcRecord", () => {
     mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     status: "200",
     digest: "sha1:A",
-    length: "100",
-    offset: "0",
+    length: 100,
+    offset: 0,
     filename: "crawl-data/CC-MAIN-2025-01/warc/a.warc.gz",
   };
 
@@ -297,8 +295,8 @@ describe("fetchWarcRecord slow-down handling", () => {
     mime: "",
     status: "200",
     digest: "D",
-    length: "100",
-    offset: "0",
+    length: 100,
+    offset: 0,
     filename: "crawl-data/C/a.warc.gz",
   };
 

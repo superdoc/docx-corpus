@@ -22,7 +22,7 @@ import {
   parseCcFetchResult,
   throttleCount,
 } from "./cc-fetch-protocol";
-import type { CdxRecord } from "./cdx-r2";
+import type { CdxRecord } from "./cdx-filter-protocol";
 
 export type InvokeCcFetch = (request: CcFetchRequest) => Promise<CcFetchPayload>;
 
@@ -309,8 +309,8 @@ export function lambdaSource({
         records: items.map(({ record }) => ({
           url: record.url,
           warcFilename: record.filename,
-          offset: Number(record.offset),
-          length: Number(record.length),
+          offset: record.offset,
+          length: record.length,
         })),
       });
       failedInARow = 0;

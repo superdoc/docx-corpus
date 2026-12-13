@@ -1,6 +1,6 @@
 import { createRateLimiter, isSlowDown, type RateLimiter } from "../rate-limiter";
 import { backoffDelay, sleep as realSleep } from "../retry";
-import type { CdxRecord } from "./cdx-r2";
+import type { CdxRecord } from "./cdx-filter-protocol";
 import { decodeWarcBytes, parseWarcRecord, type WarcResult, warcRange } from "./warc-record";
 
 const WARC_BASE_URL = "https://data.commoncrawl.org";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import type { CdxRecord } from "../commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing } from "../commoncrawl/warc";
 import type { RateLimiter } from "../rate-limiter";
 import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
@@ -13,8 +13,8 @@ const record: CdxRecord = {
   mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   status: "200",
   digest: "D",
-  length: "100",
-  offset: "0",
+  length: 100,
+  offset: 0,
   filename: "crawl-data/C/x.warc.gz",
 };
 

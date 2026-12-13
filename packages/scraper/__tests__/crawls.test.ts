@@ -256,14 +256,25 @@ describe("shard paths cache", () => {
     );
   });
 
-  test("ignores an empty cache file, and never caches an id that is not a published crawl", async () => {
+  test("ignores an empty cache file, and never caches an id that is not a crawl ID", async () => {
     await Bun.write(join(dir, `${ID}.txt`), "");
     const { deps, fetched } = countingDeps([]);
     await getCrawlCompleteness(ID, deps);
-    await getCrawlCompleteness("other", deps);
-    await getCrawlCompleteness("other", deps);
+    await getCrawlCompleteness("../other", deps);
+    await getCrawlCompleteness("../other", deps);
     expect(fetched).toEqual([ID, "other", "other"]);
+    expect(await readdir(dir)).toEqual([`${ID}.txt`]);
+    expect(await Bun.file(join(dir, "..", "other.txt")).exists()).toBe(false);
   });
+
+  test.each(["CC-MAIN-2012", "CC-MAIN-2009-2010", "other"])(
+    "caches %s like any other crawl ID",
+    async (crawlId) => {
+      const cache = fileShardPathsCache(dir);
+      await cache.write(crawlId, [shardPath(crawlId, 0)]);
+      expect(await cache.read(crawlId)).toEqual([shardPath(crawlId, 0)]);
+    },
+  );
 
   test("refetches a cache file that was cut short or holds anything but shard paths", async () => {
     const { deps, fetched } = countingDeps([]);

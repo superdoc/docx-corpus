@@ -105,7 +105,7 @@ describe("streamCdxFromR2", () => {
     try {
       const records = [];
       for await (const parsed of streamCdxFromR2(r2, "C")) records.push(parsed);
-      expect(records).toEqual([record]);
+      expect(records).toEqual([{ ...record, length: 1, offset: 0 }]);
     } finally {
       await server.stop(true);
     }
@@ -117,6 +117,8 @@ describe("streamCdxFromR2", () => {
       "not json",
       JSON.stringify({ url: "https://example.com/no-filename.docx", status: "200" }),
       JSON.stringify({ ...cdxFields("https://example.com/bad.docx"), truncated: 1 }),
+      JSON.stringify({ ...cdxFields("https://example.com/no-offset.docx"), offset: "" }),
+      JSON.stringify({ ...cdxFields("https://example.com/empty.docx"), length: "0" }),
       "",
     ].join("\n");
     const server = Bun.serve({
@@ -148,7 +150,7 @@ describe("streamCdxFromR2", () => {
       };
       for await (const record of streamCdxFromR2(r2, "C", onInvalid)) urls.push(record.url);
       expect(urls).toEqual(["https://example.com/good.docx"]);
-      expect(invalid).toBe(3);
+      expect(invalid).toBe(5);
     } finally {
       await server.stop(true);
     }

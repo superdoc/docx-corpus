@@ -22,7 +22,8 @@ import {
 } from "@docx-corpus/shared";
 import pLimit from "p-limit";
 import { ccFetchInvoker, lambdaSender, lambdaSource, r2StagingFor } from "./commoncrawl/cc-fetch";
-import { type CdxRecord, streamCdxFromR2 } from "./commoncrawl/cdx-r2";
+import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
+import { streamCdxFromR2 } from "./commoncrawl/cdx-r2";
 import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./commoncrawl/crawls";
 import { getLatestCrawlId } from "./commoncrawl/index";
 import type { Config } from "./config";

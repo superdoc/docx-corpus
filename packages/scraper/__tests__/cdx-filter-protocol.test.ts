@@ -5,6 +5,8 @@ import {
   filterCdxLine,
   filteredShardKey,
   isCdxFilterResponse,
+  isCrawlId,
+  parseCdxLine,
 } from "../commoncrawl/cdx-filter-protocol";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -145,6 +147,93 @@ describe("filterCdxLine", () => {
 
   test("tolerates Windows line endings", () => {
     expect(kindOf(`${cdxLine(DOCX, DOCX)}\r`)).toBe("docx");
+  });
+});
+
+describe("one CDX record contract for cdx-filter and the scraper", () => {
+  const ROW = `{"timestamp":"20260419182211","url":"https://www.example.at/wg/de/download/file/fid/656","mime":"application/msword","mime-detected":"application/x-tika-ooxml","status":"200","digest":"6E2KU3TEHVWEANDJKRJVDAX7FUYN76MP","length":"3957443","offset":"948503244","filename":"${WARC}","truncated":"length","languages":"deu","charset":"UTF-8"}`;
+
+  test("writes a Common Crawl line as the same v2 row it always has", () => {
+    const line = `at,example)/wg/de/download/file/fid/656 20260419182211 {"url": "https://www.example.at/wg/de/download/file/fid/656", "mime": "application/msword", "mime-detected": "application/x-tika-ooxml", "status": "200", "digest": "6E2KU3TEHVWEANDJKRJVDAX7FUYN76MP", "length": "3957443", "offset": "948503244", "filename": "${WARC}", "truncated": "length", "languages": "deu", "charset": "UTF-8"}`;
+    expect(filterCdxLine(line)).toEqual({ kind: "ooxml", record: ROW });
+  });
+
+  test("reads a v2 row with its byte range as numbers", () => {
+    expect(parseCdxLine(ROW)).toEqual({
+      timestamp: "20260419182211",
+      url: "https://www.example.at/wg/de/download/file/fid/656",
+      mime: "application/msword",
+      "mime-detected": "application/x-tika-ooxml",
+      status: "200",
+      digest: "6E2KU3TEHVWEANDJKRJVDAX7FUYN76MP",
+      length: 3957443,
+      offset: 948503244,
+      filename: WARC,
+      truncated: "length",
+    });
+  });
+
+  test("reads a row with no timestamp, detected type or truncation", () => {
+    const row = `{"url":"https://a.example/x.docx","mime":"${DOCX}","status":"200","digest":"D","length":"39574","offset":"948503244","filename":"${WARC}"}`;
+    expect(parseCdxLine(row)).toEqual({
+      url: "https://a.example/x.docx",
+      mime: DOCX,
+      status: "200",
+      digest: "D",
+      length: 39574,
+      offset: 948503244,
+      filename: WARC,
+    });
+  });
+
+  test("handles offsets beyond 32 bits", () => {
+    const row = JSON.stringify({ ...JSON.parse(ROW), offset: "5368709120" });
+    expect(parseCdxLine(row)?.offset).toBe(5368709120);
+  });
+
+  test.each([
+    ["offset", "-1"],
+    ["offset", "1.5"],
+    ["offset", "abc"],
+    ["offset", ""],
+    ["offset", " "],
+    ["offset", "1e3"],
+    ["offset", "0x10"],
+    ["offset", "9007199254740993"],
+    ["offset", 948503244],
+    ["offset", undefined],
+    ["length", "0"],
+    ["length", ""],
+    ["length", 39574],
+    ["length", undefined],
+    ["filename", 1],
+    ["url", undefined],
+    ["truncated", 7],
+    ["timestamp", 20260419182211],
+  ])("rejects a %s of %p when it writes and when it reads", (field, value) => {
+    const row = JSON.stringify({ ...JSON.parse(ROW), [field]: value });
+    expect(parseCdxLine(row)).toBeNull();
+    if (field === "timestamp") return;
+    expect(kindOf(cdxLine(DOCX, DOCX, { [field]: value }))).toBe("invalid");
+  });
+
+  test("rejects rows that are not JSON objects", () => {
+    expect(parseCdxLine("not json")).toBeNull();
+    expect(parseCdxLine("[]")).toBeNull();
+    expect(parseCdxLine("null")).toBeNull();
+  });
+});
+
+describe("isCrawlId", () => {
+  test.each(["CC-MAIN-2026-17", "CC-MAIN-2012", "CC-MAIN-2009-2010", "C", "preflight"])(
+    "accepts %s",
+    (crawlId) => {
+      expect(isCrawlId(crawlId)).toBe(true);
+    },
+  );
+
+  test.each(["", "../C", "CC-MAIN-2026-17/", "C C"])("rejects %p", (crawlId) => {
+    expect(isCrawlId(crawlId)).toBe(false);
   });
 });
 

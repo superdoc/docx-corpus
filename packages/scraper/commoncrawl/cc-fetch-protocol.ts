@@ -38,8 +38,17 @@ export interface CcFetchResponse {
   throttles?: number;
 }
 
+export const THROTTLE_ERROR_NAMES: ReadonlySet<string> = new Set([
+  "SlowDown",
+  "Throttling",
+  "ThrottlingException",
+  "TooManyRequestsException",
+  "RequestLimitExceeded",
+  "ServiceUnavailable",
+]);
+
 const THROTTLE_ERROR =
-  /\bSlowDown\b|\bSlow Down\b|\b503\b|\b429\b|Throttl|TooManyRequests|Rate exceeded|reduce your request rate|ran out of time/i;
+  /\bSlowDown\b|\bSlow Down\b|\b503\b|\b429\b|Throttl|TooManyRequests|RequestLimitExceeded|ServiceUnavailable|Rate exceeded|reduce your request rate|ran out of time/i;
 
 export function isThrottleError(message: string): boolean {
   return THROTTLE_ERROR.test(message);

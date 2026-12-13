@@ -20,6 +20,7 @@ import {
   parseWarcRecord,
   sleep,
   stagingKey,
+  THROTTLE_ERROR_NAMES,
   warcRange,
 } from "@docx-corpus/scraper/core";
 import { logLambda } from "./lambda-log";
@@ -88,18 +89,9 @@ function errorText(err: unknown): string {
   return label && label !== "Error" ? `${label}: ${message}` : String(message ?? err);
 }
 
-const THROTTLE_NAMES = new Set([
-  "SlowDown",
-  "Throttling",
-  "ThrottlingException",
-  "TooManyRequestsException",
-  "RequestLimitExceeded",
-  "ServiceUnavailable",
-]);
-
 function isThrottle(err: unknown): boolean {
   const { name, httpStatusCode: status } = awsError(err);
-  return (name !== undefined && THROTTLE_NAMES.has(name)) || status === 503 || status === 429;
+  return (name !== undefined && THROTTLE_ERROR_NAMES.has(name)) || status === 503 || status === 429;
 }
 
 function isRetryable(err: unknown): boolean {

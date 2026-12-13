@@ -24,7 +24,7 @@
     },
     "apps/cc-fetch": {
       "name": "@docx-corpus/cc-fetch",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@aws-sdk/client-s3": "^3.971.0",
         "@docx-corpus/scraper": "workspace:*",
@@ -33,7 +33,7 @@
     },
     "apps/cdx-filter": {
       "name": "@docx-corpus/cdx-filter",
-      "version": "0.26.0",
+      "version": "0.26.1",
       "dependencies": {
         "@aws-sdk/client-s3": "^3.966.0",
       },

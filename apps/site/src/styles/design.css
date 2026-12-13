@@ -71,7 +71,7 @@ pre {
 }
 .site-nav {
   display: flex;
-  gap: 32px;
+  gap: 28px;
   font-size: 15px;
 }
 .site-nav a {
@@ -93,11 +93,21 @@ pre {
   white-space: nowrap;
 }
 .header-actions a.key-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   padding: 9px 16px;
   border: 1px solid var(--blue);
   border-radius: 5px;
   color: var(--blue);
   font-weight: 600;
+}
+.key-button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .header-actions a.key-button:hover {
   background: var(--blue);
@@ -405,31 +415,73 @@ pre .c {
   font-size: 15px;
 }
 .footer-main {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 24px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, max-content);
+  align-items: start;
+  gap: 40px 56px;
 }
 .footer-brand {
   display: flex;
-  align-items: center;
-  gap: 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 400px;
   color: var(--muted);
 }
-.footer-links {
-  display: flex;
-  gap: 28px;
-  flex-wrap: wrap;
+.footer-brand p {
+  margin: 0;
 }
-.footer-links a {
+.footer-brand .brand {
+  font-size: 22px;
+}
+.footer-about {
+  max-width: 330px;
+  line-height: 1.6;
+}
+.footer-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.footer-column a {
   color: var(--ink);
 }
-.footer-takedown {
-  padding-top: 20px;
+.footer-title {
+  padding-bottom: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.footer-base {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 24px;
   border-top: 1px solid var(--border);
   font-size: 14px;
   color: var(--muted);
+}
+.footer-base p {
+  margin: 0;
+}
+.footer-domain {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.footer-domain .mark {
+  width: 8px;
+  height: 8px;
+  background: var(--vermilion);
 }
 
 /* Limitations list - numbered, bullet-free */
@@ -463,12 +515,16 @@ pre .c {
 }
 
 /* Wide variant for data-dense pages (document browser).
-   Apply body.wide to widen header/main/footer to 960px while keeping
-   all other tokens identical. Content pages stay at 640px default. */
+   Apply body.wide to widen main to 960px and the header and footer to
+   1120px while keeping all other tokens identical. Content pages stay at 640px default. */
 body.wide .site-header,
 body.wide main,
 body.wide .site-footer {
   max-width: 960px;
+}
+body.wide .site-header,
+body.wide .site-footer {
+  max-width: 1120px;
 }
 body.home main {
   max-width: none;
@@ -539,7 +595,7 @@ table.sample th {
 /* Mobile rules. The 640px max-width fits 320px viewports because of
    the 32px page padding. These rules tighten the chrome and let
    tables/code overflow gracefully. */
-@media (max-width: 800px) {
+@media (max-width: 1000px) {
   .site-header {
     flex-wrap: wrap;
     gap: 12px 16px;
@@ -547,12 +603,19 @@ table.sample th {
   .site-nav {
     order: 3;
     width: 100%;
-    gap: 20px;
+    flex-wrap: wrap;
+    gap: 8px 20px;
     font-size: 14px;
   }
   .header-actions {
     gap: 16px;
     font-size: 14px;
+  }
+  .footer-main {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .footer-brand {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 640px) {
@@ -562,8 +625,9 @@ table.sample th {
     padding-left: 20px;
     padding-right: 20px;
   }
-  .footer-links {
-    gap: 16px;
+  .footer-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px 24px;
   }
   main {
     padding-top: 32px;

@@ -188,6 +188,12 @@ export async function getLanguageCount(): Promise<number> {
   return firstNumber(rows, "langs");
 }
 
+export async function getMeanConfidence(): Promise<number> {
+  const rows =
+    await sql`SELECT COALESCE(AVG(classification_confidence), 0)::float8 AS mean FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL AND classification_confidence IS NOT NULL`;
+  return firstNumber(rows, "mean");
+}
+
 export async function getCorpusStats() {
   const totals =
     await sql`SELECT COUNT(*)::int AS total FROM documents WHERE status = 'uploaded' AND document_type IS NOT NULL`;

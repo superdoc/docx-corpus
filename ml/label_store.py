@@ -1,0 +1,147 @@
+"""
+Label writes (migration 020). Every label goes into labels, which is never
+updated, with the labeler that produced it. A classifier's label also becomes
+the document's current label in documents' label columns, in the same
+transaction.
+
+Standard library and psycopg2 only, so classify.py's Modal workers can ship it.
+"""
+
+import hashlib
+import json
+from dataclasses import dataclass
+
+from psycopg2.extras import Json, execute_values
+
+# The taxonomy documents' label columns and their CHECK constraints hold.
+COMPAT_TAXONOMY_VERSION = "2.0.0"
+
+# Classifiers share the lock that serving takes exclusively. Discover the
+# rows in a separate statement so a wait sees newly committed corrections.
+# A label can retire a clean copy outside the batch, so lock those copies too.
+LOCK_LABEL_ROWS = """
+    SELECT pg_advisory_xact_lock_shared(hashtextextended('docx-corpus:serving', 0));
+    WITH batch AS (SELECT unnest(%s::text[]) AS id)
+    SELECT id FROM documents
+    WHERE status = 'uploaded' AND id IN (
+        SELECT id FROM batch
+        UNION
+        SELECT corrected_id FROM document_corrections
+        JOIN batch ON raw_id = batch.id
+        WHERE status = 'corrected'
+    )
+    ORDER BY id FOR NO KEY UPDATE
+"""
+
+UPLOADED = "SELECT id FROM documents WHERE status = 'uploaded' AND id = ANY(%s)"
+
+RECORDED = """
+    SELECT document_id FROM labels
+    WHERE labeler = %s AND taxonomy_version = %s AND config IS NOT DISTINCT FROM %s
+      AND document_id = ANY(%s)
+"""
+
+INSERT_LABELS = """
+    INSERT INTO labels (
+        document_id, labeler, taxonomy_version, type, type_secondary, type_confidence,
+        topic, topic_secondary, topic_confidence, issuer, issuer_secondary, issuer_confidence,
+        is_template, confidence, rationale, input_view, config
+    ) VALUES %s
+"""
+
+UPDATE_CURRENT = """
+    UPDATE documents SET
+        document_type = %s,
+        document_topic = %s,
+        classification_confidence = %s,
+        classification_model = %s,
+        classified_at = NOW()
+    WHERE id = %s AND status = 'uploaded'
+"""
+
+
+@dataclass(frozen=True)
+class Labeler:
+    """Who labels, against which taxonomy, from what text, and how."""
+
+    name: str
+    taxonomy_version: str
+    input_view: str | None = None
+    config: dict | None = None
+
+
+def sha256_json(value) -> str:
+    """SHA-256 of value as canonical JSON."""
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def label_row(labeler: Labeler, label: dict) -> tuple:
+    """The labels row of one label dict: {id, document_type, document_topic,
+    issuer, *_secondary, *_confidence, is_template, confidence, rationale}."""
+    return (
+        label["id"],
+        labeler.name,
+        labeler.taxonomy_version,
+        label.get("document_type"),
+        label.get("type_secondary"),
+        label.get("type_confidence"),
+        label.get("document_topic"),
+        label.get("topic_secondary"),
+        label.get("topic_confidence"),
+        label.get("issuer"),
+        label.get("issuer_secondary"),
+        label.get("issuer_confidence"),
+        label.get("is_template"),
+        label.get("confidence"),
+        label.get("rationale"),
+        labeler.input_view,
+        Json(labeler.config) if labeler.config is not None else None,
+    )
+
+
+def write_labels(cur, labeler: Labeler, labels: list[dict], current: bool) -> int:
+    """Record labels of uploaded documents and, if current, make them the
+    documents' current labels. Returns how many documents were labeled; the
+    rest are no longer uploaded. Commit afterwards."""
+    if current and labeler.taxonomy_version != COMPAT_TAXONOMY_VERSION:
+        raise ValueError(
+            f"documents' label columns hold taxonomy {COMPAT_TAXONOMY_VERSION},"
+            f" not {labeler.taxonomy_version}"
+        )
+    ids = [label["id"] for label in labels]
+    cur.execute(LOCK_LABEL_ROWS if current else UPLOADED, (ids,))
+    uploaded = {row[0] for row in cur.fetchall()}
+    labels = [label for label in labels if label["id"] in uploaded]
+    if current:
+        for label in labels:
+            cur.execute(
+                UPDATE_CURRENT,
+                (
+                    label["document_type"],
+                    label["document_topic"],
+                    label["confidence"],
+                    labeler.name,
+                    label["id"],
+                ),
+            )
+        # A label can retire another document of the batch, before or after
+        # that document's own update.
+        cur.execute(UPLOADED, ([label["id"] for label in labels],))
+        uploaded = {row[0] for row in cur.fetchall()}
+        labels = [label for label in labels if label["id"] in uploaded]
+    if not labels:
+        return 0
+    execute_values(cur, INSERT_LABELS, [label_row(labeler, label) for label in labels])
+    return len(labels)
+
+
+def record_new_labels(cur, labeler: Labeler, labels: list[dict]) -> int:
+    """Record the labels labeler has not recorded yet with the same taxonomy
+    and config, without making them current. Rerunning it adds nothing.
+    Returns how many were recorded. Commit afterwards."""
+    ids = [label["id"] for label in labels]
+    config = Json(labeler.config) if labeler.config is not None else None
+    cur.execute(RECORDED, (labeler.name, labeler.taxonomy_version, config, ids))
+    recorded = {row[0] for row in cur.fetchall()}
+    return write_labels(cur, labeler, [lb for lb in labels if lb["id"] not in recorded], False)

@@ -3,7 +3,8 @@
 Apply trained classifiers to the full corpus.
 
 Loads the trained models and classifies all unclassified documents.
-Fetches text from R2, runs inference, updates the database.
+Fetches text from R2, runs inference, records every label in labels and
+makes it the document's current label in documents (ml/label_store.py).
 Supports resume — already-classified documents are skipped.
 
 Usage:
@@ -28,11 +29,11 @@ from tqdm import tqdm
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from common import (
-    LOCK_LABEL_ROWS,
     fetch_texts,
     get_db_connection,
     save_labels_to_db,
 )
+from label_store import COMPAT_TAXONOMY_VERSION, Labeler, sha256_json
 
 DEFAULT_BATCH_SIZE = 128
 DEFAULT_MAX_LENGTH = 512
@@ -76,6 +77,35 @@ def _classification_model_name(base_model: str | None, taxonomy_version: str | N
     base = (base_model or "unknown").replace("/", "-")
     version = taxonomy_version or "v0"
     return f"{base}-{version}"
+
+
+def classifier_labeler(train_config: dict, max_length: int, max_chars: int) -> Labeler:
+    """The labeler of the classifiers trained with train_config. A retrained
+    model keeps its name; its training_config_sha256 tells it apart."""
+    if not train_config:
+        return Labeler("unknown", COMPAT_TAXONOMY_VERSION, f"first_{max_chars}_chars")
+    return Labeler(
+        name=_classification_model_name(
+            train_config.get("base_model"), train_config.get("taxonomy_version")
+        ),
+        taxonomy_version=train_config.get("taxonomy_version") or COMPAT_TAXONOMY_VERSION,
+        input_view=f"first_{max_chars}_chars",
+        config={
+            "max_length": max_length,
+            "max_chars": max_chars,
+            "training_config_sha256": sha256_json(train_config),
+        },
+    )
+
+
+def check_taxonomy(labeler: Labeler) -> None:
+    """Exit unless labeler's labels fit documents' label columns."""
+    if labeler.taxonomy_version != COMPAT_TAXONOMY_VERSION:
+        print(
+            f"ERROR: the models were trained on taxonomy {labeler.taxonomy_version}, but"
+            f" documents' label columns hold taxonomy {COMPAT_TAXONOMY_VERSION}"
+        )
+        sys.exit(1)
 
 
 def load_classifier(model_dir: str, device: torch.device):
@@ -229,7 +259,6 @@ def process_batch(
     max_length,
     max_chars,
     device,
-    model_name,
 ) -> tuple[list[dict], dict[str, str]]:
     """Process a batch: fetch texts and classify; returns labels and errors by document id."""
     texts, errors = fetch_texts([d["id"] for d in docs], max_chars=max_chars)
@@ -251,8 +280,9 @@ def process_batch(
             "id": doc["id"],
             "document_type": dt,
             "document_topic": tp,
+            "type_confidence": tc,
+            "topic_confidence": tpc,
             "confidence": min(tc, tpc),
-            "model": model_name,
         }
         for doc, (dt, tc), (tp, tpc) in zip(valid_docs, type_results, topic_results, strict=True)
     ]
@@ -274,14 +304,12 @@ def run_local(args):
             sys.exit(1)
 
     config_path = os.path.join(args.models_dir, "training_config.json")
+    train_config = {}
     if os.path.exists(config_path):
         with open(config_path) as f:
             train_config = json.load(f)
-        model_name = _classification_model_name(
-            train_config.get("base_model"), train_config.get("taxonomy_version")
-        )
-    else:
-        model_name = "unknown"
+    labeler = classifier_labeler(train_config, args.max_length, args.max_chars)
+    check_taxonomy(labeler)
 
     if torch.cuda.is_available():
         device = torch.device("cuda")
@@ -333,10 +361,9 @@ def run_local(args):
             args.max_length,
             args.max_chars,
             device,
-            model_name,
         )
         if labels and not args.dry_run:
-            total_classified += save_labels_to_db(labels, batch_size=args.db_batch_size)
+            total_classified += save_labels_to_db(labels, labeler, batch_size=args.db_batch_size)
         else:
             total_classified += len(labels)
         total_errors += len(errors)
@@ -373,8 +400,10 @@ def run_modal(args):
     import modal
 
     app = modal.App("docx-classifier-inference")
-    inference_image = modal.Image.debian_slim(python_version="3.11").pip_install(
-        "torch", "transformers", "numpy", "psycopg2-binary"
+    inference_image = (
+        modal.Image.debian_slim(python_version="3.11")
+        .pip_install("torch", "transformers", "numpy", "psycopg2-binary")
+        .add_local_python_source("label_store")
     )
     model_volume = modal.Volume.from_name("classifier-models")
     db_secret = modal.Secret.from_name("docx-db")
@@ -382,7 +411,7 @@ def run_modal(args):
     gpu_map = {"t4": "T4", "a10g": "a10g", "l4": "l4", "a100": "a100"}
     gpu = gpu_map.get(args.gpu.lower(), args.gpu)
 
-    @app.function(image=inference_image, timeout=300, secrets=[db_secret])
+    @app.function(image=inference_image, timeout=300, secrets=[db_secret], serialized=True)
     def fetch_unclassified_ids(query: str, params: list) -> list[str]:
         import os
 
@@ -402,6 +431,7 @@ def run_modal(args):
         timeout=7200,
         volumes={"/models": model_volume},
         secrets=[db_secret],
+        serialized=True,
     )
     def classify_chunk(
         doc_ids: list[str],
@@ -419,6 +449,8 @@ def run_modal(args):
         import psycopg2
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        import label_store
 
         TEXT_BASE_URL = "https://docxcorp.us/extracted"
 
@@ -442,29 +474,11 @@ def run_modal(args):
                         res[did] = txt
             return res, errs
 
-        def save_batch(labels):
+        def save_batch(labels, labeler):
             conn = psycopg2.connect(os.environ["DATABASE_URL"])
             try:
                 with conn.cursor() as cur:
-                    cur.execute(LOCK_LABEL_ROWS, ([label["id"] for label in labels],))
-                    written = 0
-                    for label in labels:
-                        cur.execute(
-                            """
-                            UPDATE documents SET document_type=%s, document_topic=%s,
-                                classification_confidence=%s, classification_model=%s,
-                                classified_at=NOW()
-                            WHERE id=%s AND status='uploaded'
-                        """,
-                            (
-                                label["document_type"],
-                                label["document_topic"],
-                                label["confidence"],
-                                label["model"],
-                                label["id"],
-                            ),
-                        )
-                        written += cur.rowcount
+                    written = label_store.write_labels(cur, labeler, labels, current=True)
                 conn.commit()
                 return written
             finally:
@@ -476,13 +490,13 @@ def run_modal(args):
         print(f"[Worker {worker_id}/{total_workers}] {len(doc_ids):,} docs, device={gpu_name}")
 
         cfg_path = "/models/training_config.json"
-        model_name = "unknown"
+        cfg = {}
         if os.path.exists(cfg_path):
             with open(cfg_path) as f:
                 cfg = json.load(f)
-            model_name = _classification_model_name(
-                cfg.get("base_model"), cfg.get("taxonomy_version")
-            )
+        labeler = classifier_labeler(cfg, max_length, max_chars)
+        if labeler.taxonomy_version != label_store.COMPAT_TAXONOMY_VERSION:
+            raise ValueError(f"the models were trained on taxonomy {labeler.taxonomy_version}")
 
         type_tok = AutoTokenizer.from_pretrained("/models/document_type/best")
         type_mdl = (
@@ -532,13 +546,14 @@ def run_modal(args):
                     "id": did,
                     "document_type": dt,
                     "document_topic": tp,
+                    "type_confidence": tc,
+                    "topic_confidence": tpc,
                     "confidence": min(tc, tpc),
-                    "model": model_name,
                 }
                 for did, (dt, tc), (tp, tpc) in zip(vids, tr, tpr, strict=True)
             ]
             if labels and not dry_run:
-                total_classified += save_batch(labels)
+                total_classified += save_batch(labels, labeler)
             else:
                 total_classified += len(labels)
             if (i // 100) % 10 == 0:

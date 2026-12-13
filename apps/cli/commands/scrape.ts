@@ -58,6 +58,9 @@ can be deleted later with 'corpus incoming'.
 Use --retry-failed to also retry ordinary download failures, such as
 network errors, throttling and Lambda errors. A URL whose every capture was
 not a docx, or was truncated or corrupt, is never retried.
+Over HTTPS, a 403, 429 or 503 from Common Crawl pauses every worker and
+lowers the request rate. If Common Crawl refuses every request for 30
+minutes, the run stops, and the next run retries the records it stopped on.
 
 Environment Variables
   CRAWL_ID             Common Crawl index ID (e.g., CC-MAIN-2025-51)

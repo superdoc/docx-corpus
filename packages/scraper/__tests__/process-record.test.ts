@@ -2,11 +2,12 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createDb, type DbClient, type Storage } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import { CommonCrawlRefusing, HttpError } from "../commoncrawl/warc";
 import type { WarcResult } from "../commoncrawl/warc-record";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { type ProcessContext, processRecord } from "../scraper";
-import { type FetchWarcRecord, httpsSource, type WarcSource } from "../source";
+import { type FetchWarcRecord, httpsSource, SourceError, type WarcSource } from "../source";
 import { computeHash } from "../validation";
 import { boolean, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
@@ -127,6 +128,33 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     await run(URL_B, "C2", fails);
     await run(URL_C, "C1", fails);
     expect(await db.getPermanentlyFailedUrlHashes()).toEqual(new Set([urlHash(URL_A)]));
+  });
+
+  test("Common Crawl refusing a record leaves it for --retry-failed, as older 403 rows already are", async () => {
+    await run(URL_A, "C1", async () => {
+      throw new HttpError(403, "WARC fetch HTTP 403 after 21 attempts");
+    });
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message, is_valid_docx)
+      VALUES
+        ('failed-old-1', ${URL_B}, 'C1', 'failed', 'WARC fetch HTTP 403', NULL),
+        ('failed-old-2', ${URL_C}, 'C1', 'failed',
+         'WARC fetch blocked (403 Forbidden) - IP likely blocked for 24h. URL: x', NULL)
+    `;
+    const all = new Set([URL_A, URL_B, URL_C].map(urlHash));
+    expect(await db.getProcessedUrlHashes()).toEqual(all);
+    expect(await db.getProcessedUrlHashes({ excludeFailed: true })).toEqual(new Set());
+    expect(await db.getPermanentlyFailedUrlHashes()).toEqual(new Set());
+  });
+
+  test("a scrape stopped by Common Crawl refusing everything retries the record without a flag", async () => {
+    const refused = run(URL_A, "C1", async () => {
+      throw new CommonCrawlRefusing(503, 30 * 60_000);
+    });
+    expect(await refused.catch((e: unknown) => e)).toBeInstanceOf(SourceError);
+    expect(await captures()).toEqual([`C1 failed ${URL_A}`]);
+    expect(await db.getProcessedUrlHashes()).toEqual(new Set());
+    expect(await db.getPermanentlyFailedUrlHashes()).toEqual(new Set());
   });
 
   test("a download error after invalid content makes the URL retryable again", async () => {

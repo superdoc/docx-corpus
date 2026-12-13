@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { CdxRecord } from "../commoncrawl/cdx-r2";
+import { CommonCrawlRefusing } from "../commoncrawl/warc";
 import type { RateLimiter } from "../rate-limiter";
-import { type FetchWarcRecord, httpsSource } from "../source";
+import { type FetchWarcRecord, httpsSource, SourceError } from "../source";
 import { computeHash } from "../validation";
 import { docxBytes } from "../test-zip";
 
@@ -24,13 +25,14 @@ function recordingLimiter(events: string[]): RateLimiter {
     },
     reportSuccess: () => {},
     reportError: () => {},
+    slowDown: () => undefined,
     getCurrentRps: () => 1,
     getStats: () => ({ successCount: 0, errorCount: 0 }),
   };
 }
 
 describe("httpsSource", () => {
-  test("takes a rate-limiter token before each fetch and passes the fetch options through", async () => {
+  test("leaves taking rate-limiter tokens to the fetch, which takes one per attempt", async () => {
     const events: string[] = [];
     const rateLimiter = recordingLimiter(events);
     const onError = () => {};
@@ -46,7 +48,7 @@ describe("httpsSource", () => {
     expect(source.concurrency).toBe(3);
     await source.fetch(record, { crawlId: "C", timeoutMs: 1234, rateLimiter, onError });
     await source.fetch(record, { crawlId: "C", timeoutMs: 1234, rateLimiter, onError });
-    expect(events).toEqual(["acquire", "fetch", "acquire", "fetch"]);
+    expect(events).toEqual(["fetch", "fetch"]);
   });
 
   test("stores a valid docx under its hash only when saved", async () => {
@@ -114,6 +116,16 @@ describe("httpsSource", () => {
       error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
     });
     expect(writes).toEqual([]);
+  });
+
+  test("stops the scrape when Common Crawl keeps refusing every request", async () => {
+    const source = httpsSource({ writeIfNotExists: async () => true }, 1, async () => {
+      throw new CommonCrawlRefusing(403, 30 * 60_000);
+    });
+
+    const err = await source.fetch(record, { crawlId: "C" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SourceError);
+    expect(String(err)).toContain("(last HTTP 403) for 30 minutes");
   });
 
   test("rethrows a fetch failure unchanged", async () => {

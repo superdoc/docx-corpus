@@ -570,7 +570,7 @@ export async function scrape(options: ScrapeOptions, deps: ScrapeDeps = defaultD
           updateProgress();
 
           const task = downloadLimit(async () => {
-            if (stop.fired) return;
+            if (stop.fired || processingFailure) return;
             recordsInFlight++;
             try {
               await processRecord(record, {

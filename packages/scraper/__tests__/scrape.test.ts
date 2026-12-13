@@ -329,7 +329,7 @@ describe("scrape", () => {
       });
       try {
         await expect(scrape(options, deps)).rejects.toThrow("write unavailable");
-        expect(events).toEqual(["save", "invalid"]);
+        expect(events).toEqual(["save"]);
         const [interruption] = await selectRows(
           sql`SELECT error_message FROM documents WHERE source_url = ${url}`,
         );
@@ -343,7 +343,7 @@ describe("scrape", () => {
         await expect(scrape(options, deps)).rejects.toThrow("CDX unavailable");
         expect(calls.manifest).toBe(0);
         await scrape(options, deps);
-        expect(events).toEqual(["save", "invalid", "invalid", "invalid", "invalid", "save"]);
+        expect(events).toEqual(["save", "invalid", "invalid", "invalid", "save"]);
         const rows = await selectRows(
           sql`SELECT id, status FROM documents WHERE source_url = ${url}`,
         );
@@ -357,17 +357,47 @@ describe("scrape", () => {
     },
   );
 
-  test("a queued ordinary failure stays out of the way if recording the interruption fails", async () => {
+  test("a run stopped by one record fetches none of the records queued behind it", async () => {
+    const fetched: string[] = [];
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record("https://example.org/refused.docx");
+        yield record("https://example.org/queued.docx");
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async ({ url }) => {
+          fetched.push(url);
+          throw new SourceError("Common Crawl kept refusing WARC requests");
+        },
+      }),
+    });
+    await expect(scrape(options, deps)).rejects.toThrow("Common Crawl kept refusing");
+    expect(fetched).toEqual(["https://example.org/refused.docx"]);
+    expect(calls.outcomes.map((outcome) => outcome.source_url)).toEqual([
+      "https://example.org/refused.docx",
+    ]);
+    expect(calls.manifest).toBe(0);
+  });
+
+  test("an in-flight ordinary failure stays out of the way if recording the interruption fails", async () => {
     const url = "https://example.org/interrupted.docx";
+    const otherStarted = Promise.withResolvers<void>();
+    const interruptionFailed = Promise.withResolvers<void>();
     const { deps, calls } = fakeDeps({
       streamCdx: async function* () {
         yield record(url);
         yield { ...record(url), offset: "1" };
       },
       createSource: () => ({
-        concurrency: 1,
+        concurrency: 2,
         fetch: async ({ offset }) => {
-          if (offset === "0") throw new SourceError("Lambda unavailable");
+          if (offset === "0") {
+            await otherStarted.promise;
+            throw new SourceError("Lambda unavailable");
+          }
+          otherStarted.resolve();
+          await interruptionFailed.promise;
           return { kind: "invalid", sizeBytes: 1, error: "too small" };
         },
       }),
@@ -375,7 +405,10 @@ describe("scrape", () => {
     const db = await deps.createDb(config.database.url);
     const recordOutcome = db.recordOutcome;
     db.recordOutcome = async (doc) => {
-      if (doc.error_message === "Lambda unavailable") throw new Error("database unavailable");
+      if (doc.error_message === "Lambda unavailable") {
+        interruptionFailed.resolve();
+        throw new Error("database unavailable");
+      }
       await recordOutcome(doc);
     };
     deps.createDb = async () => db;

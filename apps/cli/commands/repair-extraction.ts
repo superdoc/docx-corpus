@@ -3,23 +3,24 @@ import { SQL } from "bun";
 import { parseFlags, positiveInt } from "../flags";
 
 export const REPAIR_EXTRACTION_HELP = `
-corpus db repair-extraction - Clear extracted_at on documents whose extraction failed
+corpus db repair-extraction - Clear extraction_error on documents that were extracted
 
 Usage
   corpus db repair-extraction [--apply] [--batch <n>]
 
 Before the fix that came with this command, a failed extraction recorded
-extraction_error but left the extracted_at of an earlier successful one, so a
-document could have both. A successful extraction clears extraction_error, so
-in those rows the error is the later attempt. This command clears extracted_at
-on them, which is what a failed extraction writes now, and leaves the counts,
-language and extractor alone. Without --apply it only counts them.
+extraction_error even on a document an earlier attempt had extracted, so a
+document could have both. Its id is the hash of its bytes, so the earlier
+extraction is of the same file and its text, counts and language still stand.
+This command clears extraction_error on them, which is what a failed extraction
+leaves now, and keeps extracted_at, the counts, language and extractor. Without
+--apply it only counts them.
 
 It updates the rows in batches in id order. Rerunning it, or running it again
 after it stopped partway, changes only the rows still left.
 
 Options
-  --apply         Clear extracted_at on the rows
+  --apply         Clear extraction_error on the rows
   --batch <n>     Rows per batch (default: 1000)
   --help, -h      Show this help
 
@@ -68,7 +69,7 @@ export async function runRepairExtraction(
       log(`  ... and ${byError.length - ERRORS_SHOWN} more status and error pairs`);
     }
     if (!flags.apply) {
-      if (total > 0) log("Dry run; pass --apply to clear extracted_at on them.");
+      if (total > 0) log("Dry run; pass --apply to clear extraction_error on them.");
       return 0;
     }
 
@@ -84,7 +85,7 @@ export async function runRepairExtraction(
            FOR UPDATE
          ),
          cleared AS (
-           UPDATE documents AS d SET extracted_at = NULL
+           UPDATE documents AS d SET extraction_error = NULL
            FROM batch WHERE d.id = batch.id
            RETURNING d.id
          )
@@ -96,7 +97,7 @@ export async function runRepairExtraction(
       after = result.last;
       log(`Cleared ${cleared} so far (last id ${after})`);
     }
-    log(`Cleared extracted_at on ${cleared} documents.`);
+    log(`Cleared extraction_error on ${cleared} documents.`);
     return cleared;
   } finally {
     await sql.close();

@@ -44,30 +44,30 @@ describe.skipIf(!url)("corpus db repair-extraction", () => {
       "Documents with both extracted_at and extraction_error: 3",
       "        2  uploaded  Extraction failed",
       "        1  uploaded  Worker crashed",
-      "Dry run; pass --apply to clear extracted_at on them.",
+      "Dry run; pass --apply to clear extraction_error on them.",
     ]);
   });
 
-  test("--apply clears extracted_at in batches and a rerun finds nothing", async () => {
+  test("--apply clears extraction_error in batches and a rerun finds nothing", async () => {
     expect(await repair(["--apply", "--batch", "2"])).toBe(3);
     expect(await state()).toEqual([
-      { id: "both-1", extracted: false, extraction_error: "Extraction failed" },
-      { id: "both-2", extracted: false, extraction_error: "Extraction failed" },
-      { id: "both-3", extracted: false, extraction_error: "Worker crashed" },
+      { id: "both-1", extracted: true, extraction_error: null },
+      { id: "both-2", extracted: true, extraction_error: null },
+      { id: "both-3", extracted: true, extraction_error: null },
       { id: "errored", extracted: false, extraction_error: "Extraction failed" },
       { id: "extracted", extracted: true, extraction_error: null },
     ]);
     expect(output.slice(-3)).toEqual([
       "Cleared 2 so far (last id both-2)",
       "Cleared 3 so far (last id both-3)",
-      "Cleared extracted_at on 3 documents.",
+      "Cleared extraction_error on 3 documents.",
     ]);
 
     output = [];
     expect(await repair(["--apply"])).toBe(0);
     expect(output).toEqual([
       "Documents with both extracted_at and extraction_error: 0",
-      "Cleared extracted_at on 0 documents.",
+      "Cleared extraction_error on 0 documents.",
     ]);
   });
 

@@ -45,8 +45,8 @@ Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)
 
 Other commands
-  corpus db repair-extraction   Clear extracted_at on documents whose
-                                extraction failed (--help for details)
+  corpus db repair-extraction   Clear extraction_error on documents that
+                                were extracted (--help for details)
 
 Examples
   corpus db migrate                                     # List pending files

@@ -30,7 +30,7 @@ psql -X -q -v ON_ERROR_STOP=1 "$TEST_DATABASE_URL" -c "SELECT FROM documents LIM
 bun run lint
 bun run typecheck
 bun run test:growth
-bun test --coverage --coverage-reporter=lcov
+bun test --no-env-file --coverage --coverage-reporter=lcov
 bun run check:python
 bun run build
 bun run --cwd apps/cc-fetch build

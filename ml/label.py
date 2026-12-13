@@ -11,10 +11,16 @@ Responses that are not a valid label (unparsable, or a type or topic outside
 the taxonomy) go to a separate failures file, never to the output, and are
 retried on the next run.
 
+With --db, the labels by --model in the output file are also recorded in the
+database's labels table (ml/label_store.py), without becoming the documents'
+current labels. Labels it already holds from the same model, prompt and
+taxonomy are not recorded twice, so rerunning, or resuming, is safe.
+
 Usage:
     python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl
     python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl --model claude-haiku-4-5
     python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl --parallel 5
+    python label.py --input sampled_docs.jsonl --output labeled_docs.jsonl --db
 """
 
 import argparse
@@ -28,13 +34,16 @@ from pathlib import Path
 import anthropic
 from tqdm import tqdm
 
-from common import fetch_documents_text_parallel, load_taxonomy
+from common import fetch_documents_text_parallel, get_db_connection, load_taxonomy
 from label_records import is_failure, label_record
+from label_store import Labeler, record_new_labels, sha256_json
 
 # Rate limiting defaults
 DEFAULT_PARALLEL = 5
 DEFAULT_RPM = 50
 DEFAULT_DELAY = 1.5
+MAX_CHARS = 2000
+MAX_TOKENS = 256
 
 
 def build_classification_prompt(taxonomy: dict, text: str, filename: str | None) -> str:
@@ -70,6 +79,48 @@ def build_classification_prompt(taxonomy: dict, text: str, filename: str | None)
 
 Respond with ONLY this JSON:
 {{"document_type": {{"id": "<type_id>", "confidence": <0.0-1.0>}}, "topic": {{"id": "<topic_id>", "confidence": <0.0-1.0>}}, "reasoning": "<1 sentence>"}}"""  # noqa: E501 -- one-line JSON the model is asked to reproduce
+
+
+def llm_labeler(taxonomy: dict, model: str) -> Labeler:
+    """model, labeling with this prompt and taxonomy."""
+    prompt = build_classification_prompt(taxonomy, "{text}", "{filename}")
+    return Labeler(
+        name=model,
+        taxonomy_version=taxonomy["version"],
+        input_view=f"first_{MAX_CHARS}_chars",
+        config={"prompt_sha256": sha256_json(prompt), "max_tokens": MAX_TOKENS},
+    )
+
+
+def db_labels(results: dict[str, dict], model: str) -> list[dict]:
+    """The labels model wrote, as label_store takes them."""
+    return [
+        {
+            "id": r["id"],
+            "document_type": r["document_type"],
+            "document_topic": r["document_topic"],
+            "type_confidence": r.get("type_confidence"),
+            "topic_confidence": r.get("topic_confidence"),
+            "confidence": r.get("confidence"),
+            "rationale": r.get("reasoning") or None,
+        }
+        for r in results.values()
+        if r.get("model") == model
+    ]
+
+
+def save_to_db(taxonomy: dict, model: str, output_path: str) -> int:
+    """Record model's labels in output_path that the database lacks."""
+    labels = db_labels(load_existing_results(output_path), model)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            recorded = record_new_labels(cur, llm_labeler(taxonomy, model), labels)
+        conn.commit()
+    finally:
+        conn.close()
+    print(f"\nRecorded {recorded} new labels by {model} in the database ({len(labels)} in file)")
+    return recorded
 
 
 def load_existing_results(output_path: str) -> dict[str, dict]:
@@ -135,7 +186,7 @@ async def label_documents(
     batch_size = 100
     for i in range(0, len(doc_ids), batch_size):
         batch = doc_ids[i : i + batch_size]
-        texts = fetch_documents_text_parallel(batch, max_chars=2000)
+        texts = fetch_documents_text_parallel(batch, max_chars=MAX_CHARS)
         all_texts.update(texts)
         if i + batch_size < len(doc_ids):
             print(f"    Fetched text: {min(i + batch_size, len(doc_ids))}/{len(doc_ids)}")
@@ -176,7 +227,7 @@ async def label_documents(
                 try:
                     response = await client.messages.create(
                         model=model,
-                        max_tokens=256,
+                        max_tokens=MAX_TOKENS,
                         messages=[{"role": "user", "content": prompt}],
                     )
                     block = response.content[0]
@@ -289,6 +340,9 @@ def main():
     parser.add_argument(
         "--delay", type=float, default=DEFAULT_DELAY, help="Min delay between requests"
     )
+    parser.add_argument(
+        "--db", action="store_true", help="Also record the labels in DATABASE_URL's labels table"
+    )
     args = parser.parse_args()
 
     if not os.path.exists(args.input):
@@ -329,6 +383,8 @@ def main():
 
     # Print summary
     print_summary(args.output)
+    if args.db:
+        save_to_db(taxonomy, args.model, args.output)
 
     print(f"\nNext step: python train.py --input {args.output}")
 

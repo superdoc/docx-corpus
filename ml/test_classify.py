@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import classify  # noqa: E402
 import common  # noqa: E402
+import label_store  # noqa: E402
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -58,6 +59,23 @@ class PendingQueryTests(unittest.TestCase):
         self.assertNotIn("LIMIT", query)
         self.assertEqual(params, [])
 
+    def test_the_labeler_is_named_as_classification_model_was(self):
+        train_config = {"base_model": "xlm-roberta-base", "taxonomy_version": "2.0.0"}
+        labeler = classify.classifier_labeler(train_config, 512, 2000)
+        self.assertEqual(labeler.name, "xlm-roberta-base-2.0.0")
+        self.assertEqual(labeler.taxonomy_version, "2.0.0")
+        self.assertEqual(labeler.input_view, "first_2000_chars")
+        assert labeler.config is not None
+        self.assertEqual(
+            labeler.config["training_config_sha256"], label_store.sha256_json(train_config)
+        )
+        self.assertEqual(classify.classifier_labeler({}, 512, 2000).name, "unknown")
+
+    def test_models_of_another_taxonomy_are_refused(self):
+        labeler = classify.classifier_labeler({"taxonomy_version": "3.0.0"}, 512, 2000)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            classify.check_taxonomy(labeler)
+
     def test_min_words_must_be_positive(self):
         with self.assertRaises(ValueError):
             classify.pending_where(0)
@@ -85,9 +103,7 @@ class ProcessBatchTests(unittest.TestCase):
             mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
             mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
         ):
-            return classify.process_batch(
-                docs, None, "legal", None, "finance", 512, 2000, None, "model-v2"
-            )
+            return classify.process_batch(docs, None, "legal", None, "finance", 512, 2000, None)
 
     def test_documents_whose_text_failed_or_was_empty_are_errors_not_labels(self):
         labels, errors = self.run_batch({"a": "A lease.", "c": ""}, {"b": "HTTP Error 404"})
@@ -98,8 +114,9 @@ class ProcessBatchTests(unittest.TestCase):
                     "id": "a",
                     "document_type": "legal",
                     "document_topic": "finance",
+                    "type_confidence": 0.9,
+                    "topic_confidence": 0.9,
                     "confidence": 0.9,
-                    "model": "model-v2",
                 }
             ],
         )
@@ -155,7 +172,7 @@ class RunLocalTests(unittest.TestCase):
                 mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
                 mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
                 mock.patch.object(
-                    classify, "save_labels_to_db", side_effect=lambda rows, **_: len(rows)
+                    classify, "save_labels_to_db", side_effect=lambda rows, *_, **__: len(rows)
                 ) as save,
                 contextlib.redirect_stdout(io.StringIO()) as out,
                 contextlib.redirect_stderr(io.StringIO()),
@@ -244,6 +261,11 @@ class TextBaseUrlTests(unittest.TestCase):
         )
 
 
+LABELER = label_store.Labeler(
+    "test-classify-model", "2.0.0", "first_2000_chars", {"max_chars": 2000}
+)
+
+
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class SaveLabelsTests(unittest.TestCase):
     IDS = ("test-classify-labeled", "test-classify-untouched")
@@ -291,7 +313,7 @@ class SaveLabelsTests(unittest.TestCase):
             # Wait until the batch is blocked so it cannot discover the copy by chance.
             batch_pid = batch.get_backend_pid()
             locking = pool.submit(
-                reader.execute, common.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),)
+                reader.execute, label_store.LOCK_LABEL_ROWS, (list(reversed(self.IDS)),)
             )
             deadline = time.monotonic() + 2
             while True:
@@ -308,47 +330,106 @@ class SaveLabelsTests(unittest.TestCase):
             locking.result()
             self.assertEqual(reader.fetchall(), [(self.COPY,), (self.IDS[0],), (self.IDS[1],)])
 
+    def label(self, doc_id, document_type="legal", confidence=0.8):
+        return {
+            "id": doc_id,
+            "document_type": document_type,
+            "document_topic": "finance",
+            "type_confidence": 0.9,
+            "topic_confidence": confidence,
+            "confidence": confidence,
+        }
+
+    def save(self, labels, labeler=LABELER):
+        with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
+            return common.save_labels_to_db(labels, labeler)
+
+    def query(self, sql, params=()):
+        with self.conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
+
     def test_skips_a_copy_retired_while_inference_ran(self):
         with self.conn.cursor() as cur:
             cur.execute("UPDATE documents SET status = 'duplicate' WHERE id = %s", (self.IDS[0],))
-        labels = [
-            {
-                "id": doc_id,
-                "document_type": "legal",
-                "document_topic": "finance",
-                "confidence": 0.8,
-                "model": "xlm-roberta-base-v2",
-            }
-            for doc_id in self.IDS
-        ]
-        with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
-            self.assertEqual(common.save_labels_to_db(labels), 1)
-        with self.conn.cursor() as cur:
-            cur.execute(
-                "SELECT document_type FROM documents WHERE id IN %s ORDER BY id", (self.IDS,)
-            )
-            self.assertEqual(cur.fetchall(), [(None,), ("legal",)])
+        self.assertEqual(self.save([self.label(doc_id) for doc_id in self.IDS]), 1)
+        self.assertEqual(
+            self.query(
+                "SELECT id, document_type FROM documents WHERE id IN %s ORDER BY id", (self.IDS,)
+            ),
+            [(self.IDS[0], None), (self.IDS[1], "legal")],
+        )
+        self.assertEqual(
+            self.query("SELECT document_id FROM labels WHERE document_id IN %s", (self.IDS,)),
+            [(self.IDS[1],)],
+        )
 
     def test_labeling_a_document_records_when(self):
-        label = {
-            "id": self.IDS[0],
-            "document_type": "legal",
-            "document_topic": "finance",
-            "confidence": 0.8,
-            "model": "xlm-roberta-base-v2",
-        }
-        with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
-            self.assertEqual(common.save_labels_to_db([label]), 1)
-        with self.conn.cursor() as cur:
-            cur.execute(
+        self.assertEqual(self.save([self.label(self.IDS[0])]), 1)
+        self.assertEqual(
+            self.query(
                 "SELECT id, document_type, classified_at > NOW() - interval '1 minute'"
                 " FROM documents WHERE id IN %s ORDER BY id",
                 (self.IDS,),
-            )
-            self.assertEqual(
-                cur.fetchall(),
-                [(self.IDS[0], "legal", True), (self.IDS[1], None, None)],
-            )
+            ),
+            [(self.IDS[0], "legal", True), (self.IDS[1], None, None)],
+        )
+
+    def test_a_label_is_recorded_with_its_labeler_and_made_current(self):
+        self.save([self.label(self.IDS[0])])
+        self.assertEqual(
+            self.query(
+                "SELECT labeler, taxonomy_version, type, topic, type_confidence,"
+                " topic_confidence, confidence, input_view, config, labeled_at IS NOT NULL"
+                " FROM labels WHERE document_id = %s",
+                (self.IDS[0],),
+            ),
+            [
+                (
+                    "test-classify-model",
+                    "2.0.0",
+                    "legal",
+                    "finance",
+                    0.9,
+                    0.8,
+                    0.8,
+                    "first_2000_chars",
+                    {"max_chars": 2000},
+                    True,
+                )
+            ],
+        )
+        self.assertEqual(
+            self.query(
+                "SELECT document_type, document_topic, classification_confidence,"
+                " classification_model FROM documents WHERE id = %s",
+                (self.IDS[0],),
+            ),
+            [("legal", "finance", 0.8, "test-classify-model")],
+        )
+
+    def test_relabeling_keeps_the_label_before(self):
+        self.save([self.label(self.IDS[0], "legal")])
+        self.save([self.label(self.IDS[0], "forms", 0.6)])
+        self.assertEqual(
+            self.query(
+                "SELECT type, confidence FROM labels WHERE document_id = %s ORDER BY id",
+                (self.IDS[0],),
+            ),
+            [("legal", 0.8), ("forms", 0.6)],
+        )
+        self.assertEqual(
+            self.query("SELECT document_type FROM documents WHERE id = %s", (self.IDS[0],)),
+            [("forms",)],
+        )
+
+    def test_labels_of_another_taxonomy_cannot_become_current(self):
+        labeler = label_store.Labeler("test-classify-model", "3.0.0")
+        with self.assertRaisesRegex(ValueError, "taxonomy 2.0.0, not 3.0.0"):
+            self.save([self.label(self.IDS[0])], labeler)
+        self.assertEqual(
+            self.query("SELECT 1 FROM labels WHERE document_id = %s", (self.IDS[0],)), []
+        )
 
 
 if __name__ == "__main__":

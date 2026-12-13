@@ -270,7 +270,7 @@ describe("publication", () => {
     expect(c.failures.map((f) => f.error)).toEqual(["Document is no longer uploaded"]);
   });
 
-  test("a text delete that fails still deletes the JSON and fails the document", async () => {
+  test("a text delete that fails still deletes the JSON and leaves the document unprocessed", async () => {
     const c = corpus({ a: "ok" });
     c.db.recordExtraction = async () => false;
     const remove = c.storage.delete;
@@ -279,10 +279,10 @@ describe("publication", () => {
       return remove(key);
     };
 
-    await run(c, { startWorker: instant });
+    await expect(run(c, { startWorker: instant })).rejects.toMatchObject({ unprocessed: 1 });
 
     expect(c.outputs("a")).toEqual(["extracted/a.txt"]);
-    expect(c.failures.map((f) => f.error)).toEqual(["delete failed"]);
+    expect(c.failures).toEqual([]);
   });
 
   const failingJson = (c: ReturnType<typeof corpus>) => {

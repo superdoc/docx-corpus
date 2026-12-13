@@ -116,10 +116,7 @@ test("with a filter in the URL, facets come from the filtered /documents respons
 });
 
 test("a filter chosen before /stats arrives keeps the filtered facets", async () => {
-  let resolveStats: (facets: Facets) => void = () => undefined;
-  const stats = new Promise<Facets>((resolve) => {
-    resolveStats = resolve;
-  });
+  const { promise: stats, resolve: resolveStats } = Promise.withResolvers<Facets>();
   const { api } = fakeApi(stats, async ({ filters }) => ({
     ...page(filters.type ? 30 : 120),
     facets: filters.type ? FILTERED : CORPUS,
@@ -136,10 +133,8 @@ test("a filter chosen before /stats arrives keeps the filtered facets", async ()
 });
 
 test("a slow response for filters the reader has left does not overwrite the current ones", async () => {
-  let resolveUnfiltered: (result: DocumentsPage) => void = () => undefined;
-  const unfiltered = new Promise<DocumentsPage>((resolve) => {
-    resolveUnfiltered = resolve;
-  });
+  const { promise: unfiltered, resolve: resolveUnfiltered } =
+    Promise.withResolvers<DocumentsPage>();
   const { api } = fakeApi(Promise.resolve(null), ({ filters }) =>
     filters.type ? Promise.resolve(page(30)) : unfiltered,
   );
@@ -152,4 +147,37 @@ test("a slow response for filters the reader has left does not overwrite the cur
   await started;
   expect(view.calls.filter((call) => call.startsWith("documents"))).toEqual(["documents 30"]);
   expect(view.shownFacets).toEqual([FILTERED]);
+});
+
+test("a failure for filters the reader has left does not replace the current results", async () => {
+  const { promise: unfiltered, reject: rejectUnfiltered } = Promise.withResolvers<DocumentsPage>();
+  const { api } = fakeApi(Promise.resolve(null), ({ filters }) =>
+    filters.type ? Promise.resolve(page(30)) : unfiltered,
+  );
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, NONE);
+  const started = browse.start();
+  browse.toggle("type", "legal");
+  await Promise.resolve();
+  rejectUnfiltered(new Error("HTTP 500"));
+  await started;
+  expect(view.calls).not.toContain("error");
+  expect(view.calls).toContain("documents 30");
+});
+
+test("filters cleared back to none before /stats arrives show the corpus-wide facets", async () => {
+  const { promise: stats, resolve: resolveStats } = Promise.withResolvers<Facets>();
+  const { api } = fakeApi(stats, async ({ filters }) => ({
+    ...page(filters.type ? 30 : 120),
+    facets: filters.type ? FILTERED : CORPUS,
+  }));
+  const view = recordingView();
+  const browse = createBrowse(api, view.view, { ...NONE, type: "legal" });
+  const started = browse.start();
+  browse.clear("type");
+  await Promise.resolve();
+  const corpus = facets(120);
+  resolveStats(corpus);
+  await started;
+  expect(view.shownFacets).toContain(corpus);
 });

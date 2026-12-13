@@ -31,4 +31,4 @@ ENV STORAGE_PATH=/data/corpus \
 VOLUME /data
 USER bun
 
-CMD ["bun", "run", "apps/cli/index.ts", "backfill", "--state", "/data/backfill-state.json"]
+CMD ["bun", "run", "apps/cli/src/index.ts", "backfill", "--state", "/data/backfill-state.json"]

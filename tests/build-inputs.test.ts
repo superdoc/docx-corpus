@@ -1,6 +1,6 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
@@ -92,3 +92,17 @@ test.each(["Dockerfile", "apps/cli/Dockerfile"])(
     expect(sorted(copied)).toEqual(sorted(workspaces));
   },
 );
+
+test("apps/cli/Dockerfile runs a script that exists and that the image copies", () => {
+  const dockerfile = readFileSync(join(ROOT, "apps/cli/Dockerfile"), "utf8");
+  const command: unknown = JSON.parse(/^CMD (.+)$/m.exec(dockerfile)?.[1] ?? "null");
+  const scripts = strings(command).filter((arg) => arg.endsWith(".ts"));
+  const copied = [...dockerfile.matchAll(/^COPY (\S+)\/ \.\/\1\/$/gm)].flatMap(
+    (match) => match[1] ?? [],
+  );
+  expect(scripts).toHaveLength(1);
+  for (const script of scripts) {
+    expect(existsSync(join(ROOT, script))).toBe(true);
+    expect(copied.some((dir) => script.startsWith(`${dir}/`))).toBe(true);
+  }
+});

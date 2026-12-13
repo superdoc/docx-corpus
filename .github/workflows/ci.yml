@@ -31,6 +31,8 @@ jobs:
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
+        with:
+          files: ./coverage/lcov.info
 
       - name: Build site, outside verify because it reads the production database
         env:

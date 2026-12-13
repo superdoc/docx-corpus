@@ -17,8 +17,8 @@ const maxCount = largest[0]?.count ?? 1;
 const totalLabel = `${(total / 1_000_000).toFixed(1)}M`;
 
 const title = `docx-corpus: ${totalLabel} real Word documents, open for research`;
-const labelled = corpus.totalClassified.toLocaleString('en-US');
-const description = `${total.toLocaleString('en-US')} real .docx files from the public web, ${labelled} of them labelled by type, topic and language. An open dataset for document AI and NLP research, built by SuperDoc.`;
+const labeled = corpus.totalClassified.toLocaleString('en-US');
+const description = `${total.toLocaleString('en-US')} real .docx files from the public web, ${labeled} of them labeled by type, topic and language. An open dataset for document AI and NLP research, built by SuperDoc.`;
 
 const structuredData = {
   '@context': 'https://schema.org',
@@ -85,7 +85,7 @@ const bibtex = [
           <span class="count" data-stat="total">{total.toLocaleString('en-US')}</span>
           <span class="noun">Word documents</span>
         </h1>
-        <p class="lede">Real .docx files from the public web, open for research. {labelled} of them are labelled by type, topic and language.</p>
+        <p class="lede">Real .docx files from the public web, open for research. {labeled} are labeled by type, topic and language.</p>
         <a class="button" href="#access">Get the data</a>
       </div>
       <HeroFigure />

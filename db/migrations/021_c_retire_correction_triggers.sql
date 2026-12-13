@@ -20,10 +20,12 @@ DO $$
 DECLARE
   unserved bigint;
 BEGIN
-  SELECT count(*) INTO unserved FROM document_corrections
-  WHERE status = 'corrected' AND served_at IS NULL;
-  IF unserved > 0 THEN
-    RAISE EXCEPTION '% corrections are stored but not served; serve or skip them first', unserved;
+  IF to_regclass('document_corrections') IS NOT NULL THEN
+    SELECT count(*) INTO unserved FROM document_corrections
+    WHERE status = 'corrected' AND served_at IS NULL;
+    IF unserved > 0 THEN
+      RAISE EXCEPTION '% corrections are stored but not served; serve or skip them first', unserved;
+    END IF;
   END IF;
 END
 $$;

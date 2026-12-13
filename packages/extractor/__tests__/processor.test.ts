@@ -585,8 +585,24 @@ describe("--reextract", () => {
       return getTargets(target, after, limit);
     };
 
-    await run(c, { startWorker: fakePython, reextract: "fake/1" });
+    await run(c, { startWorker: fakePython, reextract: "fake/1", pageRetryMs: 0 });
 
+    expect(c.extractions.map((e) => e.document_id)).toEqual(["a"]);
+  });
+
+  test("a page that keeps failing stops the run as incomplete, even after the counted documents", async () => {
+    const c = corpus({ a: "ok" });
+    const getTargets = c.db.getExtractionTargets;
+    c.db.getExtractionTargets = async (target, after, limit) => {
+      if (after !== "") throw new Error("connection reset");
+      return getTargets(target, after, limit);
+    };
+
+    await expect(
+      run(c, { startWorker: fakePython, reextract: "fake/1", pageRetryMs: 0 }),
+    ).rejects.toThrow(
+      "The run stopped before selecting every document: Could not select documents: connection reset",
+    );
     expect(c.extractions.map((e) => e.document_id)).toEqual(["a"]);
   });
 });

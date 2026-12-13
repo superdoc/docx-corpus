@@ -71,6 +71,7 @@ export interface ExtractConfig {
   retryErrors?: RetryKind;
   reextract?: string;
   pageSize?: number;
+  pageRetryMs?: number;
   startWorker?: WorkerFactory;
   timeouts?: Partial<Timeouts>;
 }
@@ -83,7 +84,9 @@ export class IncompleteExtractionError extends Error {
     readonly total: number,
     readonly reason?: string,
   ) {
-    super(`${unprocessed} of ${total} documents were not processed${reason ? `: ${reason}` : ""}`);
+    super(
+      `${unprocessed > 0 ? `${unprocessed} of ${total} documents were not processed` : "The run stopped before selecting every document"}${reason ? `: ${reason}` : ""}`,
+    );
   }
 }
 
@@ -114,6 +117,7 @@ function keysetSource(
   total: number,
   pageSize: number,
   limit: number | undefined,
+  retryMs: number,
 ): DocumentSource {
   let after = "";
   let remaining = limit ?? Number.POSITIVE_INFINITY;
@@ -128,7 +132,7 @@ function keysetSource(
           page = await db.getExtractionTargets(target, after, size);
         } catch (err) {
           if (attempt >= PAGE_ATTEMPTS) throw err;
-          await Bun.sleep(PAGE_RETRY_MS * attempt);
+          await Bun.sleep(retryMs * attempt);
         }
       }
       remaining -= page.length;
@@ -159,6 +163,7 @@ async function reextractionSource(
     limit === undefined ? count : Math.min(count, limit),
     config.pageSize ?? DEFAULT_PAGE_SIZE,
     limit,
+    config.pageRetryMs ?? PAGE_RETRY_MS,
   );
 }
 
@@ -219,7 +224,7 @@ export async function processDirectory(
 
   const total = exhausted ? selected : Math.max(source.total, selected);
   const unprocessed = total - extracted - failed;
-  if (unprocessed > 0) {
+  if (unprocessed > 0 || fatal) {
     throw new IncompleteExtractionError(unprocessed, total, fatal);
   }
 
@@ -291,19 +296,21 @@ async function processBatch(
   let failed = 0;
   let fatal: string | undefined;
   let selected = 0;
-  const queue: { id: string }[] = [];
+  let queue: { id: string }[] = [];
+  let head = 0;
   let exhausted = false;
   let fetching: Promise<void> | undefined;
 
   const take = async (): Promise<{ id: string } | undefined> => {
-    while (queue.length === 0 && !exhausted && !fatal) {
+    while (head === queue.length && !exhausted && !fatal) {
       fetching ??= source
         .next()
         .then(
           (page) => {
             if (page.length === 0) exhausted = true;
             selected += page.length;
-            queue.push(...page);
+            queue = page;
+            head = 0;
           },
           (err) => {
             fatal ??= `Could not select documents: ${errorMessage(err)}`;
@@ -314,7 +321,10 @@ async function processBatch(
         });
       await fetching;
     }
-    return fatal ? undefined : queue.shift();
+    if (fatal || head === queue.length) return undefined;
+    const next = queue[head];
+    head += 1;
+    return next;
   };
 
   const startTime = Date.now();

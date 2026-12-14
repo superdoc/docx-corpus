@@ -21,6 +21,7 @@ const LICENSE_NAMES = new Map([
   ["LicenseRef-US-Gov-PD", "US Government work"],
   ["LicenseRef-EU-Reuse-2011-833", "EU reuse notice"],
   ["CC-PDDC", "CC public domain"],
+  ["CC-PDM-1.0", "Public Domain Mark 1.0"],
 ]);
 
 const CREATIVE_COMMONS = /^CC-((?:BY|SA|NC|ND)(?:-(?:BY|SA|NC|ND))*)-(\d+\.\d+)(?:-(\w+))?$/;

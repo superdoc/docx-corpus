@@ -480,6 +480,20 @@ export function postgresCaptureStore(
       );
     },
 
+    async isPublic(id) {
+      return onPool((db) =>
+        db.begin(async (tx) => {
+          await tx`SET LOCAL lock_timeout = '10s'`;
+          const [document] = rows(
+            "document to confirm",
+            { status: text, visibility: oneOf(VISIBILITIES) },
+            await tx`SELECT status, visibility FROM documents WHERE id = ${id} FOR SHARE`,
+          );
+          return document?.status === "uploaded" && document.visibility === "public";
+        }),
+      );
+    },
+
     async interruptedCount(source, collection) {
       const [row] = rows(
         "interrupted count",

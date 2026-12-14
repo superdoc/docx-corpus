@@ -187,7 +187,7 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
         sha256,
         sizeBytes,
         contentDisposition,
-        save: () => staging.promote(stagingKey, documentKey(sha256)),
+        save: (key = documentKey(sha256)) => staging.promote(stagingKey, key),
         discard: () => staging.drop(stagingKey),
       };
     }

@@ -1,4 +1,11 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  createSourceContext,
+  defineSource,
+  postgresCaptureStore,
+  runSource,
+  type SourceAdapter,
+} from "@docx-corpus/scraper";
 import { ConfigError, createDb, createMemoryStorage, type DbClient } from "@docx-corpus/shared";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
@@ -58,6 +65,7 @@ describe.skipIf(!url)("corpus publish --repair", () => {
   });
 
   afterAll(async () => {
+    await sql?.unsafe("DELETE FROM captures; DELETE FROM source_collections");
     await db?.close();
     await sql?.close();
   });
@@ -172,5 +180,84 @@ describe.skipIf(!url)("corpus publish --repair", () => {
     expect(await repair(files, [])).toContain(
       "Would withdraw 0 public files of documents that are not public.",
     );
+  });
+
+  test("repairs a promotion that crashed after it committed and before it copied the file", async () => {
+    await sql`DELETE FROM documents`;
+    const collections: Record<string, { itemKey: string; licensed: boolean }> = {
+      kept: { itemKey: "kept", licensed: false },
+      licensed: { itemKey: "licensed", licensed: true },
+    };
+    const adapter: SourceAdapter<{ readonly v: 1 }> = {
+      id: "zenodo",
+      name: "Stub",
+      enumeratorVersion: 1,
+      urlSkip: "collection",
+      publishable: (candidate) => candidate.license !== undefined,
+      parseLocator: () => null,
+      collections: async () => Object.keys(collections),
+      async *enumerate(collection) {
+        const item = collections[collection];
+        if (!item) return;
+        yield {
+          candidates: [
+            {
+              collection,
+              itemKey: item.itemKey,
+              locator: { v: 1 },
+              sourceUrl: `https://x.example/${item.itemKey}.docx`,
+              ...(item.licensed ? { license: { id: "CC0-1.0" } } : {}),
+            },
+          ],
+          cursor: null,
+        };
+      },
+      open: (ctx) => ({
+        concurrency: 1,
+        fetch: async () => ({
+          kind: "docx",
+          sha256: PUBLIC,
+          sizeBytes: 10,
+          save: (key) => ctx.storage.writeIfNotExists(key, new Uint8Array(10)),
+          discard: async () => {},
+        }),
+      }),
+    };
+    const files = createMemoryStorage();
+    const store = postgresCaptureStore(url, { max: 2 });
+    try {
+      const entry = defineSource(adapter);
+      await runSource(entry, {
+        store,
+        context: createSourceContext({ env: {}, storage: files }),
+        collections: ["kept"],
+      });
+      const crashed = await runSource(entry, {
+        store,
+        context: createSourceContext({
+          env: {},
+          storage: {
+            ...files,
+            copy: async () => {
+              throw new Error("killed");
+            },
+          },
+        }),
+        collections: ["licensed"],
+      }).catch((err: unknown) => err);
+      expect(crashed).toMatchObject({ name: "PublicationFailed", cause: new Error("killed") });
+    } finally {
+      await store.close();
+    }
+    expect(await db.isPublic(PUBLIC)).toBe(true);
+    expect([...files.objects.keys()]).toEqual([`private/documents/${PUBLIC}.docx`]);
+
+    const output = await repair(files, ["--apply"]);
+
+    expect(output).toContain(`  publish documents/${PUBLIC}.docx`);
+    expect([...files.objects.keys()].sort()).toEqual([
+      `documents/${PUBLIC}.docx`,
+      `private/documents/${PUBLIC}.docx`,
+    ]);
   });
 });

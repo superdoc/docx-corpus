@@ -18,7 +18,7 @@ export type FetchedRecord =
       sha256: string;
       sizeBytes: number;
       contentDisposition?: string;
-      save(): Promise<boolean>;
+      save(key?: string): Promise<boolean>;
       discard(): Promise<void>;
     };
 
@@ -70,7 +70,7 @@ export function httpsSource(
         sha256: check.sha256,
         sizeBytes: check.sizeBytes,
         contentDisposition,
-        save: () => storage.writeIfNotExists(documentKey(check.sha256), result.content),
+        save: (key = documentKey(check.sha256)) => storage.writeIfNotExists(key, result.content),
         discard: async () => {},
       };
     },

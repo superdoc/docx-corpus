@@ -278,14 +278,21 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       await runSource(fake.entry, { store, context, collections: ["c1", "c2"] });
       expect(calls).toEqual([
         `write private/documents/${keptId}.docx`,
-        `write documents/${openId}.docx`,
+        `write private/documents/${openId}.docx`,
+        ...["documents/{id}.docx", "extracted/{id}.txt", "extracted/{id}.json"].map((key) => {
+          const to = key.replace("{id}", openId);
+          return `copy private/${to} ${to}`;
+        }),
       ]);
       expect(await store.promoteDocument(keptId)).toBe("unpublishable");
       expect(await store.promoteDocument(openId)).toBe("public");
-      expect([...files.objects.keys()].sort()).toEqual([
-        `documents/${openId}.docx`,
-        `private/documents/${keptId}.docx`,
-      ]);
+      expect([...files.objects.keys()].sort()).toEqual(
+        [
+          `documents/${openId}.docx`,
+          `private/documents/${keptId}.docx`,
+          `private/documents/${openId}.docx`,
+        ].sort(),
+      );
 
       await files.write(`private/extracted/${keptId}.txt`, "kept text");
       await files.write(`private/extracted/${keptId}.json`, "{}");
@@ -304,7 +311,7 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.promoteDocument(keptId)).toBe("public");
     });
 
-    test("promotes on the next run a document whose promotion a crash cut off after the copy", async () => {
+    test("promotes on the next run a document whose promotion a crash cut off before it committed, copying nothing before then", async () => {
       const kept = docxBytes("kept");
       const keptId = new Bun.CryptoHasher("sha256").update(kept).digest("hex");
       const fake = fakeSource({
@@ -328,7 +335,7 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
         collections: ["c2"],
       }).catch((err: unknown) => err);
       expect(crashed).toEqual(new Error("crashed"));
-      expect(files.objects.has(`documents/${keptId}.docx`)).toBe(true);
+      expect(files.objects.has(`documents/${keptId}.docx`)).toBe(false);
       expect(await store.pendingPromotions(10)).toEqual([keptId]);
 
       fake.fetched.length = 0;
@@ -336,6 +343,7 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(fake.fetched).toEqual([]);
       expect(await store.pendingPromotions(10)).toEqual([]);
       expect(await store.promoteDocument(keptId)).toBe("public");
+      expect(files.objects.has(`documents/${keptId}.docx`)).toBe(true);
     });
 
     test("runs a source through to completion, skipping what is removed and what it settled", async () => {

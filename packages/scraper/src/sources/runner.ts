@@ -1,5 +1,10 @@
-import { isTransientDbError } from "@docx-corpus/shared";
-import { documentKeys } from "@docx-corpus/shared/storage/keys";
+import {
+  isTransientDbError,
+  publish,
+  type PublicationRetry,
+  type PublicationState,
+} from "@docx-corpus/shared";
+import { documentKeys, promotionCopies } from "@docx-corpus/shared/storage/keys";
 import { createDbGuard, guardCaptureStore, guardPromotions } from "../db-retry";
 import { originalFilename } from "../filename";
 import type { RetryGuard } from "../retry";
@@ -10,6 +15,7 @@ import {
   type DocumentPromotions,
   isSettled,
   type PriorCapture,
+  storedPublicly,
 } from "./capture-store";
 import {
   type Candidate,
@@ -29,6 +35,7 @@ export interface RunOptions {
   retryFailed?: boolean;
   storeGuard?: RetryGuard;
   dbGuard?: RetryGuard;
+  publicationRetry?: Partial<PublicationRetry>;
   onCollection?: (collection: string, status: CollectionRun["status"]) => void;
 }
 
@@ -70,42 +77,79 @@ interface Pooled<R> {
 
 const PROMOTION_PAGE = 100;
 
-async function copyToPublic(storage: SourceStorage, id: string): Promise<boolean> {
-  const kept = documentKeys(id, "private");
-  const published = documentKeys(id, "public");
-  if (
-    !(await storage.copy(kept.document, published.document)) &&
-    !(await storage.exists(published.document))
-  ) {
-    return false;
+export class PublicationUnconfirmed extends Error {
+  override name = "PublicationUnconfirmed";
+
+  constructor(readonly ids: readonly string[]) {
+    super(
+      `the database could not confirm that ${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} public, so no public file was left for ${ids.length === 1 ? "it" : "them"}; run \`corpus publish --repair --apply\` once it answers`,
+    );
   }
-  if (await storage.exists(published.json)) return true;
-  await storage.copy(kept.text, published.text);
-  await storage.copy(kept.json, published.json);
-  return true;
 }
 
-interface Promoter {
+export class PublicationFailed extends Error {
+  override name = "PublicationFailed";
+
+  constructor(
+    readonly ids: readonly string[],
+    cause: unknown,
+  ) {
+    super(
+      `could not publish the files of ${ids.join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\` once R2 answers`,
+      { cause },
+    );
+  }
+}
+
+interface Publisher {
   storage: SourceStorage;
-  promotions: DocumentPromotions;
+  promotions: Pick<DocumentPromotions, "isPublic">;
   storeGuard: RetryGuard;
+  retry?: Partial<PublicationRetry>;
+}
+
+async function publishKept(
+  ids: readonly string[],
+  { storage, promotions, storeGuard, retry }: Publisher,
+) {
+  for (const [i, id] of ids.entries()) {
+    let state: PublicationState;
+    try {
+      ({ state } = await publish(id, promotionCopies(id), {
+        db: promotions,
+        storage: {
+          copy: (from, to) => storeGuard.run(() => storage.copy(from, to)),
+          delete: (key) => storeGuard.run(() => storage.delete(key)),
+        },
+        ...(retry === undefined ? {} : { retry }),
+      }));
+    } catch (err) {
+      throw new PublicationFailed(ids.slice(i), err);
+    }
+    if (state === "unconfirmed") throw new PublicationUnconfirmed(ids.slice(i));
+  }
+}
+
+interface Promoter extends Publisher {
+  promotions: DocumentPromotions;
   signal: AbortSignal;
 }
 
-async function promoteKeptCopies({ storage, promotions, storeGuard, signal }: Promoter) {
+async function promoteKeptCopies(promoter: Promoter) {
+  const { storage, promotions, storeGuard, signal } = promoter;
   let after = "";
   for (;;) {
     const pending = await promotions.pendingPromotions(PROMOTION_PAGE, after);
     for (const id of pending) {
       if (signal.aborted) return;
-      if (!(await storeGuard.run(() => copyToPublic(storage, id)))) continue;
+      const kept = documentKeys(id, "private").document;
+      const published = documentKeys(id, "public").document;
+      const stored = await storeGuard.run(
+        async () => (await storage.exists(kept)) || storage.exists(published),
+      );
+      if (!stored) continue;
       const result = await promotions.promoteDocument(id);
-      if (result === "unpublishable" || result === "gone") {
-        const { document, text, json } = documentKeys(id, "public");
-        await storeGuard.run(async () => {
-          for (const key of [document, text, json]) await storage.delete(key);
-        });
-      }
+      if (result === "promoted" || result === "public") await publishKept([id], promoter);
     }
     const last = pending.at(-1);
     if (last === undefined || pending.length < PROMOTION_PAGE) return;
@@ -146,10 +190,12 @@ async function collectionRun<L extends Locator>(
     retryFailed = false,
     storeGuard,
     promote,
+    publishStored,
   }: Omit<RunOptions, "store"> & {
     store: CaptureStore;
     storeGuard: RetryGuard;
     promote: () => Promise<void>;
+    publishStored: (ids: readonly string[]) => Promise<void>;
   },
 ): Promise<CollectionRun> {
   const tally = emptyTally();
@@ -227,7 +273,7 @@ async function collectionRun<L extends Locator>(
       await outcome.discard();
       return { ...found, outcome: "duplicate", documentId: existing.id };
     }
-    const key = documentKeys(sha256, row.publishable ? "public" : "private").document;
+    const key = documentKeys(sha256, "private").document;
     try {
       await storeGuard.run(() => outcome.save(key));
     } catch (err) {
@@ -334,6 +380,7 @@ async function collectionRun<L extends Locator>(
       );
       writes.push(...results);
       await store.recordCaptures(writes);
+      await publishStored(storedPublicly(writes));
       if (publishedDuplicate) {
         publishedDuplicate = false;
         await promote();
@@ -366,13 +413,15 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
   const storeGuard = options.storeGuard ?? createStoreGuard({});
   const dbGuard = options.dbGuard ?? createDbGuard({});
   const store = guardCaptureStore(options.store, dbGuard);
-  const promote = () =>
-    promoteKeptCopies({
-      storage: options.context.storage,
-      promotions: guardPromotions(options.store, dbGuard),
-      storeGuard,
-      signal: options.context.signal,
-    });
+  const promoter: Promoter = {
+    storage: options.context.storage,
+    promotions: guardPromotions(options.store, dbGuard),
+    storeGuard,
+    signal: options.context.signal,
+    ...(options.publicationRetry === undefined ? {} : { retry: options.publicationRetry }),
+  };
+  const promote = () => promoteKeptCopies(promoter);
+  const publishStored = (ids: readonly string[]) => publishKept(ids, promoter);
   return entry.use(async (adapter) => {
     await promote();
     const runs: CollectionRun[] = [];
@@ -384,6 +433,7 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
         store,
         storeGuard,
         promote,
+        publishStored,
       });
       options.onCollection?.(collection, run.status);
       runs.push(run);

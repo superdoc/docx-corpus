@@ -67,10 +67,13 @@ Ctrl-C finishes the page in flight, records it and stops; press it again to
 quit at once.
 
 Captures, removals and each collection's cursor are recorded in the tables
-migration 025 adds. A file its source lets the corpus publish is stored in
-documents/. One it may not publish is kept in private/documents/, outside what
-the Workers and the bucket's domain serve, and is copied to documents/ only when
-a later capture of the same bytes may be published. For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
+migration 025 adds. Every file is stored first in private/documents/, outside
+what the Workers and the bucket's domain serve. It is copied to documents/ only
+after the database records it as public, when its capture or a later capture of
+the same bytes may be published, and the copy is deleted again if the document
+stopped being public meanwhile. 'corpus publish --repair --apply' copies what a
+crash left behind; 'corpus publish --repair' only previews what it would change.
+For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 
 Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)

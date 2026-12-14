@@ -2,8 +2,19 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { boolean, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { isTransientDbError, manifestIds } from "@docx-corpus/shared";
+import {
+  createDb,
+  createMemoryStorage,
+  isTransientDbError,
+  manifestIds,
+  type MemoryStorage,
+} from "@docx-corpus/shared";
+import { documentKeys, type Visibility } from "@docx-corpus/shared/storage/keys";
+import { docxBytes } from "../test-zip";
 import type { CaptureWrite } from "./capture-store";
+import { createSourceContext } from "./context";
+import { fakeSource } from "./fake-source";
+import { runSource } from "./runner";
 import { describeCaptureStore } from "./capture-store-contract";
 import { candidateOf } from "./commoncrawl";
 import { postgresCaptureStore } from "./postgres-capture-store";
@@ -66,6 +77,119 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
     afterAll(async () => {
       await store?.close();
+    });
+
+    describe("publishing", () => {
+      const bytes = docxBytes("published");
+      const id = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+      const keys = (files: MemoryStorage) => [...files.objects.keys()].sort();
+      const visibility = async () =>
+        rows(
+          "document",
+          { status: text, visibility: text },
+          await db`SELECT status, visibility FROM documents WHERE id = ${id}`,
+        )[0];
+
+      const deleteKeys = async (files: MemoryStorage, visibility: Visibility) => {
+        const { document, text, json } = documentKeys(id, visibility);
+        for (const key of [document, text, json]) await files.delete(key);
+      };
+
+      const racingTakedown = (files: MemoryStorage) => {
+        let raced = false;
+        return {
+          storage: {
+            ...files,
+            copy: async (from: string, to: string) => {
+              if (raced || to !== `documents/${id}.docx`) return files.copy(from, to);
+              raced = true;
+              const client = await createDb(scratchUrl());
+              try {
+                await client.markRemoved([id], "Owner request");
+              } finally {
+                await client.close();
+              }
+              await deleteKeys(files, "public");
+              const copied = await files.copy(from, to);
+              await deleteKeys(files, "private");
+              return copied;
+            },
+          },
+          raced: () => raced,
+        };
+      };
+
+      test("a capture that fails to record leaves a publishable file under private/ only", async () => {
+        const files = createMemoryStorage();
+        const { entry } = fakeSource({
+          collections: { c1: [{ itemKey: "open", bytes, license: "CC0-1.0" }] },
+        });
+        const failing = {
+          ...store,
+          recordCaptures: async () => {
+            throw new Error("check constraint violated");
+          },
+        };
+        const ran = await runSource(entry, {
+          store: failing,
+          context: createSourceContext({ env: {}, storage: files }),
+        }).catch((err: unknown) => err);
+        expect(ran).toEqual(new Error("check constraint violated"));
+        expect(keys(files)).toEqual([`private/documents/${id}.docx`]);
+        expect(await visibility()).toEqual({ status: "uploaded", visibility: "private" });
+      });
+
+      test("a takedown racing the publication of a stored file leaves no file", async () => {
+        const files = createMemoryStorage();
+        const { storage, raced } = racingTakedown(files);
+        const { entry } = fakeSource({
+          collections: { c1: [{ itemKey: "open", bytes, license: "CC0-1.0" }] },
+        });
+        await runSource(entry, { store, context: createSourceContext({ env: {}, storage }) });
+        expect(raced()).toBe(true);
+        expect(keys(files)).toEqual([]);
+        expect(await visibility()).toMatchObject({ status: "removed" });
+      });
+
+      test("a takedown racing a promotion leaves no file", async () => {
+        const files = createMemoryStorage();
+        const { entry } = fakeSource({
+          collections: {
+            c1: [{ itemKey: "kept", bytes }],
+            c2: [{ itemKey: "licensed", bytes, license: "CC0-1.0" }],
+          },
+        });
+        await runSource(entry, {
+          store,
+          context: createSourceContext({ env: {}, storage: files }),
+          collections: ["c1"],
+        });
+        await files.write(`private/extracted/${id}.txt`, "kept text");
+        const { storage, raced } = racingTakedown(files);
+        await runSource(entry, {
+          store,
+          context: createSourceContext({ env: {}, storage }),
+          collections: ["c2"],
+        });
+        expect(raced()).toBe(true);
+        expect(keys(files)).toEqual([]);
+        expect(await visibility()).toMatchObject({ status: "removed" });
+      });
+
+      test("a promotion that copies the files is confirmed and leaves them public", async () => {
+        const files = createMemoryStorage();
+        const { entry } = fakeSource({
+          collections: {
+            c1: [{ itemKey: "kept", bytes }],
+            c2: [{ itemKey: "licensed", bytes, license: "CC0-1.0" }],
+          },
+        });
+        const context = createSourceContext({ env: {}, storage: files });
+        await runSource(entry, { store, context, collections: ["c1"] });
+        await runSource(entry, { store, context, collections: ["c2"] });
+        expect(keys(files)).toEqual([`documents/${id}.docx`, `private/documents/${id}.docx`]);
+        expect(await visibility()).toEqual({ status: "uploaded", visibility: "public" });
+      });
     });
 
     const legacyDocument = (id: string, status: string, message: string | null = null) => db`

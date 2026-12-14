@@ -272,16 +272,17 @@ export function setupHeroDemo(root: HTMLElement): void {
   async function download(): Promise<void> {
     const active = editor;
     if (!active) return;
+    const mine = session;
     save.disabled = true;
     saveLabel.textContent = "Preparing…";
     try {
       await active.export({ exportedName: editedName(current().file) });
       track("hero_demo_edited_downloaded");
-      saveLabel.textContent = saveText;
+      if (mine === session) saveLabel.textContent = saveText;
     } catch {
-      saveLabel.textContent = "Download failed. Try again";
+      if (mine === session) saveLabel.textContent = "Download failed. Try again";
     } finally {
-      save.disabled = false;
+      if (mine === session) save.disabled = false;
     }
   }
 

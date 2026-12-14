@@ -180,7 +180,7 @@ def empty():
 
 class Server:
     def __init__(self, time_limit=TIME_LIMIT):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(dir="/tmp")
         self.socket_path = os.path.join(self.dir.name, "pool.sock")
         self.proc = subprocess.Popen(
             [sys.executable, str(HERE / "extract_server.py"), time_limit, self.socket_path],

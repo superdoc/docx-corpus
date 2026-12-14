@@ -154,7 +154,7 @@ const CC_PORTS = new Set([
   "CC-BY-SA-3.0-IGO",
 ]);
 
-const OPEN_DATA_LICENSES = [
+const OPEN_CONTENT_LICENSES = [
   "CC0-1.0",
   "CC-PDDC",
   "PDDL-1.0",
@@ -163,6 +163,9 @@ const OPEN_DATA_LICENSES = [
   "OGL-Canada-2.0",
   "OGL-UK-2.0",
   "OGL-UK-3.0",
+  "LAL-1.3",
+  "GFDL-1.3-no-invariants-only",
+  "GFDL-1.3-no-invariants-or-later",
 ];
 
 const OSI_APPROVED = [
@@ -300,17 +303,23 @@ const OSI_APPROVED = [
   "ZPL-2.1",
 ];
 
-const RETIRED_IDS: Readonly<Record<string, string>> = {
+const ZENODO_IDS: Readonly<Record<string, string>> = {
   "gpl-2.0": "GPL-2.0-only",
   "gpl-3.0": "GPL-3.0-only",
   "lgpl-2.1": "LGPL-2.1-only",
   "lgpl-3.0": "LGPL-3.0-only",
   "agpl-3.0": "AGPL-3.0-only",
+  qtpl: "QPL-1.0",
+  "lucent-plan9": "LPL-1.0",
+  wxwindows: "LGPL-2.0-or-later WITH WxWindows-exception-3.1",
 };
 
 const OPEN_LICENSES: ReadonlyMap<string, string> = new Map([
-  ...[...OPEN_DATA_LICENSES, ...OSI_APPROVED].map((id): [string, string] => [id.toLowerCase(), id]),
-  ...Object.entries(RETIRED_IDS),
+  ...[...OPEN_CONTENT_LICENSES, ...OSI_APPROVED].map((id): [string, string] => [
+    id.toLowerCase(),
+    id,
+  ]),
+  ...Object.entries(ZENODO_IDS),
 ]);
 
 export function spdxOf(zenodoId: string | null): string | null {

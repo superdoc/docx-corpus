@@ -210,6 +210,15 @@ describe("licenses", () => {
     expect(spdxOf("ogl-canada-2.0")).toBe("OGL-Canada-2.0");
     expect(spdxOf("pddl-1.0")).toBe("PDDL-1.0");
     expect(spdxOf("odbl-1.0")).toBe("ODbL-1.0");
+    expect(spdxOf("lal-1.3")).toBe("LAL-1.3");
+    expect(spdxOf("gfdl-1.3-no-invariants-only")).toBe("GFDL-1.3-no-invariants-only");
+    expect(spdxOf("gfdl-1.3-no-invariants-or-later")).toBe("GFDL-1.3-no-invariants-or-later");
+  });
+
+  test("map Zenodo's own ids for OSI-approved licenses to the SPDX license they name", () => {
+    expect(spdxOf("qtpl")).toBe("QPL-1.0");
+    expect(spdxOf("lucent-plan9")).toBe("LPL-1.0");
+    expect(spdxOf("wxwindows")).toBe("LGPL-2.0-or-later WITH WxWindows-exception-3.1");
   });
 
   test("give no id to non-commercial, no-derivatives, other-* and unknown licenses", () => {
@@ -228,6 +237,9 @@ describe("licenses", () => {
       "gpl-1.0-only",
       "bsd-4-clause",
       "gfdl-1.3-only",
+      "gfdl-1.3-invariants-only",
+      "gfdl-1.2-no-invariants-only",
+      "lal-1.2",
       "ofl-1.0",
       "ogl-uk-1.0",
       "cecill-b",

@@ -9,7 +9,7 @@ import {
   manifestIds,
   type MemoryStorage,
 } from "@docx-corpus/shared";
-import { everyDocumentKey } from "@docx-corpus/shared/storage/keys";
+import { documentKeys, type Visibility } from "@docx-corpus/shared/storage/keys";
 import { docxBytes } from "../test-zip";
 import type { CaptureWrite } from "./capture-store";
 import { createSourceContext } from "./context";
@@ -90,28 +90,32 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
           await db`SELECT status, visibility FROM documents WHERE id = ${id}`,
         )[0];
 
-      const takeDown = async (files: MemoryStorage) => {
-        const client = await createDb(scratchUrl());
-        try {
-          await client.markRemoved([id], "Owner request");
-        } finally {
-          await client.close();
-        }
-        for (const key of everyDocumentKey(id)) await files.delete(key);
+      const deleteKeys = async (files: MemoryStorage, visibility: Visibility) => {
+        const { document, text, json } = documentKeys(id, visibility);
+        for (const key of [document, text, json]) await files.delete(key);
       };
 
       const racingTakedown = (files: MemoryStorage) => {
-        let takedown: Promise<void> | undefined;
+        let raced = false;
         return {
           storage: {
             ...files,
             copy: async (from: string, to: string) => {
-              if (to === `documents/${id}.docx`) takedown ??= takeDown(files);
-              await takedown;
-              return files.copy(from, to);
+              if (raced || to !== `documents/${id}.docx`) return files.copy(from, to);
+              raced = true;
+              const client = await createDb(scratchUrl());
+              try {
+                await client.markRemoved([id], "Owner request");
+              } finally {
+                await client.close();
+              }
+              await deleteKeys(files, "public");
+              const copied = await files.copy(from, to);
+              await deleteKeys(files, "private");
+              return copied;
             },
           },
-          raced: () => takedown !== undefined,
+          raced: () => raced,
         };
       };
 

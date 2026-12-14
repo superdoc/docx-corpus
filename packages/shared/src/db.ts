@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
-import { CATALOG, UPLOADED } from "./document-sets";
+import { CATALOG, STORED, UPLOADED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
@@ -301,7 +301,7 @@ export const DEFAULT_MIN_WORDS = 10;
 export const CHARS_PER_WORD = 5;
 
 const UNCLASSIFIED_TEXT_WHERE =
-  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
+  "status = 'uploaded' AND visibility = 'public' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
 
 function longEnoughSql(minWords: number): string {
   if (!Number.isInteger(minWords) || minWords < 1) {
@@ -492,7 +492,7 @@ export async function createDb(
         await sql`
         SELECT id, source_url FROM (
           SELECT id, source_url, 0 AS rank FROM documents
-          WHERE served_sha256 = ${sha256} AND id <> ${sha256} AND ${sql.unsafe(UPLOADED)}
+          WHERE served_sha256 = ${sha256} AND id <> ${sha256} AND ${sql.unsafe(STORED)}
           UNION ALL
           SELECT id, source_url, 1 AS rank FROM documents WHERE id = ${sha256}
         ) matches
@@ -867,12 +867,12 @@ export async function createDb(
               SELECT COUNT(*)::int AS count
               FROM extractions e JOIN documents d ON d.id = e.document_id
               WHERE e.extractor = ${extractor} AND e.status = 'error'
-                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
+                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded' AND d.visibility = 'public'
             `
           : await sql`
               SELECT COUNT(*)::int AS count
               FROM documents d LEFT JOIN extractions e ON e.document_id = d.id
-              WHERE d.status = 'uploaded' AND e.extractor IS DISTINCT FROM ${extractor}
+              WHERE d.status = 'uploaded' AND d.visibility = 'public' AND e.extractor IS DISTINCT FROM ${extractor}
             `,
       );
       if (!row) throw new Error("Extraction target count returned no row");
@@ -888,7 +888,7 @@ export async function createDb(
               SELECT e.document_id AS id
               FROM extractions e JOIN documents d ON d.id = e.document_id
               WHERE e.extractor = ${extractor} AND e.status = 'error' AND e.document_id > ${after}
-                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
+                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded' AND d.visibility = 'public'
               ORDER BY e.document_id
               LIMIT ${limit}
             `
@@ -896,7 +896,7 @@ export async function createDb(
               SELECT d.id
               FROM documents d
               LEFT JOIN extractions e ON e.document_id = d.id AND e.document_id > ${after}
-              WHERE d.status = 'uploaded' AND d.id > ${after}
+              WHERE d.status = 'uploaded' AND d.visibility = 'public' AND d.id > ${after}
                 AND e.extractor IS DISTINCT FROM ${extractor}
               ORDER BY d.id
               LIMIT ${limit}

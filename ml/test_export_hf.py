@@ -72,7 +72,7 @@ def sha(c: str) -> str:
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
 class ExportRowsTest(unittest.TestCase):
-    """The export lists classified uploaded documents with the SHA-256 of the bytes they serve."""
+    """The export lists classified public uploaded documents with the SHA-256 of the bytes they serve."""
 
     DOCUMENTS = [
         (sha("1"), "uploaded", "legal"),
@@ -83,7 +83,9 @@ class ExportRowsTest(unittest.TestCase):
         (sha("7"), "uploaded", None),
         (sha("8"), "uploaded", "legal"),
         (sha("9"), "removed", "legal"),
+        (sha("b"), "uploaded", "legal"),
     ]
+    PRIVATE = (sha("b"),)
     SERVED = {sha("1"): sha("2"), sha("3"): sha("5"), sha("4"): sha("5"), sha("9"): sha("a")}
     IDS = tuple(doc[0] for doc in DOCUMENTS)
 
@@ -109,6 +111,7 @@ class ExportRowsTest(unittest.TestCase):
                         doc_id,
                     ),
                 )
+            cur.execute("UPDATE documents SET visibility = 'private' WHERE id IN %s", (self.PRIVATE,))
             for raw_id, served_sha256 in self.SERVED.items():
                 cur.execute(
                     "UPDATE documents SET served_sha256 = %s WHERE id = %s",

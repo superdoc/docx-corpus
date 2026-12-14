@@ -54,6 +54,7 @@ ERROR_EXAMPLES = 5
 # DEFAULT_MIN_WORDS and CHARS_PER_WORD equal.
 PENDING_WHERE = """
     status = 'uploaded'
+    AND visibility = 'public'
     AND extracted_at IS NOT NULL
     AND extraction_error IS NULL
     AND word_count > 0

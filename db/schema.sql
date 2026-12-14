@@ -408,12 +408,7 @@ CREATE TABLE IF NOT EXISTS extractions (
 CREATE INDEX IF NOT EXISTS idx_extractions_extractor_document_id
   ON extractions(extractor, document_id) WHERE status = 'error';
 
--- The API's /documents listing and the site's sample documents (migration 018)
-CREATE INDEX IF NOT EXISTS idx_documents_confidence_id
-  ON documents(classification_confidence DESC NULLS LAST, id)
-  WHERE status = 'uploaded' AND document_type IS NOT NULL;
-
--- The same for the public catalog (migration 026), which replaces it
+-- The API's /documents listing and the site's sample documents (migrations 018, 026 and 027)
 CREATE INDEX IF NOT EXISTS idx_documents_public_catalog
   ON documents(classification_confidence DESC NULLS LAST, id)
   WHERE status = 'uploaded' AND visibility = 'public' AND document_type IS NOT NULL;

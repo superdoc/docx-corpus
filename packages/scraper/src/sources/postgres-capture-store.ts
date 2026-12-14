@@ -1,5 +1,5 @@
 import { isLostConnection } from "@docx-corpus/shared";
-import { UPLOADED } from "@docx-corpus/shared/document-sets";
+import { STORED } from "@docx-corpus/shared/document-sets";
 import { isFailureReason, QUARANTINE_MESSAGES } from "@docx-corpus/shared/failure-reasons";
 import { type Column, integer, nullable, oneOf, rows, text } from "@docx-corpus/shared/rows";
 import { VISIBILITIES } from "@docx-corpus/shared/storage/keys";
@@ -382,7 +382,7 @@ export function postgresCaptureStore(
           db.unsafe(
             `SELECT id FROM (
                SELECT id, 0 AS rank FROM documents
-               WHERE served_sha256 = $1 AND id <> $1 AND ${UPLOADED}
+               WHERE served_sha256 = $1 AND id <> $1 AND ${STORED}
                UNION ALL
                SELECT id, 1 FROM documents WHERE id = $1 AND NOT ${REVIVABLE}
              ) found

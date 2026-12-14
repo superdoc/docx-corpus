@@ -125,7 +125,8 @@ written AS (
     last_attempted_at = EXCLUDED.last_attempted_at, attempts = EXCLUDED.attempts
   WHERE ${precedence("EXCLUDED")} > ${precedence("existing")}
      OR (${precedence("EXCLUDED")} = ${precedence("existing")}
-         AND EXCLUDED.first_attempted_at < existing.first_attempted_at)
+         AND COALESCE(EXCLUDED.first_attempted_at, 'infinity')
+             < COALESCE(existing.first_attempted_at, 'infinity'))
   RETURNING crawl_id, url_hash, document_id, xmax = 0 AS inserted
 ),
 kept AS (

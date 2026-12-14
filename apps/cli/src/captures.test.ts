@@ -408,6 +408,55 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     expect(await dump()).toBe(before);
   });
 
+  test("an --apply stopped partway and resumed with --after writes what one run writes", async () => {
+    const recorded = await dump();
+    await db`DELETE FROM captures`;
+    await db`DELETE FROM removed_urls`;
+    const stop = new Error("stopped");
+    let cursor = "";
+    await expect(
+      runCaptures(["backfill", "--apply", "--batch-size", "1"], {
+        databaseUrl: () => legacyUrl,
+        log: (line) => {
+          const progress = /documents read, up to id (.+)$/.exec(line);
+          if (!progress?.[1]) return;
+          cursor = progress[1];
+          throw stop;
+        },
+      }),
+    ).rejects.toBe(stop);
+    expect(cursor).not.toBe("");
+    expect(await dump()).not.toBe(recorded);
+
+    output = [];
+    await backfill(["--apply", "--after", cursor, "--batch-size", "3"]);
+    expect(await dump()).toBe(recorded);
+  });
+
+  test("a row without a discovery time loses to an equal one with it, whatever the batches", async () => {
+    await db`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message, discovered_at)
+      VALUES ('failed-90', ${u(40)}, 'C1', 'failed', 'WARC fetch HTTP 403', NULL),
+             ('failed-91', ${u(40)}, 'C1', 'failed', 'WARC fetch HTTP 503', ${at(900)})
+    `;
+    const reasons = async () =>
+      rows(
+        "reasons",
+        { failure_reason: text },
+        await db`SELECT failure_reason FROM captures WHERE source_url = ${u(40)}`,
+      ).map((r) => r.failure_reason);
+    try {
+      for (const batchSize of ["1", "100"]) {
+        await db`DELETE FROM captures WHERE source_url = ${u(40)}`;
+        await backfill(["--apply", "--batch-size", batchSize]);
+        expect(await reasons()).toEqual(["warc_throttled"]);
+      }
+    } finally {
+      await db`DELETE FROM captures WHERE source_url = ${u(40)}`;
+      await db`DELETE FROM documents WHERE id IN ('failed-90', 'failed-91')`;
+    }
+  });
+
   test("fails, listing what differs, when captures would not reproduce documents", async () => {
     await db`
       INSERT INTO documents (id, source_url, crawl_id, status)

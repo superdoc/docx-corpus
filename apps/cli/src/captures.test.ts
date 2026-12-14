@@ -399,6 +399,30 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     expect(await dump()).toBe(recorded);
   });
 
+  test("records a removed file by its id and by the bytes served in its place", async () => {
+    const before = await dump();
+    await db`UPDATE documents SET served_sha256 = ${h(9)} WHERE id = ${REMOVED}`;
+    try {
+      await db`DELETE FROM removals`;
+      const result = await backfillCaptures(db, { apply: true, batchSize: 100, log: () => {} });
+      expect(result.comparisons.find((c) => c.name === "removed content")).toMatchObject({
+        old: 2,
+        new: 2,
+        onlyOld: 0,
+        onlyNew: 0,
+      });
+      const content = await db<{ value: string }[]>`
+        SELECT value FROM removals WHERE match = 'content' ORDER BY value
+      `;
+      expect(content.map((r) => r.value)).toEqual([REMOVED, h(9)]);
+    } finally {
+      await db`UPDATE documents SET served_sha256 = ${REMOVED} WHERE id = ${REMOVED}`;
+      await db`DELETE FROM removals`;
+      await backfill(["--apply"]);
+    }
+    expect(await dump()).toBe(before);
+  });
+
   test("a second --apply writes nothing", async () => {
     const before = await dump();
     const result = await backfillCaptures(db, {

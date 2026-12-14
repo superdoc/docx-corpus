@@ -148,11 +148,21 @@ SELECT (SELECT count(*) FROM written WHERE inserted)::int AS inserted,
 `;
 
 const writeRemovals = ({ removals }: Tables) => `
+WITH removed AS (
+  SELECT id, source_url, served_sha256, removal_reason, removed_at FROM documents
+  WHERE id > $1 AND id <= $2 AND status = 'removed'
+)
 INSERT INTO ${removals} AS existing (match, value, reason, removed_at)
-SELECT DISTINCT ON (source_url) 'url', source_url, removal_reason, removed_at
-FROM documents
-WHERE id > $1 AND id <= $2 AND status = 'removed'
-ORDER BY source_url, removed_at, id
+SELECT DISTINCT ON (match, value) match, value, removal_reason, removed_at
+FROM (
+  SELECT 'url' AS match, source_url AS value, removal_reason, removed_at, id FROM removed
+  UNION ALL
+  SELECT 'content', id, removal_reason, removed_at, id FROM removed WHERE id ~ '^[0-9a-f]{64}$'
+  UNION ALL
+  SELECT 'content', served_sha256, removal_reason, removed_at, id FROM removed
+  WHERE served_sha256 IS NOT NULL
+) named
+ORDER BY match, value, removed_at, id
 ON CONFLICT (match, source, value) DO UPDATE SET
   reason = EXCLUDED.reason, removed_at = EXCLUDED.removed_at
 WHERE EXCLUDED.removed_at < existing.removed_at
@@ -224,6 +234,16 @@ export const SET_COMPARISONS = [
     legacy: `SELECT source_url AS k, source_url AS url FROM documents WHERE status = 'removed'`,
     captures: ({ removals }: Tables) =>
       `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'url'`,
+  },
+  {
+    name: "removed content",
+    legacy: `SELECT id AS k, id AS url FROM documents
+      WHERE status = 'removed' AND id ~ '^[0-9a-f]{64}$'
+      UNION ALL
+      SELECT served_sha256, served_sha256 FROM documents
+      WHERE status = 'removed' AND served_sha256 IS NOT NULL`,
+    captures: ({ removals }: Tables) =>
+      `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'content'`,
   },
   {
     name: "crawl and URL pairs",

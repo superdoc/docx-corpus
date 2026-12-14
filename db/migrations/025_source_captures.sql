@@ -36,8 +36,10 @@
 --
 -- Nothing has written captures or removed_urls yet: `corpus captures backfill
 -- --apply` has not run. This file stops with an error, changing nothing, if
--- either has a row; otherwise it drops them, so it runs on a database with or
--- without 024. A rerun once captures has its new columns keeps every row.
+-- either has a row; otherwise it drops them, so it runs whether or not 024's
+-- tables are there. It needs the documents columns 024 adds, which the
+-- backfill writes, and stops if they are missing. A rerun once captures has
+-- its new columns keeps every row.
 --
 -- Locks: the new tables are empty, so their constraints and indexes are made
 -- with them, and the foreign keys to documents check no rows. Creating or
@@ -67,6 +69,13 @@ ON CONFLICT (code) DO NOTHING;
 
 DO $$
 BEGIN
+  IF (
+    SELECT count(*) FROM pg_attribute
+    WHERE attrelid = 'documents'::regclass AND NOT attisdropped
+      AND attname IN ('quarantine_reason', 'canonical_id')
+  ) < 2 THEN
+    RAISE EXCEPTION 'documents has no quarantine_reason or canonical_id; run migration 024 first';
+  END IF;
   IF to_regclass('removed_urls') IS NOT NULL THEN
     LOCK TABLE removed_urls IN ACCESS EXCLUSIVE MODE;
     IF EXISTS (SELECT FROM removed_urls) THEN
@@ -141,10 +150,11 @@ CREATE TABLE IF NOT EXISTS captures (
     ),
     CONSTRAINT whole_warc_locator CHECK (
       source <> 'commoncrawl' OR locator IS NULL OR COALESCE(
-        jsonb_typeof(locator -> 'filename') = 'string'
-        AND jsonb_typeof(locator -> 'offset') = 'number'
-        AND jsonb_typeof(locator -> 'length') = 'number'
-        AND cdx_digest IS NOT NULL, false
+        cdx_digest IS NOT NULL AND jsonb_path_exists(locator, '$ ? (
+          @.filename.type() == "string"
+          && @.offset.type() == "number" && @.offset >= 0 && @.offset == @.offset.floor()
+          && @.length.type() == "number" && @.length >= 0 && @.length == @.length.floor()
+        )'), false
       )
     ),
     CONSTRAINT valid_cdx_digest CHECK (cdx_digest ~ '^[A-Z2-7]{32}$'),

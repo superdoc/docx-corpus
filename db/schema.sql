@@ -195,10 +195,11 @@ CREATE TABLE IF NOT EXISTS captures (
     ),
     CONSTRAINT whole_warc_locator CHECK (
       source <> 'commoncrawl' OR locator IS NULL OR COALESCE(
-        jsonb_typeof(locator -> 'filename') = 'string'
-        AND jsonb_typeof(locator -> 'offset') = 'number'
-        AND jsonb_typeof(locator -> 'length') = 'number'
-        AND cdx_digest IS NOT NULL, false
+        cdx_digest IS NOT NULL AND jsonb_path_exists(locator, '$ ? (
+          @.filename.type() == "string"
+          && @.offset.type() == "number" && @.offset >= 0 && @.offset == @.offset.floor()
+          && @.length.type() == "number" && @.length >= 0 && @.length == @.length.floor()
+        )'), false
       )
     ),
     CONSTRAINT valid_cdx_digest CHECK (cdx_digest ~ '^[A-Z2-7]{32}$'),

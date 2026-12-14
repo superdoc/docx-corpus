@@ -87,6 +87,17 @@ describe.skipIf(!url)("025", () => {
     expect(await columns("captures")).toContain("crawl_id");
   });
 
+  test("stops, changing nothing, on a database without 024's documents columns", async () => {
+    await sql.unsafe("ALTER TABLE documents RENAME COLUMN canonical_id TO canonical_gone");
+    try {
+      await sql.unsafe(NEW_TABLES);
+      await expect(migrate()).rejects.toThrow("run migration 024 first");
+      expect(await columns("captures")).toEqual([]);
+    } finally {
+      await sql.unsafe("ALTER TABLE documents RENAME COLUMN canonical_gone TO canonical_id");
+    }
+  });
+
   test("runs on a database without 024's tables, and a rerun keeps the rows written since", async () => {
     await sql.unsafe(NEW_TABLES);
     await migrate();
@@ -135,9 +146,15 @@ describe.skipIf(!url)("025", () => {
     const whole = { v: 1, filename: "f.warc.gz", offset: 10, length: 20, digest: DIGEST };
     await capture(whole);
     await expect(capture({ ...whole, digest: "sha1:abc" })).rejects.toThrow("valid_cdx_digest");
-    await expect(capture({ v: 1, filename: "f.warc.gz", digest: DIGEST })).rejects.toThrow(
-      "whole_warc_locator",
-    );
+    for (const broken of [
+      { v: 1, filename: "f.warc.gz", digest: DIGEST },
+      { ...whole, offset: -1 },
+      { ...whole, length: 2.5 },
+      { ...whole, offset: "10" },
+      { ...whole, filename: 3 },
+    ]) {
+      await expect(capture(broken)).rejects.toThrow("whole_warc_locator");
+    }
     await expect(capture({ ...whole, v: "1" })).rejects.toThrow("valid_capture_locator");
     await expect(
       capture({ filename: "f.warc.gz", offset: 1, length: 2, digest: DIGEST }),

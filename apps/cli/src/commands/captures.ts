@@ -16,7 +16,8 @@ as duplicates of the document they name, cross-crawl duplicates as skipped,
 failed- rows as failed with a code from failure_reasons, failed-infra- rows as
 interrupted, and removed rows as removed. A crawl and URL keeps one capture per
 stored file and one for everything else, the highest ranked. Every removed
-URL goes into removals. It also sets documents.quarantine_reason on files
+URL goes into removals, and so does every removed file, by its id and by the
+SHA-256 of the bytes served in its place. It also sets documents.quarantine_reason on files
 migration 014 took out of the catalog and documents.canonical_id on retired
 copies; it changes no status.
 
@@ -27,7 +28,7 @@ It then reports the rows by class, failure codes by is_valid_docx, messages no
 code matches, rows naming a document without a file, collapsed rows, and
 whether the scraper's sets are the same read from captures as from documents:
 processed URLs, with and without --retry-failed, permanent failures, removed
-URLs, and each crawl's URLs. It exits with an error if any differ.
+URLs and files, and each crawl's URLs. It exits with an error if any differ.
 
 A dry run, the default, writes into temporary copies of the tables in
 read-only transactions, so it changes nothing. It needs one session throughout:

@@ -123,6 +123,15 @@ describe("PMC licenses", () => {
     expect(licenseUrlIn("CC BY", `${prefix} ]]>`)).toBeNull();
   });
 
+  test("keeps permissions before an unclosed opener, and openers inside closed sections", () => {
+    const BY_3 = "https://creativecommons.org/licenses/by/3.0/";
+    const article = `<permissions><license>${BY_4}</license></permissions>`;
+    const head = (inner: string) => `<article><front><article-meta>${inner}`;
+    expect(licenseUrlIn("CC BY", head(`${article}<![CDATA[ <permissions>${BY_3}`))).toBe(BY_4);
+    expect(licenseUrlIn("CC BY", head(`<!-- <![CDATA[ -->${article}`))).toBe(BY_4);
+    expect(licenseUrlIn("CC BY", head(`<![CDATA[ <!-- ]]>${article}`))).toBe(BY_4);
+  });
+
   test("acknowledges NLM and names the article in the attribution", () => {
     expect(licenseOf({ ...article, license_code: "CC BY", license_url: BY_4 }, ACCESSED)).toEqual({
       id: "CC-BY-4.0",

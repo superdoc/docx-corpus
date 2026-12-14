@@ -8,7 +8,7 @@ const hex = (c: string) => c.repeat(64);
 const MIGRATION = "025_source_captures.sql";
 const DIGEST = "A".repeat(32);
 const NEW_TABLES = `
-  DROP VIEW IF EXISTS publishable_documents;
+  DROP VIEW IF EXISTS publishable_documents, publishing_captures;
   DROP TABLE IF EXISTS captures, removals, source_collections, removed_urls;
 `;
 

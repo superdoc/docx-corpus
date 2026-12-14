@@ -266,7 +266,8 @@ const SCHEMA_SNAPSHOT = `
 `;
 
 const BACK_TO_021 = `
-  DROP VIEW publishable_documents;
+  DROP VIEW publishable_documents, publishing_captures;
+  ALTER TABLE documents DROP COLUMN publishing_sources;
   DROP TABLE captures, removals, source_collections;
   DROP INDEX idx_documents_canonical_id;
   ALTER TABLE documents DROP COLUMN quarantine_reason, DROP COLUMN canonical_id;
@@ -372,6 +373,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       "024_captures.sql",
       "025_source_captures.sql",
       "026_document_visibility.sql",
+      "031_publishing_sources.sql",
     ]) {
       await runWithPsql(legacyUrl, join(repoDb, "migrations", file));
     }

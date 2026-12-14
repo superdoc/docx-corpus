@@ -284,7 +284,7 @@ describe("the Dataverse source", () => {
     });
     expect(byKey.get(SURVEY)).toMatchObject({
       outcome: "failed",
-      failureReason: "warc_forbidden",
+      failureReason: "access_guestbook_required",
       publishable: true,
     });
     expect(byKey.get(SURVEY)?.detail).toContain("guestbook");
@@ -305,6 +305,22 @@ describe("the Dataverse source", () => {
     expect(store.documents.get(byKey.get(TABLE)?.sha256 ?? "")?.md5).toBe(
       "aec0bbe5dca3473f515f83ed6a489751",
     );
+  });
+
+  test("--retry-failed asks again for a file that may pass, but not for one that needs a guestbook", async () => {
+    const run = setup({}, { pageSize: 3 });
+    const store = memoryCaptureStore();
+    const source = defineSource(run.adapter);
+    await runSource(source, { store, context: run.ctx });
+    const accessed = () => run.fake.gets.filter((get) => get.startsWith("access/"));
+    expect(accessed()).toContain(`access/${SURVEY}`);
+    run.fake.gets.length = 0;
+    const [retry] = await runSource(source, { store, context: run.ctx, retryFailed: true });
+    expect(retry?.status).toBe("complete");
+    expect(accessed()).toContain("access/14542260");
+    expect(accessed()).not.toContain(`access/${SURVEY}`);
+    const survey = [...store.captures.values()].find((c) => c.itemKey === SURVEY);
+    expect(survey).toMatchObject({ outcome: "failed", failureReason: "access_guestbook_required" });
   });
 });
 
@@ -336,7 +352,7 @@ describe("fetching a Dataverse file", () => {
 
   test("skips a file that needs a guestbook response without submitting one", async () => {
     const { outcome, run } = await fetchOne(SURVEY);
-    expect(outcome).toMatchObject({ kind: "failed", reason: "warc_forbidden" });
+    expect(outcome).toMatchObject({ kind: "failed", reason: "access_guestbook_required" });
     expect(outcome.kind === "failed" ? outcome.detail : "").toBe(
       "skipped: file 2968911 on dataverse.harvard.edu needs a guestbook response, which the corpus does not submit (You may not download this file without the required Guestbook response for guestbookID 193.)",
     );

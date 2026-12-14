@@ -73,7 +73,7 @@ function explained(
   if (refusal.status === 400 && /guestbook/i.test(refusal.message)) {
     return {
       kind: "failed",
-      reason: "warc_forbidden",
+      reason: "access_guestbook_required",
       detail: `skipped: ${file} needs a guestbook response, which the corpus does not submit (${refusal.message})`,
     };
   }

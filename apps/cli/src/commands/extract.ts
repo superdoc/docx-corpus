@@ -28,7 +28,9 @@ Storage is auto-selected based on environment:
   - With R2 credentials: reads from r2://documents/, writes to r2://extracted/
   - Without R2 credentials: reads from ./corpus/documents/, writes to ./corpus/extracted/
 
-Each document's text and JSON go to extracted/{id}.txt and .json. The
+Each document's text and JSON go to extracted/{id}.txt and .json. A file kept
+privately, because its source does not let the corpus publish it, is read from
+private/documents/ and its text and JSON go to private/extracted/. The
 extractions table records each document's latest extraction: the extractor's
 name and version, its counts, language and facets, or its error. The documents
 table keeps the counts, language and extractor of the last successful one. A

@@ -147,7 +147,7 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 
 function unescapeXml(value: string): string {
   return value.replace(
-    /&(?:#x([\da-fA-F]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos));/g,
+    /&(?:#x0*([\da-fA-F]{1,6})|#0*(\d{1,7})|(amp|lt|gt|quot|apos));/g,
     (whole: string, hex?: string, dec?: string, name?: string) => {
       if (name !== undefined) return ENTITIES[name] ?? whole;
       const code = hex === undefined ? Number(dec) : Number.parseInt(hex, 16);

@@ -360,6 +360,7 @@ describe("validateDocx", () => {
       { target: "My%20Document.xml", part: "/My%20Document.xml", name: "my%20document.xml" },
       { target: "A&amp;B.xml", part: "/A&amp;B.xml", name: "A&B.xml" },
       { target: "&#x41;&#66;.xml", part: "/AB.xml", name: "ab.xml" },
+      { target: "&#x0000041;&#00000066;.xml", part: "/AB.xml", name: "ab.xml" },
     ]) {
       const zip = buildZip([
         { name: "[Content_Types].xml", data: contentTypesFor(part, WORD_MAIN) },

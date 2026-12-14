@@ -1,0 +1,29 @@
+case: backslash_part_names
+zip entries named with backslashes, as some Windows tools write them; Word opens these
+
+== faithful
+Backslashheading
+Backslashtext
+
+== markdown
+# Backslashheading
+
+Backslashtext
+
+== b_digest/1
+Profile: 2 words, 1 headings
+Text:
+# Backslashheading
+Backslashtext
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "headings": 1,
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

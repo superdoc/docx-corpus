@@ -120,7 +120,7 @@ class Package:
             raise PackageError(f"too many zip entries: {len(infos)}")
         self.names = {}
         for info in infos:
-            self.names[info.filename.lower().lstrip("/")] = info.filename
+            self.names[info.filename.replace("\\", "/").lower().lstrip("/")] = info.filename
         self.root: Package = self if parent is None else parent.root
         self.inflated = 0
         self.strict = False

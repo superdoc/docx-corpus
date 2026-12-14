@@ -857,6 +857,21 @@ def _strict():
 
 
 @case(
+    "backslash_part_names",
+    "zip entries named with backslashes, as some Windows tools write them; Word opens these",
+    [{"contains": "Backslashheading"}, {"contains": "Backslashtext"}],
+)
+def _backslash():
+    body = p("Backslashheading", "Heading1") + p("Backslashtext")
+    source = zipfile.ZipFile(io.BytesIO(write_docx(doc(body))))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for info in source.infolist():
+            entry(z, info.filename.replace("/", "\\"), source.read(info))
+    return buf.getvalue()
+
+
+@case(
     "customxml_smarttag",
     "customXml (block and run) and smartTag wrappers",
     [{"contains": "Customxmlblock"}, {"contains": "Customxmlrun"}, {"contains": "Smarttagrun"}],

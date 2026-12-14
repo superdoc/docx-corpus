@@ -43,9 +43,12 @@ It then reports the documents by source, the legacy rows by class, failure
 codes by is_valid_docx, messages no code matches, rows naming a document
 without a file, collapsed rows, and whether the scraper's Common Crawl sets
 are the same before and after: processed URLs, with and without
---retry-failed, permanent failures, each crawl's URLs, and removed URLs and
-files. Before means the legacy rows together with corpus run's Common Crawl
-captures and the removals already recorded, leaving out a legacy row whose
+--retry-failed, permanent failures, each crawl's URLs, the crawl and URL pairs
+--retry-failed retries, and removed URLs and files. A pair is retried before
+when the crawl has not refused it twice and it holds an interrupted record or
+a failed one with is_valid_docx not false; after, when corpus run would fetch
+it again. Before means the legacy rows together with corpus run's Common
+Crawl captures and the removals already recorded, leaving out a legacy row whose
 crawl, URL and document corpus run already recorded; after means every Common
 Crawl capture and removal. It also counts the public documents before and
 after, and checks that corpus run's rows, captures, collections and the

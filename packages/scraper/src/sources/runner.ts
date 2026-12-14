@@ -15,6 +15,7 @@ import {
   type DocumentPromotions,
   isSettled,
   type PriorCapture,
+  type PriorCaptures,
   storedPublicly,
 } from "./capture-store";
 import {
@@ -26,6 +27,7 @@ import {
   type SourceAdapter,
   type SourceContext,
   type SourceStorage,
+  type UrlSkip,
 } from "./types";
 
 export interface RunOptions {
@@ -68,6 +70,24 @@ function shouldFetch(here: PriorCapture | undefined, retryFailed: boolean): bool
   if (here === undefined || here.outcome === "skipped") return true;
   if (isSettled(here.outcome)) return false;
   return here.outcome === "interrupted" || (retryFailed && here.retryable);
+}
+
+export type NextStep = "fetch" | "leave" | "captured elsewhere";
+
+export function nextStep(
+  prior: PriorCaptures,
+  itemKey: string,
+  urlSkip: UrlSkip,
+  retryFailed: boolean,
+): NextStep {
+  const here = prior.here.get(itemKey);
+  if (!shouldFetch(here, retryFailed)) return "leave";
+  const unseen = here === undefined || here.outcome === "skipped";
+  const elsewhere = prior.elsewhere.get(itemKey);
+  if (urlSkip === "source" && unseen && elsewhere && isSettled(elsewhere.outcome)) {
+    return "captured elsewhere";
+  }
+  return "fetch";
 }
 
 interface Pooled<R> {
@@ -351,11 +371,9 @@ async function collectionRun<L extends Locator>(
       const writes: CaptureWrite[] = [];
       const todo: Candidate<L>[] = [];
       for (const candidate of candidates) {
-        const here = prior.here.get(candidate.itemKey);
-        if (!shouldFetch(here, retryFailed)) continue;
-        const unseen = here === undefined || here.outcome === "skipped";
-        const elsewhere = prior.elsewhere.get(candidate.itemKey);
-        if (adapter.urlSkip === "source" && unseen && elsewhere && isSettled(elsewhere.outcome)) {
+        const step = nextStep(prior, candidate.itemKey, adapter.urlSkip, retryFailed);
+        if (step === "leave") continue;
+        if (step === "captured elsewhere") {
           writes.push({
             ...base(candidate),
             outcome: "skipped",

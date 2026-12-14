@@ -11,6 +11,7 @@ const AT_025 = `
   DELETE FROM captures;
   DROP TRIGGER IF EXISTS unpublish_removed_documents ON removals;
   DROP TRIGGER IF EXISTS unpublish_removed_captures ON captures;
+  DROP TRIGGER IF EXISTS unpublish_updated_captures ON captures;
   DROP FUNCTION IF EXISTS unpublish_removed_documents();
   DROP FUNCTION IF EXISTS unpublish_removed_captures();
   DROP FUNCTION IF EXISTS unpublish_documents(TEXT[]);
@@ -203,6 +204,21 @@ describe.skipIf(!url)("026", () => {
       expect(await visibility()).toMatchObject({ [hex("6")]: "public" });
       await capture(hex("6"), "f", true, "https://p.example/6");
       expect(await visibility()).toMatchObject({ [hex("6")]: "private", [hex("3")]: "public" });
+    });
+
+    test("recorded before a capture is updated to cover it makes the document private", async () => {
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, served_sha256) VALUES
+          (${hex("7")}, 'https://p.example/7', 'C1', 'uploaded', ${hex("7")})
+      `;
+      await capture(hex("7"), "dup", true, "https://p.example/7");
+      await removal("item", "pmc", "dup");
+      expect(await visibility()).toMatchObject({ [hex("7")]: "public" });
+      await sql`
+        UPDATE captures SET outcome = 'stored', sha256 = document_id
+        WHERE document_id = ${hex("7")}
+      `;
+      expect(await visibility()).toMatchObject({ [hex("7")]: "private", [hex("4")]: "public" });
     });
 
     test("waits for a promotion in flight and still makes the document private", async () => {

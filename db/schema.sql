@@ -351,6 +351,10 @@ CREATE OR REPLACE TRIGGER unpublish_removed_captures
   AFTER INSERT ON captures REFERENCING NEW TABLE AS new_captures
   FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_captures();
 
+CREATE OR REPLACE TRIGGER unpublish_updated_captures
+  AFTER UPDATE ON captures REFERENCING NEW TABLE AS new_captures
+  FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_captures();
+
 -- Each uploaded document's latest extraction, written by `corpus extract`, which
 -- also copies the counts, language and extractor to documents. Facets are NULL
 -- where the extractor did not report them, which is different from false.

@@ -18,12 +18,13 @@
 --   writes publishable ones.
 --
 --   The source store (packages/scraper/src/sources/postgres-capture-store.ts)
---   writes every document it inserts as 'private', with its file under
---   private/. A document whose capture was never recorded, such as after a
---   crash between storing the file and recording the capture, stays private.
---   Only the store's promoteDocument makes a document public, in a
---   transaction that finds it in publishable_documents, after its files are
---   copied to the public keys.
+--   inserts every document as 'private'. A document whose capture was never
+--   recorded, such as after a crash between storing the file and recording
+--   the capture, stays private. The store makes a document public in the
+--   transaction that records a publishable stored capture of it, whose file
+--   the runner saved under the public keys, or with promoteDocument once the
+--   runner has copied a private document's files to the public keys. Both
+--   check publishable_documents in that transaction.
 --
 --   Inserting a removal makes every public document it covers private in the
 --   same statement, unless another capture still lets it be published: the
@@ -36,11 +37,13 @@
 --   public when another source's copy of the same file is removed, and
 --   `corpus takedown` still hides it by its status.
 --
---   The removal trigger locks the documents it covers before it decides, so
---   a promotion in flight commits first and is undone, or waits and then
---   finds the document unpublishable. The store never updates or deletes a
---   capture that names a document, so no other change can end a document's
---   last publishable capture.
+--   Updating captures, as the capture backfill's upsert does, runs the same
+--   check as inserting them. The removal trigger locks the documents it
+--   covers before it decides, so a promotion in flight commits first and is
+--   undone, or waits and then finds the document unpublishable. A capture
+--   and a removal of its item or URL written at the same moment by two
+--   transactions can miss each other; `corpus takedown` and the capture
+--   backfill already require scrapes to be stopped while they run.
 --
 -- Nothing makes a document public again when a removal is deleted: promote it.
 --
@@ -65,6 +68,7 @@
 -- Undo (with no private row, after reverting the readers):
 --   DROP TRIGGER unpublish_removed_documents ON removals;
 --   DROP TRIGGER unpublish_removed_captures ON captures;
+--   DROP TRIGGER unpublish_updated_captures ON captures;
 --   DROP FUNCTION unpublish_removed_documents(), unpublish_removed_captures(),
 --     unpublish_documents(TEXT[]);
 --   DROP INDEX CONCURRENTLY idx_documents_public_catalog;
@@ -156,6 +160,10 @@ CREATE OR REPLACE TRIGGER unpublish_removed_documents
 
 CREATE OR REPLACE TRIGGER unpublish_removed_captures
   AFTER INSERT ON captures REFERENCING NEW TABLE AS new_captures
+  FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_captures();
+
+CREATE OR REPLACE TRIGGER unpublish_updated_captures
+  AFTER UPDATE ON captures REFERENCING NEW TABLE AS new_captures
   FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_captures();
 
 COMMIT;

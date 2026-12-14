@@ -9,6 +9,7 @@ import { createRateLimiter } from "./rate-limiter";
 import { type ProcessContext, processRecord } from "./scraper";
 import { type FetchWarcRecord, httpsSource, SourceError, type WarcSource } from "./source";
 import { computeHash } from "./validation";
+import { QUARANTINE_MESSAGES } from "@docx-corpus/shared/failure-reasons";
 import { boolean, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { docxBytes } from "./test-zip";
@@ -324,6 +325,44 @@ describe.skipIf(!url)("processRecord outcomes", () => {
         { source_url: URL_A, crawl_id: "C1", status: "uploaded", error_message: null },
       ]);
     });
+  });
+
+  test.each([
+    [
+      "a failed row with a quarantine message",
+      "failed",
+      QUARANTINE_MESSAGES.stored_truncated,
+      null,
+    ],
+    ["a failed row with a quarantine reason", "failed", null, "stored_truncated"],
+    ["a quarantined row", "quarantined", null, "stored_truncated"],
+  ])("a capture from another URL stays a duplicate of %s", async (_, status, message, reason) => {
+    const hash = await computeHash(DOCX);
+    stored.length = 0;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message, quarantine_reason, served_sha256)
+      VALUES (${hash}, ${URL_A}, 'C0', ${status}, ${message}, ${reason}, ${hash})
+    `;
+    await run(URL_B, "C1", returns(DOCX));
+    expect(stored).toEqual([]);
+    expect(
+      rows(
+        "the quarantined document and its duplicate",
+        { original: boolean, source_url: text, status: text, error_message: nullable(text) },
+        await sql`
+          SELECT id = ${hash} AS original, source_url, status, error_message
+          FROM documents ORDER BY source_url
+        `,
+      ),
+    ).toEqual([
+      { original: true, source_url: URL_A, status, error_message: message },
+      {
+        original: false,
+        source_url: URL_B,
+        status: "duplicate",
+        error_message: `duplicate content of ${hash}`,
+      },
+    ]);
   });
 
   test("an earlier failure stays until the retry has an outcome", async () => {

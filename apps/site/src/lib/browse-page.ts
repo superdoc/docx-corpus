@@ -2,7 +2,6 @@ import {
   apiBase,
   browseApi,
   type Facets,
-  type FilterKey,
   type Filters,
   filterParams,
   filtersFromSearch,
@@ -208,16 +207,6 @@ async function downloadManifest(base: string, filters: Filters): Promise<void> {
   button.disabled = false;
 }
 
-function toggleFilter(
-  actions: BrowseActions,
-  filters: Filters,
-  filter: FilterKey,
-  value: string,
-): void {
-  track("browse_filter_changed", { filter, value, selected: filters[filter] !== value });
-  actions.toggle(filter, value);
-}
-
 function scrollToExplore(): void {
   element("explore").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -278,14 +267,14 @@ function domView(actions: BrowseActions): BrowseView {
       const types = element("types-grid");
       types.innerHTML = taxonomyGridHtml(facets.types, filters.type, "data-type");
       onClick(types, ".tax-cell", (cell) => {
-        toggleFilter(actions, filters, "type", cell.dataset.type ?? "");
+        actions.toggle("type", cell.dataset.type ?? "");
         scrollToExplore();
       });
 
       const topics = element("topics-grid");
       topics.innerHTML = taxonomyGridHtml(facets.topics, filters.topic, "data-topic");
       onClick(topics, ".tax-cell", (cell) => {
-        toggleFilter(actions, filters, "topic", cell.dataset.topic ?? "");
+        actions.toggle("topic", cell.dataset.topic ?? "");
         scrollToExplore();
       });
 
@@ -296,7 +285,7 @@ function domView(actions: BrowseActions): BrowseView {
       languageLegend.innerHTML = legend;
       for (const root of [languageRow, languageLegend]) {
         onClick(root, "[data-lang]", (item) => {
-          toggleFilter(actions, filters, "lang", item.dataset.lang ?? "");
+          actions.toggle("lang", item.dataset.lang ?? "");
           scrollToExplore();
         });
       }
@@ -306,15 +295,18 @@ function domView(actions: BrowseActions): BrowseView {
 
 async function start(): Promise<void> {
   const base = apiBase(window.location.hostname);
-  const browse = createBrowse(browseApi(base), domView, filtersFromSearch(window.location.search));
+  const browse = createBrowse(
+    browseApi(base),
+    domView,
+    filtersFromSearch(window.location.search),
+    (change) => track("browse_filter_changed", change),
+  );
 
   await browse.start();
 
   const slider = elementOf("conf-slider", HTMLInputElement);
   slider.addEventListener("input", () => browse.setMinConfidence(Number.parseFloat(slider.value)));
-  slider.addEventListener("change", () =>
-    track("browse_filter_changed", { filter: "min_confidence", value: slider.value }),
-  );
+  slider.addEventListener("change", () => browse.settleMinConfidence());
   element("manifest-btn").addEventListener("click", () => {
     void downloadManifest(base, browse.filters());
   });

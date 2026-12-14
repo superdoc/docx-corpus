@@ -237,7 +237,7 @@ const bibtex = [
     </div>
     <div class="provenance-steps">
       <ol class="steps">
-        <li><span class="step-n">01</span><div><h3>Collect from the public web</h3><p>Find Word documents through Common Crawl and retrieve the original .docx files.</p></div></li>
+        <li><span class="step-n">01</span><div><h3>Collect from the public web</h3><p>Find Word documents published on the public web, retrieve the original .docx files and record where each one came from.</p></div></li>
         <li><span class="step-n">02</span><div><h3>Validate and deduplicate</h3><p>Check the document structure, remove duplicate files using SHA-256 content hashes and extract the text.</p></div></li>
         <li><span class="step-n">03</span><div><h3>Classify each document</h3><p>Detect the language and use fine-tuned XLM-RoBERTa classifiers to assign type and topic labels. Each record includes a confidence score.</p></div></li>
       </ol>
@@ -277,7 +277,7 @@ const bibtex = [
         <div><dt>Dataset metadata</dt><dd><a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0 <span aria-hidden="true">↗</span></a></dd></div>
         <div><dt>Pipeline code</dt><dd><a href="https://github.com/superdoc/docx-corpus/blob/main/LICENSE">MIT <span aria-hidden="true">↗</span></a></dd></div>
       </dl>
-      <p class="licence-note">Each document remains under its author's copyright.</p>
+      <p class="licence-note">Each document keeps its author's copyright and any license they granted.</p>
     </div>
     <div class="bib">
       <div class="bib-head">

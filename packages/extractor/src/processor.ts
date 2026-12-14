@@ -14,6 +14,7 @@ import {
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import { UNKNOWN_LANGUAGE } from "@docx-corpus/shared/language";
+import { SQL } from "bun";
 import { documentKey, extractedJsonKey, extractedTextKey } from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
@@ -240,9 +241,19 @@ type Attempt =
   | { kind: "failed"; error: string }
   | { kind: "worker-failed"; error: string }
   | { kind: "timed-out"; error: string }
+  | { kind: "unpublished"; error: string; workerStopped?: true }
   | { kind: "abandoned" };
 
-class AttemptAbandoned extends Error {}
+class AttemptAbandoned extends Error {
+  constructor() {
+    super("The attempt was abandoned after timing out");
+  }
+}
+
+class PublicationFailed extends Error {}
+
+const isDataError = (err: unknown) =>
+  err instanceof SQL.PostgresError && /^2[23]/.test(err.errno ?? "");
 
 type Success = Extract<ExtractionResponse, { success: true }>;
 
@@ -446,10 +457,13 @@ async function processBatch(
       };
 
       guard();
-      if (!(await publish())) throw new Error("Document is no longer uploaded");
+      const recorded = await publish().catch((err: unknown) => {
+        throw isDataError(err) ? err : new PublicationFailed(errorMessage(err));
+      });
+      if (!recorded) throw new Error("Document is no longer uploaded");
       return result.wordCount;
     } finally {
-      await rm(tempFile, { force: true });
+      await rm(tempFile, { force: true }).catch(() => {});
     }
   };
 
@@ -460,7 +474,9 @@ async function processBatch(
       (err) =>
         err instanceof WorkerError
           ? { kind: "worker-failed", error: err.message }
-          : { kind: "failed", error: errorMessage(err) },
+          : err instanceof PublicationFailed
+            ? { kind: "unpublished", error: err.message }
+            : { kind: "failed", error: errorMessage(err) },
     );
 
     const onTime = await within(work, timeouts.documentMs);
@@ -470,13 +486,19 @@ async function processBatch(
     await worker.stop().catch(() => {});
     const late = await within(work, timeouts.settleMs);
     if (!late) return { kind: "abandoned" };
-    if (late.kind === "extracted") return { ...late, workerStopped: true };
+    if (late.kind === "extracted" || late.kind === "unpublished") {
+      return { ...late, workerStopped: true };
+    }
     return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs / 1000) };
   };
 
   const record = async (doc: { id: string }, extractor: string, outcome: Attempt) => {
     if (outcome.kind === "abandoned") {
       if (verbose) writeErrorLine(`  Abandoned: ${doc.id}: attempt did not stop after timing out`);
+      return;
+    }
+    if (outcome.kind === "unpublished") {
+      if (verbose) writeErrorLine(`  Unpublished: ${doc.id}: ${outcome.error}`);
       return;
     }
     if (outcome.kind === "extracted") {
@@ -527,7 +549,9 @@ async function processBatch(
           outcome = await attempt(doc, worker);
         }
         const workerUsable =
-          outcome.kind === "failed" || (outcome.kind === "extracted" && !outcome.workerStopped);
+          outcome.kind === "failed" ||
+          ((outcome.kind === "extracted" || outcome.kind === "unpublished") &&
+            !outcome.workerStopped);
         if (!workerUsable) {
           worker = await replace(worker);
         }

@@ -5,6 +5,7 @@ import {
   type FailureReason,
   failureReasonOf,
   INVALID_DOCX,
+  isRefusedAgain,
   QUARANTINE_MESSAGES,
 } from "@docx-corpus/shared/failure-reasons";
 import { toFetchedRecord } from "./commoncrawl/cc-fetch";
@@ -258,6 +259,20 @@ test.each(REFUSED_AGAIN_PATHS)(
     expect(failureReasonOf(error_message ?? "", is_valid_docx)).toBe(code);
     expect(is_valid_docx).toBeNull();
     expect(FAILURE_REASONS[code].retryable).toBe(false);
+  },
+);
+
+test.each([
+  { reported: "a reason", coded: { reason: "warc_http_error", httpStatus: 400 } },
+  { reported: "only an HTTP status", coded: { httpStatus: 400 } },
+] as const)(
+  "the scraper leaves an Unknown cc-fetch failure retryable after a 403 when cc-fetch reports $reported that is not a 403",
+  async ({ coded }) => {
+    const error = `${S3} 1 attempts: Unknown: UnknownError`;
+    const fetch = lambda({ ...lambdaFailed(error), ...coded });
+    const { error_message } = await failureOf(fetch, false, "WARC fetch HTTP 403");
+    expect(error_message).toBe(`WARC fetch via Lambda failed: ${error}`);
+    expect(isRefusedAgain(error_message ?? "")).toBe(false);
   },
 );
 

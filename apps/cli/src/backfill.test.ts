@@ -805,4 +805,27 @@ describe.skipIf(!testUrl)("backfill with the real scraper and a stub cc-fetch La
       expect(invoked).toEqual([URL, URL, URL]);
     });
   });
+
+  test("an Unknown error cc-fetch reports as HTTP 400 after a 403 leaves the crawl to retry it", async () => {
+    const scopedId = new Bun.CryptoHasher("sha256").update(URL + CRAWL).digest("hex");
+    await db()`DELETE FROM documents WHERE source_url = ${URL}`;
+    await db()`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message)
+      VALUES (${`failed-${scopedId}`}, ${URL}, ${CRAWL}, 'failed', 'WARC fetch HTTP 403')
+    `;
+    const { deps, invoked } = scrapeDeps(() => ({
+      status: "fetch_failed",
+      error: "S3 GetObject failed after 1 attempts: Unknown: UnknownError",
+      reason: "warc_http_error",
+      httpStatus: 400,
+    }));
+    const { run } = harness({
+      crawls: async () => [CRAWL],
+      scrape: scrapeCrawl(config, { region: "us-east-1", invocations: 1 }, deps),
+    });
+
+    expect(await run({ once: true })).toBe("failed");
+    expect(await run({ once: true })).toBe("failed");
+    expect(invoked).toEqual([URL, URL]);
+  });
 });

@@ -152,9 +152,13 @@ const AGAIN = {
 
 const isRefusal = (code: FailureReason): code is keyof typeof AGAIN => Object.hasOwn(AGAIN, code);
 
-export function refusedAgain(message: string, before: readonly string[] = []): string | null {
+export function refusedAgain(
+  message: string,
+  before: readonly string[] = [],
+  reason?: FailureReason,
+): string | null {
   if (!LAMBDA_READ.test(message)) return null;
-  const code = failureReasonOf(message, null);
+  const code = reason ?? failureReasonOf(message, null);
   if (!isRefusal(code)) return null;
   const again = AGAIN[code];
   const refusedBefore = before.some((earlier) => {

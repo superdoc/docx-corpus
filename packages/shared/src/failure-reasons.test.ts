@@ -141,6 +141,17 @@ describe("refusedAgain", () => {
     expect(isRefusedAgain(forbidden)).toBe(false);
   });
 
+  test("prefers cc-fetch's reason to the message, and reads the message only when there is none", () => {
+    const unknown = `${S3} 1 attempts: Unknown: UnknownError`;
+    expect(refusedAgain(unknown, [forbidden], "warc_http_error")).toBeNull();
+    expect(refusedAgain(unknown, [forbidden], "warc_forbidden")).toBe(
+      `${REFUSED_AGAIN.warc_forbidden_again}: ${unknown}`,
+    );
+    expect(refusedAgain(unknown, [forbidden])).toBe(
+      `${REFUSED_AGAIN.warc_forbidden_again}: ${unknown}`,
+    );
+  });
+
   test("leaves a 403 over HTTPS retryable, since Common Crawl's CDN refuses requests it throttles", () => {
     const https =
       "WARC fetch blocked (403 Forbidden) - IP likely blocked for 24h. URL: https://a.example/x.docx";

@@ -35,6 +35,7 @@ import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
 import { type RetryGuard, type RetryOptions, sleep } from "./retry";
 import {
+  FetchFailed,
   type FetchedRecord,
   httpsSource,
   SourceError,
@@ -82,7 +83,10 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     if (err instanceof ConfigError) throw err;
     const interrupted = err instanceof SourceError || err instanceof StoreInterrupted;
     const message = err instanceof Error ? err.message : String(err);
-    const settled = interrupted ? null : refusedAgain(message, ctx.refusedBefore?.get(record.url));
+    const reason = err instanceof FetchFailed ? err.reason : undefined;
+    const settled = interrupted
+      ? null
+      : refusedAgain(message, ctx.refusedBefore?.get(record.url), reason);
     try {
       await db.recordOutcome({
         id: interrupted ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,

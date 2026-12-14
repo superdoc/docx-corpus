@@ -13,6 +13,7 @@ import { runExtract } from "./commands/extract";
 import { runIncoming } from "./commands/incoming";
 import { runManifest } from "./commands/manifest";
 import { runScrape } from "./commands/scrape";
+import { runEnumerate, runSourceCommand, runSources } from "./commands/sources";
 import { runStatus } from "./commands/status";
 import { runTakedown } from "./commands/takedown";
 import { version as VERSION } from "../../../package.json";
@@ -25,6 +26,9 @@ Usage
 
 Commands
   cdx-filter  Filter Common Crawl indexes for .docx URLs (Lambda)
+  sources     List the sources the corpus collects from
+  enumerate   Print a source's candidates without fetching them
+  run         Collect documents from a source other than Common Crawl
   scrape      Download .docx files from Common Crawl
   backfill    Filter and scrape every crawl, unattended (Lambda)
   extract     Extract text from DOCX files with docxir
@@ -74,6 +78,15 @@ async function main() {
   switch (command) {
     case "cdx-filter":
       await runCdxFilter(commandArgs);
+      break;
+    case "sources":
+      runSources(commandArgs);
+      break;
+    case "enumerate":
+      await runEnumerate(commandArgs);
+      break;
+    case "run":
+      await runSourceCommand(commandArgs);
       break;
     case "scrape":
       await runScrape(commandArgs);

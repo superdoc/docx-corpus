@@ -7,9 +7,16 @@ import {
   type R2Config,
 } from "@docx-corpus/shared";
 import { type Admission, type Congestion, createAdmission } from "../admission";
+import { reasonForHttpStatus } from "@docx-corpus/shared/failure-reasons";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { isAuthError, lambdaAuthError, lambdaConfigError, r2AuthError } from "../fatal-errors";
-import { type FetchedRecord, SourceError, StoreInterrupted, type WarcSource } from "../source";
+import {
+  FetchFailed,
+  type FetchedRecord,
+  SourceError,
+  StoreInterrupted,
+  type WarcSource,
+} from "../source";
 import { isTransientStagingFailure } from "../store-retry";
 import {
   CC_FETCH_FUNCTION,
@@ -164,7 +171,11 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
       throw storageFailure(result);
     case "fetch_failed":
       if (isStagingFailure(result)) throw storageFailure(result);
-      throw new Error(`WARC fetch via Lambda failed: ${result.error}`);
+      throw new FetchFailed(
+        `WARC fetch via Lambda failed: ${result.error}`,
+        result.reason ??
+          (result.httpStatus === undefined ? undefined : reasonForHttpStatus(result.httpStatus)),
+      );
     case "invalid": {
       const { sizeBytes, error, contentDisposition } = result;
       return { kind: "invalid", sizeBytes, error, contentDisposition };

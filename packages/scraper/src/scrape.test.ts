@@ -70,6 +70,7 @@ function fakeDeps(
         getProcessedUrlHashes: async () => new Set(processed),
         getPermanentlyFailedUrlHashes: async () => permanent,
         getUrlsForCrawl: async () => new Set(),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async (batch) => {
           calls.duplicates.push(...batch.map((d) => d.sourceUrl));
         },
@@ -1063,6 +1064,52 @@ describe("scrape", () => {
     },
   );
 
+  test.skipIf(!testDatabaseUrl())(
+    "a fetch failure gives way to its URL's interruption in the same run, and a later run records it beside the interruption",
+    async () => {
+      const databaseUrl = testDatabaseUrl() ?? "";
+      const db = await createDb(databaseUrl);
+      const sql = new SQL(databaseUrl);
+      const url = `https://example.org/${crypto.randomUUID()}.docx`;
+      const missing =
+        "WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: NoSuchKey: gone";
+      const scopedId = new Bun.CryptoHasher("sha256").update(`${url}C`).digest("hex");
+      const interruption = { id: `failed-infra-${scopedId}`, error_message: "Lambda unavailable" };
+      let pass = 0;
+      const { deps } = fakeDeps({
+        createDb: async () => db,
+        streamCdx: async function* () {
+          if (++pass === 1) yield record(url);
+          yield { ...record(url), offset: 1 };
+        },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async ({ offset }) => {
+            if (offset === 0) throw new SourceError("Lambda unavailable", { deferred: true });
+            throw new Error(missing);
+          },
+        }),
+      });
+      const failures = () =>
+        selectRows(
+          sql`SELECT id, error_message FROM documents WHERE source_url = ${url} ORDER BY id COLLATE "C"`,
+        );
+      try {
+        await expect(scrape(options, deps)).rejects.toThrow("1 records were not fetched");
+        expect(await failures()).toEqual([interruption]);
+        expect(await scrape(options, deps)).toMatchObject({ failed: 1, retryable: 1 });
+        expect(await failures()).toEqual([
+          { id: `failed-${scopedId}`, error_message: missing },
+          interruption,
+        ]);
+      } finally {
+        await sql`DELETE FROM documents WHERE source_url = ${url}`;
+        await sql.close();
+        await db.close();
+      }
+    },
+  );
+
   test("a run stopped by one record fetches none of the records queued behind it", async () => {
     const fetched: string[] = [];
     const { deps, calls } = fakeDeps({
@@ -1295,7 +1342,9 @@ describe("scrape", () => {
     expect(calls.duplicates).toEqual([]);
     const output = written.join("\n");
     expect(output).toContain("Permanent  1 failed URLs will not be retried");
-    expect(output).toContain("Not retried 1 permanent failures (not a docx, truncated or corrupt)");
+    expect(output).toContain(
+      "Not retried 1 permanent failures (not a docx, truncated or corrupt, or refused through cc-fetch twice)",
+    );
   });
 
   test("--verbose logs each fetch error with its URL", async () => {

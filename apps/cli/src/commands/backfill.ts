@@ -51,7 +51,9 @@ each within the AWS account's Lambda concurrency limit (10).
 A crawl is complete when filtering leaves no shard missing and its scrape
 finishes without an error and without records that failed for a reason
 that may pass, such as Common Crawl throttling. Records that are not a
-docx, truncated or corrupt do not hold a crawl back. With --state, completed crawls are recorded in
+docx, truncated or corrupt do not hold a crawl back, nor do records whose
+WARC read cc-fetch was refused (403) or found missing (404 or 416) after the
+record had already failed the same way: those are not fetched again. With --state, completed crawls are recorded in
 that file with the filter version, so a restart skips them. A crawl
 completed under a filter version whose shards are no longer read is done
 again. The run stops before the first crawl if it cannot write the file.

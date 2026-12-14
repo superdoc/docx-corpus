@@ -5,6 +5,7 @@ import {
   type FailureReason,
   failureReasonOf,
   INVALID_DOCX,
+  isRefusedAgain,
   QUARANTINE_MESSAGES,
 } from "@docx-corpus/shared/failure-reasons";
 import { toFetchedRecord } from "./commoncrawl/cc-fetch";
@@ -65,7 +66,11 @@ const lambdaFailed = (error: string): CcFetchResult => ({
   error,
 });
 
-async function failureOf(fetch: WarcSource["fetch"], recordingFails = false): Promise<Outcome> {
+async function failureOf(
+  fetch: WarcSource["fetch"],
+  recordingFails = false,
+  before?: string,
+): Promise<Outcome> {
   const written: Outcome[] = [];
   const db: ProcessContext["db"] = {
     recordOutcome: async (doc) => {
@@ -83,6 +88,7 @@ async function failureOf(fetch: WarcSource["fetch"], recordingFails = false): Pr
     stats: { saved: 0, skipped: 0, failed: 0, retryable: 0 },
     rateLimiter: createRateLimiter({ initialRps: 1000, minRps: 1, maxRps: 1000 }),
     processedHashes: new Set(),
+    refusedBefore: new Map(before === undefined ? [] : [[RECORD.url, [before]]]),
   }).catch(() => {});
   const failed = written.find((doc) => doc.status === "failed");
   if (!failed) throw new Error("processRecord recorded no failure");
@@ -233,9 +239,48 @@ test.each(REFUSALS)(
   },
 );
 
+const REFUSED_AGAIN_PATHS: [FailureReason, WarcSource["fetch"], string][] = [
+  [
+    "warc_forbidden_again",
+    lambda(lambdaFailed(`${S3} 1 attempts: AccessDenied: Access Denied`)),
+    "WARC fetch HTTP 403",
+  ],
+  [
+    "warc_not_found_again",
+    lambda(lambdaFailed(`${S3} 1 attempts: NoSuchKey: no such key`)),
+    "WARC fetch failed: 404 Not Found",
+  ],
+];
+
+test.each(REFUSED_AGAIN_PATHS)(
+  "the scraper records %s, not retried, when cc-fetch fails the way the record failed before",
+  async (code, fetch, before) => {
+    const { error_message, is_valid_docx = null } = await failureOf(fetch, false, before);
+    expect(failureReasonOf(error_message ?? "", is_valid_docx)).toBe(code);
+    expect(is_valid_docx).toBeNull();
+    expect(FAILURE_REASONS[code].retryable).toBe(false);
+  },
+);
+
+test.each([
+  { reported: "a reason", coded: { reason: "warc_http_error", httpStatus: 400 } },
+  { reported: "only an HTTP status", coded: { httpStatus: 400 } },
+] as const)(
+  "the scraper leaves an Unknown cc-fetch failure retryable after a 403 when cc-fetch reports $reported that is not a 403",
+  async ({ coded }) => {
+    const error = `${S3} 1 attempts: Unknown: UnknownError`;
+    const fetch = lambda({ ...lambdaFailed(error), ...coded });
+    const { error_message } = await failureOf(fetch, false, "WARC fetch HTTP 403");
+    expect(error_message).toBe(`WARC fetch via Lambda failed: ${error}`);
+    expect(isRefusedAgain(error_message ?? "")).toBe(false);
+  },
+);
+
 test("every code is tied to the path that writes it or to its old rows", () => {
   const tied = new Set(
-    [...SCRAPER_PATHS, ...LEGACY, ...RUNNER_PATHS, ...REFUSALS].map(([code]) => code),
+    [...SCRAPER_PATHS, ...LEGACY, ...RUNNER_PATHS, ...REFUSALS, ...REFUSED_AGAIN_PATHS].map(
+      ([code]) => code,
+    ),
   );
   expect<string[]>([...tied].sort()).toEqual(Object.keys(FAILURE_REASONS).sort());
 });

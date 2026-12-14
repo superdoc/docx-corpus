@@ -1,4 +1,5 @@
 import type { Storage } from "@docx-corpus/shared";
+import type { FailureReason } from "@docx-corpus/shared/failure-reasons";
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
 import type { WarcResult } from "./warc/record";
@@ -32,6 +33,15 @@ export class SourceError extends Error {
 }
 
 export class StoreInterrupted extends Error {}
+
+export class FetchFailed extends Error {
+  constructor(
+    message: string,
+    readonly reason: FailureReason | undefined,
+  ) {
+    super(message);
+  }
+}
 
 export interface WarcSource {
   concurrency: number;

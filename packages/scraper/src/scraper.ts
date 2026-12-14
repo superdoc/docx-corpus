@@ -21,6 +21,7 @@ import {
   writeLine,
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
+import { isRefusedAgain, refusedAgain } from "@docx-corpus/shared/failure-reasons";
 import pLimit from "p-limit";
 import { ccFetchInvoker, lambdaSender, lambdaSource, r2StagingFor } from "./commoncrawl/cc-fetch";
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
@@ -34,6 +35,7 @@ import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
 import { type RetryGuard, type RetryOptions, sleep } from "./retry";
 import {
+  FetchFailed,
   type FetchedRecord,
   httpsSource,
   SourceError,
@@ -61,6 +63,7 @@ export interface ProcessContext {
   onError?: (status: number, url: string, message: string) => void;
   onDeferred?: (err: SourceError) => void;
   storeGuard?: RetryGuard;
+  refusedBefore?: ReadonlyMap<string, readonly string[]>;
 }
 
 export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
@@ -79,6 +82,11 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   } catch (err) {
     if (err instanceof ConfigError) throw err;
     const interrupted = err instanceof SourceError || err instanceof StoreInterrupted;
+    const message = err instanceof Error ? err.message : String(err);
+    const reason = err instanceof FetchFailed ? err.reason : undefined;
+    const settled = interrupted
+      ? null
+      : refusedAgain(message, ctx.refusedBefore?.get(record.url), reason);
     try {
       await db.recordOutcome({
         id: interrupted ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
@@ -86,7 +94,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
         crawl_id: crawlId,
         original_filename: originalFilename(record.url),
         status: "failed",
-        error_message: err instanceof Error ? err.message : String(err),
+        error_message: settled ?? message,
         is_valid_docx: null,
       });
     } catch (recordErr) {
@@ -98,7 +106,7 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
       return;
     }
     stats.failed++;
-    stats.retryable++;
+    if (settled === null) stats.retryable++;
     return;
   }
 
@@ -393,6 +401,12 @@ export const defaultScrapeDeps: ScrapeDeps = {
   generateManifest,
 };
 
+function refusedTwiceIn(failures: ReadonlyMap<string, readonly string[]>): Set<string> {
+  const urls = new Set<string>();
+  for (const [url, messages] of failures) if (messages.some(isRefusedAgain)) urls.add(url);
+  return urls;
+}
+
 function incompleteCrawlMessage({ crawlId, status, expected, missing }: CrawlCompleteness) {
   if (status === "unfiltered") {
     return `${crawlId} has not been filtered. Run \`corpus cdx-filter --crawl ${crawlId}\` first.`;
@@ -558,6 +572,14 @@ export async function scrape(
       if (loaded.fired) throw stoppedCleanly();
       const crawlUrls = loaded.value;
       keyValue("Crawl URLs", `${crawlUrls.size} tracked in ${crawlId}`);
+      const failures = await stop.race(
+        retryFailed && !force
+          ? db.getFetchFailures(crawlId)
+          : Promise.resolve(new Map<string, string[]>()),
+      );
+      if (failures.fired) throw stoppedCleanly();
+      const refusedBefore = failures.value;
+      const refusedTwice = refusedTwiceIn(refusedBefore);
 
       const crawlStartTime = Date.now();
 
@@ -685,6 +707,12 @@ export async function scrape(
             updateProgress();
             continue;
           }
+          if (refusedTwice.has(record.url)) {
+            stats.skipped++;
+            stats.permanent++;
+            updateProgress();
+            continue;
+          }
 
           updateProgress();
 
@@ -703,6 +731,7 @@ export async function scrape(
                 onError,
                 onDeferred,
                 storeGuard,
+                refusedBefore,
               });
               crawlUrls.add(record.url);
               updateProgress();
@@ -782,7 +811,8 @@ export async function scrape(
     if (retryFailed && !force) {
       keyValue(
         "Not retried",
-        `${totalStats.permanent} permanent failures (not a docx, truncated or corrupt)`,
+        `${totalStats.permanent} permanent failures (not a docx, truncated or corrupt, ` +
+          "or refused through cc-fetch twice)",
       );
     }
     if (totalStats.invalidCdx > 0) keyValue("Bad CDX", `${totalStats.invalidCdx} lines skipped`);

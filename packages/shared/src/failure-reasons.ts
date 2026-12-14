@@ -35,6 +35,8 @@ export const FAILURE_REASONS = {
   invalid_inflate_limit: reason("invalid", false),
   checksum_mismatch: reason("fetch", true),
   access_guestbook_required: reason("fetch", false),
+  warc_forbidden_again: reason("fetch", false),
+  warc_not_found_again: reason("fetch", false),
 } as const;
 
 export type FailureReason = keyof typeof FAILURE_REASONS;
@@ -70,8 +72,15 @@ export const QUARANTINE_MESSAGES = {
   stored_excess_bytes: "stored file is corrupt: unexpected bytes after the zip archive",
 } as const satisfies Partial<Record<FailureReason, string>>;
 
+export const REFUSED_AGAIN = {
+  warc_forbidden_again:
+    "Common Crawl refused the WARC read through cc-fetch again, so it is not retried",
+  warc_not_found_again:
+    "The WARC file or byte range was missing through cc-fetch again, so it is not retried",
+} as const satisfies Partial<Record<FailureReason, string>>;
+
 const PREFIXES: [string, FailureReason][] = [
-  ...Object.entries({ ...INVALID_DOCX, ...QUARANTINE_MESSAGES }).flatMap(
+  ...Object.entries({ ...INVALID_DOCX, ...QUARANTINE_MESSAGES, ...REFUSED_AGAIN }).flatMap(
     ([code, message]): [string, FailureReason][] =>
       isFailureReason(code) ? [[message, code]] : [],
   ),
@@ -135,3 +144,29 @@ export function failureReasonOf(message: string, isValidDocx: boolean | null): F
   if (message.startsWith("WARC fetch timed out after")) return "warc_network";
   return isValidDocx === false ? "legacy_unclassified_invalid" : "legacy_unclassified_valid";
 }
+
+const AGAIN = {
+  warc_forbidden: "warc_forbidden_again",
+  warc_not_found: "warc_not_found_again",
+} as const satisfies Partial<Record<FailureReason, keyof typeof REFUSED_AGAIN>>;
+
+const isRefusal = (code: FailureReason): code is keyof typeof AGAIN => Object.hasOwn(AGAIN, code);
+
+export function refusedAgain(
+  message: string,
+  before: readonly string[] = [],
+  reason?: FailureReason,
+): string | null {
+  if (!LAMBDA_READ.test(message)) return null;
+  const code = reason ?? failureReasonOf(message, null);
+  if (!isRefusal(code)) return null;
+  const again = AGAIN[code];
+  const refusedBefore = before.some((earlier) => {
+    const reason = failureReasonOf(earlier, null);
+    return reason === code || reason === again;
+  });
+  return refusedBefore ? `${REFUSED_AGAIN[again]}: ${message}` : null;
+}
+
+export const isRefusedAgain = (message: string): boolean =>
+  Object.values(REFUSED_AGAIN).some((prefix) => message.startsWith(prefix));

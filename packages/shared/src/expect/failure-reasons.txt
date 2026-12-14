@@ -69,6 +69,8 @@ source_protocol_error         null  Unexpected cc-fetch result: {"url":"https://
 stored_truncated              null  stored file is truncated: no end of central directory
 stored_corrupt_integrity      null  stored file is corrupt: zip integrity check failed
 stored_excess_bytes           null  stored file is corrupt: unexpected bytes after the zip archive
+warc_forbidden_again          null  Common Crawl refused the WARC read through cc-fetch again, so it is not retried: WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: AccessDenied: Access Denied
+warc_not_found_again          null  The WARC file or byte range was missing through cc-fetch again, so it is not retried: WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.
 legacy_not_uploaded           null  backfill: valid docx but not uploaded to R2
 legacy_unclassified_valid     null  an error no code matches
 store_failed                  true  R2 upload failed: socket hang up

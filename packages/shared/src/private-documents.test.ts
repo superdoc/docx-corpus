@@ -44,6 +44,31 @@ describe.skipIf(!url)("a private document", () => {
     expect(await db.getExtractionStats()).toEqual({ extracted: 1, pending: 1, errors: 0 });
   });
 
+  test("is never retried for extraction, nor reextracted by a newer extractor", async () => {
+    const error = "timed out";
+    await sql`
+      INSERT INTO extractions (document_id, extractor, status, error) VALUES
+        (${PUBLIC_TEXT}, 'docxir/9.9.9', 'error', ${error}),
+        (${PRIVATE_TEXT}, 'docxir/9.9.9', 'error', ${error})
+    `;
+    await sql`UPDATE documents SET extraction_error = ${error} WHERE id IN (${PUBLIC}, ${PRIVATE})`;
+    try {
+      const retry = { extractor: "docxir/9.9.9", errors: [error] };
+      expect(await db.getExtractionTargets(retry, "", 10)).toEqual([{ id: PUBLIC_TEXT }]);
+      expect(await db.countExtractionTargets(retry)).toBe(1);
+      expect(await db.getDocumentsWithExtractionErrors([error])).toEqual([{ id: PUBLIC }]);
+      const newer = { extractor: "docxir/10.0.0" };
+      expect(await db.getExtractionTargets(newer, "", 10)).toEqual([
+        { id: PUBLIC },
+        { id: PUBLIC_TEXT },
+      ]);
+      expect(await db.countExtractionTargets(newer)).toBe(2);
+    } finally {
+      await sql`DELETE FROM extractions`;
+      await sql`UPDATE documents SET extraction_error = NULL`;
+    }
+  });
+
   test("is never queued for classification", async () => {
     expect(await db.getClassificationStats()).toMatchObject({ classified: 0, pending: 1 });
   });

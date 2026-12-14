@@ -106,6 +106,7 @@ export interface CaptureStore {
   findDocument(sha256: string): Promise<{ id: string } | null>;
   insertDocument(document: NewDocument): Promise<boolean>;
   recordCaptures(writes: readonly CaptureWrite[]): Promise<void>;
+  interruptedCount(source: SourceId, collection: string): Promise<number>;
 }
 
 export interface StoredCapture extends CaptureWrite {
@@ -209,6 +210,11 @@ export function memoryCaptureStore(): MemoryCaptureStore {
       if (documents.has(document.id)) return false;
       documents.set(document.id, document);
       return true;
+    },
+    async interruptedCount(source, collection) {
+      return [...captures.values()].filter(
+        (c) => c.source === source && c.collection === collection && c.outcome === "interrupted",
+      ).length;
     },
     async recordCaptures(writes) {
       for (const write of writes) {

@@ -243,8 +243,13 @@ async function lockUploadedDocument(tx: SQL, id: string): Promise<boolean> {
   return locked.status === "uploaded";
 }
 
-export async function createDb(databaseUrl: string): Promise<DbClient> {
-  const sql = new SQL({ url: databaseUrl });
+export const DEFAULT_POOL_MAX = 10;
+
+export async function createDb(
+  databaseUrl: string,
+  { max = DEFAULT_POOL_MAX }: { max?: number } = {},
+): Promise<DbClient> {
+  const sql = new SQL({ url: databaseUrl, max });
 
   return {
     async recordOutcome(doc) {

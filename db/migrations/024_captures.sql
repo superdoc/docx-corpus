@@ -30,8 +30,9 @@
 -- rewrites nothing, and its constraints are added NOT VALID, so the ACCESS
 -- EXCLUSIVE lock is held only briefly, waiting at most 5 seconds for it.
 -- Each VALIDATE then scans documents under a lock that lets reads and writes
--- continue. idx_documents_canonical_id is built CONCURRENTLY: without it,
--- every delete from documents would scan the table to check canonical_id.
+-- continue. idx_documents_canonical_id is built CONCURRENTLY before the
+-- foreign key on canonical_id is added: without it, every delete from
+-- documents would scan the table to check canonical_id.
 --
 -- Rerun db/worker-roles.sql afterwards: the Worker roles get nothing on the
 -- new tables, and it takes back anything default privileges gave them.
@@ -91,13 +92,6 @@ BEGIN
   ) THEN
     ALTER TABLE documents ADD CONSTRAINT documents_quarantine_reason_fkey
       FOREIGN KEY (quarantine_reason) REFERENCES failure_reasons(code) NOT VALID;
-  END IF;
-  IF NOT EXISTS (
-    SELECT FROM pg_constraint
-    WHERE conrelid = 'documents'::regclass AND conname = 'documents_canonical_id_fkey'
-  ) THEN
-    ALTER TABLE documents ADD CONSTRAINT documents_canonical_id_fkey
-      FOREIGN KEY (canonical_id) REFERENCES documents(id) NOT VALID;
   END IF;
 END
 $$;
@@ -162,15 +156,9 @@ CREATE TABLE IF NOT EXISTS removed_urls (
 
 COMMIT;
 
-ALTER TABLE documents VALIDATE CONSTRAINT valid_status;
-ALTER TABLE documents VALIDATE CONSTRAINT quarantine_recorded;
-ALTER TABLE documents VALIDATE CONSTRAINT retirement_recorded;
-ALTER TABLE documents VALIDATE CONSTRAINT canonical_is_another_document;
-ALTER TABLE documents VALIDATE CONSTRAINT documents_quarantine_reason_fkey;
-ALTER TABLE documents VALIDATE CONSTRAINT documents_canonical_id_fkey;
-
 -- CREATE INDEX CONCURRENTLY waits for every older transaction in the database,
--- which lock_timeout would cancel.
+-- which lock_timeout would cancel. It comes before the canonical_id foreign key,
+-- so no delete from documents checks that key without the index.
 RESET lock_timeout;
 
 SELECT EXISTS (
@@ -183,3 +171,26 @@ DROP INDEX CONCURRENTLY idx_documents_canonical_id;
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_canonical_id
   ON documents (canonical_id) WHERE canonical_id IS NOT NULL;
+
+SET lock_timeout = '5s';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_constraint
+    WHERE conrelid = 'documents'::regclass AND conname = 'documents_canonical_id_fkey'
+  ) THEN
+    ALTER TABLE documents ADD CONSTRAINT documents_canonical_id_fkey
+      FOREIGN KEY (canonical_id) REFERENCES documents(id) NOT VALID;
+  END IF;
+END
+$$;
+
+ALTER TABLE documents VALIDATE CONSTRAINT valid_status;
+ALTER TABLE documents VALIDATE CONSTRAINT quarantine_recorded;
+ALTER TABLE documents VALIDATE CONSTRAINT retirement_recorded;
+ALTER TABLE documents VALIDATE CONSTRAINT canonical_is_another_document;
+ALTER TABLE documents VALIDATE CONSTRAINT documents_quarantine_reason_fkey;
+ALTER TABLE documents VALIDATE CONSTRAINT documents_canonical_id_fkey;
+
+RESET lock_timeout;

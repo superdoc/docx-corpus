@@ -63,7 +63,14 @@ const line = (record: CdxRecord) =>
   JSON.stringify({ ...record, offset: String(record.offset), length: String(record.length) });
 
 const manifest = (shards: string[], extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ crawl: CRAWL, format: SHARD_FORMAT, prepared_at: PREPARED, shards, ...extra });
+  JSON.stringify({
+    crawl: CRAWL,
+    format: SHARD_FORMAT,
+    prepared_at: PREPARED,
+    complete: true,
+    shards,
+    ...extra,
+  });
 
 function memoryIndex(files: Record<string, string>): EotIndex & { reads: string[] } {
   const reads: string[] = [];
@@ -359,6 +366,12 @@ describe("the End of Term adapter", () => {
     expect(await prepare({ [MANIFEST]: manifest([], { crawl: "EOT-2020" }) })).toEqual({
       ready: false,
       reason: "its manifest is for EOT-2020",
+    });
+    expect(
+      await prepare({ ...shardFiles(SHARDS), [MANIFEST]: manifest([], { complete: false }) }),
+    ).toEqual({
+      ready: false,
+      reason: `its shards cover part of the index. Run \`uv run --script packages/scraper/src/sources/eot/prepare.py ${CRAWL}\` without --files or --row-groups`,
     });
     expect(await prepare({ [MANIFEST]: manifest(["../x"]) })).toEqual({
       ready: false,

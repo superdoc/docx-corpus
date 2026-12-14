@@ -22,6 +22,8 @@ Output goes to --out (default ~/.cache/docx-corpus/eot/<crawl>): staging/ holds 
 per index file, so an interrupted run resumes, and shards/ holds shard-NNNNN.jsonl plus
 manifest.json. Set EOT_INDEX_DIR to the directory above <crawl>/ (by default
 ~/.cache/docx-corpus/eot) to enumerate the shards without R2, as `corpus enumerate eot` does.
+A run limited by --files or --row-groups marks its manifest incomplete, and the adapter refuses
+it, so a sample never lets `corpus run` mark a crawl done.
 
 --upload writes the shards, then manifest.json, to R2 under eot-index/v1/<crawl>/. It reads
 R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME (default docx-corpus) and

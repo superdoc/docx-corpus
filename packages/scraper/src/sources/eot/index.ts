@@ -120,10 +120,13 @@ export function parseManifest(text: string, crawl: string): Manifest | string {
     return "its manifest is not JSON";
   }
   if (!isRecord(value)) return "its manifest is not a JSON object";
-  const { crawl: named, format, prepared_at: preparedAt, shards } = value;
+  const { crawl: named, format, prepared_at: preparedAt, complete, shards } = value;
   if (named !== crawl) return `its manifest is for ${String(named)}`;
   if (format !== SHARD_FORMAT) {
     return `its manifest has format ${String(format)}, not ${SHARD_FORMAT}`;
+  }
+  if (complete !== true) {
+    return `its shards cover part of the index. Run \`uv run --script ${PREPARE_SCRIPT} ${crawl}\` without --files or --row-groups`;
   }
   if (typeof preparedAt !== "string" || !DATE.test(preparedAt)) {
     return "its manifest has no prepared_at date";

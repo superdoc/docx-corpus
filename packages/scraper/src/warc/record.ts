@@ -150,7 +150,6 @@ function undoCoding(
 }
 
 const MAX_CHUNK_LINE = 1024;
-const MAX_CHUNK_SIZE_DIGITS = 13;
 
 function dechunk(body: Uint8Array): Uint8Array | null {
   const out = new Uint8Array(body.length);
@@ -188,8 +187,9 @@ function chunkSize(line: Uint8Array, from: number, to: number): number | null {
     const digit = hexDigit(line[at]);
     if (digit === -1) break;
     size = size * 16 + digit;
+    if (!Number.isSafeInteger(size)) return null;
   }
-  if (at === from || at - from > MAX_CHUNK_SIZE_DIGITS) return null;
+  if (at === from) return null;
   while (at < to && (line[at] === 32 || line[at] === 9)) at++;
   return at === to || line[at] === 59 ? size : null;
 }

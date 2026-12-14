@@ -233,6 +233,14 @@ describe("parseWarcRecord HTTP body encodings", () => {
     expect(parseWarcRecord(record).content).toEqual(body);
   });
 
+  test("reads zero-padded chunk sizes and keeps a body whose chunk size is not a safe integer", () => {
+    const header = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    const padded = bytes(`${"0".repeat(40)}${docx.length.toString(16)}\r\n`, docx, "\r\n0\r\n\r\n");
+    expect(parseWarcRecord(warcRecord(header, padded)).content).toEqual(docx);
+    const huge = bytes(`20000000000000\r\n`, docx, "\r\n0\r\n\r\n");
+    expect(parseWarcRecord(warcRecord(header, huge)).content).toEqual(huge);
+  });
+
   test("ignores Content-Length on a chunked body", () => {
     const record = warcRecord(
       `HTTP/1.1 200 OK\r\nContent-Length: ${docx.length}\r\nTransfer-Encoding: chunked\r\n\r\n`,

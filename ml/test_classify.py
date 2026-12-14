@@ -179,14 +179,72 @@ def fake_classify(texts, tokenizer, model, max_length, device):
     return [(model, 0.9) for _ in texts]
 
 
+class FakePrivateStore(classify.PrivateTextStore):
+    def __init__(self, texts, errors=None):
+        super().__init__(None, "corpus")
+        self.texts = texts
+        self.errors = errors or {}
+        self.asked: list[str] = []
+
+    def fetch_texts(self, doc_ids, max_chars=2000, max_workers=20):
+        self.asked.extend(doc_ids)
+        return (
+            {d: self.texts[d][:max_chars] for d in doc_ids if d in self.texts},
+            {d: self.errors[d] for d in doc_ids if d in self.errors},
+        )
+
+
+def public_and_private_docs():
+    return [
+        {"id": "pub", "visibility": "public"},
+        {"id": "priv", "visibility": "private"},
+        {"id": "gone", "visibility": "private"},
+    ]
+
+
+class FetchBatchTextsTests(unittest.TestCase):
+    def test_public_text_comes_from_its_url_and_private_text_from_the_store(self):
+        store = FakePrivateStore({"priv": "Private text"}, {"gone": "TextNotFound: no text"})
+        with mock.patch.object(
+            classify, "fetch_texts", return_value=({"pub": "Public text"}, {})
+        ) as public:
+            texts, errors = classify.fetch_batch_texts(public_and_private_docs(), 7, store)
+        public.assert_called_once_with(["pub"], max_chars=7)
+        self.assertEqual(store.asked, ["priv", "gone"])
+        self.assertEqual(texts, {"pub": "Public text", "priv": "Private"})
+        self.assertEqual(errors, {"gone": "TextNotFound: no text"})
+
+    def test_a_batch_of_public_documents_needs_no_store(self):
+        docs = [{"id": "pub", "visibility": "public"}]
+        with mock.patch.object(classify, "fetch_texts", return_value=({"pub": "P"}, {})):
+            self.assertEqual(classify.fetch_batch_texts(docs, 10, None), ({"pub": "P"}, {}))
+
+    def test_a_batch_of_private_documents_never_fetches_a_public_url(self):
+        store = FakePrivateStore({"priv": "Private text", "gone": "Also private"})
+        docs = public_and_private_docs()[1:]
+        with mock.patch.object(classify, "fetch_texts") as public:
+            texts, _ = classify.fetch_batch_texts(docs, 100, store)
+        public.assert_not_called()
+        self.assertEqual(sorted(texts), ["gone", "priv"])
+
+    def test_private_documents_without_a_store_are_refused(self):
+        with (
+            mock.patch.object(classify, "fetch_texts", return_value=({}, {})),
+            self.assertRaisesRegex(ValueError, "PrivateTextStore"),
+        ):
+            classify.fetch_batch_texts(public_and_private_docs(), 10, None)
+
+
 class ProcessBatchTests(unittest.TestCase):
     def run_batch(self, texts, errors):
-        docs = [{"id": doc_id} for doc_id in ["a", "b", "c"]]
+        docs = [{"id": doc_id, "visibility": "public"} for doc_id in ["a", "b", "c"]]
         with (
             mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
             mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
         ):
-            return classify.process_batch(docs, None, "legal", None, "finance", 512, 2000, None)
+            return classify.process_batch(
+                docs, None, None, "legal", None, "finance", 512, 2000, None
+            )
 
     def test_documents_whose_text_failed_or_was_empty_are_errors_not_labels(self):
         labels, errors = self.run_batch({"a": "A lease.", "c": ""}, {"b": "HTTP Error 404"})
@@ -231,8 +289,8 @@ class ExitOnErrorsTests(unittest.TestCase):
 
 
 class RunLocalTests(unittest.TestCase):
-    def run_local(self, texts, errors):
-        docs = [{"id": doc_id} for doc_id in ["a", "b", "c"]]
+    def run_local(self, texts, errors, docs=None, env=None):
+        docs = docs or [{"id": doc_id, "visibility": "public"} for doc_id in ["a", "b", "c"]]
         stats = {"total": 3, "classified": 0, "remaining": 3, "too_short": 0}
         with tempfile.TemporaryDirectory() as models_dir:
             for task in ["document_type", "topic"]:
@@ -249,6 +307,7 @@ class RunLocalTests(unittest.TestCase):
                 dry_run=False,
             )
             with (
+                mock.patch.dict(os.environ, env or {}),
                 mock.patch.object(classify, "load_classifier", return_value=(None, "label")),
                 mock.patch.object(classify, "get_classification_stats", return_value=stats),
                 mock.patch.object(classify, "get_unclassified_documents", return_value=docs),
@@ -278,9 +337,30 @@ class RunLocalTests(unittest.TestCase):
         self.assertIn("b: HTTP 503", printed)
 
     def test_a_run_without_failures_exits_0(self):
-        code, saved, _ = self.run_local({"a": "A", "b": "B", "c": "C"}, {})
+        with mock.patch.object(classify.PrivateTextStore, "from_env") as from_env:
+            code, saved, _ = self.run_local({"a": "A", "b": "B", "c": "C"}, {})
         self.assertEqual(code, 0)
         self.assertEqual(saved, ["a", "b", "c"])
+        from_env.assert_not_called()
+
+    def test_private_documents_are_labeled_from_the_store(self):
+        store = FakePrivateStore({"priv": "Private text", "gone": "More"})
+        with mock.patch.object(classify.PrivateTextStore, "from_env", return_value=store):
+            code, saved, printed = self.run_local(
+                {"pub": "Public text"}, {}, public_and_private_docs()
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(saved), ["gone", "priv", "pub"])
+        self.assertIn("2 of them private", printed)
+
+    def test_private_documents_without_r2_credentials_exit_1_and_label_nothing(self):
+        blank = {"CLOUDFLARE_ACCOUNT_ID": "", "R2_ENDPOINT": "", "R2_ACCESS_KEY_ID": ""}
+        code, saved, printed = self.run_local(
+            {"pub": "Public text"}, {}, public_and_private_docs(), blank
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(saved, [])
+        self.assertIn("R2_ACCESS_KEY_ID", printed)
 
 
 class TextHandler(BaseHTTPRequestHandler):
@@ -347,6 +427,35 @@ class TextBaseUrlTests(unittest.TestCase):
 LABELER = label_store.Labeler(
     "test-classify-model", "2.0.0", "first_2000_chars", {"max_chars": 2000}
 )
+
+
+@unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")
+class PendingDocumentsTests(unittest.TestCase):
+    IDS = {"7" * 64: "public", "8" * 64: "private"}
+
+    def setUp(self):
+        self.conn = psycopg2.connect(TEST_DATABASE_URL)
+        self.conn.autocommit = True
+        self.addCleanup(self.conn.close)
+        self.addCleanup(self.clear_fixtures)
+        with self.conn.cursor() as cur:
+            for doc_id, visibility in self.IDS.items():
+                cur.execute(
+                    "INSERT INTO documents (id, source_url, crawl_id, status, served_sha256,"
+                    " visibility, extracted_at, word_count, char_count)"
+                    " VALUES (%s, %s, 'CC-MAIN-TEST', 'uploaded', %s, %s, NOW(), 50, 300)",
+                    (doc_id, f"https://example.com/{doc_id}.docx", doc_id, visibility),
+                )
+
+    def clear_fixtures(self):
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM documents WHERE id IN %s", (tuple(self.IDS),))
+
+    def test_private_documents_are_pending_with_their_visibility(self):
+        with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
+            docs = classify.get_unclassified_documents()
+        pending = {d["id"]: d["visibility"] for d in docs if d["id"] in self.IDS}
+        self.assertEqual(pending, self.IDS)
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")

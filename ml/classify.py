@@ -2,10 +2,17 @@
 """
 Apply trained classifiers to the full corpus.
 
-Loads the trained models and classifies all unclassified documents.
-Fetches text from R2, runs inference, records every label in labels and
-makes it the document's current label in documents (ml/label_store.py).
+Loads the trained models and classifies all unclassified documents, public
+and private. Fetches a public document's text from its public URL and a
+private document's from the R2 bucket (ml/stored_text.py), runs inference,
+records every label in labels and makes it the document's current label in
+documents (ml/label_store.py). A private document's label is never published:
+the published sets (ml/document_sets.py) hold only public documents.
 Supports resume — already-classified documents are skipped.
+
+Reading private text needs CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and
+R2_SECRET_ACCESS_KEY, read-only on the bucket; --modal runs take them from the
+docx-r2-read Modal secret.
 
 Usage:
     # Local classification
@@ -33,8 +40,8 @@ from common import (
     get_db_connection,
     save_labels_to_db,
 )
-from document_sets import UPLOADED
 from label_store import COMPAT_TAXONOMY_VERSION, Labeler, sha256_json
+from stored_text import PrivateTextStore, fetch_by_visibility
 
 DEFAULT_BATCH_SIZE = 128
 DEFAULT_MAX_LENGTH = 512
@@ -51,10 +58,10 @@ ERROR_EXAMPLES = 5
 # {min_chars} filled in by pending_where. `corpus status` and `corpus classify`
 # count pending documents with classificationPendingWhere in
 # packages/shared/src/db.ts; apps/cli/src/classification.test.ts keeps them,
-# DEFAULT_MIN_WORDS and CHARS_PER_WORD equal.
+# DEFAULT_MIN_WORDS and CHARS_PER_WORD equal. Private documents are pending
+# too: their labels are recorded but never published.
 PENDING_WHERE = """
     status = 'uploaded'
-    AND visibility = 'public'
     AND extracted_at IS NOT NULL
     AND extraction_error IS NULL
     AND word_count > 0
@@ -170,7 +177,7 @@ def get_unclassified_documents(
         with conn.cursor() as cur:
             cur.execute(
                 *unclassified_query(
-                    "id, source_url, original_filename, word_count, language",
+                    "id, source_url, original_filename, word_count, language, visibility",
                     languages,
                     limit,
                     min_words,
@@ -183,11 +190,16 @@ def get_unclassified_documents(
                     "original_filename": r[2],
                     "word_count": r[3],
                     "language": r[4],
+                    "visibility": r[5],
                 }
                 for r in cur.fetchall()
             ]
     finally:
         conn.close()
+
+
+# Every stored document, public and private, as classification covers both.
+STORED = "status = 'uploaded'"
 
 
 def get_classification_stats(min_words: int = DEFAULT_MIN_WORDS) -> dict:
@@ -197,9 +209,9 @@ def get_classification_stats(min_words: int = DEFAULT_MIN_WORDS) -> dict:
         with conn.cursor() as cur:
             cur.execute(f"""
                 SELECT
-                    COUNT(*) FILTER (WHERE {UPLOADED})::int as total,
+                    COUNT(*) FILTER (WHERE {STORED})::int as total,
                     COUNT(*) FILTER (
-                        WHERE {UPLOADED} AND classification_model IS NOT NULL
+                        WHERE {STORED} AND classification_model IS NOT NULL
                     )::int as classified,
                     COUNT(*) FILTER (WHERE {pending_where(min_words)})::int as remaining,
                     COUNT(*) FILTER (WHERE {too_short_where(min_words)})::int as too_short
@@ -252,8 +264,22 @@ def classify_batch(
     ]
 
 
+def fetch_batch_texts(
+    docs: list[dict], max_chars: int, private_store: PrivateTextStore | None
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Texts by document id and errors by document id: public documents' from
+    their public URL, private documents' from private_store."""
+    return fetch_by_visibility(
+        [(d["id"], d["visibility"]) for d in docs],
+        max_chars,
+        lambda ids, mc: fetch_texts(ids, max_chars=mc),
+        private_store,
+    )
+
+
 def process_batch(
     docs,
+    private_store: PrivateTextStore | None,
     type_tokenizer,
     type_model,
     topic_tokenizer,
@@ -263,7 +289,7 @@ def process_batch(
     device,
 ) -> tuple[list[dict], dict[str, str]]:
     """Process a batch: fetch texts and classify; returns labels and errors by document id."""
-    texts, errors = fetch_texts([d["id"] for d in docs], max_chars=max_chars)
+    texts, errors = fetch_batch_texts(docs, max_chars, private_store)
     valid_docs = []
     valid_texts = []
     for doc in docs:
@@ -342,6 +368,15 @@ def run_local(args):
     if not docs:
         print("Nothing to classify!")
         return
+    private_count = sum(1 for d in docs if d["visibility"] == "private")
+    private_store = None
+    if private_count:
+        print(f"  {private_count:,} of them private, read from R2")
+        try:
+            private_store = PrivateTextStore.from_env()
+        except ValueError as e:
+            print(f"ERROR: {e}")
+            sys.exit(1)
     if args.dry_run:
         print("  (DRY RUN — will not write to database)")
 
@@ -356,6 +391,7 @@ def run_local(args):
         batch_docs = docs[i : i + fetch_batch_size]
         labels, errors = process_batch(
             batch_docs,
+            private_store,
             type_tokenizer,
             type_model,
             topic_tokenizer,
@@ -404,39 +440,49 @@ def run_modal(args):
     app = modal.App("docx-classifier-inference")
     inference_image = (
         modal.Image.debian_slim(python_version="3.11")
-        .pip_install("torch", "transformers", "numpy", "psycopg2-binary")
-        .add_local_python_source("label_store")
+        .pip_install("torch", "transformers", "numpy", "psycopg2-binary", "boto3")
+        .add_local_python_source("label_store", "stored_text")
     )
     model_volume = modal.Volume.from_name("classifier-models")
     db_secret = modal.Secret.from_name("docx-db")
+    # Read-only on the bucket, for private documents' text.
+    r2_secret = modal.Secret.from_name("docx-r2-read")
 
     gpu_map = {"t4": "T4", "a10g": "a10g", "l4": "l4", "a100": "a100"}
     gpu = gpu_map.get(args.gpu.lower(), args.gpu)
 
-    @app.function(image=inference_image, timeout=300, secrets=[db_secret], serialized=True)
-    def fetch_unclassified_ids(query: str, params: list) -> list[str]:
+    @app.function(
+        image=inference_image, timeout=300, secrets=[db_secret, r2_secret], serialized=True
+    )
+    def fetch_unclassified_ids(query: str, params: list) -> list[tuple[str, str]]:
         import os
 
         import psycopg2
+
+        import stored_text
 
         conn = psycopg2.connect(os.environ["DATABASE_URL"])
         try:
             with conn.cursor() as cur:
                 cur.execute(query, params)
-                return [r[0] for r in cur.fetchall()]
+                docs = [(r[0], r[1]) for r in cur.fetchall()]
         finally:
             conn.close()
+        if any(visibility == "private" for _, visibility in docs):
+            # Fail before any worker writes a label if the secret is incomplete.
+            stored_text.PrivateTextStore.from_env()
+        return docs
 
     @app.function(
         image=inference_image,
         gpu=gpu,
         timeout=7200,
         volumes={"/models": model_volume},
-        secrets=[db_secret],
+        secrets=[db_secret, r2_secret],
         serialized=True,
     )
     def classify_chunk(
-        doc_ids: list[str],
+        docs: list[tuple[str, str]],
         worker_id: int,
         total_workers: int,
         max_length: int,
@@ -453,6 +499,15 @@ def run_modal(args):
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         import label_store
+        import stored_text
+
+        visibility_of = dict(docs)
+        doc_ids = [did for did, _ in docs]
+        private_store = (
+            stored_text.PrivateTextStore.from_env(max_connections=50)
+            if "private" in visibility_of.values()
+            else None
+        )
 
         TEXT_BASE_URL = "https://docxcorp.us/extracted"
 
@@ -532,7 +587,13 @@ def run_modal(args):
 
         for i in range(0, len(doc_ids), 100):
             batch = doc_ids[i : i + 100]
-            texts, errs = fetch_parallel(batch, max_chars)
+            texts, errs = stored_text.fetch_by_visibility(
+                [(did, visibility_of[did]) for did in batch],
+                max_chars,
+                fetch_parallel,
+                private_store,
+                max_workers=50,
+            )
             total_errors += len(errs)
             error_examples.extend(f"{did}: {err}" for did, err in errs.items())
             del error_examples[ERROR_EXAMPLES:]
@@ -592,9 +653,12 @@ def run_modal(args):
 
     with app.run():
         print("Fetching unclassified document IDs...")
-        query, params = unclassified_query("id", languages, args.limit, args.min_words)
+        query, params = unclassified_query("id, visibility", languages, args.limit, args.min_words)
         all_ids = fetch_unclassified_ids.remote(query=query, params=params)
         print(f"  Found {len(all_ids):,} documents to classify")
+        private_count = sum(1 for _, visibility in all_ids if visibility == "private")
+        if private_count:
+            print(f"  {private_count:,} of them private, read from R2")
         if not all_ids:
             print("Nothing to classify!")
             return

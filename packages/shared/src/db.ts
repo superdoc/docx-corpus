@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
-import { CATALOG, STORED, UPLOADED } from "./document-sets";
+import { STORED, UPLOADED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
@@ -301,7 +301,7 @@ export const DEFAULT_MIN_WORDS = 10;
 export const CHARS_PER_WORD = 5;
 
 const UNCLASSIFIED_TEXT_WHERE =
-  "status = 'uploaded' AND visibility = 'public' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
+  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
 
 function longEnoughSql(minWords: number): string {
   if (!Number.isInteger(minWords) || minWords < 1) {
@@ -941,7 +941,7 @@ export async function createDb(
         { classified: integer, pending: integer, no_text: integer, too_short: integer },
         await sql.unsafe(`
           SELECT
-            COUNT(*) FILTER (WHERE ${UPLOADED} AND classification_model IS NOT NULL)::int as classified,
+            COUNT(*) FILTER (WHERE ${STORED} AND classification_model IS NOT NULL)::int as classified,
             COUNT(*) FILTER (WHERE ${classificationPendingWhere(minWords)})::int as pending,
             COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text,
             COUNT(*) FILTER (WHERE ${classificationTooShortWhere(minWords)})::int as too_short
@@ -956,7 +956,7 @@ export async function createDb(
         await sql`
           SELECT document_type as type, COUNT(*)::int as count
           FROM documents
-          WHERE ${sql.unsafe(CATALOG)}
+          WHERE ${sql.unsafe(STORED)} AND document_type IS NOT NULL
           GROUP BY document_type
         `,
       );

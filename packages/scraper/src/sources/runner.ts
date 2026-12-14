@@ -1,5 +1,9 @@
 import { isTransientDbError } from "@docx-corpus/shared";
-import { publish } from "@docx-corpus/shared/publication";
+import {
+  publish,
+  type PublicationRetry,
+  type PublicationState,
+} from "@docx-corpus/shared/publication";
 import { documentKeys, promotionCopies } from "@docx-corpus/shared/storage/keys";
 import { createDbGuard, guardCaptureStore, guardPromotions } from "../db-retry";
 import { originalFilename } from "../filename";
@@ -31,6 +35,7 @@ export interface RunOptions {
   retryFailed?: boolean;
   storeGuard?: RetryGuard;
   dbGuard?: RetryGuard;
+  publicationRetry?: Partial<PublicationRetry>;
   onCollection?: (collection: string, status: CollectionRun["status"]) => void;
 }
 
@@ -82,23 +87,47 @@ export class PublicationUnconfirmed extends Error {
   }
 }
 
+export class PublicationFailed extends Error {
+  override name = "PublicationFailed";
+
+  constructor(
+    readonly ids: readonly string[],
+    cause: unknown,
+  ) {
+    super(
+      `could not publish the files of ${ids.join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\` once R2 answers`,
+      { cause },
+    );
+  }
+}
+
 interface Publisher {
   storage: SourceStorage;
   promotions: Pick<DocumentPromotions, "isPublic">;
   storeGuard: RetryGuard;
+  retry?: Partial<PublicationRetry>;
 }
 
-async function publishKept(ids: readonly string[], { storage, promotions, storeGuard }: Publisher) {
+async function publishKept(
+  ids: readonly string[],
+  { storage, promotions, storeGuard, retry }: Publisher,
+) {
   const unconfirmed: string[] = [];
-  for (const id of ids) {
-    const outcome = await publish(id, promotionCopies(id), {
-      db: promotions,
-      storage: {
-        copy: (from, to) => storeGuard.run(() => storage.copy(from, to)),
-        delete: (key) => storeGuard.run(() => storage.delete(key)),
-      },
-    });
-    if (outcome.state === "unconfirmed") unconfirmed.push(id);
+  for (const [i, id] of ids.entries()) {
+    let state: PublicationState;
+    try {
+      ({ state } = await publish(id, promotionCopies(id), {
+        db: promotions,
+        storage: {
+          copy: (from, to) => storeGuard.run(() => storage.copy(from, to)),
+          delete: (key) => storeGuard.run(() => storage.delete(key)),
+        },
+        ...(retry === undefined ? {} : { retry }),
+      }));
+    } catch (err) {
+      throw new PublicationFailed([...unconfirmed, ...ids.slice(i)], err);
+    }
+    if (state === "unconfirmed") unconfirmed.push(id);
   }
   if (unconfirmed.length > 0) throw new PublicationUnconfirmed(unconfirmed);
 }
@@ -391,6 +420,7 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
     promotions: guardPromotions(options.store, dbGuard),
     storeGuard,
     signal: options.context.signal,
+    ...(options.publicationRetry === undefined ? {} : { retry: options.publicationRetry }),
   };
   const promote = () => promoteKeptCopies(promoter);
   const publishStored = (ids: readonly string[]) => publishKept(ids, promoter);

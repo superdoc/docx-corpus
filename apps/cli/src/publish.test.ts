@@ -245,7 +245,7 @@ describe.skipIf(!url)("corpus publish --repair", () => {
         }),
         collections: ["licensed"],
       }).catch((err: unknown) => err);
-      expect(crashed).toEqual(new Error("killed"));
+      expect(crashed).toMatchObject({ name: "PublicationFailed", cause: new Error("killed") });
     } finally {
       await store.close();
     }

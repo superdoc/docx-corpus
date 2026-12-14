@@ -7,7 +7,7 @@ import { docxBytes } from "../test-zip";
 import { type CaptureStore, type DocumentPromotions, memoryCaptureStore } from "./capture-store";
 import { createSourceContext } from "./context";
 import { type FakeItem, fakeSource } from "./fake-source";
-import { runSource } from "./runner";
+import { PublicationFailed, PublicationUnconfirmed, runSource } from "./runner";
 import { defineSource, SourceHalt, type UrlSkip } from "./types";
 
 const r2Internal = () =>
@@ -681,11 +681,49 @@ describe("publishing a file kept privately", () => {
   test("a copy that keeps failing after the promotion stops the run, leaving the public document without its file for the repair", async () => {
     const { memory, run, keys } = harness({ failCopies: 2 });
     await run("c1");
-    expect(await run("c2").catch((err: unknown) => err)).toMatchObject({ name: "InternalError" });
+    const failed = await run("c2").catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(PublicationFailed);
+    expect(failed).toMatchObject({ ids: [id], cause: { name: "InternalError" } });
     expect(outcomes(memory)["c2/licensed"]).toBe("duplicate");
     expect(keys()).toEqual([`private/documents/${id}.docx`]);
     expect(memory.visibility.get(id)).toBe("public");
     expect(await memory.pendingPromotions(10)).toEqual([]);
+  });
+
+  test("a copy that keeps failing after a publishable file is recorded stops the run and names the document for the repair", async () => {
+    const { memory, run, keys } = harness({ failCopies: 2 });
+    const failed = await run("c2").catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(PublicationFailed);
+    expect(failed).toMatchObject({ ids: [id], cause: { name: "InternalError" } });
+    expect(String(failed)).toContain("corpus publish --repair --apply");
+    expect(outcomes(memory)["c2/licensed"]).toBe("stored");
+    expect(memory.visibility.get(id)).toBe("public");
+    expect(keys()).toEqual([`private/documents/${id}.docx`]);
+  });
+
+  test("deletes the public copies and stops the run when the database never confirms them", async () => {
+    const { files, memory, keys } = harness();
+    let asked = 0;
+    const store = {
+      ...memory,
+      isPublic: async (document: string) => {
+        asked++;
+        if (asked > 1) throw new Error("connection lost");
+        return memory.isPublic(document);
+      },
+    };
+    const { entry } = fakeSource({ collections: items });
+    const failed = await runSource(entry, {
+      store,
+      context: createSourceContext({ env: {}, storage: files }),
+      collections: ["c2"],
+      publicationRetry: { giveUpMs: 20, firstDelayMs: 5, maxDelayMs: 5 },
+    }).catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(PublicationUnconfirmed);
+    expect(failed).toMatchObject({ ids: [id] });
+    expect(asked).toBeGreaterThan(1);
+    expect(memory.visibility.get(id)).toBe("public");
+    expect(keys()).toEqual([`private/documents/${id}.docx`]);
   });
 
   test("copies the private text over an older public one, since the extractor writes private text first", async () => {

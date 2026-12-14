@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Persistent DOCX extraction server using docxir.
 
-Takes the time limit for each document, in seconds, as its only argument. Reads file paths
-from stdin, one per line, and writes one JSON line per document to stdout: the faithful text,
-its word and character counts, the table and image counts, the detected language, the document
-as a DoclingDocument, its facets, page and section counts and document properties, and the
-extractor's name and version, which the initialized signal also carries. A document that fails
-after its time limit has passed is reported as timed out, in the same words as the worker's own
-timeout.
+Takes the time limit for each document, in seconds, and the path of the Unix socket to serve
+on. Loads every language model up front, then serves workers through fork_server, which all
+share the models. A worker reads file paths, one per line, and writes one JSON line per
+document: the faithful text, its word and character counts, the table and image counts, the
+detected language, the document as a DoclingDocument, its facets, page and section counts and
+document properties, and the extractor's name and version, which the initialized signal and
+each worker's hello also carry. A document that fails after its time limit has passed is
+reported as timed out, in the same words as the worker's own timeout.
 """
 
 import hashlib
@@ -21,6 +22,7 @@ from typing import Any
 
 from docling_json import docling_document
 from docxir import PackageError, compile_docx, faithful
+from fork_server import serve
 from lingua import LanguageDetectorBuilder
 
 EXTRACTOR = f"docxir/{version('docxir')}"
@@ -43,7 +45,9 @@ PAGE_COUNT = re.compile(r"[0-9]{1,6}")
 
 class LanguageDetector:
     def __init__(self):
-        self.detector = LanguageDetectorBuilder.from_all_languages().build()
+        self.detector = (
+            LanguageDetectorBuilder.from_all_languages().with_preloaded_language_models().build()
+        )
 
     def detect(self, text: str) -> tuple[str, float]:
         if not text or len(text) < LANGUAGE_MIN_CHARS:
@@ -147,20 +151,15 @@ def answer(detector: LanguageDetector, file_path: str, time_limit: float) -> dic
         return {"success": False, "error": error}
 
 
-def respond(value: dict[str, Any]) -> None:
-    print(json.dumps(value), flush=True)
-
-
 def main() -> None:
     time_limit = float(sys.argv[1])
-    respond({"ready": True})
+    print(json.dumps({"ready": True}), flush=True)
     detector = LanguageDetector()
-    respond({"initialized": True, "extractor": EXTRACTOR})
-
-    for line in sys.stdin:
-        file_path = line.strip()
-        if file_path:
-            respond(answer(detector, file_path, time_limit))
+    serve(
+        sys.argv[2],
+        {"extractor": EXTRACTOR},
+        lambda file_path: answer(detector, file_path, time_limit),
+    )
 
 
 if __name__ == "__main__":

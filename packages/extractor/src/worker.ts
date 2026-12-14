@@ -1,4 +1,7 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createConnection, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const PYTHON_DIR = join(dirname(import.meta.path), "..", "python");
@@ -169,71 +172,61 @@ async function* readLines(stream: ReadableStream<Uint8Array>): AsyncGenerator<st
   }
 }
 
-class PythonWorker implements ExtractionWorker {
-  private readonly lines: AsyncGenerator<string>;
-  extractor = "";
-
-  private constructor(private readonly proc: Bun.Subprocess<"pipe", "pipe", "inherit">) {
-    this.lines = readLines(proc.stdout);
+async function nextLine(lines: AsyncGenerator<string>): Promise<string> {
+  let next: IteratorResult<string>;
+  try {
+    next = await lines.next();
+  } catch (err) {
+    throw new WorkerError(WORKER_CRASHED, { cause: err });
   }
+  if (next.done) throw new WorkerError(WORKER_CRASHED);
+  return next.value;
+}
 
-  static async start(command: string[], signal?: AbortSignal): Promise<PythonWorker> {
-    const proc = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-    const worker = new PythonWorker(proc);
+function extractorName(signal: Record<string, unknown>): string {
+  if (typeof signal.extractor !== "string" || signal.extractor === "") {
+    throw new WorkerError("Python extractor did not name itself when initialized");
+  }
+  return signal.extractor;
+}
+
+class Server {
+  private constructor(
+    private readonly proc: Bun.Subprocess<"pipe", "pipe", "inherit">,
+    readonly socketPath: string,
+    readonly extractor: string,
+  ) {}
+
+  static async start(command: string[], socketPath: string, signal?: AbortSignal): Promise<Server> {
+    const proc = Bun.spawn([...command, socketPath], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    const lines = readLines(proc.stdout);
     const cancel = () => proc.kill("SIGKILL");
     signal?.addEventListener("abort", cancel, { once: true });
     try {
       if (signal?.aborted) throw new WorkerError("Worker start was cancelled");
-      await worker.expectReady();
-      worker.extractor = await worker.expectInitialized();
+      if (parseLine(await nextLine(lines)).ready !== true) {
+        throw new WorkerError("Python extractor did not signal ready");
+      }
+      const initialized = parseLine(await nextLine(lines));
+      if (initialized.initialized !== true) {
+        throw new WorkerError("Python extractor did not signal initialized");
+      }
+      return new Server(proc, socketPath, extractorName(initialized));
     } catch (err) {
-      await worker.stop();
+      proc.kill("SIGKILL");
+      await proc.exited;
       throw err;
     } finally {
       signal?.removeEventListener("abort", cancel);
     }
-    return worker;
   }
 
-  private async expectReady(): Promise<void> {
-    if (parseLine(await this.readLine()).ready !== true) {
-      throw new WorkerError("Python extractor did not signal ready");
-    }
-  }
-
-  private async expectInitialized(): Promise<string> {
-    const signal = parseLine(await this.readLine());
-    if (signal.initialized !== true) {
-      throw new WorkerError("Python extractor did not signal initialized");
-    }
-    if (typeof signal.extractor !== "string" || signal.extractor === "") {
-      throw new WorkerError("Python extractor did not name itself when initialized");
-    }
-    return signal.extractor;
-  }
-
-  private async readLine(): Promise<string> {
-    let next: IteratorResult<string>;
-    try {
-      next = await this.lines.next();
-    } catch (err) {
-      throw new WorkerError(WORKER_CRASHED, { cause: err });
-    }
-    if (next.done) throw new WorkerError(WORKER_CRASHED);
-    return next.value;
-  }
-
-  async extract(filePath: string): Promise<ExtractionResponse> {
-    if (this.proc.exitCode !== null || this.proc.signalCode !== null) {
-      throw new WorkerError(WORKER_CRASHED);
-    }
-    try {
-      await this.proc.stdin.write(`${filePath}\n`);
-      await this.proc.stdin.flush();
-    } catch (err) {
-      throw new WorkerError(WORKER_CRASHED, { cause: err });
-    }
-    return parseExtractionResponse(await this.readLine());
+  get running(): boolean {
+    return this.proc.exitCode === null && this.proc.signalCode === null;
   }
 
   async stop(): Promise<void> {
@@ -245,6 +238,128 @@ class PythonWorker implements ExtractionWorker {
   }
 }
 
-export function pythonWorkerFactory(command: string[] = PYTHON_COMMAND): WorkerFactory {
-  return (signal) => PythonWorker.start(command, signal);
+function socketStream(socket: Socket): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      socket.on("data", (chunk: Buffer) => controller.enqueue(chunk));
+      socket.on("close", () => controller.close());
+    },
+  });
+}
+
+class ForkedWorker implements ExtractionWorker {
+  private closed = false;
+
+  private constructor(
+    private readonly socket: Socket,
+    private readonly lines: AsyncGenerator<string>,
+    private readonly ended: Promise<void>,
+    private readonly pid: number,
+    readonly extractor: string,
+  ) {
+    void ended.then(() => {
+      this.closed = true;
+    });
+  }
+
+  static async connect(server: Server, signal?: AbortSignal): Promise<ForkedWorker> {
+    if (signal?.aborted) throw new WorkerError("Worker start was cancelled");
+    const socket = createConnection(server.socketPath);
+    socket.on("error", () => {});
+    const ended = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    const lines = readLines(socketStream(socket));
+    const cancel = () => socket.destroy();
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const hello = parseLine(await nextLine(lines));
+      if (typeof hello.pid !== "number" || !Number.isSafeInteger(hello.pid) || hello.pid <= 0) {
+        throw new WorkerError("Python worker did not send its process ID");
+      }
+      return new ForkedWorker(socket, lines, ended, hello.pid, extractorName(hello));
+    } catch (err) {
+      socket.destroy();
+      throw err;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
+  }
+
+  async extract(filePath: string): Promise<ExtractionResponse> {
+    if (this.closed) throw new WorkerError(WORKER_CRASHED);
+    this.socket.write(`${filePath}\n`);
+    return parseExtractionResponse(await nextLine(this.lines));
+  }
+
+  async stop(): Promise<void> {
+    if (!this.closed) {
+      try {
+        process.kill(this.pid, "SIGKILL");
+      } catch {}
+    }
+    this.socket.destroy();
+    await this.ended;
+  }
+}
+
+export interface WorkerPool {
+  start: WorkerFactory;
+  stop(): Promise<void>;
+}
+
+class PythonPool implements WorkerPool {
+  private current: Promise<Server> | undefined;
+  private dir: Promise<string> | undefined;
+  private launched = 0;
+
+  constructor(private readonly command: string[]) {}
+
+  start = async (signal?: AbortSignal): Promise<ExtractionWorker> => {
+    const server = await this.server(signal);
+    try {
+      return await ForkedWorker.connect(server, signal);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return ForkedWorker.connect(await this.server(signal, server), signal);
+    }
+  };
+
+  stop = async (): Promise<void> => {
+    const pending = this.current;
+    const dir = this.dir;
+    this.current = undefined;
+    this.dir = undefined;
+    const server = await pending?.catch(() => undefined);
+    await server?.stop();
+    if (dir) await rm(await dir, { recursive: true, force: true });
+  };
+
+  private async server(signal?: AbortSignal, unreachable?: Server): Promise<Server> {
+    const pending = this.current;
+    if (pending) {
+      const server = await pending;
+      if (server !== unreachable && server.running) return server;
+      if (this.current === pending) {
+        this.current = undefined;
+        await server.stop();
+      }
+    }
+    this.current ??= this.launch(signal);
+    return this.current;
+  }
+
+  private launch(signal?: AbortSignal): Promise<Server> {
+    const launching = (async () => {
+      this.dir ??= mkdtemp(join(tmpdir(), "docx-extract-pool-"));
+      const socketPath = join(await this.dir, `${++this.launched}.sock`);
+      return Server.start(this.command, socketPath, signal);
+    })();
+    launching.catch(() => {
+      if (this.current === launching) this.current = undefined;
+    });
+    return launching;
+  }
+}
+
+export function pythonWorkerPool(command: string[] = PYTHON_COMMAND): WorkerPool {
+  return new PythonPool(command);
 }

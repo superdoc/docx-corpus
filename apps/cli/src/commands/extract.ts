@@ -37,6 +37,12 @@ runs. If the Python worker crashes, the document is retried once on a fresh
 worker; if no worker can start, the run stops. The command exits non-zero when
 any document was left unprocessed.
 
+The workers are forked from one Python server that loads the language models
+once, so they share them: a worker costs tens of megabytes, not a gigabyte, and
+most of a document's time is spent waiting on storage and the database, so use
+more workers than CPUs. Each worker is replaced by a fresh one after 100
+documents, which keeps its memory from growing.
+
 With --watch the command runs again 30 minutes after each run ends, so it
 picks up documents added since, such as the ones a backfill scrapes. A run
 that leaves documents unprocessed or fails is logged and the next one tries

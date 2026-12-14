@@ -199,4 +199,47 @@ RESET lock_timeout;`,
       .sort();
     expect(await recorded()).toEqual(files);
   });
+
+  test("a database that ran every migration through 032_retired_copies.sql applies 033_publishing_sources.sql", async () => {
+    await runWithPsql(scratchUrl, join(repoDb, "schema.sql"));
+    const migrationsDir = join(repoDb, "migrations");
+    await migrate(["--baseline", "032_retired_copies.sql"], { migrationsDir });
+    await migrate(["--apply"], { migrationsDir });
+    expect(ran[0]).toBe("033_publishing_sources.sql");
+    expect(await recorded()).toContain("033_publishing_sources.sql");
+  });
+
+  test("a database migrated through 032_retired_copies runs 034_committed_extraction_files", async () => {
+    await runWithPsql(scratchUrl, join(repoDb, "schema.sql"));
+    await db.unsafe(`
+      ALTER TABLE documents DROP CONSTRAINT valid_extracted_files,
+        DROP COLUMN extracted_text_sha256, DROP COLUMN extracted_json_sha256
+    `);
+    const id = "e".repeat(64);
+    await db`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, extracted_at)
+      VALUES (${id}, 'https://x.example/a.docx', 'pmc/oa', 'uploaded', ${id}, now())
+    `;
+    const migrationsDir = join(repoDb, "migrations");
+    await migrate(["--baseline", "032_retired_copies.sql"], { migrationsDir });
+    await migrate(["--apply"], { migrationsDir });
+
+    const files = (await readdir(migrationsDir)).filter((f) => f.endsWith(".sql")).sort();
+    expect(ran).toEqual(files.filter((f) => f > "032_retired_copies.sql"));
+    expect(ran).toContain("034_committed_extraction_files.sql");
+    expect(await recorded()).toEqual(files);
+    expect(
+      await db<
+        {
+          extracted_text_sha256: string | null;
+          extracted_json_sha256: string | null;
+          validated: boolean;
+        }[]
+      >`
+        SELECT extracted_text_sha256, extracted_json_sha256,
+          (SELECT convalidated FROM pg_constraint WHERE conname = 'valid_extracted_files') AS validated
+        FROM documents WHERE id = ${id}
+      `,
+    ).toEqual([{ extracted_text_sha256: null, extracted_json_sha256: null, validated: true }]);
+  });
 });

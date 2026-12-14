@@ -109,6 +109,9 @@ function captureRow({ write, attempted }: { write: CaptureWrite; attempted: bool
     provenance_url: write.provenanceUrl ?? null,
     original_filename: write.filename ?? null,
     file_size_bytes: write.sizeBytes ?? null,
+    repair: write.repair?.kind ?? null,
+    repair_bytes: write.repair?.bytes ?? null,
+    fetched_sha256: write.repair?.fetchedSha256 ?? null,
     expected: write.expected ?? null,
     license: write.license ?? null,
     publishable: write.publishable,
@@ -121,19 +124,22 @@ function captureRow({ write, attempted }: { write: CaptureWrite; attempted: bool
 const RECORDSET = `jsonb_to_recordset($1::text::jsonb) AS w(
   id bigint, source text, collection text, item_key text, outcome text, failure_reason text,
   error_detail text, document_id text, sha256 text, source_url text, provenance_url text,
-  original_filename text, file_size_bytes bigint, expected jsonb, license jsonb,
-  publishable boolean, locator jsonb, captured_at timestamptz, attempted boolean
+  original_filename text, file_size_bytes bigint, repair text, repair_bytes bigint,
+  fetched_sha256 text,
+  expected jsonb, license jsonb, publishable boolean, locator jsonb, captured_at timestamptz,
+  attempted boolean
 )`;
 
 const INSERT_CAPTURES = `
 INSERT INTO captures (
   source, collection, item_key, outcome, failure_reason, error_detail, document_id, sha256,
-  source_url, provenance_url, original_filename, file_size_bytes, expected, license,
-  publishable, locator, captured_at, first_attempted_at, last_attempted_at, attempts
+  source_url, provenance_url, original_filename, file_size_bytes, repair, repair_bytes,
+  fetched_sha256, expected, license, publishable, locator, captured_at, first_attempted_at, last_attempted_at,
+  attempts
 )
 SELECT source, collection, item_key, outcome, failure_reason, error_detail, document_id, sha256,
-       source_url, provenance_url, original_filename, file_size_bytes, expected, license,
-       publishable, locator, captured_at,
+       source_url, provenance_url, original_filename, file_size_bytes, repair,
+       repair_bytes, fetched_sha256, expected, license, publishable, locator, captured_at,
        CASE WHEN attempted THEN NOW() END, CASE WHEN attempted THEN NOW() END,
        CASE WHEN attempted THEN 1 ELSE 0 END
 FROM ${RECORDSET}
@@ -144,7 +150,9 @@ UPDATE captures c SET
   outcome = w.outcome, failure_reason = w.failure_reason, error_detail = w.error_detail,
   document_id = w.document_id, sha256 = w.sha256, source_url = w.source_url,
   provenance_url = w.provenance_url, original_filename = w.original_filename,
-  file_size_bytes = w.file_size_bytes, expected = w.expected, license = w.license,
+  file_size_bytes = w.file_size_bytes, repair = w.repair,
+  repair_bytes = w.repair_bytes,
+  fetched_sha256 = w.fetched_sha256, expected = w.expected, license = w.license,
   publishable = w.publishable, locator = w.locator, captured_at = w.captured_at,
   first_attempted_at = CASE WHEN w.attempted THEN COALESCE(c.first_attempted_at, NOW())
                             ELSE c.first_attempted_at END,
@@ -492,6 +500,50 @@ export function postgresCaptureStore(
           return document?.status === "uploaded" && document.visibility === "public";
         }),
       );
+    },
+
+    async committedPublication(id) {
+      return onPool((db) =>
+        db.begin(async (tx) => {
+          await tx`SET LOCAL lock_timeout = '10s'`;
+          const [document] = rows(
+            "publication to confirm",
+            {
+              status: text,
+              visibility: oneOf(VISIBILITIES),
+              text_sha256: nullable(text),
+              json_sha256: nullable(text),
+            },
+            await tx`
+              SELECT status, visibility,
+                     extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
+              FROM documents WHERE id = ${id} FOR SHARE
+            `,
+          );
+          return {
+            isPublic: document?.status === "uploaded" && document.visibility === "public",
+            extraction:
+              document?.text_sha256 && document.json_sha256
+                ? { text: document.text_sha256, json: document.json_sha256 }
+                : null,
+          };
+        }),
+      );
+    },
+
+    async committedExtraction(id) {
+      const [document] = rows(
+        "committed extraction",
+        { text_sha256: nullable(text), json_sha256: nullable(text) },
+        await onPool(
+          (db) => db`
+            SELECT extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
+            FROM documents WHERE id = ${id}
+          `,
+        ),
+      );
+      if (!document?.text_sha256 || !document.json_sha256) return null;
+      return { text: document.text_sha256, json: document.json_sha256 };
     },
 
     async interruptedCount(source, collection) {

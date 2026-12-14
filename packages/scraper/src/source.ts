@@ -4,7 +4,7 @@ import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
 import type { WarcResult } from "./warc/record";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
-import { COMMON_CRAWL, inspectDocx } from "./validation";
+import { COMMON_CRAWL, type DocxRepair, inspectDocx } from "./validation";
 
 export type FetchWarcRecord = (record: CdxRecord, options: FetchOptions) => Promise<WarcResult>;
 
@@ -18,6 +18,7 @@ export type FetchedRecord =
       kind: "docx";
       sha256: string;
       sizeBytes: number;
+      repair?: DocxRepair;
       contentDisposition?: string;
       save(key?: string): Promise<boolean>;
       discard(): Promise<void>;
@@ -79,8 +80,9 @@ export function httpsSource(
         kind: "docx",
         sha256: check.sha256,
         sizeBytes: check.sizeBytes,
+        ...(check.repair === undefined ? {} : { repair: check.repair }),
         contentDisposition,
-        save: (key = documentKey(check.sha256)) => storage.writeIfNotExists(key, result.content),
+        save: (key = documentKey(check.sha256)) => storage.writeIfNotExists(key, check.content),
         discard: async () => {},
       };
     },

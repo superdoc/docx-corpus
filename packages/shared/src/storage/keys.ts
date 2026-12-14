@@ -30,19 +30,32 @@ export const everyDocumentKey = (id: string): string[] =>
     return [document, text, json];
   });
 
+export interface ExtractionHashes {
+  text: string;
+  json: string;
+}
+
+export const keptExtractionPrefix = (id: string): string => `${PRIVATE_PREFIX}extracted/${id}/`;
+
+export function keptExtractionKeys(
+  id: string,
+  { text, json }: ExtractionHashes,
+): { text: string; json: string } {
+  const prefix = keptExtractionPrefix(id);
+  return { text: `${prefix}${text}.txt`, json: `${prefix}${json}.json` };
+}
+
 export interface KeyCopy {
   from: string;
   to: string;
 }
 
-export function promotionCopies(id: string): KeyCopy[] {
-  const from = documentKeys(id, "private");
+export function promotionCopies(id: string, extraction: ExtractionHashes | null): KeyCopy[] {
   const to = documentKeys(id, "public");
-  return [
-    { from: from.document, to: to.document },
-    { from: from.text, to: to.text },
-    { from: from.json, to: to.json },
-  ];
+  const copies = [{ from: documentKeys(id, "private").document, to: to.document }];
+  if (extraction === null) return copies;
+  const kept = keptExtractionKeys(id, extraction);
+  return [...copies, { from: kept.text, to: to.text }, { from: kept.json, to: to.json }];
 }
 
 export function publicUrl(key: string): string {

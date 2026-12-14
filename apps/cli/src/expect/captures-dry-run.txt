@@ -2,12 +2,12 @@ Backfilling captures (dry run; pass --apply to write)
 
 Documents by source: all, then public and uploaded
   1         1         commoncrawl, corpus run
-  25        3         commoncrawl, legacy scraper
+  27        3         commoncrawl, legacy scraper
   1         0         dataverse, corpus run
   2         1         zenodo, corpus run
 
-Legacy scraper documents read: 25 of 29, up to id removed-2
-  7         failed- failed
+Legacy scraper documents read: 27 of 31, up to id removed-2
+  9         failed- failed
   3         sha256 uploaded
   2         dup- cross-crawl
   2         dup- duplicate
@@ -27,6 +27,8 @@ Failure codes by is_valid_docx (false / null / true)
   legacy_unclassified_valid      0         1         0
   store_failed                   0         0         1
   warc_forbidden                 0         2         0
+  warc_forbidden_again           0         1         0
+  warc_not_found_again           0         1         0
   Recorded as legacy_unclassified_*, keeping whether --retry-failed retries them:
     1         invalid_too_small with is_valid_docx null -> legacy_unclassified_valid
 
@@ -43,7 +45,7 @@ Collapsed into another row's capture
   1         failed
   3 left to corpus run's capture of the same item and document
   1 captures replaced by a later row of higher rank
-  20 captures planned
+  22 captures planned
   3 removals planned
   1 crawl and URL pairs stored more than one file
       C1 https://u2.example/file.docx
@@ -52,15 +54,16 @@ documents columns to set
   quarantine_reason on 1, canonical_id on 1
 
 Before and after
-  processed URLs                                 21        21        equal
+  processed URLs                                 23        23        equal
   processed URLs with --retry-failed             11        11        equal
   permanently failed URLs with --retry-failed    2         2         equal
-  crawl and URL pairs                            24        24        equal
+  crawl and URL pairs                            26        26        equal
+  crawl and URL pairs --retry-failed retries     8         8         equal
   removed URLs                                   4         4         equal
   removed content                                2         2         equal
   documents with a file but no capture: 0
   public uploaded documents                      5         5         equal
-  public documents of other statuses             22        21        made private by removals
+  public documents of other statuses             24        23        made private by removals
       removed 0000000000000000000000000000000000000000000000000000000000000008
   corpus run's documents                         4         4         equal
   corpus run's captures                          9         9         equal

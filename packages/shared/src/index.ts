@@ -19,6 +19,7 @@ export {
   type FileState,
   INTERRUPTED_PREFIX,
   NEVER_STORED,
+  type OwedFiles,
   SETTLED_CAPTURE,
   type SourceItem,
   type SuccessfulExtraction,
@@ -29,7 +30,11 @@ export { isLostConnection, isTransientDbError } from "./db-errors";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {
   askPublic,
+  type CommittedPublication,
   DEFAULT_PUBLICATION_RETRY,
+  type ExtractionCheck,
+  ExtractionChanged,
+  ExtractionMissing,
   type Publication,
   type PublicationCheck,
   PublicationLeak,

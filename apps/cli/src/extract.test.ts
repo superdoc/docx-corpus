@@ -161,4 +161,17 @@ describe("runExtract", () => {
       ),
     );
   });
+
+  test("rejects --ids or --unrecorded with another selection, and an --ids value that is not document ids", async () => {
+    const id = "a".repeat(64);
+    await expect(runExtract(["--ids", id, "--reextract", "docxir/1.1.0"])).rejects.toThrow(
+      new ConfigError("--ids cannot be combined with --reextract"),
+    );
+    await expect(runExtract(["--unrecorded", "--watch"])).rejects.toThrow(
+      new ConfigError("--unrecorded cannot be combined with --watch"),
+    );
+    await expect(runExtract(["--ids", `${id},abc`])).rejects.toThrow(
+      new ConfigError('--ids takes document ids, 64 lowercase hex characters, got "abc"'),
+    );
+  });
 });

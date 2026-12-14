@@ -1,5 +1,6 @@
 import { SOURCE_IDS } from "@docx-corpus/scraper";
-import { FAILURE_REASONS } from "@docx-corpus/shared/failure-reasons";
+import { INTERRUPTED_PREFIX } from "@docx-corpus/shared";
+import { FAILURE_REASONS, REFUSED_AGAIN } from "@docx-corpus/shared/failure-reasons";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { boolean, type Column, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import type { SQL } from "bun";
@@ -100,6 +101,14 @@ const NON_RETRYABLE = quoted(
   Object.entries(FAILURE_REASONS).flatMap(([code, { retryable }]) => (retryable ? [] : [code])),
 );
 
+const REFUSED_AGAIN_CODES = quoted(Object.keys(REFUSED_AGAIN));
+
+const LEGACY_REFUSED_AGAIN = `COALESCE(d.status = 'failed' AND d.is_valid_docx IS NULL
+  AND d.id NOT LIKE '${INTERRUPTED_PREFIX}%'
+  AND (${Object.values(REFUSED_AGAIN)
+    .map((prefix) => `starts_with(d.error_message, ${quoted([prefix])})`)
+    .join(" OR ")}), false)`;
+
 const SHA256_ID = "d.id ~ '^[0-9a-f]{64}$'";
 
 const COMMON_CRAWL_ID = "(d.crawl_id ~ '^[A-Za-z0-9_.-]+$' AND d.crawl_id !~ '^[.]+$')";
@@ -196,7 +205,8 @@ const COMMON_CRAWL = "source = 'commoncrawl'";
 
 const CAPTURE_COLUMNS = `id, source, collection, item_key, outcome, failure_reason, error_detail,
   document_id, sha256, source_url, provenance_url, original_filename, file_size_bytes, expected,
-  license, publishable, locator, captured_at, first_attempted_at, last_attempted_at, attempts`;
+  license, publishable, locator, captured_at, first_attempted_at, last_attempted_at, attempts,
+  repair, repair_bytes, fetched_sha256`;
 const REMOVAL_COLUMNS = "id, match, source, value, reason, removed_at";
 
 const writeCaptures = ({ captures }: Tables) => `
@@ -209,7 +219,8 @@ candidates AS (
   SELECT d.id AS legacy_id, 'commoncrawl' AS source, d.crawl_id AS collection,
          md5(d.source_url) AS item_key, d.source_url,
          p.outcome, p.failure_reason, p.error_detail, p.document_id, p.sha256,
-         d.original_filename, d.file_size_bytes,
+         d.original_filename, d.file_size_bytes, d.repair, d.repair_bytes,
+         d.fetched_sha256,
          CASE WHEN p.outcome <> 'skipped' THEN d.discovered_at END AS first_attempted_at,
          CASE WHEN p.outcome <> 'skipped'
               THEN GREATEST(d.discovered_at, d.downloaded_at, d.uploaded_at) END AS last_attempted_at,
@@ -233,17 +244,19 @@ yielded AS (
 written AS (
   INSERT INTO ${captures} AS existing (
     source, collection, item_key, source_url, outcome, failure_reason, error_detail,
-    document_id, sha256, original_filename, file_size_bytes, publishable,
-    first_attempted_at, last_attempted_at, attempts
+    document_id, sha256, original_filename, file_size_bytes, repair, repair_bytes,
+    fetched_sha256, publishable, first_attempted_at, last_attempted_at, attempts
   )
   SELECT source, collection, item_key, source_url, outcome, failure_reason, error_detail,
-         document_id, sha256, original_filename, file_size_bytes, true,
-         first_attempted_at, last_attempted_at, attempts
+         document_id, sha256, original_filename, file_size_bytes, repair, repair_bytes,
+         fetched_sha256, true, first_attempted_at, last_attempted_at, attempts
   FROM winners
   ON CONFLICT (source, collection, item_key, document_id) DO UPDATE SET
     outcome = EXCLUDED.outcome, failure_reason = EXCLUDED.failure_reason,
     error_detail = EXCLUDED.error_detail, sha256 = EXCLUDED.sha256,
     original_filename = EXCLUDED.original_filename, file_size_bytes = EXCLUDED.file_size_bytes,
+    repair = EXCLUDED.repair, repair_bytes = EXCLUDED.repair_bytes,
+    fetched_sha256 = EXCLUDED.fetched_sha256,
     first_attempted_at = EXCLUDED.first_attempted_at,
     last_attempted_at = EXCLUDED.last_attempted_at, attempts = EXCLUDED.attempts
   WHERE existing.locator IS NULL
@@ -331,12 +344,14 @@ SELECT d.crawl_id AS collection, d.source_url,
             WHEN d.status = 'failed' AND d.id LIKE 'failed-infra-%' THEN 'interrupted'
             WHEN d.status = 'failed' THEN 'failed'
             ELSE 'skipped' END AS outcome,
-       d.is_valid_docx IS NOT FALSE AS retryable,
+       d.is_valid_docx IS NOT FALSE AND NOT ${LEGACY_REFUSED_AGAIN} AS retryable,
+       ${LEGACY_REFUSED_AGAIN} AS refused_again,
        ${LEGACY_DOCUMENT_ID} AS document_id
 FROM documents d WHERE ${LEGACY}`;
 
-const commonCrawlCaptures = (captures: string, runnerOnly: boolean) => `
-SELECT c.collection, c.source_url, c.outcome, r.retryable
+export const commonCrawlCaptures = (captures: string, runnerOnly: boolean) => `
+SELECT c.collection, c.source_url, c.outcome, COALESCE(r.retryable, false) AS retryable,
+       COALESCE(c.failure_reason IN (${REFUSED_AGAIN_CODES}), false) AS refused_again
 FROM ${captures} c LEFT JOIN failure_reasons r ON r.code = c.failure_reason
 WHERE c.${COMMON_CRAWL}${runnerOnly ? " AND c.locator IS NOT NULL" : ""}`;
 
@@ -367,7 +382,7 @@ export const CAPTURE_SETS = [
         captures,
         `NOT bool_or(outcome IN ${SETTLED_OUTCOMES})
          AND bool_or(outcome IN ('failed', 'interrupted'))
-         AND bool_and(outcome NOT IN ('failed', 'interrupted') OR NOT retryable)`,
+         AND bool_and(outcome NOT IN ('failed', 'interrupted') OR NOT (retryable OR refused_again))`,
       ),
   },
   {
@@ -377,6 +392,27 @@ export const CAPTURE_SETS = [
       FROM (${captures}) x WHERE source_url IS NOT NULL`,
   },
 ];
+
+const byPair = (captures: string, having: string) => `
+SELECT collection || ' ' || md5(source_url) AS k, collection || ' ' || min(source_url) AS url
+FROM (${captures}) x
+WHERE source_url IS NOT NULL
+GROUP BY collection, md5(source_url)
+HAVING NOT bool_or(outcome IN ${SETTLED_OUTCOMES}) AND ${having}`;
+
+export const LEGACY_RETRIES = (captures: string) =>
+  byPair(
+    captures,
+    `bool_or(outcome = 'interrupted' OR (outcome = 'failed' AND retryable))
+     AND NOT bool_or(refused_again)`,
+  );
+
+export const RUNNER_RETRIES = (captures: string) =>
+  byPair(
+    captures,
+    `(bool_or(outcome = 'interrupted')
+      OR (bool_or(outcome = 'failed') AND bool_and(outcome <> 'failed' OR retryable)))`,
+  );
 
 const removedSets = ({ removals }: Tables, removalsBefore: string) => [
   {
@@ -639,7 +675,7 @@ async function compareSets(
   tables: Tables,
   removalsBefore: string,
 ): Promise<SetComparison[]> {
-  const before = `SELECT l.collection, l.source_url, l.outcome, l.retryable
+  const before = `SELECT l.collection, l.source_url, l.outcome, l.retryable, l.refused_again
     FROM (${LEGACY_CAPTURES}) l
     WHERE NOT EXISTS (
       SELECT FROM ${REAL.captures} r
@@ -650,6 +686,11 @@ async function compareSets(
   const after = commonCrawlCaptures(tables.captures, false);
   const sets = [
     ...CAPTURE_SETS.map(({ name, of }) => ({ name, old: of(before), new: of(after) })),
+    {
+      name: "crawl and URL pairs --retry-failed retries",
+      old: LEGACY_RETRIES(before),
+      new: RUNNER_RETRIES(after),
+    },
     ...removedSets(tables, removalsBefore),
   ];
   const comparisons: SetComparison[] = [];

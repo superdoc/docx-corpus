@@ -1,6 +1,7 @@
 import type { R2Config, Storage } from "@docx-corpus/shared";
 import type { FailureReason } from "@docx-corpus/shared/failure-reasons";
 import type { HostPacer, HostRate } from "../pacing";
+import type { DocxRepair } from "../validation";
 
 export const SOURCE_IDS = [
   "commoncrawl",
@@ -73,6 +74,7 @@ export type FetchOutcome =
       kind: "docx";
       sha256: string;
       sizeBytes: number;
+      repair?: DocxRepair;
       digests?: Digests;
       contentDisposition?: string;
       save(key: string): Promise<boolean>;

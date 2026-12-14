@@ -136,7 +136,9 @@ export function createR2Storage(
         );
         for (const object of page.Contents ?? []) {
           if (object.Key !== undefined) {
-            yield { key: object.Key, modified: modifiedAt(object.Key, object.LastModified) };
+            const modified = modifiedAt(object.Key, object.LastModified);
+            if (object.ETag === undefined) throw new Error(`R2 reported no ETag for ${object.Key}`);
+            yield { key: object.Key, modified, etag: object.ETag };
           }
         }
         token = page.IsTruncated ? page.NextContinuationToken : undefined;

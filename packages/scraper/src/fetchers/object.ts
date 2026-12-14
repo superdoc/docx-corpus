@@ -160,14 +160,15 @@ export async function docxOutcome(
       ...disposition,
     };
   }
-  const { sha256 } = check;
+  const { sha256, sizeBytes, content } = check;
   return {
     kind: "docx",
     sha256,
-    sizeBytes: bytes.length,
-    digests: { md5: hex("md5", bytes), sha1: hex("sha1", bytes) },
+    sizeBytes,
+    digests: { md5: hex("md5", content), sha1: hex("sha1", content) },
+    ...(check.repair === undefined ? {} : { repair: check.repair }),
     ...disposition,
-    save: (key) => ctx.storage.writeIfNotExists(key, bytes),
+    save: (key) => ctx.storage.writeIfNotExists(key, content),
     discard: async () => {},
   };
 }

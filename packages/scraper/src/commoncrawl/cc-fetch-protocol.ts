@@ -3,6 +3,7 @@ import {
   type FailureReason,
   isFailureReason,
 } from "@docx-corpus/shared/failure-reasons";
+import { type DocxRepair, REPAIR_KINDS } from "../validation";
 import { isCrawlId } from "./cdx-filter-protocol";
 
 export const CC_FETCH_FUNCTION = "cc-fetch";
@@ -26,6 +27,7 @@ export type CcFetchResult =
       status: "staged";
       sha256: string;
       sizeBytes: number;
+      repair?: DocxRepair;
       stagingKey: string;
       contentDisposition?: string;
     }
@@ -34,6 +36,7 @@ export type CcFetchResult =
       status: "exists";
       sha256: string;
       sizeBytes: number;
+      repair?: DocxRepair;
       contentDisposition?: string;
     }
   | {
@@ -116,6 +119,18 @@ function fieldsOf(value: unknown): Map<string, unknown> | null {
   return new Map<string, unknown>(Object.entries(value));
 }
 
+function repairOf(value: unknown): DocxRepair | null | undefined {
+  if (value === undefined) return undefined;
+  const fields = fieldsOf(value);
+  const kind = REPAIR_KINDS.find((known) => known === fields?.get("kind"));
+  const bytes = fields?.get("bytes");
+  const fetchedSha256 = fields?.get("fetchedSha256");
+  if (kind === undefined || !isSizeBytes(bytes) || bytes === 0) return null;
+  if (kind === "padded_end_record" && bytes > 2) return null;
+  if (typeof fetchedSha256 !== "string" || !SHA256.test(fetchedSha256)) return null;
+  return { kind, bytes, fetchedSha256 };
+}
+
 export class MalformedCcFetchResult extends Error {
   readonly url: string | undefined;
 
@@ -174,11 +189,22 @@ export function parseCcFetchResult(value: unknown): CcFetchResult | MalformedCcF
       if (!isSizeBytes(sizeBytes) || sizeBytes === 0) {
         return new MalformedCcFetchResult(value, "sizeBytes is not a positive byte count", url);
       }
-      if (status === "exists") return { url, status, sha256, sizeBytes, contentDisposition };
+      const repair = repairOf(fields.get("repair"));
+      if (repair === null) {
+        return new MalformedCcFetchResult(
+          value,
+          "repair is not a known kind with a byte count and a fetchedSha256",
+          url,
+        );
+      }
+      const repaired = repair === undefined ? {} : { repair };
+      if (status === "exists") {
+        return { url, status, sha256, sizeBytes, ...repaired, contentDisposition };
+      }
       if (typeof stagingKey !== "string" || !isStagingKeyFor(stagingKey, sha256)) {
         return new MalformedCcFetchResult(value, "stagingKey is not under incoming/{sha256}/", url);
       }
-      return { url, status, sha256, sizeBytes, stagingKey, contentDisposition };
+      return { url, status, sha256, sizeBytes, ...repaired, stagingKey, contentDisposition };
     }
   }
   return new MalformedCcFetchResult(value, "unknown status", url);

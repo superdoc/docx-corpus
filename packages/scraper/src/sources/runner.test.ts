@@ -1,9 +1,11 @@
 import { createMemoryStorage } from "@docx-corpus/shared";
+import { documentKeys, keptExtractionKeys } from "@docx-corpus/shared/storage/keys";
 import { describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 import { createDbGuard } from "../db-retry";
 import { createStoreGuard } from "../store-retry";
 import { docxBytes } from "../test-zip";
+import { computeHash } from "../validation";
 import { type CaptureStore, type DocumentPromotions, memoryCaptureStore } from "./capture-store";
 import { createSourceContext } from "./context";
 import { type FakeItem, fakeSource } from "./fake-source";
@@ -42,7 +44,7 @@ function setup(
   const storeGuard = createStoreGuard({ sleep: async () => {}, attempts: 2 });
   const run = (options: { retryFailed?: boolean; collections?: string[] } = {}) =>
     runSource(fake.entry, { store, context, storeGuard, ...options });
-  return { store, fake, run, written, controller, context };
+  return { store, fake, run, written, controller, context, files };
 }
 
 const outcomes = (store: ReturnType<typeof memoryCaptureStore>) =>
@@ -96,6 +98,37 @@ describe("running a source", () => {
     });
     expect(store.captures.get(JSON.stringify(["pmc", "c1", "b"]))?.publishable).toBe(false);
     expect((await run())[0]?.status).toBe("done-before");
+  });
+
+  test("stores a file sent with bytes after it as the trimmed file, which a clean copy duplicates", async () => {
+    const clean = docxBytes("same");
+    const served = new Uint8Array([...clean, ...new TextEncoder().encode("\r\n<footer/>")]);
+    const { store, run, files } = setup(
+      {
+        c1: [
+          { itemKey: "a", bytes: served },
+          { itemKey: "b", bytes: clean },
+        ],
+      },
+      { concurrency: 1 },
+    );
+    await run();
+    const sha256 = await computeHash(clean);
+    const capture = (itemKey: string) => store.captures.get(JSON.stringify(["pmc", "c1", itemKey]));
+    expect(capture("a")).toMatchObject({
+      outcome: "stored",
+      documentId: sha256,
+      sha256,
+      sizeBytes: clean.length,
+      repair: {
+        kind: "trimmed_appended_bytes",
+        bytes: served.length - clean.length,
+        fetchedSha256: await computeHash(served),
+      },
+    });
+    expect(capture("b")).toMatchObject({ outcome: "duplicate", documentId: sha256 });
+    expect(capture("b")?.repair).toBeUndefined();
+    expect(await files.read(documentKeys(sha256, "private").document)).toEqual(clean);
   });
 
   test("leaves a collection incomplete while an item is interrupted, and refetches failures only when asked", async () => {
@@ -635,16 +668,25 @@ describe("publishing a file kept privately", () => {
     c2: [{ itemKey: "licensed", bytes: kept, license: "CC0-1.0" }],
   };
 
+  const recorded = { text: "1".repeat(64), json: "2".repeat(64) };
+  const recordedKeys = keptExtractionKeys(id, recorded);
+
   function harness({
     failCopies = 0,
     promoteDocument,
+    extracted = false,
   }: {
     failCopies?: number;
     promoteDocument?: DocumentPromotions["promoteDocument"];
+    extracted?: boolean;
   } = {}) {
     const files = createMemoryStorage();
     const memory = memoryCaptureStore();
-    const store = promoteDocument ? { ...memory, promoteDocument } : memory;
+    const store = {
+      ...memory,
+      ...(promoteDocument ? { promoteDocument } : {}),
+      ...(extracted ? { committedExtraction: async () => recorded } : {}),
+    };
     let failures = failCopies;
     const context = createSourceContext({
       env: {},
@@ -664,18 +706,41 @@ describe("publishing a file kept privately", () => {
     return { files, memory, run, keys };
   }
 
-  test("copies the file and its text to the public keys, then promotes it", async () => {
-    const { files, memory, run, keys } = harness();
+  test("copies the file and its recorded text and JSON to the public keys, then promotes it", async () => {
+    const { files, memory, run, keys } = harness({ extracted: true });
     await run("c1");
     expect(memory.visibility.get(id)).toBe("private");
-    await files.write(`private/extracted/${id}.txt`, "kept text");
-    await files.write(`private/extracted/${id}.json`, "{}");
+    await files.write(recordedKeys.text, "recorded text");
+    await files.write(recordedKeys.json, "{}");
+    await files.write(`private/extracted/${id}.txt`, "unrecorded text");
 
     expect((await run("c2"))[0]?.status).toBe("complete");
     expect(outcomes(memory)["c2/licensed"]).toBe("duplicate");
-    const published = [`documents/${id}.docx`, `extracted/${id}.json`, `extracted/${id}.txt`];
-    expect(keys()).toEqual([...published, ...published.map((key) => `private/${key}`)]);
+    expect(keys()).toEqual(
+      [
+        `documents/${id}.docx`,
+        `extracted/${id}.json`,
+        `extracted/${id}.txt`,
+        `private/documents/${id}.docx`,
+        `private/extracted/${id}.txt`,
+        recordedKeys.json,
+        recordedKeys.text,
+      ].sort(),
+    );
+    expect(new TextDecoder().decode(files.objects.get(`extracted/${id}.txt`))).toBe(
+      "recorded text",
+    );
     expect(memory.visibility.get(id)).toBe("public");
+  });
+
+  test("copies only the file of a document with no recorded extraction", async () => {
+    const { files, run, keys } = harness();
+    await run("c1");
+    await files.write(`private/extracted/${id}.txt`, "unrecorded text");
+    await files.write(`private/extracted/${id}.json`, "{}");
+
+    await run("c2");
+    expect(keys().filter((key) => !key.startsWith("private/"))).toEqual([`documents/${id}.docx`]);
   });
 
   test("a copy that keeps failing after the promotion stops the run, leaving the public document without its file for the repair", async () => {
@@ -756,16 +821,16 @@ describe("publishing a file kept privately", () => {
     expect([...files.objects.keys()].every((key) => key.startsWith("private/"))).toBe(true);
   });
 
-  test("copies the private text over an older public one, since the extractor writes private text first", async () => {
-    const { files, run } = harness();
+  test("copies the recorded text over a public one of another extraction", async () => {
+    const { files, run } = harness({ extracted: true });
     await run("c1");
-    await files.write(`private/extracted/${id}.txt`, "newer");
-    await files.write(`private/extracted/${id}.json`, "{}");
-    await files.write(`extracted/${id}.txt`, "older");
+    await files.write(recordedKeys.text, "recorded");
+    await files.write(recordedKeys.json, "{}");
+    await files.write(`extracted/${id}.txt`, "another");
     await files.write(`extracted/${id}.json`, "{}");
 
     await run("c2");
-    expect(new TextDecoder().decode(files.objects.get(`extracted/${id}.txt`))).toBe("newer");
+    expect(new TextDecoder().decode(files.objects.get(`extracted/${id}.txt`))).toBe("recorded");
   });
 
   test("copies nothing when the promotion finds the document taken down or unpublishable", async () => {

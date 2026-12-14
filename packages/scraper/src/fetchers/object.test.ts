@@ -6,6 +6,7 @@ import { buildZip, CONTENT_TYPES, docxBytes, docxEntries } from "../test-zip";
 import { COMMON_CRAWL_TRUNCATION_BYTES } from "../validation";
 import { fetchDocxObject, fetchObject } from "./object";
 import { recordingStorage } from "../test-storage";
+import { createMemoryStorage } from "@docx-corpus/shared";
 
 const URL_A = "https://files.example/a.docx";
 
@@ -211,6 +212,45 @@ describe("fetching a docx object", () => {
     expect(written).toEqual([`private/documents/${sha256}.docx`]);
   });
 
+  test("checks the published checksum on the bytes served, then stores and digests them trimmed", async () => {
+    const clean = docxBytes();
+    const served = new Uint8Array([...clean, ...new TextEncoder().encode("\n<!-- footer -->")]);
+    const hash = (algorithm: string, bytes: Uint8Array) =>
+      createHash(algorithm).update(bytes).digest("hex");
+    const written: string[] = [];
+    const files = createMemoryStorage();
+    const ctx = createSourceContext({
+      http: server([() => respond(served)]).http,
+      env: {},
+      storage: recordingStorage(written, files),
+    });
+    const outcome = await fetchDocxObject(
+      URL_A,
+      {
+        expected: {
+          sizeBytes: served.length,
+          checksum: { algorithm: "md5", hex: hash("md5", served) },
+        },
+      },
+      ctx,
+      noSleep,
+    );
+    if (outcome.kind !== "docx") throw new Error(`expected a docx, got ${outcome.kind}`);
+    const sha256 = hash("sha256", clean);
+    expect(outcome).toMatchObject({
+      sha256,
+      sizeBytes: clean.length,
+      digests: { md5: hash("md5", clean), sha1: hash("sha1", clean) },
+      repair: {
+        kind: "trimmed_appended_bytes",
+        bytes: served.length - clean.length,
+        fetchedSha256: hash("sha256", served),
+      },
+    });
+    await outcome.save(`private/documents/${sha256}.docx`);
+    expect(await files.read(`private/documents/${sha256}.docx`)).toEqual(clean);
+  });
+
   test("fails a download whose size or checksum differs from the published one", async () => {
     const body = docxBytes();
     const { ctx } = context(server([() => respond(body)]).http);
@@ -285,6 +325,23 @@ describe("fetching a docx object", () => {
       kind: "invalid",
       reason: "invalid_inflate_limit",
       sizeBytes: bomb.length,
+    });
+    const short = context(server([() => respond(bomb.subarray(0, -1))]).http, {
+      maxInflatedBytes: 50_000,
+    });
+    expect(await fetchDocxObject(URL_A, {}, short.ctx, noSleep)).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_inflate_limit",
+    });
+    const tail = new TextEncoder().encode(`PK\x05\x06${"x".repeat(70_000)}`);
+    const appended = new Uint8Array([...bomb, ...tail]);
+    const trailing = context(server([() => respond(appended)]).http, {
+      maxInflatedBytes: 50_000,
+    });
+    expect(await fetchDocxObject(URL_A, {}, trailing.ctx, noSleep)).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_inflate_limit",
+      sizeBytes: appended.length,
     });
   });
 

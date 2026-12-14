@@ -34,6 +34,8 @@ const DOCUMENTS = {
       word_count: null,
       confidence: null,
       source: "commoncrawl",
+      publication_source: "commoncrawl",
+      publication_collection: "CC-MAIN-2024-10",
       provenance_url: null,
       license: null,
       license_url: null,
@@ -48,7 +50,9 @@ const DOCUMENTS = {
       language: "en",
       word_count: 900,
       confidence: 0.9,
-      source: "dataverse",
+      source: "pmc",
+      publication_source: "dataverse",
+      publication_collection: "harvard",
       provenance_url: "https://dataverse.example/record/1",
       license: "CC-BY-4.0",
       license_url: "https://creativecommons.org/licenses/by/4.0/",
@@ -120,7 +124,8 @@ test("a /documents response parses into typed documents and facets", () => {
   expect(page.page).toBe(2);
   expect(page.documents[0]?.filename).toBeNull();
   expect(page.documents[1]).toMatchObject({
-    source: "dataverse",
+    source: "pmc",
+    publication_source: "dataverse",
     provenance_url: "https://dataverse.example/record/1",
     license: "CC-BY-4.0",
     license_url: "https://creativecommons.org/licenses/by/4.0/",
@@ -128,6 +133,17 @@ test("a /documents response parses into typed documents and facets", () => {
   });
   expect(page.facets.topics).toEqual([{ id: "finance", label: "Finance", count: 4 }]);
   expect(page.facets.sources.map((s) => s.id)).toEqual(["commoncrawl", "dataverse"]);
+});
+
+test("a /documents row from an API without the publication fields has no publication source", () => {
+  const older = DOCUMENTS.documents.map((document) =>
+    Object.fromEntries(Object.entries(document).filter(([key]) => !key.startsWith("publication_"))),
+  );
+  const page = parseDocumentsPage({ ...DOCUMENTS, documents: older });
+  expect(page.documents.map((d) => [d.source, d.publication_source])).toEqual([
+    ["commoncrawl", null],
+    ["pmc", null],
+  ]);
 });
 
 test("a /stats response parses into facets", () => {
@@ -145,6 +161,15 @@ test("responses the page cannot read are rejected at the boundary", () => {
   ).toThrow();
   expect(() =>
     parseDocumentsPage({ ...DOCUMENTS, documents: [{ ...unsourced, license: 4 }] }),
+  ).toThrow();
+  expect(() =>
+    parseDocumentsPage({ ...DOCUMENTS, documents: [{ ...unsourced, publication_source: 1 }] }),
+  ).toThrow();
+  expect(() =>
+    parseDocumentsPage({
+      ...DOCUMENTS,
+      documents: [{ ...unsourced, publication_source: { id: "zenodo" } }],
+    }),
   ).toThrow();
   expect(() => parseDocumentsPage({ ...DOCUMENTS, facets: FACETS })).toThrow();
   expect(() => parseStats({ ...FACETS, languages: [{ code: "en" }] })).toThrow();

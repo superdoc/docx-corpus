@@ -265,7 +265,9 @@ describe.skipIf(!url)("download key tables", () => {
   });
 
   test("the API role reads no capture failure details or removal reasons", async () => {
-    await api`SELECT license, provenance_url FROM captures LIMIT 1`;
+    await api`SELECT license, provenance_url FROM publishing_captures LIMIT 1`;
+    await api`SELECT source, first_attempted_at FROM captures LIMIT 1`;
+    await expect(api`SELECT license FROM captures`).rejects.toThrow(/permission denied/);
     await expect(api`SELECT error_detail FROM captures`).rejects.toThrow(/permission denied/);
     await expect(api`SELECT locator FROM captures`).rejects.toThrow(/permission denied/);
     await expect(api`SELECT reason FROM removals`).rejects.toThrow(/permission denied/);

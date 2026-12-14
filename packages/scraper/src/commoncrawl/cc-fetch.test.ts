@@ -759,6 +759,49 @@ describe("processRecord with cc-fetch results", () => {
     expect([...bucket.objects]).toEqual([`documents/${SHA}.docx`]);
   });
 
+  test("a document the Lambda trimmed is recorded with the bytes it cut and the fetched hash", async () => {
+    const bucket = fakeBucket([STAGED]);
+    const repair = { kind: "trimmed_appended_bytes", bytes: 4, fetchedSha256: "f".repeat(64) };
+    const { outcomes } = await run(WORD, { ...staged(), repair }, bucket.staging);
+    expect(outcomes).toMatchObject([
+      {
+        id: SHA,
+        status: "uploaded",
+        file_size_bytes: 1234,
+        repair: "trimmed_appended_bytes",
+        repair_bytes: 4,
+        fetched_sha256: "f".repeat(64),
+      },
+    ]);
+    expect(bucket.log).toEqual([`copy ${STAGED} documents/${SHA}.docx`, `delete ${STAGED}`]);
+  });
+
+  test("a trimmed copy of another URL's document is a duplicate row that keeps the trim", async () => {
+    const bucket = fakeBucket([STAGED]);
+    const repair = { kind: "trimmed_appended_bytes", bytes: 2, fetchedSha256: "f".repeat(64) };
+    const { outcomes } = await run(WORD, { ...staged(), repair }, bucket.staging, {
+      getDocument: async () => ({ id: SHA, source_url: "https://b.example/x.docx" }),
+    });
+    expect(outcomes).toMatchObject([
+      {
+        status: "duplicate",
+        error_message: `duplicate content of ${SHA}`,
+        file_size_bytes: 1234,
+        repair: "trimmed_appended_bytes",
+        repair_bytes: 2,
+        fetched_sha256: "f".repeat(64),
+      },
+    ]);
+    expect(bucket.log).toEqual([`delete ${STAGED}`]);
+  });
+
+  test("a document stored as fetched clears any trim an earlier capture of its row recorded", async () => {
+    const { outcomes } = await run(WORD, staged(), fakeBucket([STAGED]).staging);
+    expect(outcomes).toMatchObject([
+      { id: SHA, repair: null, repair_bytes: null, fetched_sha256: null },
+    ]);
+  });
+
   test("a document already in documents/ is recorded as uploaded, skipped, and not copied", async () => {
     const bucket = fakeBucket();
     const { outcomes, stats } = await run(

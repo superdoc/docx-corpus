@@ -82,6 +82,36 @@ describe.skipIf(!url)("a private document", () => {
     }
   });
 
+  test("extracted before its files were recorded is selected by the unrecorded target, unlike a public one", async () => {
+    const unrecorded = { unrecorded: true } as const;
+    expect(await db.getExtractionTargets(unrecorded, "", 10)).toEqual([{ id: PRIVATE_TEXT }]);
+    expect(await db.countExtractionTargets(unrecorded)).toBe(1);
+    await sql`
+      UPDATE documents SET extracted_text_sha256 = ${"a".repeat(64)},
+        extracted_json_sha256 = ${"b".repeat(64)}
+      WHERE id = ${PRIVATE_TEXT}
+    `;
+    try {
+      expect(await db.getExtractionTargets(unrecorded, "", 10)).toEqual([]);
+      expect(await db.countExtractionTargets(unrecorded)).toBe(0);
+    } finally {
+      await sql`
+        UPDATE documents SET extracted_text_sha256 = NULL, extracted_json_sha256 = NULL
+        WHERE id = ${PRIVATE_TEXT}
+      `;
+    }
+  });
+
+  test("is selected by id whatever its extraction state, and an id of no uploaded document is not", async () => {
+    const given = { ids: [PRIVATE_TEXT, PUBLIC, "f".repeat(64)] };
+    expect(await db.getExtractionTargets(given, "", 10)).toEqual([
+      { id: PUBLIC },
+      { id: PRIVATE_TEXT },
+    ]);
+    expect(await db.getExtractionTargets(given, PUBLIC, 10)).toEqual([{ id: PRIVATE_TEXT }]);
+    expect(await db.countExtractionTargets(given)).toBe(2);
+  });
+
   test("is queued for classification, and counted in totals and by type once classified", async () => {
     expect(await db.getClassificationStats()).toMatchObject({ classified: 0, pending: 2 });
     await sql`

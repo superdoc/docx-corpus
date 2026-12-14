@@ -95,6 +95,12 @@ CREATE TABLE IF NOT EXISTS documents (
     canonical_id TEXT                                  -- a retired copy's kept document (migration 024)
       CONSTRAINT documents_canonical_id_fkey REFERENCES documents(id),
     visibility TEXT NOT NULL DEFAULT 'public',         -- private: kept only under R2's private/ prefix, listed and served nowhere (migration 026)
+    publishing_sources TEXT[],                         -- sources of the publishing captures, plus commoncrawl for a legacy Common Crawl row until its stored capture is recorded; NULL until a capture is (migration 033)
+    extracted_text_sha256 TEXT,                        -- SHA-256 of the last successful extraction's text, the only text extracted/{id}.txt may serve; NULL before migration 034
+    extracted_json_sha256 TEXT,                        -- SHA-256 of that extraction's JSON, the only JSON extracted/{id}.json may serve (migration 034)
+    repair TEXT,                                       -- how corpus scrape repaired the bytes it fetched before storing or matching them (migration 035): trimmed_appended_bytes or padded_end_record; NULL when stored as fetched
+    repair_bytes INTEGER,                              -- bytes the repair cut after the zip archive, or added to complete its end record
+    fetched_sha256 TEXT,                               -- SHA-256 of the bytes as fetched, before the repair
 
     -- retired: a copy of the bytes canonical_id serves, out of the catalog (migrations 024, 032); quarantined replaces failed once the scraper writes it
     CONSTRAINT valid_status CHECK (
@@ -104,6 +110,12 @@ CREATE TABLE IF NOT EXISTS documents (
     CONSTRAINT retirement_recorded CHECK (status <> 'retired' OR canonical_id IS NOT NULL),
     CONSTRAINT canonical_is_another_document CHECK (canonical_id <> id),
     CONSTRAINT valid_visibility CHECK (visibility IN ('public', 'private')),
+    CONSTRAINT valid_repair CHECK (repair IN ('trimmed_appended_bytes', 'padded_end_record')),
+    CONSTRAINT valid_fetched_sha256 CHECK (fetched_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT document_repair_recorded CHECK (
+      (repair IS NULL) = (repair_bytes IS NULL) AND (repair IS NULL) = (fetched_sha256 IS NULL)
+      AND COALESCE(repair_bytes > 0 AND (repair <> 'padded_end_record' OR repair_bytes <= 2), true)
+    ),
     CONSTRAINT removal_recorded CHECK (
       status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)
     ),
@@ -111,6 +123,12 @@ CREATE TABLE IF NOT EXISTS documents (
     CONSTRAINT valid_served_sha256 CHECK (served_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT served_sha256_recorded CHECK (served_sha256 IS NOT NULL OR id !~ '^[0-9a-f]{64}$'),
     CONSTRAINT extracted_or_failed CHECK (extracted_at IS NULL OR extraction_error IS NULL),
+    CONSTRAINT valid_extracted_files CHECK (
+      (extracted_text_sha256 IS NULL) = (extracted_json_sha256 IS NULL)
+      AND (extracted_text_sha256 IS NULL OR extracted_at IS NOT NULL)
+      AND extracted_text_sha256 ~ '^[0-9a-f]{64}$'
+      AND extracted_json_sha256 ~ '^[0-9a-f]{64}$'
+    ),
     -- The IDs in ml/taxonomy.json (see migration 011).
     CONSTRAINT valid_document_type CHECK (
       document_type IS NULL OR document_type IN (
@@ -156,7 +174,7 @@ CREATE TABLE IF NOT EXISTS captures (
     failure_reason TEXT CONSTRAINT captures_failure_reason_fkey REFERENCES failure_reasons(code),
     error_detail TEXT,                                 -- the failure's message, the removal's reason, or a legacy message naming a document that is gone
     document_id TEXT CONSTRAINT captures_document_id_fkey REFERENCES documents(id),
-    sha256 TEXT,                                       -- SHA-256 of the bytes fetched, when known
+    sha256 TEXT,                                       -- SHA-256 of the bytes kept, when known: as fetched, or after the repair
     source_url TEXT,                                   -- where the bytes were fetched from
     url_hash BYTEA GENERATED ALWAYS AS (decode(md5(source_url), 'hex')) STORED,
     provenance_url TEXT,                               -- the page that describes the item, when the source has one
@@ -173,6 +191,9 @@ CREATE TABLE IF NOT EXISTS captures (
     first_attempted_at TIMESTAMPTZ,
     last_attempted_at TIMESTAMPTZ,
     attempts INTEGER NOT NULL DEFAULT 0,               -- 0 for skipped, which is never fetched
+    repair TEXT,                                       -- how the bytes fetched were repaired before storing or matching them (migration 035): trimmed_appended_bytes or padded_end_record; NULL when stored as fetched
+    repair_bytes BIGINT,                               -- bytes the repair cut after the zip archive, or added to complete its end record
+    fetched_sha256 TEXT,                               -- SHA-256 of the bytes as fetched, before the repair
     CONSTRAINT one_capture_per_document
       UNIQUE NULLS NOT DISTINCT (source, collection, item_key, document_id),
     CONSTRAINT valid_capture_source CHECK (source ~ '^[a-z][a-z0-9-]{0,39}$'),
@@ -211,7 +232,13 @@ CREATE TABLE IF NOT EXISTS captures (
       )
     ),
     CONSTRAINT valid_cdx_digest CHECK (cdx_digest ~ '^[A-Z2-7]{32}$'),
-    CONSTRAINT valid_capture_counts CHECK (LEAST(file_size_bytes, attempts) >= 0)
+    CONSTRAINT valid_capture_counts CHECK (LEAST(file_size_bytes, attempts) >= 0),
+    CONSTRAINT valid_capture_repair CHECK (repair IN ('trimmed_appended_bytes', 'padded_end_record')),
+    CONSTRAINT valid_capture_fetched_sha256 CHECK (fetched_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT capture_repair_recorded CHECK (
+      (repair IS NULL) = (repair_bytes IS NULL) AND (repair IS NULL) = (fetched_sha256 IS NULL)
+      AND COALESCE(repair_bytes > 0 AND (repair <> 'padded_end_record' OR repair_bytes <= 2), true)
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_captures_url_hash ON captures (url_hash);
@@ -260,11 +287,26 @@ CREATE TABLE IF NOT EXISTS source_collections (
     CONSTRAINT completed_has_no_cursor CHECK (completed_at IS NULL OR cursor IS NULL)
 );
 
+-- The captures that may publish their document (migration 033): publishable,
+-- stored or duplicate, and not taken down by a URL or item removal.
+CREATE OR REPLACE VIEW publishing_captures AS
+SELECT c.id, c.source, c.collection, c.item_key, c.document_id, c.provenance_url, c.license,
+       c.first_attempted_at
+FROM captures c
+WHERE c.publishable AND c.outcome IN ('stored', 'duplicate')
+  AND NOT EXISTS (
+    SELECT FROM removals r
+    WHERE r.match = 'url' AND r.url_hash = c.url_hash AND r.value = c.source_url
+  )
+  AND NOT EXISTS (
+    SELECT FROM removals r
+    WHERE r.match = 'item' AND r.source = c.source AND r.value = c.item_key
+  );
+
 -- The uploaded documents that may be published (migration 025): at least one
--- stored or duplicate capture of the file is publishable and none of its
--- content, URL or item was taken down. documents.visibility keeps its answer
--- for the readers (migration 026). A document without captures, as every one
--- is until the backfill runs, is not in it.
+-- publishing capture, and none of the content taken down. documents.visibility
+-- keeps its answer for the readers (migration 026). A document without
+-- captures, as every one is until the backfill runs, is not in it.
 CREATE OR REPLACE VIEW publishable_documents AS
 SELECT d.id FROM documents d
 WHERE d.status = 'uploaded'
@@ -272,15 +314,7 @@ WHERE d.status = 'uploaded'
     SELECT FROM removals r
     WHERE r.match = 'content' AND r.source IS NULL AND r.value IN (d.id, d.served_sha256)
   )
-  AND EXISTS (
-    SELECT FROM captures c
-    WHERE c.document_id = d.id AND c.publishable AND c.outcome IN ('stored', 'duplicate')
-      AND NOT EXISTS (
-        SELECT FROM removals r
-        WHERE (r.match = 'url' AND r.url_hash = c.url_hash AND r.value = c.source_url)
-           OR (r.match = 'item' AND r.source = c.source AND r.value = c.item_key)
-      )
-  );
+  AND EXISTS (SELECT FROM publishing_captures c WHERE c.document_id = d.id);
 
 -- Inserting a removal, or a capture a removal already covers, makes private
 -- every public document it covers that is no longer publishable (migration
@@ -357,6 +391,115 @@ CREATE OR REPLACE TRIGGER unpublish_removed_captures
 CREATE OR REPLACE TRIGGER unpublish_updated_captures
   AFTER UPDATE ON captures REFERENCING NEW TABLE AS new_captures
   FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_captures();
+
+-- Writing captures, or URL and item removals, sets publishing_sources on the
+-- documents they cover (migration 033).
+CREATE OR REPLACE FUNCTION refresh_publishing_sources(ids TEXT[]) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM FROM documents d JOIN unnest(ids) AS t(id) ON t.id = d.id
+  ORDER BY d.id FOR NO KEY UPDATE OF d;
+  UPDATE documents d SET publishing_sources = fresh.sources
+  FROM (
+    SELECT doc.id, ARRAY(
+      SELECT c.source FROM publishing_captures c WHERE c.document_id = doc.id
+      UNION
+      SELECT 'commoncrawl'
+      WHERE position('/' in doc.crawl_id) = 0
+        AND NOT EXISTS (
+          SELECT FROM captures s WHERE s.document_id = doc.id AND s.outcome = 'stored'
+        )
+      ORDER BY 1
+    ) AS sources
+    FROM documents doc JOIN (SELECT DISTINCT unnest(ids) AS id) t ON t.id = doc.id
+  ) fresh
+  WHERE d.id = fresh.id AND d.publishing_sources IS DISTINCT FROM fresh.sources;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION refresh_inserted_capture_sources() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM refresh_publishing_sources(ARRAY(
+    SELECT DISTINCT document_id FROM new_captures WHERE document_id IS NOT NULL
+  ));
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION refresh_updated_capture_sources() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM refresh_publishing_sources(ARRAY(
+    SELECT document_id FROM new_captures WHERE document_id IS NOT NULL
+    UNION
+    SELECT document_id FROM old_captures WHERE document_id IS NOT NULL
+  ));
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION refresh_deleted_capture_sources() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM refresh_publishing_sources(ARRAY(
+    SELECT DISTINCT document_id FROM old_captures WHERE document_id IS NOT NULL
+  ));
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION refresh_inserted_removal_sources() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM refresh_publishing_sources(ARRAY(
+    SELECT c.document_id FROM new_removals r
+    JOIN captures c ON c.url_hash = r.url_hash AND c.source_url = r.value
+    WHERE r.match = 'url' AND c.document_id IS NOT NULL
+    UNION
+    SELECT c.document_id FROM new_removals r
+    JOIN captures c ON c.source = r.source AND c.item_key = r.value
+    WHERE r.match = 'item' AND c.document_id IS NOT NULL
+  ));
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION refresh_deleted_removal_sources() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM refresh_publishing_sources(ARRAY(
+    SELECT c.document_id FROM old_removals r
+    JOIN captures c ON c.url_hash = r.url_hash AND c.source_url = r.value
+    WHERE r.match = 'url' AND c.document_id IS NOT NULL
+    UNION
+    SELECT c.document_id FROM old_removals r
+    JOIN captures c ON c.source = r.source AND c.item_key = r.value
+    WHERE r.match = 'item' AND c.document_id IS NOT NULL
+  ));
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE TRIGGER refresh_inserted_capture_sources
+  AFTER INSERT ON captures REFERENCING NEW TABLE AS new_captures
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_inserted_capture_sources();
+
+CREATE OR REPLACE TRIGGER refresh_updated_capture_sources
+  AFTER UPDATE ON captures REFERENCING OLD TABLE AS old_captures NEW TABLE AS new_captures
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_updated_capture_sources();
+
+CREATE OR REPLACE TRIGGER refresh_deleted_capture_sources
+  AFTER DELETE ON captures REFERENCING OLD TABLE AS old_captures
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_deleted_capture_sources();
+
+CREATE OR REPLACE TRIGGER refresh_inserted_removal_sources
+  AFTER INSERT ON removals REFERENCING NEW TABLE AS new_removals
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_inserted_removal_sources();
+
+CREATE OR REPLACE TRIGGER refresh_deleted_removal_sources
+  AFTER DELETE ON removals REFERENCING OLD TABLE AS old_removals
+  FOR EACH STATEMENT EXECUTE FUNCTION refresh_deleted_removal_sources();
 
 -- Each uploaded document's latest extraction, written by `corpus extract`, which
 -- also copies the counts, language and extractor to documents. Facets are NULL

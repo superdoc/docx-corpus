@@ -131,6 +131,67 @@ describe("cc-fetch", () => {
     expect(first(results)).toMatchObject({ contentDisposition: 'attachment; filename="a.docx"' });
   });
 
+  test("stages a docx a website sent with bytes after it as the trimmed file, and says so", async () => {
+    const served = new Uint8Array([...DOCX, ...new TextEncoder().encode("\n<!-- footer -->\n")]);
+    const { deps, calls } = fakeDeps({ getRange: async () => gzippedWarc(served) });
+    const sha256 = await computeHash(DOCX);
+    const { results } = await run(deps);
+    expect(results).toEqual([
+      {
+        url: record().url,
+        status: "staged",
+        sha256,
+        sizeBytes: DOCX.length,
+        repair: {
+          kind: "trimmed_appended_bytes",
+          bytes: served.length - DOCX.length,
+          fetchedSha256: await computeHash(served),
+        },
+        stagingKey: first(calls.puts).key,
+      },
+    ]);
+    expect(first(calls.puts).body).toEqual(DOCX);
+    expect(parseCcFetchResult(JSON.parse(JSON.stringify(first(results))))).toEqual(first(results));
+  });
+
+  test("stages a docx a server sent 1 byte short of its end record as the completed file", async () => {
+    const short = DOCX.subarray(0, -1);
+    const { deps, calls } = fakeDeps({ getRange: async () => gzippedWarc(short) });
+    expect(first((await run(deps)).results)).toMatchObject({
+      status: "staged",
+      sha256: await computeHash(DOCX),
+      sizeBytes: DOCX.length,
+      repair: { kind: "padded_end_record", bytes: 1, fetchedSha256: await computeHash(short) },
+    });
+    expect(first(calls.puts).body).toEqual(DOCX);
+  });
+
+  test("checks R2 for the trimmed file's key and reports the trim on a file it already has", async () => {
+    const served = new Uint8Array([...DOCX, 0, 0, 0]);
+    const asked: string[] = [];
+    const { deps, calls } = fakeDeps({
+      getRange: async () => gzippedWarc(served),
+      exists: async (key) => {
+        asked.push(key);
+        return true;
+      },
+    });
+    const sha256 = await computeHash(DOCX);
+    expect(first((await run(deps)).results)).toEqual({
+      url: record().url,
+      status: "exists",
+      sha256,
+      sizeBytes: DOCX.length,
+      repair: {
+        kind: "trimmed_appended_bytes",
+        bytes: 3,
+        fetchedSha256: await computeHash(served),
+      },
+    });
+    expect(asked).toEqual([`documents/${sha256}.docx`]);
+    expect(calls.puts).toEqual([]);
+  });
+
   test("does not upload a document R2 already has", async () => {
     const { deps, calls } = fakeDeps({ exists: async () => true });
     const { results } = await run(deps);

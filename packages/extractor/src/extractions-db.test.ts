@@ -45,6 +45,8 @@ function success(extractor: string, words: number): SuccessfulExtraction {
     language_confidence: 0.9,
     facets: { ...NO_FACETS, has_tracked_changes: true },
     doc_props: { title: "A title" },
+    text_sha256: "1".repeat(64),
+    json_sha256: "2".repeat(64),
   };
 }
 
@@ -235,6 +237,40 @@ describe.skipIf(!url)("extractions", () => {
       language: "en",
       extraction_error: null,
     });
+  });
+
+  test("the document names the text and JSON of its last successful extraction, and keeps them after an error", async () => {
+    const committed = async () =>
+      (await db.committedExtractions(["doc", "missing"])).get("doc") ?? null;
+    expect(await committed()).toBeNull();
+
+    await db.recordExtraction(success("docxir/1.0.0", 3));
+    expect(await committed()).toEqual({ text: "1".repeat(64), json: "2".repeat(64) });
+
+    await db.recordExtraction({
+      ...success("docxir/1.1.0", 4),
+      text_sha256: "3".repeat(64),
+      json_sha256: "4".repeat(64),
+    });
+    await db.recordExtractionError(failure("docxir/1.2.0", "boom"));
+    expect(await committed()).toEqual({ text: "3".repeat(64), json: "4".repeat(64) });
+  });
+
+  test("the constraints reject a text hash without a JSON hash, one that is not a SHA-256, and hashes without an extraction", async () => {
+    const H = "5".repeat(64);
+    for (const [extracted, text, json] of [
+      [true, H, null],
+      [true, "not a hash", H],
+      [false, H, H],
+    ] as const) {
+      await expect(
+        sql`
+          UPDATE documents SET extracted_at = ${extracted ? new Date() : null},
+            extracted_text_sha256 = ${text}, extracted_json_sha256 = ${json}
+          WHERE id = 'doc'
+        `.then(() => "updated"),
+      ).rejects.toThrow("valid_extracted_files");
+    }
   });
 
   test("an undetected language is NULL in extractions and unknown in documents", async () => {

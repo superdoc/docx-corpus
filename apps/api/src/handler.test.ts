@@ -10,7 +10,7 @@ import {
   verifyDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
 import { parseDocumentsPage, parseStats } from "@docx-corpus/site/browse-api";
-import { DOCUMENT_SOURCE_SQL } from "@docx-corpus/shared/document-source";
+import { publishedBySql } from "@docx-corpus/shared/document-source";
 import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
 import { applyWorkerRoles, testDatabaseUrl } from "@docx-corpus/shared/test-database";
@@ -161,12 +161,12 @@ describe("query parameter validation", () => {
     expect(res.status).toBe(200);
     const list = calls.find((c) => c.text.includes("OFFSET"));
     expect(list?.params).toEqual(["legal", "general", "en", "dataverse", 0.8, 10, 20]);
-    expect(list?.text).toContain(`${DOCUMENT_SOURCE_SQL} = $4`);
+    expect(list?.text).toContain(publishedBySql("documents", "$4"));
   });
 
   test("the sources facet counts every source the other filters allow", async () => {
     const { query, calls } = fakeQuery((text) =>
-      text.includes(`${DOCUMENT_SOURCE_SQL} AS id`)
+      text.includes("unnest(publishing.sources)")
         ? [
             { id: "commoncrawl", count: 5 },
             { id: "dataverse", count: 2 },
@@ -177,7 +177,7 @@ describe("query parameter validation", () => {
       request("/documents?type=legal&source=dataverse"),
       deps({ query }),
     );
-    const facet = calls.find((c) => c.text.includes(`${DOCUMENT_SOURCE_SQL} AS id`));
+    const facet = calls.find((c) => c.text.includes("unnest(publishing.sources)"));
     expect(facet?.params).toEqual(["legal"]);
     expect(record((await jsonBody(res)).facets).sources).toEqual([
       { id: "commoncrawl", count: 5 },
@@ -236,7 +236,7 @@ describe("/manifest", () => {
   test("filters by source", async () => {
     const { query, calls } = fakeQuery();
     await (await handleRequest(request("/manifest?source=dataverse"), deps({ query }))).text();
-    expect(calls[0]?.text).toContain(`${DOCUMENT_SOURCE_SQL} = $1`);
+    expect(calls[0]?.text).toContain(publishedBySql("documents", "$1"));
     expect(calls[0]?.params).toEqual(["dataverse", "", 50_000]);
   });
 
@@ -742,7 +742,7 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
     }
   });
 
-  test("/documents gives each document's source and the license its source declared", async () => {
+  test("/documents gives each document's source and the license its publishing capture declared", async () => {
     const legacy = "1".repeat(64);
     const dataverse = "2".repeat(64);
     const crawled = "3".repeat(64);
@@ -772,22 +772,26 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
       const fields = records(body.documents).map((d) => [
         d.id,
         d.source,
+        d.publication_source,
+        d.publication_collection,
         d.provenance_url,
         d.license,
         d.license_url,
         d.attribution,
       ]);
       expect(fields).toEqual([
-        [legacy, "commoncrawl", null, null, null, null],
+        [legacy, "commoncrawl", "commoncrawl", "CC-MAIN-2024-10", null, null, null, null],
         [
           dataverse,
           "dataverse",
+          "dataverse",
+          "harvard",
           "https://dataverse.example/a",
           "CC-BY-4.0",
           "https://creativecommons.org/licenses/by/4.0/",
           "A. Author",
         ],
-        [crawled, "commoncrawl", null, null, null, null],
+        [crawled, "commoncrawl", "commoncrawl", "CC-MAIN-2024-10", null, null, null, null],
       ]);
       expect(record(body.facets).sources).toEqual([
         { id: "commoncrawl", count: 2 },
@@ -812,6 +816,120 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
       const ids = [legacy, dataverse, crawled];
       await sql`DELETE FROM captures WHERE document_id IN ${sql(ids)}`;
       await sql`DELETE FROM documents WHERE id IN ${sql(ids)}`;
+    }
+  });
+
+  test("a document found privately in PubMed Central is published, licensed and found through Zenodo", async () => {
+    const id = "5".repeat(64);
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, language,
+                             classification_confidence, served_sha256, visibility)
+      VALUES (${id}, 'https://pmc.example/a.docx', 'pmc/oa', 'uploaded', 'reports', 'en', 0.35,
+              ${id}, 'private')
+    `;
+    await sql`
+      INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256,
+                            provenance_url, license, publishable, first_attempted_at) VALUES
+        ('pmc', 'oa', 'PMC1', 'stored', ${id}, ${id}, 'https://pmc.example/PMC1',
+         '{"id": null}', false, '2026-01-01'),
+        ('dataverse', 'harvard', 'doi:10.1/early', 'duplicate', ${id}, NULL,
+         'https://dataverse.example/early', '{"id": null}', true, '2026-01-02'),
+        ('zenodo', 'records', '42', 'duplicate', ${id}, NULL, 'https://zenodo.example/42',
+         '{"id": "CC-BY-4.0", "url": "https://creativecommons.org/licenses/by/4.0/"}', true,
+         '2026-02-01'),
+        ('archive-org', 'texts', 'late', 'duplicate', ${id}, NULL, 'https://archive.example/late',
+         '{"id": "CC0-1.0"}', true, '2026-03-01')
+    `;
+    await sql`UPDATE documents SET visibility = 'public' WHERE id = ${id}`;
+    const fields = async (path: string) =>
+      records((await jsonBody(await get(path))).documents)
+        .filter((d) => d.id === id)
+        .map((d) => [d.source, d.publication_source, d.license, d.provenance_url]);
+    try {
+      expect(await fields("/documents?type=reports")).toEqual([
+        ["pmc", "zenodo", "CC-BY-4.0", "https://zenodo.example/42"],
+      ]);
+      for (const source of ["zenodo", "dataverse", "archive-org"]) {
+        expect(await fields(`/documents?source=${source}`)).toHaveLength(1);
+        expect(await (await get(`/manifest?source=${source}`)).text()).toContain(id);
+      }
+      expect(await fields("/documents?source=pmc")).toEqual([]);
+      expect(await (await get("/manifest?source=pmc")).text()).not.toContain(id);
+      const facets = record((await jsonBody(await get("/documents?type=reports"))).facets);
+      expect(facets.sources).toEqual(
+        expect.arrayContaining([
+          { id: "archive-org", count: 1 },
+          { id: "dataverse", count: 1 },
+          { id: "zenodo", count: 1 },
+        ]),
+      );
+      expect(records(facets.sources).map((f) => f.id)).not.toContain("pmc");
+
+      await sql`
+        INSERT INTO removals (match, source, value, reason) VALUES ('item', 'zenodo', '42', 'test')
+      `;
+      expect(await fields("/documents?type=reports")).toEqual([
+        ["pmc", "archive-org", "CC0-1.0", "https://archive.example/late"],
+      ]);
+      expect(await fields("/documents?source=zenodo")).toEqual([]);
+
+      await sql`DELETE FROM captures WHERE document_id = ${id} AND source = 'archive-org'`;
+      expect(await fields("/documents?type=reports")).toEqual([
+        ["pmc", "dataverse", null, "https://dataverse.example/early"],
+      ]);
+    } finally {
+      await sql`DELETE FROM removals WHERE source = 'zenodo' AND value = '42'`;
+      await sql`DELETE FROM captures WHERE document_id = ${id}`;
+      await sql`DELETE FROM documents WHERE id = ${id}`;
+    }
+  });
+
+  test("a PubMed Central run stopped before recording its capture never names PubMed Central as a publisher", async () => {
+    const id = "6".repeat(64);
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, language,
+                             classification_confidence, served_sha256, visibility, discovered_at)
+      VALUES (${id}, 'https://pmc.example/b.docx', 'pmc/oa', 'uploaded', 'reports', 'en', 0.35,
+              ${id}, 'private', '2026-01-01')
+    `;
+    await sql`
+      INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256,
+                            provenance_url, license, publishable, first_attempted_at) VALUES
+        ('pmc', 'oa', 'PMC2', 'duplicate', ${id}, NULL, 'https://pmc.example/PMC2',
+         '{"id": null}', false, '2026-01-02'),
+        ('zenodo', 'records', '43', 'duplicate', ${id}, NULL, 'https://zenodo.example/43',
+         '{"id": "CC-BY-4.0", "url": "https://creativecommons.org/licenses/by/4.0/"}', true,
+         '2026-01-03'),
+        ('dataverse', 'harvard', 'doi:10.1/later', 'duplicate', ${id}, NULL,
+         'https://dataverse.example/later', '{"id": null}', true, '2026-01-04')
+    `;
+    await sql`UPDATE documents SET visibility = 'public' WHERE id = ${id}`;
+    const fields = async (path: string) =>
+      records((await jsonBody(await get(path))).documents)
+        .filter((d) => d.id === id)
+        .map((d) => [d.source, d.publication_source, d.publication_collection, d.license]);
+    try {
+      const stored: unknown = await sql`SELECT publishing_sources FROM documents WHERE id = ${id}`;
+      expect(stored).toEqual([{ publishing_sources: ["dataverse", "zenodo"] }]);
+      expect(await fields("/documents?type=reports")).toEqual([
+        ["pmc", "zenodo", "records", "CC-BY-4.0"],
+      ]);
+      expect(await fields("/documents?source=zenodo")).toHaveLength(1);
+      expect(await fields("/documents?source=pmc")).toEqual([]);
+      expect(await (await get("/manifest?source=pmc")).text()).not.toContain(id);
+      const facets = record((await jsonBody(await get("/documents?type=reports"))).facets);
+      expect(records(facets.sources).map((f) => f.id)).not.toContain("pmc");
+
+      await sql`
+        INSERT INTO removals (match, source, value, reason) VALUES ('item', 'zenodo', '43', 'test')
+      `;
+      expect(await fields("/documents?type=reports")).toEqual([
+        ["pmc", "dataverse", "harvard", null],
+      ]);
+    } finally {
+      await sql`DELETE FROM removals WHERE source = 'zenodo' AND value = '43'`;
+      await sql`DELETE FROM captures WHERE document_id = ${id}`;
+      await sql`DELETE FROM documents WHERE id = ${id}`;
     }
   });
 

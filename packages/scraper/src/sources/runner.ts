@@ -1,4 +1,5 @@
 import {
+  ExtractionMissing,
   isTransientDbError,
   publish,
   type PublicationRetry,
@@ -15,6 +16,7 @@ import {
   type DocumentPromotions,
   isSettled,
   type PriorCapture,
+  type PriorCaptures,
   storedPublicly,
 } from "./capture-store";
 import {
@@ -26,6 +28,7 @@ import {
   type SourceAdapter,
   type SourceContext,
   type SourceStorage,
+  type UrlSkip,
 } from "./types";
 
 export interface RunOptions {
@@ -70,6 +73,24 @@ function shouldFetch(here: PriorCapture | undefined, retryFailed: boolean): bool
   return here.outcome === "interrupted" || (retryFailed && here.retryable);
 }
 
+export type NextStep = "fetch" | "leave" | "captured elsewhere";
+
+export function nextStep(
+  prior: PriorCaptures,
+  itemKey: string,
+  urlSkip: UrlSkip,
+  retryFailed: boolean,
+): NextStep {
+  const here = prior.here.get(itemKey);
+  if (!shouldFetch(here, retryFailed)) return "leave";
+  const unseen = here === undefined || here.outcome === "skipped";
+  const elsewhere = prior.elsewhere.get(itemKey);
+  if (urlSkip === "source" && unseen && elsewhere && isSettled(elsewhere.outcome)) {
+    return "captured elsewhere";
+  }
+  return "fetch";
+}
+
 interface Pooled<R> {
   results: R[];
   errors: unknown[];
@@ -95,7 +116,7 @@ export class PublicationFailed extends Error {
     cause: unknown,
   ) {
     super(
-      `could not publish the files of ${ids.join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\` once R2 answers`,
+      `could not publish the files of ${ids.join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\`${cause instanceof ExtractionMissing ? "" : " once R2 answers"}`,
       { cause },
     );
   }
@@ -103,7 +124,7 @@ export class PublicationFailed extends Error {
 
 interface Publisher {
   storage: SourceStorage;
-  promotions: Pick<DocumentPromotions, "isPublic">;
+  promotions: Pick<DocumentPromotions, "isPublic" | "committedExtraction" | "committedPublication">;
   storeGuard: RetryGuard;
   retry?: Partial<PublicationRetry>;
 }
@@ -115,14 +136,20 @@ async function publishKept(
   for (const [i, id] of ids.entries()) {
     let state: PublicationState;
     try {
-      ({ state } = await publish(id, promotionCopies(id), {
-        db: promotions,
-        storage: {
-          copy: (from, to) => storeGuard.run(() => storage.copy(from, to)),
-          delete: (key) => storeGuard.run(() => storage.delete(key)),
+      const extraction = await promotions.committedExtraction(id);
+      ({ state } = await publish(
+        id,
+        promotionCopies(id, extraction),
+        {
+          db: promotions,
+          storage: {
+            copy: (from, to) => storeGuard.run(() => storage.copy(from, to)),
+            delete: (key) => storeGuard.run(() => storage.delete(key)),
+          },
+          ...(retry === undefined ? {} : { retry }),
         },
-        ...(retry === undefined ? {} : { retry }),
-      }));
+        extraction,
+      ));
     } catch (err) {
       throw new PublicationFailed(ids.slice(i), err);
     }
@@ -248,8 +275,8 @@ async function collectionRun<L extends Locator>(
       case "docx":
         break;
     }
-    const { sha256, sizeBytes } = outcome;
-    const found = { ...row, sha256, sizeBytes };
+    const { sha256, sizeBytes, repair } = outcome;
+    const found = { ...row, sha256, sizeBytes, ...(repair === undefined ? {} : { repair }) };
     const unrecorded = (err: unknown): CaptureWrite => {
       if (!isTransientDbError(err)) throw err;
       const detail = err instanceof Error ? err.message : String(err);
@@ -345,11 +372,9 @@ async function collectionRun<L extends Locator>(
       const writes: CaptureWrite[] = [];
       const todo: Candidate<L>[] = [];
       for (const candidate of candidates) {
-        const here = prior.here.get(candidate.itemKey);
-        if (!shouldFetch(here, retryFailed)) continue;
-        const unseen = here === undefined || here.outcome === "skipped";
-        const elsewhere = prior.elsewhere.get(candidate.itemKey);
-        if (adapter.urlSkip === "source" && unseen && elsewhere && isSettled(elsewhere.outcome)) {
+        const step = nextStep(prior, candidate.itemKey, adapter.urlSkip, retryFailed);
+        if (step === "leave") continue;
+        if (step === "captured elsewhere") {
           writes.push({
             ...base(candidate),
             outcome: "skipped",

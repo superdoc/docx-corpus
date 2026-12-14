@@ -382,6 +382,36 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       });
     });
 
+    test("records a capture's repair and the fetched hash, and clears them when replaced", async () => {
+      await legacyDocument(hex("a"), "uploaded");
+      const repaired = async () =>
+        rows(
+          "trim",
+          {
+            repair: nullable(text),
+            repair_bytes: nullable(integer),
+            fetched_sha256: nullable(text),
+          },
+          await db`SELECT repair, repair_bytes::int, fetched_sha256 FROM captures`,
+        );
+      await store.recordCaptures([
+        write({
+          outcome: "interrupted",
+          failureReason: "store_failed",
+          sha256: hex("a"),
+          sizeBytes: 9,
+          repair: { kind: "trimmed_appended_bytes", bytes: 4, fetchedSha256: hex("f") },
+        }),
+      ]);
+      expect(await repaired()).toEqual([
+        { repair: "trimmed_appended_bytes", repair_bytes: 4, fetched_sha256: hex("f") },
+      ]);
+      await store.recordCaptures([stored(hex("a"))]);
+      expect(await repaired()).toEqual([
+        { repair: null, repair_bytes: null, fetched_sha256: null },
+      ]);
+    });
+
     test("stores again a file a legacy row never stored, but never one removed, quarantined or retired", async () => {
       const ids = {
         failed: hex("1"),

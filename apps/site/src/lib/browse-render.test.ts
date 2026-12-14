@@ -27,6 +27,7 @@ const DOC: BrowseDocument = {
   language: "",
   confidence: 0.65,
   source: "commoncrawl",
+  publication_source: "commoncrawl",
   provenance_url: null,
   license: null,
   license_url: null,
@@ -37,6 +38,7 @@ const LICENSED: BrowseDocument = {
   ...DOC,
   filename: "grant.docx",
   source: "dataverse",
+  publication_source: "dataverse",
   provenance_url: "https://dataverse.example/record?id=1&v=2",
   license: "CC-BY-4.0 AND MIT",
   license_url: "https://creativecommons.org/licenses/by/4.0/",
@@ -86,7 +88,7 @@ test("a row's second line names its source, its license and its hash", () => {
   expect(rowHtml(LICENSED)).toContain(
     '<div class="fhash">Dataverse · CC BY 4.0 AND MIT · 01234567...cdef</div>',
   );
-  const hostile = rowHtml({ ...DOC, source: "<i>src</i>", license: "<b>MIT</b>" });
+  const hostile = rowHtml({ ...DOC, publication_source: "<i>src</i>", license: "<b>MIT</b>" });
   expect(hostile).toContain("&lt;i&gt;src&lt;/i&gt; · &lt;b&gt;MIT&lt;/b&gt;");
   expect(hostile).not.toContain("<i>");
   expect(hostile).not.toContain("<b>");
@@ -104,15 +106,40 @@ test("the preview names the source and links the license and the original record
   );
 });
 
+test("a row and the preview name the source that publishes the document, and the preview where it was found", () => {
+  const republished = {
+    ...LICENSED,
+    source: "pmc",
+    publication_source: "zenodo",
+    license: "CC-BY-4.0",
+    provenance_url: "https://zenodo.example/records/42",
+  };
+  expect(rowHtml(republished)).toContain(
+    '<div class="fhash">Zenodo · CC BY 4.0 · 01234567...cdef</div>',
+  );
+  expect(previewMetaHtml(republished)).toBe(
+    'Zenodo · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> · <a href="https://zenodo.example/records/42" target="_blank" rel="noopener">Original record ↗</a> · First found in PubMed Central',
+  );
+  expect(rowHtml({ ...DOC, publication_source: null })).toContain(
+    '<div class="fhash">Common Crawl · ',
+  );
+  expect(previewMetaHtml({ ...DOC, publication_source: null })).toBe(
+    'Common Crawl · <span class="license-none">No license recorded</span>',
+  );
+});
+
 test("the preview links only web URLs and escapes what it shows", () => {
   const html = previewMetaHtml({
     ...LICENSED,
-    source: '"><script>',
+    publication_source: '"><script>',
+    source: "<b>found</b>",
     license: "<b>MIT</b>",
     license_url: "javascript:alert(1)",
     provenance_url: "not a url",
   });
-  expect(html).toBe("&quot;&gt;&lt;script&gt; · &lt;b&gt;MIT&lt;/b&gt;");
+  expect(html).toBe(
+    "&quot;&gt;&lt;script&gt; · &lt;b&gt;MIT&lt;/b&gt; · First found in &lt;b&gt;found&lt;/b&gt;",
+  );
 });
 
 test("the source filter appears only when there are at least two sources to choose from", () => {

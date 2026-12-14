@@ -83,6 +83,35 @@ describe("httpsSource", () => {
     expect(writes).toEqual([`documents/${sha256}.docx`]);
   });
 
+  test("saves a docx sent with bytes after it as the trimmed file, under the trimmed file's hash", async () => {
+    const served = new Uint8Array([...DOCX, 13, 10]);
+    const saved: Uint8Array[] = [];
+    const source = httpsSource(
+      {
+        writeIfNotExists: async (_key, content) => {
+          saved.push(content);
+          return true;
+        },
+      },
+      1,
+      async () => ({ content: served, contentLength: served.length }),
+    );
+    const fetched = await source.fetch(record, { crawlId: "C" });
+    expect(fetched).toMatchObject({
+      kind: "docx",
+      sha256: await computeHash(DOCX),
+      sizeBytes: DOCX.length,
+      repair: {
+        kind: "trimmed_appended_bytes",
+        bytes: 2,
+        fetchedSha256: await computeHash(served),
+      },
+    });
+    if (fetched.kind !== "docx") throw new Error(`expected a docx, got ${fetched.kind}`);
+    await fetched.save();
+    expect(saved).toEqual([DOCX]);
+  });
+
   test("reports a body that is not a docx with the validator's error", async () => {
     const body = new TextEncoder().encode("<html>not found</html>");
     const source = httpsSource({ writeIfNotExists: async () => true }, 1, async () => ({

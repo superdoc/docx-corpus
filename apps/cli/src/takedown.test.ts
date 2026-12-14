@@ -16,6 +16,11 @@ import { publicUrl } from "@docx-corpus/shared/storage/keys";
 
 const URL_A = "https://a.example/1.docx";
 const URL_B = "https://b.example/1.docx";
+const KEPT_HASH = "9".repeat(64);
+const keptExtraction = (id: string) => [
+  `list private/extracted/${id}/`,
+  `delete private/extracted/${id}/${KEPT_HASH}.txt`,
+];
 
 function fakeDeps(
   plan: TakedownPlan,
@@ -57,6 +62,10 @@ function fakeDeps(
         copy: async (from, to) => {
           calls.push(`copy ${from} ${to}`);
           return true;
+        },
+        async *list(prefix) {
+          calls.push(`list ${prefix}`);
+          yield { key: `${prefix}${KEPT_HASH}.txt`, modified: 1, etag: '"1"' };
         },
       };
     },
@@ -117,6 +126,8 @@ describe("corpus takedown", () => {
       `  url  ${URL_B}`,
       "  item  pmc:PMC1",
       ...keys.map((k) => `  ${k}`),
+      "  private/extracted/clean/",
+      "  private/extracted/raw/",
     ]) {
       expect(output).toContain(line);
     }
@@ -134,6 +145,9 @@ describe("corpus takedown", () => {
     await runTakedown(["--url", URL_A, "--reason", "Owner request"], deps);
     expect(calls).toEqual(["preview dup-1,raw (Owner request)", "close"]);
     expect(output.slice(output.indexOf(`  ${keys.at(-1)}`) + 1)).toEqual([
+      "Kept extractions to delete, every file under (2):",
+      "  private/extracted/clean/",
+      "  private/extracted/raw/",
       "Public files of other documents it makes private, to keep privately (3):",
       "  documents/kept.docx",
       "  extracted/kept.txt",
@@ -151,11 +165,13 @@ describe("corpus takedown", () => {
     expect(calls).toEqual([
       "mark dup-1,raw (Owner request) 3 URLs",
       ...keys.map((k) => `delete ${k}`),
+      ...keptExtraction("clean"),
+      ...keptExtraction("raw"),
       "manifest",
       "close",
     ]);
     expect(output).toContain(
-      "Marked 2 rows removed, recorded 3 new removals and deleted 12 files.",
+      "Marked 2 rows removed, recorded 3 new removals and deleted 14 files.",
     );
     expect(output).toContain("Rewrote manifest.txt with 41 documents.");
     expect(output.slice(output.indexOf("Purge these URLs from the CDN cache:") + 1, -1)).toEqual([
@@ -177,6 +193,8 @@ describe("corpus takedown", () => {
     expect(calls).toEqual([
       "mark dup-1,raw (Owner request) 3 URLs",
       ...keys.map((k) => `delete ${k}`),
+      ...keptExtraction("clean"),
+      ...keptExtraction("raw"),
       ...parts.flatMap((part) => {
         const key = part.replace("{id}", "kept");
         return [
@@ -259,12 +277,18 @@ describe("corpus takedown", () => {
     await runTakedown(["--sweep"], deps);
     expect(calls).toEqual(["close"]);
     for (const key of filesOf("gone")) expect(output).toContain(`  ${key}`);
+    expect(output).toContain("  private/extracted/gone/");
   });
 
   test("--sweep --delete deletes the files of removed documents and changes no rows", async () => {
     const { deps, calls, output } = fakeDeps(plan);
     await runTakedown(["--sweep", "--delete"], deps);
-    expect(calls).toEqual([...filesOf("gone").map((key) => `delete ${key}`), "close"]);
+    expect(calls).toEqual([
+      ...filesOf("gone").map((key) => `delete ${key}`),
+      ...keptExtraction("gone"),
+      "close",
+    ]);
+    expect(output).toContain("Deleted 7 files.");
     expect(output.slice(output.indexOf("Purge these URLs from the CDN cache:") + 1)).toEqual(
       ["documents/gone.docx", "extracted/gone.txt", "extracted/gone.json"].map(
         (key) => `  ${publicUrl(key)}`,

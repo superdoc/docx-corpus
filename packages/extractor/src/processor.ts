@@ -23,7 +23,7 @@ import {
   documentKeys,
   extractedJsonKey,
   extractedTextKey,
-  promotionCopies,
+  keptExtractionKeys,
 } from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
@@ -49,6 +49,7 @@ export type ExtractDb = Pick<
   | "checkExtraction"
   | "recordExtractionError"
   | "isPublic"
+  | "committedPublication"
 >;
 
 export interface Timeouts {
@@ -93,6 +94,8 @@ export interface ExtractConfig {
   workers: number;
   retryErrors?: RetryKind;
   reextract?: string;
+  ids?: readonly string[];
+  unrecorded?: boolean;
   pageSize?: number;
   pageRetryMs?: number;
   startWorker?: WorkerFactory;
@@ -168,20 +171,16 @@ function keysetSource(
   };
 }
 
-async function reextractionSource(
+async function targetSource(
   config: ExtractConfig,
-  extractor: string,
+  target: ExtractionTarget,
 ): Promise<DocumentSource> {
-  const { db, limit, retryErrors } = config;
-  const target: ExtractionTarget = retryErrors
-    ? { extractor, errorPatterns: RETRYABLE_ERRORS[retryErrors] }
-    : { extractor };
-  writeLine(
-    retryErrors
-      ? `Counting documents whose ${extractor} extraction hit ${retryErrors} errors...`
-      : `Counting documents with no ${extractor} extraction...`,
-  );
+  const { db, limit } = config;
   const count = await db.countExtractionTargets(target);
+  if ("ids" in target) {
+    const absent = new Set(target.ids).size - count;
+    if (absent > 0) writeErrorLine(`Skipping ${absent} of the given ids: no uploaded document`);
+  }
   return keysetSource(
     db,
     target,
@@ -190,6 +189,34 @@ async function reextractionSource(
     limit,
     config.pageRetryMs ?? PAGE_RETRY_MS,
   );
+}
+
+async function reextractionSource(
+  config: ExtractConfig,
+  extractor: string,
+): Promise<DocumentSource> {
+  const { retryErrors } = config;
+  writeLine(
+    retryErrors
+      ? `Counting documents whose ${extractor} extraction hit ${retryErrors} errors...`
+      : `Counting documents with no ${extractor} extraction...`,
+  );
+  return targetSource(
+    config,
+    retryErrors ? { extractor, errorPatterns: RETRYABLE_ERRORS[retryErrors] } : { extractor },
+  );
+}
+
+async function selectedSource(config: ExtractConfig): Promise<DocumentSource | undefined> {
+  if (config.ids) {
+    writeLine(`Selecting the given documents...`);
+    return targetSource(config, { ids: config.ids });
+  }
+  if (config.unrecorded) {
+    writeLine(`Counting private documents whose extraction recorded no files...`);
+    return targetSource(config, { unrecorded: true });
+  }
+  return config.reextract ? reextractionSource(config, config.reextract) : undefined;
 }
 
 async function pendingSource(config: ExtractConfig): Promise<DocumentSource> {
@@ -218,9 +245,7 @@ export async function processDirectory(
     writeLine(`Previous errors: ${stats.errors} documents`);
   }
 
-  const source = config.reextract
-    ? await reextractionSource(config, config.reextract)
-    : await pendingSource(config);
+  const source = (await selectedSource(config)) ?? (await pendingSource(config));
 
   if (source.total === 0) {
     writeLine(`No documents to extract`);
@@ -292,6 +317,9 @@ class AttemptAbandoned extends Error {
 class PublicationFailed extends Error {}
 
 class StoredFileUnreadable extends Error {}
+
+const sha256 = (content: string): string =>
+  new Bun.CryptoHasher("sha256").update(content).digest("hex");
 
 async function readStored(storage: Storage, id: string): Promise<Uint8Array> {
   const published = documentKeys(id, "public");
@@ -546,6 +574,8 @@ async function processBatch(
       }
 
       const detected = result.language && result.language !== UNKNOWN_LANGUAGE;
+      const json = JSON.stringify(result.extraction);
+      const hashes = { text: sha256(result.text), json: sha256(json) };
       const extraction: SuccessfulExtraction = {
         document_id: doc.id,
         extractor: worker.extractor,
@@ -560,8 +590,10 @@ async function processBatch(
         language_confidence: detected ? result.languageConfidence : null,
         facets: facetColumns(result),
         doc_props: result.docProps,
+        text_sha256: hashes.text,
+        json_sha256: hashes.json,
       };
-      const kept = documentKeys(doc.id, "private");
+      const kept = keptExtractionKeys(doc.id, hashes);
       const unpublish = async () => {
         const deleted = await Promise.allSettled([
           storage.delete(kept.text),
@@ -583,7 +615,10 @@ async function processBatch(
         try {
           const shared = await publishPublicKeys(
             doc.id,
-            promotionCopies(doc.id).filter(({ from }) => from !== kept.document),
+            [
+              { from: kept.text, to: extractedTextKey(doc.id) },
+              { from: kept.json, to: extractedJsonKey(doc.id) },
+            ],
             {
               db,
               storage,
@@ -594,6 +629,7 @@ async function processBatch(
                 }
               },
             },
+            hashes,
           );
           publication.withheld = shared.state === "unconfirmed";
         } catch (err) {
@@ -612,7 +648,7 @@ async function processBatch(
         try {
           await storage.write(kept.text, result.text);
           guard();
-          await storage.write(kept.json, JSON.stringify(result.extraction));
+          await storage.write(kept.json, json);
           guard();
           recording = true;
           if (await db.recordExtraction(extraction)) {

@@ -1,17 +1,21 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import { postgresCaptureStore } from "@docx-corpus/scraper";
+import { nextStep, postgresCaptureStore, refusedTwiceIn, SOURCES } from "@docx-corpus/scraper";
 import { createDb } from "@docx-corpus/shared";
+import { REFUSED_AGAIN } from "@docx-corpus/shared/failure-reasons";
 import { boolean, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import {
   backfillCaptures,
   CAPTURE_SETS,
+  commonCrawlCaptures,
   LEGACY,
   LEGACY_CAPTURES,
   LEGACY_DOCUMENT_ID,
+  LEGACY_RETRIES,
   mismatches,
+  RUNNER_RETRIES,
 } from "./commands/capture-backfill";
 import { mapLegacyRow } from "./commands/capture-mapping";
 import { runCaptures } from "./commands/captures";
@@ -40,6 +44,15 @@ const ZENODO_PRIVATE = h(51);
 const DATAVERSE_REMOVED = h(52);
 const CC_RUNNER = h(53);
 const RUNNER_REMOVED_AT = at(300);
+const REFUSED_TWICE = u(21);
+const MISSING_TWICE = u(22);
+const S3_READ = "WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts:";
+
+function commonCrawlUrlSkip() {
+  const source = SOURCES.commoncrawl;
+  if (source.status !== "ready") throw new Error("Common Crawl is not a ready source");
+  return source.use((adapter) => adapter.urlSkip);
+}
 const cdx = (n: number) => ({
   v: 1,
   filename: `crawl-data/w${n}.warc.gz`,
@@ -244,6 +257,22 @@ const fixture: Fixture[] = [
     valid: null,
     removed: at(800),
   },
+  {
+    id: "failed-9",
+    url: REFUSED_TWICE,
+    crawl: "C1",
+    status: "failed",
+    message: `${REFUSED_AGAIN.warc_forbidden_again}: ${S3_READ} AccessDenied: Access Denied`,
+    valid: null,
+  },
+  {
+    id: "failed-10",
+    url: MISSING_TWICE,
+    crawl: "C1",
+    status: "failed",
+    message: `${REFUSED_AGAIN.warc_not_found_again}: ${S3_READ} NoSuchKey: The key does not exist`,
+    valid: null,
+  },
 ];
 
 const SCHEMA_SNAPSHOT = `
@@ -266,10 +295,12 @@ const SCHEMA_SNAPSHOT = `
 `;
 
 const BACK_TO_021 = `
-  DROP VIEW publishable_documents;
+  DROP VIEW publishable_documents, publishing_captures;
+  ALTER TABLE documents DROP COLUMN publishing_sources;
   DROP TABLE captures, removals, source_collections;
   DROP INDEX idx_documents_canonical_id;
-  ALTER TABLE documents DROP COLUMN quarantine_reason, DROP COLUMN canonical_id;
+  ALTER TABLE documents DROP COLUMN quarantine_reason, DROP COLUMN canonical_id,
+    DROP COLUMN repair, DROP COLUMN repair_bytes, DROP COLUMN fetched_sha256;
   ALTER TABLE documents DROP CONSTRAINT valid_status, DROP CONSTRAINT extracted_or_failed,
     ADD CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate', 'removed'));
   DROP TABLE failure_reasons;
@@ -329,6 +360,8 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     await db`DELETE FROM captures WHERE locator IS NULL`;
     await db`DELETE FROM removals WHERE id > ${runnerRemovals}`;
   };
+  const pairs = async (query: string) =>
+    new Set(rows("crawl and URL pairs", { url: text }, await db.unsafe(query)).map((r) => r.url));
   const dump = async () =>
     rows("dump", { line: text }, await db.unsafe(DUMP))
       .map((r) => r.line)
@@ -372,6 +405,9 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       "024_captures.sql",
       "025_source_captures.sql",
       "026_document_visibility.sql",
+      "030_refused_again_reasons.sql",
+      "033_publishing_sources.sql",
+      "035_repaired_files.sql",
     ]) {
       await runWithPsql(legacyUrl, join(repoDb, "migrations", file));
     }
@@ -402,6 +438,31 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       expect(await legacy(2)).toEqual(new Set([...permanent].filter((k) => !settled.has(k))));
       expect(processed.size).toBeGreaterThan(settled.size);
       expect((await legacy(2)).size).toBeGreaterThan(0);
+
+      const failedInOneCrawl = rows(
+        "failed records of URLs in one crawl",
+        { collection: text, source_url: text },
+        await db.unsafe(`
+          SELECT DISTINCT collection, source_url FROM (${LEGACY_CAPTURES}) l
+          WHERE outcome IN ('failed', 'interrupted') AND source_url IN (
+            SELECT source_url FROM (${LEGACY_CAPTURES}) a
+            GROUP BY source_url HAVING count(DISTINCT collection) = 1
+          )`),
+      );
+      const scraperRetries = new Set<string>();
+      for (const { collection, source_url } of failedInOneCrawl) {
+        const refused = refusedTwiceIn(await client.getFetchFailures(collection));
+        const hash = md5(source_url);
+        if (!settled.has(hash) && !permanent.has(hash) && !refused.has(source_url)) {
+          scraperRetries.add(`${collection} ${source_url}`);
+        }
+      }
+      const inOneCrawl = new Set(failedInOneCrawl.map((r) => `${r.collection} ${r.source_url}`));
+      const retries = await pairs(LEGACY_RETRIES(LEGACY_CAPTURES));
+      expect(new Set([...retries].filter((pair) => inOneCrawl.has(pair)))).toEqual(scraperRetries);
+      expect(inOneCrawl.has(`C1 ${REFUSED_TWICE}`)).toBe(true);
+      expect(scraperRetries.has(`C1 ${REFUSED_TWICE}`)).toBe(false);
+      expect(scraperRetries.size).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -590,6 +651,28 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     expect(await dump()).toBe(before);
   });
 
+  test("copies a scrape's repair, its byte count and the fetched hash, to the capture", async () => {
+    const before = await dump();
+    await db`UPDATE documents
+             SET repair = 'trimmed_appended_bytes', repair_bytes = 4, fetched_sha256 = ${h(10)}
+             WHERE id = ${FILE_A}`;
+    try {
+      await deleteBackfilled();
+      await backfill(["--apply"]);
+      expect(
+        await db<{ repair: string; repair_bytes: number; fetched_sha256: string }[]>`
+          SELECT repair, repair_bytes::int, fetched_sha256 FROM captures
+          WHERE document_id = ${FILE_A} AND source_url = ${u(1)}`,
+      ).toEqual([{ repair: "trimmed_appended_bytes", repair_bytes: 4, fetched_sha256: h(10) }]);
+    } finally {
+      await db`UPDATE documents SET repair = NULL, repair_bytes = NULL, fetched_sha256 = NULL
+               WHERE id = ${FILE_A}`;
+      await deleteBackfilled();
+      await backfill(["--apply"]);
+    }
+    expect(await dump()).toBe(before);
+  });
+
   test("a second --apply writes nothing", async () => {
     const before = await dump();
     const runner = await runnerState();
@@ -612,6 +695,91 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     expect(output).toContain("  0 captures written");
     expect(output).toContain("  0 removals written");
     expect(await runnerState()).toBe(runner);
+  });
+
+  test("the runner retries the crawl and URL pairs the parity check says it retries", async () => {
+    const store = postgresCaptureStore(legacyUrl, { max: 1 });
+    const urlSkip = commonCrawlUrlSkip();
+    try {
+      const keys = rows(
+        "Common Crawl captures",
+        { collection: text, item_key: text, source_url: text },
+        await db`SELECT DISTINCT collection, item_key, source_url FROM captures
+                 WHERE source = 'commoncrawl' ORDER BY collection, item_key`,
+      );
+      const runnerRetries = new Set<string>();
+      for (const { collection, item_key, source_url } of keys) {
+        const prior = await store.priorCaptures("commoncrawl", collection, [item_key]);
+        const here = prior.here.get(item_key)?.outcome;
+        if (here !== "failed" && here !== "interrupted") continue;
+        if (nextStep(prior, item_key, urlSkip, true) === "fetch") {
+          runnerRetries.add(`${collection} ${source_url}`);
+        }
+      }
+      expect(await pairs(RUNNER_RETRIES(commonCrawlCaptures("captures", false)))).toEqual(
+        runnerRetries,
+      );
+      expect(runnerRetries.size).toBeGreaterThan(0);
+    } finally {
+      await store.close();
+    }
+  });
+
+  test("a record refused twice is left in its crawl and fetched in the next, by the legacy scraper and the runner", async () => {
+    const client = await createDb(legacyUrl);
+    const store = postgresCaptureStore(legacyUrl, { max: 1 });
+    try {
+      expect(
+        await db<{ source_url: string; failure_reason: string }[]>`
+          SELECT source_url, failure_reason FROM captures
+          WHERE source_url IN (${REFUSED_TWICE}, ${MISSING_TWICE}) ORDER BY source_url`,
+      ).toEqual([
+        { source_url: REFUSED_TWICE, failure_reason: "warc_forbidden_again" },
+        { source_url: MISSING_TWICE, failure_reason: "warc_not_found_again" },
+      ]);
+      const settled = await client.getProcessedUrlHashes({ excludeFailed: true });
+      const permanent = await client.getPermanentlyFailedUrlHashes();
+      const legacyFetches = async (crawl: string, sourceUrl: string) =>
+        !settled.has(md5(sourceUrl)) &&
+        !permanent.has(md5(sourceUrl)) &&
+        !refusedTwiceIn(await client.getFetchFailures(crawl)).has(sourceUrl);
+      const runnerStep = async (crawl: string, sourceUrl: string) =>
+        nextStep(
+          await store.priorCaptures("commoncrawl", crawl, [md5(sourceUrl)]),
+          md5(sourceUrl),
+          commonCrawlUrlSkip(),
+          true,
+        );
+      for (const sourceUrl of [REFUSED_TWICE, MISSING_TWICE]) {
+        expect(await legacyFetches("C1", sourceUrl)).toBe(false);
+        expect(await runnerStep("C1", sourceUrl)).toBe("leave");
+        expect(await legacyFetches("C3", sourceUrl)).toBe(true);
+        expect(await runnerStep("C3", sourceUrl)).toBe("fetch");
+      }
+    } finally {
+      await store.close();
+      await client.close();
+    }
+  });
+
+  test("the parity check fails on a refused-twice record recorded as retryable, which the URL sets miss", async () => {
+    const before = await dump();
+    await db`UPDATE captures SET failure_reason = 'legacy_unclassified_valid'
+             WHERE source_url = ${REFUSED_TWICE}`;
+    try {
+      const result = await backfillCaptures(db, { apply: true, batchSize: 100, log: () => {} });
+      expect(mismatches(result)).toEqual([
+        "crawl and URL pairs --retry-failed retries: 0 only before, 1 only after",
+      ]);
+      expect(
+        result.comparisons.find((c) => c.name === "crawl and URL pairs --retry-failed retries")
+          ?.onlyNewSample,
+      ).toEqual([`C1 ${REFUSED_TWICE}`]);
+    } finally {
+      await db`UPDATE captures SET failure_reason = 'warc_forbidden_again'
+               WHERE source_url = ${REFUSED_TWICE}`;
+    }
+    expect(await dump()).toBe(before);
   });
 
   test("a retired copy settles its URL, for the scraper and the parity check, as a stored capture of its own file", async () => {

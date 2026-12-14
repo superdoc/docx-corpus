@@ -449,8 +449,14 @@ export function postgresCaptureStore(
         { n: integer },
         await onPool(
           (db) => db`
-            SELECT count(*)::int AS n FROM captures
-            WHERE source = ${source} AND collection = ${collection} AND outcome = 'interrupted'
+            SELECT count(*)::int AS n FROM captures c
+            WHERE c.source = ${source} AND c.collection = ${collection}
+              AND c.outcome = 'interrupted'
+              AND NOT EXISTS (
+                SELECT FROM captures s
+                WHERE s.source = c.source AND s.collection = c.collection
+                  AND s.item_key = c.item_key AND s.outcome IN ('stored', 'duplicate', 'removed')
+              )
           `,
         ),
       );

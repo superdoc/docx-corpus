@@ -17,7 +17,12 @@ type FakeLocator = { readonly v: 1; readonly n: number };
 
 const ITEMS: Record<string, number> = { a: 3, b: 1, empty: 0, closed: 1 };
 
-function fakeRegistry({ halt = false, onFetch = () => {}, storeWhileEnumerating = false } = {}) {
+function fakeRegistry({
+  halt = false,
+  onFetch = () => {},
+  storeWhileEnumerating = false,
+  publishable = (_candidate: Candidate<FakeLocator>): boolean => true,
+} = {}) {
   const log: string[] = [];
   const candidate = (collection: string, n: number): Candidate<FakeLocator> => ({
     collection,
@@ -30,7 +35,7 @@ function fakeRegistry({ halt = false, onFetch = () => {}, storeWhileEnumerating 
     name: "Fake",
     enumeratorVersion: 1,
     urlSkip: "collection",
-    publishable: () => true,
+    publishable,
     parseLocator: () => null,
     collections: async () => Object.keys(ITEMS),
     async prepare(collection) {
@@ -241,6 +246,16 @@ describe("corpus run", () => {
     const { result, signals, opened } = run(["fake"], fakeRegistry({ halt: true }));
     await expect(result).rejects.toBeInstanceOf(SourceHalt);
     expect(signals).toMatchObject({ subscribed: 1, unsubscribed: 1 });
+    expect(opened).toEqual(["open", "close"]);
+  });
+
+  test("stops before fetching a candidate its source may not publish, recording the rest of the page", async () => {
+    const registry = fakeRegistry({
+      publishable: (candidate) => candidate.itemKey !== "a-1",
+    });
+    const { result, stored, opened } = run(["fake", "--collection", "a"], registry);
+    await expect(result).rejects.toThrow("a-1 in a may not be published");
+    expect(stored).toEqual([`a-0`.padEnd(64, "0").replace(/[^0-9a-f]/g, "0")]);
     expect(opened).toEqual(["open", "close"]);
   });
 

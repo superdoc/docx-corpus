@@ -130,6 +130,21 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       ]);
     });
 
+    test("does not count a backfilled interruption of an item that also stored a file", async () => {
+      await legacyDocument(hex("a"), "uploaded");
+      await db`
+        INSERT INTO captures (source, collection, item_key, outcome, failure_reason, document_id,
+                              sha256, publishable)
+        VALUES ('commoncrawl', 'C1', 'k', 'stored', NULL, ${hex("a")}, ${hex("a")}, true),
+               ('commoncrawl', 'C1', 'k', 'interrupted', 'store_failed', NULL, NULL, true),
+               ('commoncrawl', 'C1', 'other', 'interrupted', 'store_failed', NULL, NULL, true)
+      `;
+      expect(await store.interruptedCount("commoncrawl", "C1")).toBe(1);
+      expect((await store.priorCaptures("commoncrawl", "C1", ["k"])).here.get("k")?.outcome).toBe(
+        "stored",
+      );
+    });
+
     test("turns an item's unsettled row into its stored file's row", async () => {
       await legacyDocument(hex("a"), "uploaded");
       await store.recordCaptures([

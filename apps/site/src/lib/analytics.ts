@@ -135,13 +135,7 @@ export function withoutPrivateUrlParts(event: CaptureResult): CaptureResult {
   return { ...event, properties };
 }
 
-export function classifySuperDocLink(href: string, origin: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(href, origin);
-  } catch {
-    return null;
-  }
+function classifySuperDocLink(url: URL): string | null {
   if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
   if (url.hostname === "docs.superdoc.dev") {
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -184,7 +178,7 @@ export function linkEvent(href: string, origin: string, placement: string): Trac
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  const superdoc = classifySuperDocLink(href, origin);
+  const superdoc = classifySuperDocLink(url);
   if (superdoc) {
     return {
       event: "superdoc_cta_clicked",

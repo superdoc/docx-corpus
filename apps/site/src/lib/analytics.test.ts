@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import type { CaptureResult } from "posthog-js/dist/module.slim.no-external";
 import {
   type AnalyticsClick,
@@ -9,6 +9,9 @@ import {
   analyticsAllowed,
   createAnalytics,
   linkEvent,
+  loadPostHog,
+  POSTHOG_API_HOST,
+  POSTHOG_TOKEN,
   sanitizeUrl,
   withoutPrivateUrlParts,
 } from "./analytics.ts";
@@ -152,8 +155,16 @@ test("links become SuperDoc, download or outbound events", () => {
   expect(linkEvent("https://example.org/page", ORIGIN, "content")?.properties.destination).toBe(
     "other",
   );
+  expect(
+    linkEvent("https://docs.superdoc.dev/guides/", ORIGIN, "content")?.properties.destination,
+  ).toBe("docs");
+  expect(linkEvent("https://superdoc.dev/blog", ORIGIN, "content")).toEqual({
+    event: "outbound_link_clicked",
+    properties: { destination: "other", host: "superdoc.dev", placement: "content" },
+  });
   expect(linkEvent("/browse", ORIGIN, "header")).toBeNull();
   expect(linkEvent("mailto:hi@example.org", ORIGIN, "footer")).toBeNull();
+  expect(linkEvent("https://[broken", ORIGIN, "content")).toBeNull();
 });
 
 test("PostHog loads once the page is visible, and the page view goes out before other events", async () => {
@@ -187,6 +198,24 @@ test("clicks on tracked links are captured with where they sit on the page", asy
   ]);
 });
 
+test("a click that cannot be read is ignored", async () => {
+  const { doc, click } = page();
+  const posthog = recorder();
+  createAnalytics({ win: site(), doc, load: posthog.load }).start();
+  expect(() =>
+    click({
+      button: 0,
+      target: {
+        closest: () => {
+          throw new Error("detached");
+        },
+      },
+    }),
+  ).not.toThrow();
+  await settle();
+  expect(posthog.sent).toEqual([["$pageview", undefined]]);
+});
+
 test("nothing loads or sends off the production site or under an opt-out", async () => {
   for (const win of [site("localhost"), { ...site(), navigator: { globalPrivacyControl: true } }]) {
     const { doc, click } = page();
@@ -211,4 +240,37 @@ test("a failed load never breaks the page", async () => {
   analytics.start();
   expect(() => analytics.track("key_created")).not.toThrow();
   await settle();
+});
+
+test("PostHog starts cookieless, without person profiles, autocapture or recordings", async () => {
+  const inits: [string, Record<string, unknown>][] = [];
+  const posthog = {
+    init(token: string, config: Record<string, unknown>) {
+      inits.push([token, config]);
+    },
+    capture() {},
+  };
+  void mock.module("posthog-js/dist/module.slim.no-external", () => ({ default: posthog }));
+  const client = await loadPostHog({ token: POSTHOG_TOKEN, beforeSend: withoutPrivateUrlParts });
+  expect(client).toBe(posthog);
+  expect(inits).toEqual([
+    [
+      POSTHOG_TOKEN,
+      {
+        api_host: POSTHOG_API_HOST,
+        ui_host: "https://eu.posthog.com",
+        cookieless_mode: "always",
+        person_profiles: "never",
+        autocapture: false,
+        mask_personal_data_properties: true,
+        capture_pageview: false,
+        capture_pageleave: true,
+        disable_session_recording: true,
+        disable_surveys: true,
+        advanced_disable_flags: true,
+        disable_external_dependency_loading: true,
+        before_send: withoutPrivateUrlParts,
+      },
+    ],
+  ]);
 });

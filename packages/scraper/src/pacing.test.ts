@@ -94,6 +94,35 @@ describe("the host pacer", () => {
     expect(held).toBe(1);
   });
 
+  test("lets a stop end waits whose sleep never returns", async () => {
+    const controller = new AbortController();
+    const pacer = createHostPacer({
+      fallback: { rps: 1 },
+      now: () => 0,
+      sleep: () => new Promise(() => {}),
+      signal: controller.signal,
+    });
+    const held = pacer.limiter("https://held.example/");
+    held.retryAfter(5_000);
+    const limited = pacer.limiter("https://limited.example/");
+    await limited.acquire();
+    const waits = Promise.all([held.acquire(), limited.acquire()]);
+    controller.abort();
+    expect(await waits).toEqual([undefined, undefined]);
+  });
+
+  test("sleeps in real time by default and paces a URL it cannot parse at the fallback rate", async () => {
+    const pacer = createHostPacer();
+    const unparsed = pacer.limiter("not a url");
+    expect(pacer.limiter("also not a url")).toBe(unparsed);
+    expect(pacer.hosts()).toEqual([""]);
+    expect(unparsed.currentRps()).toBe(1);
+    unparsed.retryAfter(20);
+    const start = performance.now();
+    await unparsed.acquire();
+    expect(performance.now() - start).toBeGreaterThanOrEqual(15);
+  });
+
   test("cancels its real timers on a stop, so the process can exit without waiting for them", async () => {
     const script = `
       const { createHostPacer } = await import(${JSON.stringify(`${import.meta.dir}/pacing.ts`)});

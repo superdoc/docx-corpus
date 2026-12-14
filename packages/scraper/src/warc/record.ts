@@ -1,4 +1,4 @@
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
 
 export interface WarcResult {
   content: Uint8Array;
@@ -22,7 +22,12 @@ export function decodeWarcBytes(data: Uint8Array): Uint8Array {
   }
 }
 
-export function parseWarcRecord(data: Uint8Array): WarcResult {
+const DEFAULT_MAX_DECODED_BYTES = 512 * 1024 * 1024;
+
+export function parseWarcRecord(
+  data: Uint8Array,
+  { maxDecodedBytes = DEFAULT_MAX_DECODED_BYTES }: { maxDecodedBytes?: number } = {},
+): WarcResult {
   const decoder = new TextDecoder("utf-8", { fatal: false });
 
   const doubleCrlf = findPattern(data, [13, 10, 13, 10]);
@@ -62,7 +67,13 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
 
   let httpContentLength: number | null = null;
   let contentDisposition: string | undefined;
+  const transferCodings: string[] = [];
+  const contentCodings: string[] = [];
   for (const line of httpLines) {
+    const te = line.match(/^Transfer-Encoding:(.*)$/i)?.[1];
+    if (te !== undefined) transferCodings.push(...codings(te));
+    const ce = line.match(/^Content-Encoding:(.*)$/i)?.[1];
+    if (ce !== undefined) contentCodings.push(...codings(ce));
     const clDigits = line.match(/^Content-Length:\s*(\d+)/i)?.[1];
     if (clDigits !== undefined && httpContentLength === null) {
       httpContentLength = parseInt(clDigits, 10);
@@ -76,10 +87,17 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
   const bodyStart = httpHeaderEnd + 4;
   const availableInHttp = httpData.length - bodyStart;
   const sliceEnd =
-    httpContentLength !== null && httpContentLength >= 0 && httpContentLength <= availableInHttp
+    transferCodings.length === 0 &&
+    httpContentLength !== null &&
+    httpContentLength >= 0 &&
+    httpContentLength <= availableInHttp
       ? bodyStart + httpContentLength
       : httpData.length;
-  const content = httpData.slice(bodyStart, sliceEnd);
+  const content = decodeHttpBody(
+    httpData.slice(bodyStart, sliceEnd),
+    [...contentCodings, ...transferCodings],
+    maxDecodedBytes,
+  );
 
   return {
     content,
@@ -87,6 +105,100 @@ export function parseWarcRecord(data: Uint8Array): WarcResult {
     ...(contentDisposition ? { contentDisposition } : {}),
     ...(truncated === undefined ? {} : { truncated }),
   };
+}
+
+function codings(value: string): string[] {
+  return value
+    .split(",")
+    .map((coding) => coding.trim().toLowerCase())
+    .filter((coding) => coding !== "" && coding !== "identity");
+}
+
+function decodeHttpBody(
+  body: Uint8Array,
+  appliedCodings: string[],
+  maxDecodedBytes: number,
+): Uint8Array {
+  const options = { maxOutputLength: maxDecodedBytes };
+  let decoded = body;
+  for (const coding of appliedCodings.toReversed()) {
+    const next = undoCoding(decoded, coding, options);
+    if (next === null) return decoded;
+    decoded = next;
+  }
+  return decoded;
+}
+
+function undoCoding(
+  body: Uint8Array,
+  coding: string,
+  options: { maxOutputLength: number },
+): Uint8Array | null {
+  if (coding === "chunked") return dechunk(body);
+  const decoders =
+    coding === "gzip" || coding === "x-gzip"
+      ? [() => gunzipSync(body, options)]
+      : coding === "deflate"
+        ? [() => inflateSync(body, options), () => inflateRawSync(body, options)]
+        : [];
+  for (const decoder of decoders) {
+    try {
+      return new Uint8Array(decoder());
+    } catch {}
+  }
+  return null;
+}
+
+const MAX_CHUNK_LINE = 1024;
+
+function dechunk(body: Uint8Array): Uint8Array | null {
+  const out = new Uint8Array(body.length);
+  let written = 0;
+  let at = 0;
+  const arrived = () => out.slice(0, written);
+  for (;;) {
+    const lineEnd = findCrlf(body, at, at + MAX_CHUNK_LINE);
+    if (lineEnd === -1) return at > 0 && body.length - at < MAX_CHUNK_LINE ? arrived() : null;
+    const size = chunkSize(body, at, lineEnd);
+    if (size === null) return null;
+    const start = lineEnd + 2;
+    if (size === 0) return arrived();
+    const end = Math.min(start + size, body.length);
+    out.set(body.subarray(start, end), written);
+    written += end - start;
+    if (end + 2 > body.length) return arrived();
+    if (body[end] !== 13 || body[end + 1] !== 10) return null;
+    at = end + 2;
+  }
+}
+
+function findCrlf(data: Uint8Array, from: number, to: number): number {
+  const last = Math.min(to, data.length - 1);
+  for (let i = from; i < last; i++) {
+    if (data[i] === 13 && data[i + 1] === 10) return i;
+  }
+  return -1;
+}
+
+function chunkSize(line: Uint8Array, from: number, to: number): number | null {
+  let at = from;
+  let size = 0;
+  for (; at < to; at++) {
+    const digit = hexDigit(line[at]);
+    if (digit === -1) break;
+    size = size * 16 + digit;
+    if (!Number.isSafeInteger(size)) return null;
+  }
+  if (at === from) return null;
+  while (at < to && (line[at] === 32 || line[at] === 9)) at++;
+  return at === to || line[at] === 59 ? size : null;
+}
+
+function hexDigit(byte: number | undefined): number {
+  if (byte === undefined) return -1;
+  if (byte >= 48 && byte <= 57) return byte - 48;
+  const lower = byte | 32;
+  return lower >= 97 && lower <= 102 ? lower - 87 : -1;
 }
 
 function decodeHttpHeaders(data: Uint8Array): string {

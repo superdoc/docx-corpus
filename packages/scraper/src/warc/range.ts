@@ -225,7 +225,10 @@ export async function fetchWarcRange(
       limiter.reportSuccess();
       const decoded = decode(attempt.bytes, url, maxInflatedBytes);
       try {
-        return parseWarcRecord(decoded);
+        return parseWarcRecord(
+          decoded,
+          maxInflatedBytes === undefined ? {} : { maxDecodedBytes: maxInflatedBytes },
+        );
       } catch (error) {
         if (failures === maxRetries) throw error;
         await sleep(backoffDelay(failures++, maxBackoffMs));

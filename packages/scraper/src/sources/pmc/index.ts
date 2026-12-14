@@ -128,7 +128,7 @@ export function pmcAdapter({
     enumeratorVersion: 1,
     urlSkip: "source",
     limits: { maxDownloadBytes: 100 * 1024 * 1024, maxInflatedBytes: 512 * 1024 * 1024 },
-    pacing: { [HOST]: { rps: 10, minRps: 1, maxRps: 20 } },
+    pacing: { [HOST]: { rps: 10, minRps: 1, maxRps: 10 } },
     publishable: (candidate) => candidate.license?.id != null,
     parseLocator,
     collections: async () => [COLLECTION],

@@ -164,7 +164,10 @@ describe("the PMC source", () => {
   test("is registered as ready, paced at 10 requests a second on the bucket host", () => {
     expect(findSource("pmc")?.status).toBe("ready");
     const adapter = pmcAdapter();
-    expect(adapter.pacing).toEqual({ [HOST]: { rps: 10, minRps: 1, maxRps: 20 } });
+    expect(adapter.pacing).toEqual({ [HOST]: { rps: 10, minRps: 1, maxRps: 10 } });
+    const limiter = contextFor(adapter, { storage: contractRun.ctx.storage }).pacer.limiter(BASE);
+    for (let at = 0; at < 1000; at++) limiter.reportSuccess();
+    expect(limiter.currentRps()).toBe(10);
     expect(adapter.limits).toEqual({
       maxDownloadBytes: 100 * 1024 * 1024,
       maxInflatedBytes: 512 * 1024 * 1024,

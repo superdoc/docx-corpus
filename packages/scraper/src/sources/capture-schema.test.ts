@@ -41,16 +41,17 @@ describe.skipIf(!url)("the captures table", () => {
   });
 
   test("accepts every source id", async () => {
-    const [row] = rows(
-      "source ids",
-      { rejected: text },
-      await sql`
-        SELECT COALESCE(string_agg(id, ' '), '') AS rejected
-        FROM unnest(${sql.array([...SOURCE_IDS], "TEXT")}::text[]) id
-        WHERE id !~ '^[a-z][a-z0-9-]{0,39}$'
-      `,
-    );
-    expect(row?.rejected).toBe("");
+    const rollback = new Error("rollback");
+    await expect(
+      sql.begin(async (tx) => {
+        await tx`
+          INSERT INTO captures (source, collection, item_key, outcome, publishable)
+          SELECT id, 'c', 'k', 'skipped', false
+          FROM unnest(${sql.array([...SOURCE_IDS], "TEXT")}::text[]) id
+        `;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
   });
 
   test("keys a Common Crawl capture as the adapter does: the crawl, then md5 of the URL", async () => {

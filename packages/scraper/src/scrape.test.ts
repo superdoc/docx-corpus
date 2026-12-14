@@ -675,7 +675,7 @@ describe("scrape", () => {
         const killWaitingBackend = async () => {
           try {
             for (let polls = 0; ; polls++) {
-              if (polls === 250) throw new Error("no backend waited on the held advisory lock");
+              if (polls === 100) throw new Error("no backend waited on the held advisory lock");
               const [waiting] = await selectRows(
                 admin`SELECT pid FROM pg_stat_activity
                       WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`,

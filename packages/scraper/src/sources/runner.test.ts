@@ -132,6 +132,47 @@ describe("running a source", () => {
     expect(fake.fetched).toEqual([]);
   });
 
+  test("reopens a completed collection while a retry pass leaves an item interrupted", async () => {
+    const items: FakeItem[] = [{ itemKey: "a", fails: "warc_throttled" }];
+    const { store, run, fake } = setup({ c1: items });
+    expect((await run())[0]?.status).toBe("complete");
+    items[0] = { itemKey: "a", fails: "source_unavailable", interrupted: true };
+    expect((await run({ retryFailed: true }))[0]?.status).toBe("incomplete");
+    expect((await store.collectionState("pmc", "c1"))?.completedAt).toBeNull();
+    items[0] = { itemKey: "a", bytes: docxBytes("a") };
+    fake.fetched.length = 0;
+    expect((await run())[0]?.status).toBe("complete");
+    expect(fake.fetched).toEqual(["c1/a"]);
+  });
+
+  test("reopens a completed collection when a retry pass stops mid-page", async () => {
+    const items: FakeItem[] = [{ itemKey: "a", fails: "warc_throttled" }];
+    const { store, fake, controller, context, run } = setup({ c1: items });
+    expect((await run())[0]?.status).toBe("complete");
+    items[0] = { itemKey: "a", fails: "source_unavailable", interrupted: true };
+    const stopping = defineSource({
+      ...fake.adapter,
+      open: (ctx) => {
+        const fetcher = fake.adapter.open(ctx);
+        return {
+          concurrency: 1,
+          fetch: async (candidate, signal) => {
+            controller.abort();
+            return fetcher.fetch(candidate, signal);
+          },
+        };
+      },
+    });
+    expect((await runSource(stopping, { store, context, retryFailed: true }))[0]?.status).toBe(
+      "stopped",
+    );
+    items[0] = { itemKey: "a", bytes: docxBytes("a") };
+    fake.fetched.length = 0;
+    const fresh = createSourceContext({ storage: context.storage, env: {} });
+    expect((await runSource(fake.entry, { store, context: fresh }))[0]?.status).toBe("complete");
+    expect(fake.fetched).toEqual(["c1/a"]);
+  });
+
   test("retries a transient store failure, then leaves the item interrupted and keeps going", async () => {
     const once = setup({ c1: [{ itemKey: "a", bytes: docxBytes("a") }] }, { failStores: 1 });
     expect((await once.run())[0]?.status).toBe("complete");

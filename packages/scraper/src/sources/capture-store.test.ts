@@ -107,7 +107,7 @@ describe("the in-memory capture store", () => {
     });
   });
 
-  test("inserts a document once and resumes a collection from its cursor until it completes", async () => {
+  test("inserts a document once and resumes a collection from its cursor until it completes, and reopens it on the next cursor", async () => {
     const store = memoryCaptureStore();
     expect(await store.insertDocument({ id: "a".repeat(64), sizeBytes: 1 })).toBe(true);
     expect(await store.insertDocument({ id: "a".repeat(64), sizeBytes: 1 })).toBe(false);
@@ -124,5 +124,11 @@ describe("the in-memory capture store", () => {
     expect(completed?.cursor).toBeNull();
     expect(completed?.version).toBe(1);
     expect(typeof completed?.completedAt).toBe("string");
+    await store.saveCursor("pmc", "2026-01", 1, null);
+    expect(await store.collectionState("pmc", "2026-01")).toEqual({
+      version: 1,
+      cursor: null,
+      completedAt: null,
+    });
   });
 });

@@ -165,13 +165,7 @@ export function memoryCaptureStore(): MemoryCaptureStore {
       return collections.get(collectionKey(source, collection)) ?? null;
     },
     async saveCursor(source, collection, version, cursor) {
-      const key = collectionKey(source, collection);
-      const current = collections.get(key);
-      collections.set(key, {
-        version,
-        cursor,
-        completedAt: current?.version === version ? current.completedAt : null,
-      });
+      collections.set(collectionKey(source, collection), { version, cursor, completedAt: null });
     },
     async completeCollection(source, collection, version) {
       collections.set(collectionKey(source, collection), {

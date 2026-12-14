@@ -93,11 +93,13 @@ async function collectionRun<L extends Locator>(
   const version = adapter.enumeratorVersion;
   const state = await store.collectionState(adapter.id, collection);
   const sameVersion = state?.version === version;
-  if (sameVersion && state.completedAt !== null && !retryFailed) {
+  const completed = sameVersion && state.completedAt !== null;
+  if (completed && !retryFailed) {
     return { collection, status: "done-before", tally };
   }
   const prepared = (await adapter.prepare?.(collection, ctx)) ?? { ready: true };
   if (!prepared.ready) return { collection, status: "not-ready", detail: prepared.reason, tally };
+  if (completed) await store.saveCursor(adapter.id, collection, version, state.cursor);
 
   const base = (candidate: Candidate<L>) => ({
     source: adapter.id,

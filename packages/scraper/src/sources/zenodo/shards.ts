@@ -1,7 +1,17 @@
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  PutObjectCommand,
+  type S3Client,
+  UploadPartCommand,
+} from "@aws-sdk/client-s3";
+import {
   ConfigError,
   createLocalStorage,
+  createR2Client,
   createR2Storage,
+  type R2Config,
   type Storage,
 } from "@docx-corpus/shared";
 import { mkdir, rm } from "node:fs/promises";
@@ -104,8 +114,100 @@ export function localIndex(dir: string): ZenodoIndex {
         },
         async abort() {
           parts = [];
-          await sink?.end();
-          await rm(path, { force: true });
+          try {
+            await sink?.end();
+          } finally {
+            await rm(path, { force: true });
+          }
+        },
+      };
+    },
+  };
+}
+
+export const PART_BYTES = 8 * 1024 * 1024;
+
+export function r2Index(
+  r2: R2Config,
+  client: S3Client = createR2Client(r2),
+  partBytes = PART_BYTES,
+): ZenodoIndex {
+  const Bucket = r2.bucket;
+  return {
+    ...storageIndex(createR2Storage(r2, client)),
+    writer(name) {
+      const Key = `${INDEX_PREFIX}${name}`;
+      const encoder = new TextEncoder();
+      let text: string[] = [];
+      let textLength = 0;
+      let bytes: Uint8Array[] = [];
+      let size = 0;
+      let uploadId: string | null = null;
+      const parts: { ETag: string | undefined; PartNumber: number }[] = [];
+      const encode = () => {
+        const encoded = encoder.encode(text.join(""));
+        bytes.push(encoded);
+        size += encoded.length;
+        text = [];
+        textLength = 0;
+      };
+      const upload = async (length: number) => {
+        const all = Buffer.concat(bytes);
+        const body = all.subarray(0, length);
+        const rest = all.subarray(length);
+        bytes = rest.length === 0 ? [] : [rest];
+        size = rest.length;
+        if (uploadId === null) {
+          const created = await client.send(new CreateMultipartUploadCommand({ Bucket, Key }));
+          if (created.UploadId === undefined) throw new Error(`R2 gave no upload id for ${Key}`);
+          uploadId = created.UploadId;
+        }
+        const PartNumber = parts.length + 1;
+        const { ETag } = await client.send(
+          new UploadPartCommand({
+            Bucket,
+            Key,
+            UploadId: uploadId,
+            PartNumber,
+            Body: body,
+            ContentLength: body.length,
+          }),
+        );
+        parts.push({ ETag, PartNumber });
+      };
+      return {
+        async write(part) {
+          text.push(part);
+          textLength += part.length;
+          if (textLength >= FLUSH_BYTES) encode();
+          while (size >= partBytes) await upload(partBytes);
+        },
+        async end() {
+          encode();
+          while (size >= partBytes) await upload(partBytes);
+          if (uploadId === null) {
+            const Body = Buffer.concat(bytes);
+            await client.send(
+              new PutObjectCommand({ Bucket, Key, Body, ContentLength: Body.length }),
+            );
+            return;
+          }
+          if (size > 0) await upload(size);
+          await client.send(
+            new CompleteMultipartUploadCommand({
+              Bucket,
+              Key,
+              UploadId: uploadId,
+              MultipartUpload: { Parts: parts },
+            }),
+          );
+        },
+        async abort() {
+          text = [];
+          bytes = [];
+          if (uploadId !== null) {
+            await client.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId: uploadId }));
+          }
         },
       };
     },
@@ -134,7 +236,7 @@ export const INDEX_HELP =
 export function defaultIndex(ctx: SourceContext): ZenodoIndex | null {
   const dir = ctx.env["ZENODO_INDEX_DIR"];
   if (dir !== undefined && dir !== "") return localIndex(dir);
-  if (ctx.env["ZENODO_INDEX"] === "r2" && ctx.r2) return storageIndex(createR2Storage(ctx.r2));
+  if (ctx.env["ZENODO_INDEX"] === "r2" && ctx.r2) return r2Index(ctx.r2);
   return null;
 }
 

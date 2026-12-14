@@ -88,11 +88,25 @@ export async function writeDeletions(
       await out.abort().catch(() => {});
       throw err;
     }
-    await out.end();
-    return { ids, repeated };
+    return { ids, repeated, out };
   };
-  const { ids, repeated } = await pass(null);
-  return repeated.size === 0 ? ids : (await pass(repeated)).ids;
+  const commit = async (out: TextWriter) => {
+    try {
+      await out.end();
+    } catch (err) {
+      await out.abort().catch(() => {});
+      throw err;
+    }
+  };
+  const first = await pass(null);
+  if (first.repeated.size === 0) {
+    await commit(first.out);
+    return first.ids;
+  }
+  await first.out.abort();
+  const second = await pass(first.repeated);
+  await commit(second.out);
+  return second.ids;
 }
 
 const textOrNull = (value: unknown): value is string | null =>

@@ -1,0 +1,52 @@
+Backfilling captures (dry run; pass --apply to write)
+
+Documents read: 25, up to id removed-2
+  7         failed- failed
+  3         sha256 uploaded
+  2         dup- cross-crawl
+  2         dup- duplicate
+  2         dup- duplicate of no stored document
+  2         removed- removed
+  2         sha256 failed, no file
+  1         failed- removed
+  1         failed-infra- failed
+  1         sha256 duplicate, retired copy
+  1         sha256 failed, file quarantined
+  1         sha256 removed
+
+Failure codes by is_valid_docx (false / null / true)
+  invalid_not_zip                1         0         0
+  invalid_too_small              3         1         0
+  legacy_not_uploaded            0         0         1
+  legacy_unclassified_valid      0         1         0
+  store_failed                   0         0         1
+  warc_forbidden                 0         2         0
+  Recorded as legacy_unclassified_*, keeping whether --retry-failed retries them:
+    1         invalid_too_small with is_valid_docx null -> legacy_unclassified_valid
+
+Messages no code matches
+  1         Rate Exceeded.
+
+Rows naming a document that has no capture of its own
+  1 name a document that has no file
+      dup-4 -> 0000000000000000000000000000000000000000000000000000000000000005
+  1 name a document that does not exist
+      dup-3 -> 0000000000000000000000000000000000000000000000000000000000000063
+
+Collapsed into another row's capture
+  1         failed
+  1 captures replaced by a later row of higher rank
+  23 captures planned
+  1 crawl and URL pairs stored more than one file
+      C1 https://u2.example/file.docx
+
+documents columns to set
+  quarantine_reason on 1, canonical_id on 1
+
+Before and after
+  processed URLs                                 18        18        equal
+  processed URLs with --retry-failed             11        11        equal
+  permanently failed URLs with --retry-failed    2         2         equal
+  removed URLs                                   3         3         equal
+  crawl and URL pairs                            22        22        equal
+  documents with a file but no capture: 0

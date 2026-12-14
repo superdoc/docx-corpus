@@ -8,7 +8,9 @@ import { runMigration } from "./run-migration";
 const url = testDatabaseUrl();
 const migrationsDir = new URL("../migrations/", import.meta.url);
 const seeding = readdirSync(migrationsDir)
-  .filter((file) => readFileSync(new URL(file, migrationsDir), "utf8").includes("failure_reasons"))
+  .filter((file) =>
+    readFileSync(new URL(file, migrationsDir), "utf8").includes("INSERT INTO failure_reasons"),
+  )
   .sort();
 
 interface Row {
@@ -49,7 +51,7 @@ describe.skipIf(!url)("failure_reasons", () => {
 
   test("the migrations seed the same rows on a database without them, and a rerun changes nothing", async () => {
     const fromSchema = await rows();
-    await sql`DROP TABLE failure_reasons`;
+    await sql`DROP TABLE failure_reasons CASCADE`;
     for (const file of [...seeding, ...seeding]) {
       await runMigration(databaseUrl(), schema, file);
     }

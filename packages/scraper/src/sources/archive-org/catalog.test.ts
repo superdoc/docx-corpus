@@ -42,6 +42,7 @@ describe("licenses", () => {
       "https://creativecommons.org/publicdomain/zero/1.0/",
       "http://creativecommons.org/publicdomain/mark/1.0/",
       "HTTPS://CreativeCommons.org/Licenses/BY/4.0/?ref=chooser",
+      "https://creativecommons.org/licenses/by-sa/4.0/deed.en/",
     ].map((url) => licenseOf(url, null).id);
     expect(ids).toEqual([
       "CC-BY-4.0",
@@ -52,6 +53,7 @@ describe("licenses", () => {
       "CC0-1.0",
       "CC-PDM-1.0",
       "CC-BY-4.0",
+      "CC-BY-SA-4.0",
     ]);
     expect(licenseOf("http://creativecommons.org/licenses/by-sa/3.0/deed", "cite me")).toEqual({
       id: "CC-BY-SA-3.0",

@@ -85,6 +85,7 @@ function canonicalLicense(licenseurl: string): { id: string; url: string } | nul
   if (parsed.hostname.toLowerCase().replace(/^www\./, "") !== "creativecommons.org") return null;
   const path = parsed.pathname
     .toLowerCase()
+    .replace(/\/+$/, "")
     .replace(/\/(?:deed|legalcode)(?:\.[a-z_-]+)?$/, "")
     .replace(/\/+$/, "");
   const by = /^\/licenses\/(by|by-sa)\/(\d\.\d)$/.exec(path);

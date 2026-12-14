@@ -187,6 +187,28 @@ describe("validateDocx", () => {
     expect(await validateDocx(padded)).toEqual(rejected("invalid_excess_bytes"));
   });
 
+  test("rejects a whole archive followed by more than 64 KiB of other bytes as excess, not truncated", async () => {
+    const zip = docxBytes();
+    const page = encoder.encode("<!DOCTYPE html>\n" + "<p>page</p>\n".repeat(7000));
+    expect(page.length).toBeGreaterThan(0xffff + 22);
+    expect(await validateDocx(new Uint8Array([...zip, ...page]))).toEqual(
+      rejected("invalid_excess_bytes"),
+    );
+  });
+
+  test("still reports truncation when an earlier end record does not point at its own central directory", async () => {
+    const inner = docxBytes();
+    const filler = Uint8Array.from({ length: 60000 }, (_, i) => (i * 2654435761) >>> 24);
+    const outer = buildZip([
+      ...docxEntries("x"),
+      { name: "word/embeddings/inner.zip", data: inner, method: 0 },
+      { name: "word/media/a.bin", data: filler, method: 0 },
+      { name: "word/media/b.bin", data: filler, method: 0 },
+    ]);
+    const cut = outer.subarray(0, outer.length - 30);
+    expect(await validateDocx(cut)).toEqual(rejected("invalid_truncated"));
+  });
+
   test("rejects an entry whose bytes fail the CRC check", async () => {
     const entries = docxEntries("Hello").map((entry) => ({ ...entry, method: 0 as const }));
     const zip = buildZip(entries);

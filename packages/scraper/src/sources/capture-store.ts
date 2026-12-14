@@ -29,7 +29,8 @@ export function isRetryableFailure(code: CaptureFailure): boolean {
 }
 
 export function replaces(next: CaptureOutcome, current: CaptureOutcome): boolean {
-  return !isSettled(current) && CAPTURE_RANK[next] >= CAPTURE_RANK[current];
+  if (isSettled(current)) return false;
+  return next !== "skipped" || current === "skipped";
 }
 
 export interface CaptureWrite {

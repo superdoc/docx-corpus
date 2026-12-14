@@ -120,6 +120,18 @@ describe("running a source", () => {
     expect(outcomes(store)).toMatchObject({ "c1/b": "stored", "c1/d": "failed invalid_not_zip" });
   });
 
+  test("completes once an interrupted item's retry fails for good, and does not fetch it again", async () => {
+    const items: FakeItem[] = [{ itemKey: "a", fails: "source_unavailable", interrupted: true }];
+    const { store, run, fake } = setup({ c1: items });
+    expect((await run())[0]?.status).toBe("incomplete");
+    items[0] = { itemKey: "a", bytes: new Uint8Array(300) };
+    expect((await run())[0]).toMatchObject({ status: "complete", tally: { failed: 1 } });
+    expect(outcomes(store)).toEqual({ "c1/a": "failed invalid_not_zip" });
+    fake.fetched.length = 0;
+    expect((await run())[0]?.status).toBe("done-before");
+    expect(fake.fetched).toEqual([]);
+  });
+
   test("retries a transient store failure, then leaves the item interrupted and keeps going", async () => {
     const once = setup({ c1: [{ itemKey: "a", bytes: docxBytes("a") }] }, { failStores: 1 });
     expect((await once.run())[0]?.status).toBe("complete");

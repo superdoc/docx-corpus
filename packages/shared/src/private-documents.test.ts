@@ -8,6 +8,8 @@ const PUBLIC = "1".repeat(64);
 const PRIVATE = "2".repeat(64);
 const PUBLIC_TEXT = "3".repeat(64);
 const PRIVATE_TEXT = "4".repeat(64);
+const PRIVATE_RAW = "5".repeat(64);
+const SERVED_BY_PRIVATE_RAW = "6".repeat(64);
 
 describe.skipIf(!url)("a private document", () => {
   let sql: SQL;
@@ -23,7 +25,8 @@ describe.skipIf(!url)("a private document", () => {
         (${PUBLIC}, 'https://a.example/1', 'C1', 'uploaded', ${PUBLIC}, 'public', NOW(), NULL, NULL, NULL),
         (${PRIVATE}, 'https://p.example/2', 'pmc/c1', 'uploaded', ${PRIVATE}, 'private', NOW(), NULL, NULL, NULL),
         (${PUBLIC_TEXT}, 'https://a.example/3', 'C1', 'uploaded', ${PUBLIC_TEXT}, 'public', NOW(), NOW(), 500, 3000),
-        (${PRIVATE_TEXT}, 'https://p.example/4', 'pmc/c1', 'uploaded', ${PRIVATE_TEXT}, 'private', NOW(), NOW(), 500, 3000)
+        (${PRIVATE_TEXT}, 'https://p.example/4', 'pmc/c1', 'uploaded', ${PRIVATE_TEXT}, 'private', NOW(), NOW(), 500, 3000),
+        (${PRIVATE_RAW}, 'https://a.example/5', 'C1', 'uploaded', ${SERVED_BY_PRIVATE_RAW}, 'private', NOW(), NULL, NULL, NULL)
     `;
   });
 
@@ -77,6 +80,10 @@ describe.skipIf(!url)("a private document", () => {
     expect(await db.getDocument(PRIVATE)).toEqual({
       id: PRIVATE,
       source_url: "https://p.example/2",
+    });
+    expect(await db.getDocument(SERVED_BY_PRIVATE_RAW)).toEqual({
+      id: PRIVATE_RAW,
+      source_url: "https://a.example/5",
     });
   });
 });

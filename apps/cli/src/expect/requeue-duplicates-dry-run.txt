@@ -1,0 +1,16 @@
+Duplicate rows naming a file that was never stored: 4 rows naming 3 files
+
+By the row they name (status, is_valid_docx, failure code): rows, files
+  failed    true  legacy_not_uploaded           2 1
+  duplicate null  legacy_unclassified_valid     1 1
+  failed    false invalid_not_zip               1 1
+
+What happens to them: rows, files
+  requeued for --retry-failed: 2 2
+  left: the file is not a valid docx: 1 1
+  left: another row settles its URL, so --retry-failed would not fetch it: 1 1
+
+Crawls with requeued rows, to remove from corpus backfill's --state file: rows
+  CC-MAIN-2025-08 2
+
+Dry run: nothing changed. --apply would requeue 2 of these rows.

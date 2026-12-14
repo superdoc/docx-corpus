@@ -19,6 +19,7 @@ export {
   type FileState,
   INTERRUPTED_PREFIX,
   NEVER_STORED,
+  SETTLED_CAPTURE,
   type SourceItem,
   type SuccessfulExtraction,
   type TakedownPlan,

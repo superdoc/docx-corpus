@@ -72,13 +72,20 @@ describe.skipIf(!url)("a private document", () => {
     }
   });
 
-  test("is queued for classification, and counted once classified", async () => {
+  test("is queued for classification, and counted in totals and by type once classified", async () => {
     expect(await db.getClassificationStats()).toMatchObject({ classified: 0, pending: 2 });
-    await sql`UPDATE documents SET classification_model = 'test-model' WHERE id = ${PRIVATE_TEXT}`;
+    await sql`
+      UPDATE documents SET classification_model = 'test-model', document_type = 'legal'
+      WHERE id = ${PRIVATE_TEXT}
+    `;
     try {
-      expect(await db.getClassificationStats()).toMatchObject({ classified: 1, pending: 1 });
+      expect(await db.getClassificationStats()).toMatchObject({
+        classified: 1,
+        pending: 1,
+        byType: { legal: 1 },
+      });
     } finally {
-      await sql`UPDATE documents SET classification_model = NULL`;
+      await sql`UPDATE documents SET classification_model = NULL, document_type = NULL`;
     }
   });
 

@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
-import { CATALOG, STORED, UPLOADED } from "./document-sets";
+import { STORED, UPLOADED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
@@ -956,7 +956,7 @@ export async function createDb(
         await sql`
           SELECT document_type as type, COUNT(*)::int as count
           FROM documents
-          WHERE ${sql.unsafe(CATALOG)}
+          WHERE ${sql.unsafe(STORED)} AND document_type IS NOT NULL
           GROUP BY document_type
         `,
       );

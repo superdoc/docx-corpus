@@ -171,6 +171,30 @@ describe("the Common Crawl adapter", () => {
     ]);
   });
 
+  test("tries another location of a payload whose first location failed, but no location twice", async () => {
+    const url = "https://a.example/13.docx";
+    const shard = [
+      { ...cdx(url, "missing.warc.gz"), digest: "sha1:docx.warc.gz" },
+      { ...cdx(url, "missing.warc.gz"), digest: "sha1:docx.warc.gz" },
+      cdx(url, "docx.warc.gz"),
+    ];
+    const adapter = commonCrawlAdapter({
+      deps: {
+        ...deps,
+        listShards: async () => ["cdx-00000.jsonl"],
+        readShard: async () => shard.map(line).join("\n"),
+      },
+      warc: quick,
+    });
+    const { requests, counted } = counting();
+    const [run] = await runSource(defineSource(adapter), {
+      store: memoryCaptureStore(),
+      context: context(undefined, { http: counted }),
+    });
+    expect(run).toMatchObject({ status: "complete", tally: { stored: 1, failed: 0 } });
+    expect(requests).toEqual(["missing.warc.gz", "docx.warc.gz"]);
+  });
+
   test("keeps a URL retryable when one of its captures failed and none was a docx", async () => {
     const url = "https://a.example/11.docx";
     const fetcher = commonCrawlAdapter({ deps, warc: quick }).open(context());

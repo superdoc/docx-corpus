@@ -150,6 +150,9 @@ function recordOf(url: string, capture: CcCapture): CdxRecord {
   };
 }
 
+const sameLocation = (a: CdxRecord, b: CdxRecord) =>
+  a.filename === b.filename && a.offset === b.offset;
+
 function capturesOf({ sourceUrl = "", locator }: Candidate<CcLocator>): {
   first: CdxRecord;
   others: CdxRecord[];
@@ -252,7 +255,7 @@ export function commonCrawlAdapter({
           if (record === null) continue;
           const group = byUrl.get(record.url);
           if (group === undefined) byUrl.set(record.url, { first: record, others: [] });
-          else if (![group.first, ...group.others].some((r) => r.digest === record.digest)) {
+          else if (![group.first, ...group.others].some((r) => sameLocation(r, record))) {
             group.others.push(record);
           }
         }
@@ -303,9 +306,12 @@ export function commonCrawlAdapter({
           const { first, others } = capturesOf(candidate);
           let kept = await attempt(first);
           if (final(kept)) return kept;
+          const invalidDigests = new Set(kept.kind === "invalid" ? [first.digest] : []);
           for (const record of others) {
+            if (invalidDigests.has(record.digest)) continue;
             const next = await attempt(record);
             if (final(next)) return next;
+            if (next.kind === "invalid") invalidDigests.add(record.digest);
             if (kept.kind === "invalid" && next.kind === "failed") kept = next;
           }
           return kept;

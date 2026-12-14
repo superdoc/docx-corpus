@@ -110,13 +110,16 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     return;
   }
 
+  let settled: boolean;
   try {
-    await oneAtATime(fetched.sha256, () => recordDocx(record, fetched, ctx, scopedId, filename));
+    settled = await oneAtATime(fetched.sha256, () =>
+      recordDocx(record, fetched, ctx, scopedId, filename),
+    );
   } catch (err) {
     await fetched.discard().catch(() => {});
     throw err;
   }
-  processedHashes.add(md5Url(record.url));
+  if (settled) processedHashes.add(md5Url(record.url));
 }
 
 function keyedQueue() {
@@ -157,7 +160,7 @@ async function recordDocx(
   { db, crawlId, stats, storeGuard }: ProcessContext,
   scopedId: string,
   filename: string,
-) {
+): Promise<boolean> {
   const hash = fetched.sha256;
 
   const removed = await db.findRemoved(hash, record.url);
@@ -177,7 +180,7 @@ async function recordDocx(
       removal_reason: removed.removal_reason,
     });
     stats.skipped++;
-    return;
+    return true;
   }
 
   const existing = await db.getDocument(hash);
@@ -192,7 +195,7 @@ async function recordDocx(
       error_message: `duplicate content of ${existing.id}`,
     });
     stats.skipped++;
-    return;
+    return true;
   }
 
   let isNew: boolean;
@@ -229,12 +232,13 @@ async function recordDocx(
       await fetched.discard().catch(() => {});
       stats.failed++;
       stats.retryable++;
-      return;
+      return false;
     }
     throw err;
   }
   if (isNew) stats.saved++;
   else stats.skipped++;
+  return true;
 }
 
 export interface ScrapeOptions {

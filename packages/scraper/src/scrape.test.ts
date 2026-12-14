@@ -211,7 +211,10 @@ describe("scrape", () => {
         $metadata: { httpStatusCode: 500 },
       });
     const docxSource =
-      (save: (url: string) => Promise<boolean>): ScrapeDeps["createSource"] =>
+      (
+        save: (url: string) => Promise<boolean>,
+        discarded: string[] = [],
+      ): ScrapeDeps["createSource"] =>
       () => ({
         concurrency: 1,
         fetch: async (item) => ({
@@ -219,7 +222,7 @@ describe("scrape", () => {
           sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
           sizeBytes: 1024,
           save: () => save(item.url),
-          discard: async () => {},
+          discard: async () => void discarded.push(item.url),
         }),
       });
     const urls = [
@@ -250,13 +253,14 @@ describe("scrape", () => {
     });
 
     test("that does not pass is left retryable, and the crawl goes on and publishes", async () => {
+      const discarded: string[] = [];
       const { deps, calls: seen } = fakeDeps({
         streamCdx,
         storeRetry: { sleep: async () => {} },
         createSource: docxSource(async (url) => {
           if (url.endsWith("/2.docx")) throw r2Internal();
           return true;
-        }),
+        }, discarded),
       });
       const result = await scrape(options, deps);
       expect(result).toMatchObject({ saved: 2, failed: 1, retryable: 1 });
@@ -268,31 +272,55 @@ describe("scrape", () => {
         is_valid_docx: true,
       });
       expect(failed[0]?.id).toStartWith("failed-infra-");
+      expect(discarded).toEqual(["https://a.example/2.docx"]);
       expect(seen.manifest).toBe(1);
     });
 
+    test("that does not pass leaves the URL to be tried in the next crawl", async () => {
+      const url = urls[0] ?? "";
+      let calls = 0;
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx: async function* () {
+          yield record(url);
+        },
+        storeRetry: { sleep: async () => {}, attempts: 2 },
+        createSource: docxSource(async () => {
+          if (++calls <= 2) throw r2Internal();
+          return true;
+        }),
+      });
+      const result = await scrape({ ...options, crawlIds: ["C", "D"] }, deps);
+      expect(result).toMatchObject({ saved: 1, failed: 1, retryable: 1 });
+      expect(seen.outcomes.map((o) => [o.crawl_id, o.status])).toEqual([
+        ["C", "failed"],
+        ["D", "uploaded"],
+      ]);
+      expect(seen.duplicates).toEqual([]);
+    });
+
     test("on every record pauses stores instead of failing the crawl", async () => {
-      const paused: number[] = [];
       const { deps, calls: seen } = fakeDeps({
         streamCdx,
-        storeRetry: {
-          sleep: async (ms) => {
-            if (ms >= 15_000) paused.push(ms);
-          },
-          breakerThreshold: 2,
-        },
+        storeRetry: { sleep: async () => {}, breakerThreshold: 2 },
         createSource: docxSource(async () => {
           throw r2Internal();
         }),
       });
-      const errors = spyOn(console, "error").mockImplementation(() => {});
+      const written: string[] = [];
+      const errors = spyOn(console, "error").mockImplementation((line: string) => {
+        written.push(line);
+      });
       try {
         const result = await scrape(options, deps);
         expect(result).toMatchObject({ saved: 0, failed: 3, retryable: 3 });
       } finally {
         errors.mockRestore();
       }
-      expect(paused).toHaveLength(1);
+      const pauses = written.filter((line) => line.includes("pausing stores"));
+      expect(pauses).toHaveLength(1);
+      expect(pauses[0]).toMatch(
+        /^2 stores in a row failed with a transient R2 error; pausing stores for \d+s$/,
+      );
       expect(seen.outcomes.map((o) => o.id.startsWith("failed-infra-"))).toEqual([
         true,
         true,

@@ -31,6 +31,8 @@ export class SourceError extends Error {
   }
 }
 
+export class StoreInterrupted extends Error {}
+
 export interface WarcSource {
   concurrency: number;
   preflight?(): Promise<void>;

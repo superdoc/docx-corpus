@@ -30,7 +30,20 @@ import type { Config } from "./config";
 import { isAuthError, r2AuthError } from "./fatal-errors";
 import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
-import { type FetchedRecord, httpsSource, SourceError, type WarcSource } from "./source";
+import { sleep } from "./retry";
+import {
+  type FetchedRecord,
+  httpsSource,
+  SourceError,
+  StoreInterrupted,
+  type WarcSource,
+} from "./source";
+import {
+  createStoreGuard,
+  isTransientStoreError,
+  type StoreGuard,
+  type StoreRetryOptions,
+} from "./store-retry";
 
 function md5Url(url: string): string {
   return new Bun.CryptoHasher("md5").update(url).digest("hex");
@@ -50,6 +63,7 @@ export interface ProcessContext {
   processedHashes: Set<string>;
   onError?: (status: number, url: string, message: string) => void;
   onDeferred?: (err: SourceError) => void;
+  storeGuard?: StoreGuard;
 }
 
 export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
@@ -67,8 +81,9 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     });
   } catch (err) {
     if (err instanceof ConfigError) throw err;
+    const interrupted = err instanceof SourceError || err instanceof StoreInterrupted;
     await db.recordOutcome({
-      id: err instanceof SourceError ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
+      id: interrupted ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
       original_filename: originalFilename(record.url),
@@ -103,13 +118,16 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     return;
   }
 
+  let settled: boolean;
   try {
-    await oneAtATime(fetched.sha256, () => recordDocx(record, fetched, ctx, scopedId, filename));
+    settled = await oneAtATime(fetched.sha256, () =>
+      recordDocx(record, fetched, ctx, scopedId, filename),
+    );
   } catch (err) {
     await fetched.discard().catch(() => {});
     throw err;
   }
-  processedHashes.add(md5Url(record.url));
+  if (settled) processedHashes.add(md5Url(record.url));
 }
 
 function keyedQueue() {
@@ -147,10 +165,10 @@ const oneAtATime = keyedQueue();
 async function recordDocx(
   record: CdxRecord,
   fetched: Extract<FetchedRecord, { kind: "docx" }>,
-  { db, crawlId, stats }: ProcessContext,
+  { db, crawlId, stats, storeGuard }: ProcessContext,
   scopedId: string,
   filename: string,
-) {
+): Promise<boolean> {
   const hash = fetched.sha256;
 
   const removed = await db.findRemoved(hash, record.url);
@@ -170,7 +188,7 @@ async function recordDocx(
       removal_reason: removed.removal_reason,
     });
     stats.skipped++;
-    return;
+    return true;
   }
 
   const existing = await db.getDocument(hash);
@@ -185,13 +203,13 @@ async function recordDocx(
       error_message: `duplicate content of ${existing.id}`,
     });
     stats.skipped++;
-    return;
+    return true;
   }
 
   let isNew: boolean;
   let failure = "R2 upload failed";
   try {
-    isNew = await fetched.save();
+    isNew = await (storeGuard ? storeGuard.save(() => fetched.save()) : fetched.save());
     failure = "Recording upload failed";
     await db.recordOutcome({
       id: hash,
@@ -218,10 +236,17 @@ async function recordDocx(
       error_message: `${failure}: ${err instanceof Error ? err.message : String(err)}`,
       is_valid_docx: true,
     });
+    if (failure === "R2 upload failed" && storeGuard && isTransientStoreError(err)) {
+      await fetched.discard().catch(() => {});
+      stats.failed++;
+      stats.retryable++;
+      return false;
+    }
     throw err;
   }
   if (isNew) stats.saved++;
   else stats.skipped++;
+  return true;
 }
 
 export interface ScrapeOptions {
@@ -257,6 +282,7 @@ export interface ScrapeDeps {
   crawlCompleteness: (r2: R2Config, crawlId: string) => Promise<CrawlCompleteness>;
   generateManifest: typeof generateManifest;
   onStopSignal?: (stop: () => void) => () => void;
+  storeRetry?: StoreRetryOptions;
 }
 
 export interface ScrapeResult {
@@ -461,6 +487,22 @@ export async function scrape(
       keyValue("Permanent", `${permanentFailures.size} failed URLs will not be retried`);
     }
 
+    const storeSleep = deps.storeRetry?.sleep ?? sleep;
+    const storeGuard = createStoreGuard({
+      onPause: (ms, failures) => {
+        clearLines(progressLines);
+        progressLines = 0;
+        writeErrorLine(
+          `${failures} stores in a row failed with a transient R2 error; pausing stores for ` +
+            `${Math.round(ms / 1000)}s`,
+        );
+      },
+      ...deps.storeRetry,
+      sleep: async (ms) => {
+        await stop.race(storeSleep(ms));
+      },
+    });
+
     const totalStats = {
       saved: 0,
       skipped: 0,
@@ -618,6 +660,7 @@ export async function scrape(
                 processedHashes,
                 onError,
                 onDeferred,
+                storeGuard,
               });
               crawlUrls.add(record.url);
               updateProgress();

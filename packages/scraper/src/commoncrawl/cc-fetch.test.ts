@@ -21,7 +21,7 @@ import type { CdxRecord } from "./cdx-filter-protocol";
 import type { Config } from "../config";
 import { createRateLimiter } from "../rate-limiter";
 import { processRecord, type ScrapeDeps, ScrapeInterrupted, scrape } from "../scraper";
-import { SourceError } from "../source";
+import { SourceError, StoreInterrupted } from "../source";
 
 const SHA = "a".repeat(64);
 const config = {
@@ -40,6 +40,10 @@ const record = (url: string, offset = 100, length = 50): CdxRecord => ({
   offset,
   filename: "crawl-data/C/segments/1/warc/f.warc.gz",
 });
+
+const R2_INTERNAL =
+  "R2 upload failed: InternalError: We encountered an internal error. Please try again.";
+const NO_SUCH_BUCKET = "R2 upload failed: NoSuchBucket: The specified bucket does not exist.";
 
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
@@ -522,7 +526,7 @@ describe("lambdaSource", () => {
           results: records.map(({ url }) => ({
             url,
             status: "storage_failed",
-            error: "R2 upload failed: socket hang up",
+            error: NO_SUCH_BUCKET,
           })),
         };
       },
@@ -538,10 +542,49 @@ describe("lambdaSource", () => {
     ]);
     expect(first).toMatchObject({
       status: "rejected",
-      reason: { deferred: false, message: "R2 upload failed: socket hang up" },
+      reason: { deferred: false, message: NO_SUCH_BUCKET },
     });
     expect(second).toMatchObject({ status: "rejected", reason: { deferred: true } });
     expect(invoked).toEqual(["https://a.example/1.docx"]);
+  });
+
+  test("a transient R2 failure inside the Lambda interrupts its record, pauses, and keeps going", async () => {
+    const invoked: string[] = [];
+    const paused: number[] = [];
+    let clock = 0;
+    const source = lambdaSource({
+      invoke: async ({ records }) => {
+        invoked.push(...records.map((r) => r.url));
+        return {
+          results: records.map(({ url }) =>
+            url.endsWith("1.docx")
+              ? { url, status: "storage_failed", error: R2_INTERNAL, httpStatus: 500 }
+              : { url, status: "exists", sha256: SHA, sizeBytes: 10 },
+          ),
+        };
+      },
+      staging,
+      invocations: 1,
+      batchSize: 1,
+      lingerMs: 1,
+      admission: createAdmission({
+        max: 1,
+        backOffOn: "overloaded",
+        pauseMs: 1000,
+        now: () => clock,
+        sleep: async (ms) => {
+          paused.push(ms);
+          clock += ms;
+        },
+      }),
+    });
+    const first = source.fetch(record("https://a.example/1.docx"), fetchOptions);
+    const second = source.fetch(record("https://a.example/2.docx"), fetchOptions);
+    await expect(first).rejects.toBeInstanceOf(StoreInterrupted);
+    await expect(first).rejects.toThrow(R2_INTERNAL);
+    expect(await second).toMatchObject({ kind: "docx" });
+    expect(invoked).toEqual(["https://a.example/1.docx", "https://a.example/2.docx"]);
+    expect(paused).toHaveLength(1);
   });
 
   test("preflight sends an empty batch", async () => {
@@ -771,10 +814,31 @@ describe("processRecord with cc-fetch results", () => {
   });
 
   test.each(["storage_failed", "fetch_failed"] as const)(
-    "a Lambda staging failure (%s) records the failed URL and rejects",
+    "a transient Lambda staging failure (%s) leaves the URL interrupted and retryable",
+    async (status) => {
+      const { outcomes, stats } = await run(
+        WORD,
+        { status, error: "R2 upload failed: socket hang up" },
+        fakeBucket().staging,
+      );
+      expect(outcomes).toMatchObject([
+        {
+          source_url: WORD,
+          status: "failed",
+          error_message: "R2 upload failed: socket hang up",
+          is_valid_docx: null,
+        },
+      ]);
+      expect(outcomes[0]?.id).toStartWith(INTERRUPTED_PREFIX);
+      expect(stats).toEqual({ saved: 0, skipped: 0, failed: 1, retryable: 1 });
+    },
+  );
+
+  test.each(["storage_failed", "fetch_failed"] as const)(
+    "a permanent Lambda staging failure (%s) records the failed URL and rejects",
     async (status) => {
       const outcomes: Outcome[] = [];
-      const error = "R2 upload failed: socket hang up";
+      const error = NO_SUCH_BUCKET;
       await expect(
         run(WORD, { status, error }, fakeBucket().staging, {}, (doc) => outcomes.push(doc)),
       ).rejects.toThrow(error);
@@ -1034,6 +1098,70 @@ describe("scrape --fetch lambda result", () => {
       deps,
     );
     expect(result).toEqual({ saved: 1, skipped: 0, failed: 2, retryable: 1 });
+  });
+
+  test("a transient R2 failure inside the Lambda interrupts its record and the run finishes", async () => {
+    const urls = ["https://a.example/1.docx", "https://a.example/2.docx"];
+    const outcomes: string[] = [];
+    let manifests = 0;
+    let batches = 0;
+    const deps: ScrapeDeps = {
+      createDb: async () => ({
+        recordOutcome: async ({ id, status, source_url }) => {
+          outcomes.push(
+            `${id.startsWith(INTERRUPTED_PREFIX) ? "interrupted" : status} ${source_url}`,
+          );
+        },
+        getDocument: async () => null,
+        findRemoved: async () => null,
+        getProcessedUrlHashes: async () => new Set(),
+        getPermanentlyFailedUrlHashes: async () => new Set(),
+        getUrlsForCrawl: async () => new Set(),
+        upsertDuplicateBatch: async () => {},
+      }),
+      createStorage: () => ({
+        read: async () => null,
+        write: async () => {},
+        writeIfNotExists: async () => true,
+        delete: async () => {},
+      }),
+      createSource: () =>
+        lambdaSource({
+          invoke: async ({ records }) => ({
+            results: records.map(({ url }) =>
+              batches++ === 0
+                ? { url, status: "storage_failed", error: R2_INTERNAL, httpStatus: 500 }
+                : { url, status: "staged", sha256: SHA, sizeBytes: 10, stagingKey: STAGED },
+            ),
+          }),
+          staging: fakeBucket([STAGED]).staging,
+          invocations: 1,
+          batchSize: 1,
+          lingerMs: 1,
+          admission: createAdmission({ max: 1, backOffOn: "overloaded", pauseMs: 1 }),
+        }),
+      streamCdx: async function* () {
+        for (const url of urls) yield record(url);
+      },
+      crawlCompleteness: async () => ({
+        crawlId: "C",
+        status: "complete",
+        expected: [],
+        present: [],
+        missing: [],
+      }),
+      generateManifest: async () => {
+        manifests++;
+        return null;
+      },
+    };
+    const result = await scrape(
+      { config, crawlIds: ["C"], version: "test", lambda: { region: "r", invocations: 1 } },
+      deps,
+    );
+    expect(result).toEqual({ saved: 1, skipped: 0, failed: 1, retryable: 1 });
+    expect(outcomes).toEqual([`interrupted ${urls[0]}`, `uploaded ${urls[1]}`]);
+    expect(manifests).toBe(1);
   });
 });
 
@@ -1327,6 +1455,15 @@ describe("congestionOf", () => {
 
   test("throttled reads that were retried successfully only congest", () => {
     expect(congestionOf([], 2)).toBe("congested");
+  });
+
+  test("a transient R2 failure inside the Lambda overloads, and a permanent one does not", () => {
+    const staging = (error: string, httpStatus?: number) => [
+      parseCcFetchResult({ url: "u", status: "storage_failed", error, httpStatus }),
+    ];
+    expect(congestionOf(staging(R2_INTERNAL, 500), 0)).toBe("overloaded");
+    expect(congestionOf(failed("R2 upload failed: socket hang up"), 0)).toBe("overloaded");
+    expect(congestionOf(staging(NO_SUCH_BUCKET, 404), 0)).toBe("clear");
   });
 
   test("other failures, and results that do not parse, are clear", () => {

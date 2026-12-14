@@ -206,6 +206,8 @@ describe("validateDocx", () => {
       { name: "word/media/b.bin", data: filler, method: 0 },
     ]);
     const cut = outer.subarray(0, outer.length - 30);
+    const innerEnd = indexOf(cut, "PK\x05\x06");
+    expect(cut.length - innerEnd).toBeGreaterThan(0xffff + 22);
     expect(await validateDocx(cut)).toEqual(rejected("invalid_truncated"));
   });
 

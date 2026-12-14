@@ -124,7 +124,7 @@ function archiveEndsEarly(view: DataView): boolean {
     if (view.getUint32(at, true) !== END_OF_CENTRAL_DIRECTORY) continue;
     const size = view.getUint32(at + 12, true);
     const offset = view.getUint32(at + 16, true);
-    if (size > 0 && offset + size === at && view.getUint32(offset, true) === CENTRAL_HEADER) {
+    if (offset + size === at && view.getUint32(offset, true) === CENTRAL_HEADER) {
       return true;
     }
   }

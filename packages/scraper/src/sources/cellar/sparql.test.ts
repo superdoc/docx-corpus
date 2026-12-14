@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { createSourceContext } from "../context";
 import { fakeCellar, type FakeCellarOptions, fixtureRows, type Reply } from "./fake-cellar";
@@ -12,7 +13,7 @@ function setup(server: Partial<FakeCellarOptions> = {}) {
   const ctx = createSourceContext({
     http: fake.http,
     env: {},
-    storage: { writeIfNotExists: async () => true },
+    storage: createMemoryStorage(),
     pacer: {
       rates: { "publications.europa.eu": { rps: 1 } },
       now: () => clock,

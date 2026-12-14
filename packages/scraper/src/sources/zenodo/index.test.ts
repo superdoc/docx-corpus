@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -105,7 +106,7 @@ function setup(server: Partial<FakeZenodoOptions> = {}, options: ZenodoOptions =
   const ctx = contextFor(adapter, {
     http: fake.http,
     env: {},
-    storage: { writeIfNotExists: async () => true },
+    storage: createMemoryStorage(),
     pacer: {
       now: () => clock,
       sleep: async (ms) => {
@@ -199,7 +200,7 @@ describe("the Zenodo source", () => {
     const ctx = contextFor(plain, {
       http: fakeZenodo({ dump, deletions }).http,
       env: {},
-      storage: { writeIfNotExists: async () => true },
+      storage: createMemoryStorage(),
       pacer: { now: () => 0, sleep: async () => {} },
     });
     expect(await plain.prepare?.("records", ctx)).toEqual({ ready: false, reason: INDEX_HELP });
@@ -343,7 +344,7 @@ describe("the Zenodo source", () => {
       ["2003", { recid: "2003", parent_id: "2002", reason: "copyright", date: "2026-12-01" }],
     ]);
     await runSource(defineSource(run.adapter), {
-      store: withDeletions(store, gone),
+      store: { ...store, ...withDeletions(store, gone) },
       context: run.ctx,
     });
     const removed = [...store.captures.values()].find((c) => c.itemKey === keyOf(2003, TWO_B));

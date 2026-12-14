@@ -80,6 +80,8 @@ function fakeDeps(
       read: async () => null,
       write: async () => {},
       writeIfNotExists: async () => true,
+      exists: async () => false,
+      copy: async () => false,
       delete: async () => {},
     }),
     createSource: (storage) => httpsSource(storage, 1),

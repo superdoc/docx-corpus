@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ConfigError } from "@docx-corpus/shared";
+import { ConfigError, createMemoryStorage } from "@docx-corpus/shared";
 import { FAILURE_REASONS, failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import type { CdxRecord } from "../../commoncrawl/cdx-filter-protocol";
 import { fetchWarcRecord } from "../../commoncrawl/warc";
@@ -86,7 +86,7 @@ const context = (signal?: AbortSignal, options: Partial<ContextOptions> = {}) =>
     http,
     r2: R2,
     env: {},
-    storage: { writeIfNotExists: async () => true },
+    storage: createMemoryStorage(),
     ...(signal === undefined ? {} : { signal }),
     ...options,
   });
@@ -242,7 +242,7 @@ describe("the Common Crawl adapter", () => {
   });
 
   test("classifies each record the way the scrape does", async () => {
-    const legacy = httpsSource({ writeIfNotExists: async () => true }, 1, (record, options) =>
+    const legacy = httpsSource(createMemoryStorage(), 1, (record, options) =>
       fetchWarcRecord(record, { ...options, fetch: http, maxRetries: 0 }),
     );
     const fetcher = commonCrawlAdapter({ deps }).open(context());
@@ -367,7 +367,7 @@ describe("the Common Crawl adapter", () => {
       ready: false,
       reason: `${CRAWL} has not been filtered. Run \`corpus cdx-filter --crawl ${CRAWL}\` first.`,
     });
-    const noR2 = createSourceContext({ env: {}, storage: { writeIfNotExists: async () => true } });
+    const noR2 = createSourceContext({ env: {}, storage: createMemoryStorage() });
     await expect(adapter.prepare?.(CRAWL, noR2)).rejects.toBeInstanceOf(ConfigError);
   });
 

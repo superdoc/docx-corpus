@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -165,7 +166,7 @@ describe("downloading an export", () => {
     const ctx = createSourceContext({
       http: fake.http,
       env: {},
-      storage: { writeIfNotExists: async () => true },
+      storage: createMemoryStorage(),
       pacer: {
         fallback: { rps: 1000 },
         now: () => clock,

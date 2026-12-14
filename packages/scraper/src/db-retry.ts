@@ -1,6 +1,6 @@
 import { type DbClient, isTransientDbError } from "@docx-corpus/shared";
 import { createRetryGuard, type RetryGuard, type RetryOptions } from "./retry";
-import type { CaptureStore } from "./sources/capture-store";
+import type { CaptureStore, DocumentPromotions } from "./sources/capture-store";
 
 export type ScrapeDb = Pick<
   DbClient,
@@ -45,5 +45,15 @@ export function guardCaptureStore(store: CaptureStore, guard: RetryGuard): Captu
     recordCaptures: (writes) => guard.run(() => store.recordCaptures(writes)),
     interruptedCount: (source, collection) =>
       guard.run(() => store.interruptedCount(source, collection)),
+  };
+}
+
+export function guardPromotions(
+  promotions: DocumentPromotions,
+  guard: RetryGuard,
+): DocumentPromotions {
+  return {
+    pendingPromotions: (limit) => guard.run(() => promotions.pendingPromotions(limit)),
+    promoteDocument: (id) => guard.run(() => promotions.promoteDocument(id)),
   };
 }

@@ -75,7 +75,7 @@ export type FetchOutcome =
       sizeBytes: number;
       digests?: Digests;
       contentDisposition?: string;
-      save(): Promise<boolean>;
+      save(key: string): Promise<boolean>;
       discard(): Promise<void>;
     }
   | {
@@ -106,10 +106,12 @@ export const USER_AGENT = "docx-corpus (https://github.com/superdoc/docx-corpus)
 
 export type Http = (url: string, init: RequestInit) => Promise<Response>;
 
+export type SourceStorage = Pick<Storage, "writeIfNotExists" | "exists" | "copy" | "delete">;
+
 export interface SourceContext {
   r2: R2Config | null;
   http: Http;
-  storage: Pick<Storage, "writeIfNotExists">;
+  storage: SourceStorage;
   env: Readonly<Record<string, string | undefined>>;
   userAgent: string;
   limits: DownloadLimits;

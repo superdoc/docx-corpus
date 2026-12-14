@@ -1,7 +1,7 @@
 import {
   type CaptureStore,
+  type DocumentPromotions,
   contextFor,
-  defineSource,
   findSource,
   listSources,
   processStopSignals,
@@ -9,7 +9,7 @@ import {
   type ReadySource,
   type RegisteredSource,
   runSource,
-  SourceHalt,
+  type SourceStorage,
 } from "@docx-corpus/scraper";
 import {
   ConfigError,
@@ -18,7 +18,6 @@ import {
   loadR2Config,
   positiveInt,
   type R2Config,
-  type Storage,
   writeErrorLine,
   writeLine,
 } from "@docx-corpus/shared";
@@ -68,8 +67,10 @@ Ctrl-C finishes the page in flight, records it and stops; press it again to
 quit at once.
 
 Captures, removals and each collection's cursor are recorded in the tables
-migration 025 adds. A candidate its source may not publish stops the run
-before it is fetched, because every stored file is served. For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
+migration 025 adds. A file its source lets the corpus publish is stored in
+documents/. One it may not publish is kept in private/documents/, outside what
+the Workers and the bucket's domain serve, and is copied to documents/ only when
+a later capture of the same bytes may be published. For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 
 Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)
@@ -113,9 +114,16 @@ function readySource(id: string | undefined, help: string, find: FindSource): Re
   return source;
 }
 
-const DRY_RUN_STORAGE = {
-  writeIfNotExists: async (key: string): Promise<boolean> => {
-    throw new Error(`corpus enumerate does not store files, but was asked to store ${key}`);
+const refuse = async (key: string): Promise<boolean> => {
+  throw new Error(`corpus enumerate does not store files, but was asked to store ${key}`);
+};
+
+const DRY_RUN_STORAGE: SourceStorage = {
+  writeIfNotExists: refuse,
+  exists: refuse,
+  copy: (_from, to) => refuse(to),
+  delete: async (key) => {
+    await refuse(key);
   },
 };
 
@@ -160,7 +168,7 @@ export async function runEnumerate(
 }
 
 export interface OpenStore {
-  store: CaptureStore;
+  store: CaptureStore & DocumentPromotions;
   close: () => Promise<void>;
 }
 
@@ -168,7 +176,7 @@ export interface RunDeps {
   find?: FindSource;
   openStore?: () => Promise<OpenStore>;
   r2?: () => R2Config | null;
-  storage?: (r2: R2Config) => Pick<Storage, "writeIfNotExists">;
+  storage?: (r2: R2Config) => SourceStorage;
   onStopSignal?: (stop: () => void) => () => void;
   write?: (line: string) => void;
   warn?: (line: string) => void;
@@ -181,33 +189,6 @@ function collectionList(value: string): string[] {
     .filter((c) => c !== "");
   if (collections.length === 0) throw new ConfigError("--collection needs at least one name");
   return collections;
-}
-
-export function publishableOnly(source: ReadySource): ReadySource {
-  return source.use((adapter) =>
-    defineSource({
-      ...adapter,
-      open(ctx) {
-        const fetcher = adapter.open(ctx);
-        return {
-          concurrency: fetcher.concurrency,
-          preflight: async () => {
-            await fetcher.preflight?.();
-          },
-          stop: () => fetcher.stop?.(),
-          fetch: async (candidate, signal) => {
-            if (!adapter.publishable(candidate)) {
-              throw new SourceHalt(
-                `${candidate.itemKey} in ${candidate.collection} may not be published, and ` +
-                  "corpus run cannot yet keep such a file out of the served documents",
-              );
-            }
-            return fetcher.fetch(candidate, signal);
-          },
-        };
-      },
-    }),
-  );
 }
 
 export async function openPostgresStore(databaseUrl = loadDatabaseUrl()): Promise<OpenStore> {
@@ -245,7 +226,7 @@ export async function runSourceCommand(
     "retry-failed": { type: "boolean" },
   });
   const collections = flags.collection === undefined ? undefined : collectionList(flags.collection);
-  const source = publishableOnly(readySource(id, RUN_HELP, find));
+  const source = readySource(id, RUN_HELP, find);
   const config = r2();
   if (!config) throw new ConfigError("corpus run needs R2 credentials to store documents.");
   const { store, close } = await openStore();

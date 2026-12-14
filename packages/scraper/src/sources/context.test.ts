@@ -1,9 +1,10 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { expect, test } from "bun:test";
 import { contextFor, createSourceContext } from "./context";
 import { fakeSource } from "./fake-source";
 import { DEFAULT_LIMITS, USER_AGENT } from "./types";
 
-const storage = { writeIfNotExists: async () => true };
+const storage = createMemoryStorage();
 
 test("a source's context takes the adapter's limits and host rates unless the caller sets them", () => {
   const { adapter } = fakeSource({ collections: {} });

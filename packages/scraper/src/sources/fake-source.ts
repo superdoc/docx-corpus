@@ -1,4 +1,3 @@
-import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { inspectDocx } from "../validation";
 import {
   type Candidate,
@@ -128,7 +127,7 @@ export function fakeSource({
             kind: "docx",
             sha256: check.sha256,
             sizeBytes: check.sizeBytes,
-            save: () => ctx.storage.writeIfNotExists(documentKey(check.sha256), bytes),
+            save: (key) => ctx.storage.writeIfNotExists(key, bytes),
             discard: async () => {},
           };
         },

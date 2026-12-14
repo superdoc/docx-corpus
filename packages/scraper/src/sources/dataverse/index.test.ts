@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { memoryCaptureStore } from "../capture-store";
 import { contextFor } from "../context";
@@ -14,6 +15,7 @@ import {
   S3_HOST,
 } from "./fake-dataverse";
 import { type DataverseOptions, dataverseAdapter, HARVARD } from "./index";
+import { recordingStorage } from "../../test-storage";
 
 const NEWS = "7053406";
 const TABLE = "14104800";
@@ -65,12 +67,7 @@ function setup(server: Partial<FakeDataverseOptions> = {}, options: DataverseOpt
   const ctx = contextFor(adapter, {
     http: fake.http,
     env: {},
-    storage: {
-      writeIfNotExists: async (key) => {
-        written.push(key);
-        return true;
-      },
-    },
+    storage: recordingStorage(written),
     pacer: {
       now: () => clock,
       sleep: async (ms) => {
@@ -446,7 +443,7 @@ describe("fetching a Dataverse file", () => {
     const ctx = contextFor(run.adapter, {
       http: run.fake.http,
       env: {},
-      storage: { writeIfNotExists: async () => true },
+      storage: createMemoryStorage(),
       signal: controller.signal,
     });
     const outcome = await run.adapter.open(ctx).fetch(candidate(TABLE), controller.signal);

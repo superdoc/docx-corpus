@@ -7,7 +7,7 @@ import {
   runSource,
   type SourceAdapter,
 } from "@docx-corpus/scraper";
-import { createDb, type DbClient } from "@docx-corpus/shared";
+import { createDb, createMemoryStorage, type DbClient } from "@docx-corpus/shared";
 import type { FailureReason } from "@docx-corpus/shared/failure-reasons";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
 import { everyDocumentKey } from "@docx-corpus/shared/storage/keys";
@@ -86,7 +86,7 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
   let db: DbClient;
   let store: PostgresCaptureStore;
   const context = createSourceContext({
-    storage: { writeIfNotExists: async () => true },
+    storage: createMemoryStorage(),
     env: {},
   });
 

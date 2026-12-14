@@ -15,6 +15,7 @@ import {
   fixtureItems,
 } from "./fake-archive";
 import { type ArchiveOrgOptions, archiveOrgAdapter } from "./index";
+import { recordingStorage } from "../../test-storage";
 
 const MEBIBYTE = 1024 * 1024;
 const ATLANTA = "1913-november-20-atlanta-journal-18-pages-georgia";
@@ -67,12 +68,7 @@ function setup(
   const ctx = contextFor(adapter, {
     http: fake.http,
     env: {},
-    storage: {
-      writeIfNotExists: async (key) => {
-        written.push(key);
-        return true;
-      },
-    },
+    storage: recordingStorage(written),
     pacer: {
       now: () => clock,
       sleep: async (ms) => {

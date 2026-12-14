@@ -1,9 +1,10 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 import { createDbGuard } from "../db-retry";
 import { createStoreGuard } from "../store-retry";
 import { docxBytes } from "../test-zip";
-import { type CaptureStore, memoryCaptureStore } from "./capture-store";
+import { type CaptureStore, type DocumentPromotions, memoryCaptureStore } from "./capture-store";
 import { createSourceContext } from "./context";
 import { type FakeItem, fakeSource } from "./fake-source";
 import { runSource } from "./runner";
@@ -25,11 +26,13 @@ function setup(
 ) {
   const written: string[] = [];
   let failures = failStores;
+  const files = createMemoryStorage();
   const storage = {
-    writeIfNotExists: async (key: string) => {
+    ...files,
+    writeIfNotExists: async (key: string, content: Uint8Array) => {
       if (failures-- > 0) throw r2Internal();
       written.push(key);
-      return true;
+      return files.writeIfNotExists(key, content);
     },
   };
   const store = memoryCaptureStore();
@@ -212,6 +215,7 @@ describe("running a source", () => {
     const context = createSourceContext({
       env: {},
       storage: {
+        ...createMemoryStorage(),
         writeIfNotExists: async () => {
           throw denied;
         },
@@ -232,9 +236,9 @@ describe("running a source", () => {
       const { entry } = fakeSource({ collections: items });
       const context = createSourceContext({
         env: {},
-        storage: { writeIfNotExists: async () => true },
+        storage: createMemoryStorage(),
       });
-      const store: CaptureStore = {
+      const store: CaptureStore & DocumentPromotions = {
         ...memory,
         insertDocument: async (document) => {
           failures.insertDocument?.();
@@ -495,5 +499,154 @@ describe("running a source", () => {
     await run();
     expect(Object.values(outcomes(store)).sort()).toEqual(["duplicate", "stored"]);
     expect(store.documents.size).toBe(1);
+  });
+
+  test("publishes a file stored privately while a copy that may be published is fetched", async () => {
+    const same = docxBytes("same");
+    const id = new Bun.CryptoHasher("sha256").update(same).digest("hex");
+    const memory = memoryCaptureStore();
+    const files = createMemoryStorage();
+    const { entry } = fakeSource({
+      collections: {
+        c1: [
+          { itemKey: "a", bytes: same },
+          { itemKey: "b", bytes: same, license: "CC0-1.0" },
+        ],
+      },
+      concurrency: 1,
+    });
+    await runSource(entry, {
+      store: { ...memory, findDocument: async () => null },
+      context: createSourceContext({ env: {}, storage: files }),
+    });
+    expect(outcomes(memory)).toEqual({ "c1/a": "stored", "c1/b": "duplicate" });
+    expect([...files.objects.keys()].sort()).toEqual([
+      `documents/${id}.docx`,
+      `private/documents/${id}.docx`,
+    ]);
+    expect(memory.visibility.get(id)).toBe("public");
+  });
+});
+
+describe("publishing a file kept privately", () => {
+  const kept = docxBytes("kept");
+  const id = new Bun.CryptoHasher("sha256").update(kept).digest("hex");
+  const items = {
+    c1: [{ itemKey: "kept", bytes: kept }],
+    c2: [{ itemKey: "licensed", bytes: kept, license: "CC0-1.0" }],
+  };
+
+  function harness({
+    failCopies = 0,
+    promoteDocument,
+  }: {
+    failCopies?: number;
+    promoteDocument?: DocumentPromotions["promoteDocument"];
+  } = {}) {
+    const files = createMemoryStorage();
+    const memory = memoryCaptureStore();
+    const store = promoteDocument ? { ...memory, promoteDocument } : memory;
+    let failures = failCopies;
+    const context = createSourceContext({
+      env: {},
+      storage: {
+        ...files,
+        copy: async (from, to) => {
+          if (failures-- > 0) throw r2Internal();
+          return files.copy(from, to);
+        },
+      },
+    });
+    const storeGuard = createStoreGuard({ sleep: async () => {}, attempts: 2 });
+    const { entry } = fakeSource({ collections: items });
+    const run = (collection: string) =>
+      runSource(entry, { store, context, storeGuard, collections: [collection] });
+    const keys = () => [...files.objects.keys()].sort();
+    return { files, memory, run, keys };
+  }
+
+  test("copies the file and its text to the public keys, then promotes it", async () => {
+    const { files, memory, run, keys } = harness();
+    await run("c1");
+    expect(memory.visibility.get(id)).toBe("private");
+    await files.write(`private/extracted/${id}.txt`, "kept text");
+    await files.write(`private/extracted/${id}.json`, "{}");
+
+    expect((await run("c2"))[0]?.status).toBe("complete");
+    expect(outcomes(memory)["c2/licensed"]).toBe("duplicate");
+    const published = [`documents/${id}.docx`, `extracted/${id}.json`, `extracted/${id}.txt`];
+    expect(keys()).toEqual([...published, ...published.map((key) => `private/${key}`)]);
+    expect(memory.visibility.get(id)).toBe("public");
+  });
+
+  test("a copy that keeps failing stops the run after recording the page, and the rerun publishes it", async () => {
+    const { memory, run, keys } = harness({ failCopies: 2 });
+    await run("c1");
+    expect(await run("c2").catch((err: unknown) => err)).toMatchObject({ name: "InternalError" });
+    expect(outcomes(memory)["c2/licensed"]).toBe("duplicate");
+    expect(keys()).toEqual([`private/documents/${id}.docx`]);
+    expect(memory.visibility.get(id)).toBe("private");
+
+    await run("c2");
+    expect(keys()).toEqual([`documents/${id}.docx`, `private/documents/${id}.docx`]);
+    expect(memory.visibility.get(id)).toBe("public");
+  });
+
+  test("keeps the public text a document already has", async () => {
+    const { files, run } = harness();
+    await run("c1");
+    await files.write(`private/extracted/${id}.txt`, "older");
+    await files.write(`private/extracted/${id}.json`, "{}");
+    await files.write(`extracted/${id}.txt`, "newer");
+    await files.write(`extracted/${id}.json`, "{}");
+
+    await run("c2");
+    expect(new TextDecoder().decode(files.objects.get(`extracted/${id}.txt`))).toBe("newer");
+  });
+
+  test("promotes a document whose file is only under the public key", async () => {
+    const { files, memory, run, keys } = harness();
+    await run("c1");
+    await files.copy(`private/documents/${id}.docx`, `documents/${id}.docx`);
+    await files.delete(`private/documents/${id}.docx`);
+
+    await run("c2");
+    expect(keys()).toEqual([`documents/${id}.docx`]);
+    expect(memory.visibility.get(id)).toBe("public");
+  });
+
+  test("leaves a document private while neither key holds its file", async () => {
+    const { files, memory, run, keys } = harness();
+    await run("c1");
+    await files.delete(`private/documents/${id}.docx`);
+
+    expect((await run("c2"))[0]?.status).toBe("complete");
+    expect(keys()).toEqual([]);
+    expect(memory.visibility.get(id)).toBe("private");
+    expect(await memory.pendingPromotions(10)).toEqual([id]);
+  });
+
+  test("deletes the public copies again when the document may no longer be published", async () => {
+    for (const result of ["unpublishable", "gone"] as const) {
+      const { files, run, keys } = harness({ promoteDocument: async () => result });
+      await run("c1");
+      await files.write(`private/extracted/${id}.txt`, "kept text");
+
+      await run("c2");
+      expect(keys()).toEqual([`private/documents/${id}.docx`, `private/extracted/${id}.txt`]);
+    }
+  });
+
+  test("copies nothing for a duplicate that may not be published", async () => {
+    const { memory, run, keys } = harness();
+    await run("c1");
+    const { entry } = fakeSource({ collections: { c3: [{ itemKey: "again", bytes: kept }] } });
+    await runSource(entry, {
+      store: memory,
+      context: createSourceContext({ env: {}, storage: createMemoryStorage() }),
+    });
+    expect(outcomes(memory)["c3/again"]).toBe("duplicate");
+    expect(keys()).toEqual([`private/documents/${id}.docx`]);
+    expect(memory.visibility.get(id)).toBe("private");
   });
 });

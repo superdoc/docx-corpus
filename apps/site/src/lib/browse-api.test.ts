@@ -135,6 +135,17 @@ test("a /documents response parses into typed documents and facets", () => {
   expect(page.facets.sources.map((s) => s.id)).toEqual(["commoncrawl", "dataverse"]);
 });
 
+test("a /documents row from an API without the publication fields has no publication source", () => {
+  const older = DOCUMENTS.documents.map((document) =>
+    Object.fromEntries(Object.entries(document).filter(([key]) => !key.startsWith("publication_"))),
+  );
+  const page = parseDocumentsPage({ ...DOCUMENTS, documents: older });
+  expect(page.documents.map((d) => [d.source, d.publication_source])).toEqual([
+    ["commoncrawl", null],
+    ["pmc", null],
+  ]);
+});
+
 test("a /stats response parses into facets", () => {
   const facets = parseStats({ hero: { total_documents: 1 }, ...FACETS });
   expect(facets.languages[0]?.name).toBe("English");
@@ -153,6 +164,12 @@ test("responses the page cannot read are rejected at the boundary", () => {
   ).toThrow();
   expect(() =>
     parseDocumentsPage({ ...DOCUMENTS, documents: [{ ...unsourced, publication_source: 1 }] }),
+  ).toThrow();
+  expect(() =>
+    parseDocumentsPage({
+      ...DOCUMENTS,
+      documents: [{ ...unsourced, publication_source: { id: "zenodo" } }],
+    }),
   ).toThrow();
   expect(() => parseDocumentsPage({ ...DOCUMENTS, facets: FACETS })).toThrow();
   expect(() => parseStats({ ...FACETS, languages: [{ code: "en" }] })).toThrow();

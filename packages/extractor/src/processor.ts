@@ -19,6 +19,7 @@ import {
 import { UNKNOWN_LANGUAGE } from "@docx-corpus/shared/language";
 import { SQL } from "bun";
 import {
+  documentKey,
   documentKeys,
   extractedJsonKey,
   extractedTextKey,
@@ -70,13 +71,18 @@ const DEFAULT_TIMEOUTS: Timeouts = {
   checkRetryMs: 1_000,
 };
 
+const FILE_NOT_FOUND = "File not found: ";
+
+const exactly = (message: string) => message.replace(/[\\%_]/g, (c) => `\\${c}`);
+
 export const RETRYABLE_ERRORS = {
-  worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE],
+  worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE].map(exactly),
   timeout: [
     timeoutMessage(DOCUMENT_TIME_LIMIT_SECONDS),
     timeoutMessage(DEFAULT_TIMEOUTS.documentMs / 1000),
-  ],
-} as const satisfies Record<string, readonly string[]>;
+  ].map(exactly),
+  storage: [`${exactly(FILE_NOT_FOUND)}${documentKey("%")}`, exactly("read ECONNRESET")],
+} satisfies Record<string, readonly string[]>;
 
 export type RetryKind = keyof typeof RETRYABLE_ERRORS;
 
@@ -168,7 +174,7 @@ async function reextractionSource(
 ): Promise<DocumentSource> {
   const { db, limit, retryErrors } = config;
   const target: ExtractionTarget = retryErrors
-    ? { extractor, errors: RETRYABLE_ERRORS[retryErrors] }
+    ? { extractor, errorPatterns: RETRYABLE_ERRORS[retryErrors] }
     : { extractor };
   writeLine(
     retryErrors
@@ -274,6 +280,7 @@ type Attempt =
   | { kind: "worker-failed"; error: string }
   | { kind: "timed-out"; error: string }
   | { kind: "unpublished"; error: string; workerStopped?: true }
+  | { kind: "unread"; error: string; workerStopped?: true }
   | { kind: "abandoned" };
 
 class AttemptAbandoned extends Error {
@@ -284,13 +291,20 @@ class AttemptAbandoned extends Error {
 
 class PublicationFailed extends Error {}
 
+class StoredFileUnreadable extends Error {}
+
 async function readStored(storage: Storage, id: string): Promise<Uint8Array> {
   const published = documentKeys(id, "public");
-  const content = await storage.read(published.document);
+  let content: Uint8Array | null;
+  try {
+    content =
+      (await storage.read(published.document)) ??
+      (await storage.read(documentKeys(id, "private").document));
+  } catch (err) {
+    throw new StoredFileUnreadable(errorMessage(err), { cause: err });
+  }
   if (content) return content;
-  const keptContent = await storage.read(documentKeys(id, "private").document);
-  if (keptContent) return keptContent;
-  throw new Error(`File not found: ${published.document}`);
+  throw new Error(`${FILE_NOT_FOUND}${published.document}`);
 }
 
 interface Publication {
@@ -671,7 +685,9 @@ async function processBatch(
           ? { kind: "worker-failed", error: err.message }
           : err instanceof PublicationFailed
             ? { kind: "unpublished", error: err.message }
-            : { kind: "failed", error: errorMessage(err) },
+            : err instanceof StoredFileUnreadable
+              ? { kind: "unread", error: err.message }
+              : { kind: "failed", error: errorMessage(err) },
     );
 
     const onTime = await Promise.race([work, clock.expired]);
@@ -682,7 +698,7 @@ async function processBatch(
     await worker.stop().catch(() => {});
     const late = await within(work, timeouts.settleMs);
     if (!late) return { kind: "abandoned" };
-    if (late.kind === "extracted" || late.kind === "unpublished") {
+    if (late.kind === "extracted" || late.kind === "unpublished" || late.kind === "unread") {
       return { ...late, workerStopped: true };
     }
     return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs / 1000) };
@@ -695,6 +711,10 @@ async function processBatch(
     }
     if (outcome.kind === "unpublished") {
       if (verbose) writeErrorLine(`  Unpublished: ${doc.id}: ${outcome.error}`);
+      return;
+    }
+    if (outcome.kind === "unread") {
+      if (verbose) writeErrorLine(`  Unread: ${doc.id}: ${outcome.error}`);
       return;
     }
     if (outcome.kind === "extracted") {
@@ -758,7 +778,9 @@ async function processBatch(
         }
         const workerUsable =
           outcome.kind === "failed" ||
-          ((outcome.kind === "extracted" || outcome.kind === "unpublished") &&
+          ((outcome.kind === "extracted" ||
+            outcome.kind === "unpublished" ||
+            outcome.kind === "unread") &&
             !outcome.workerStopped);
         if (!workerUsable) {
           worker = await renew(worker);

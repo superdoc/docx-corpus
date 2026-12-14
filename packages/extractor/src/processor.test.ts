@@ -35,6 +35,22 @@ interface Row {
   error: string | null;
 }
 
+function matchesAny(patterns: readonly string[], error: string): boolean {
+  const like = (pattern: string, at: number, from: number): boolean => {
+    if (at === pattern.length) return from === error.length;
+    const c = pattern[at];
+    if (c === "%") {
+      for (let i = from; i <= error.length; i++) if (like(pattern, at + 1, i)) return true;
+      return false;
+    }
+    if (c === "_") return from < error.length && like(pattern, at + 1, from + 1);
+    const literal = c === "\\" ? pattern[at + 1] : c;
+    const width = c === "\\" ? 2 : 1;
+    return error[from] === literal && like(pattern, at + width, from + 1);
+  };
+  return patterns.some((pattern) => like(pattern, 0, 0));
+}
+
 function corpus(docs: Record<string, string>, errors: Record<string, string> = {}) {
   const rows = new Map<string, Row>(
     Object.keys(docs).map((id) => [id, { extracted: false, error: errors[id] ?? null }]),
@@ -53,8 +69,8 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
   const db: ExtractDb = {
     getExtractionStats: async () => ({ extracted: 0, pending: 0, errors: 0 }),
     getUnextractedDocuments: async (limit) => pick((r) => !r.extracted && !r.error, limit),
-    getDocumentsWithExtractionErrors: async (errs, limit) =>
-      pick((r) => !r.extracted && r.error !== null && errs.includes(r.error), limit),
+    getDocumentsWithExtractionErrors: async (patterns, limit) =>
+      pick((r) => !r.extracted && r.error !== null && matchesAny(patterns, r.error), limit),
     countExtractionTargets: async () => pick((r) => !r.extracted).length,
     getExtractionTargets: async (_target, after, limit) =>
       pick((r) => !r.extracted)
@@ -211,6 +227,22 @@ describe("extraction", () => {
       `private/extracted/${id}.txt`,
     ]);
     expect(c.files.get(`extracted/${id}.txt`)).toEqual(c.files.get(`private/extracted/${id}.txt`));
+  });
+
+  test("a document whose file cannot be read from storage is left unrecorded for the next run", async () => {
+    const c = corpus({ a: "ok", b: "ok" });
+    const read = c.storage.read;
+    c.storage.read = async (key) => {
+      if (key === "documents/a.docx") throw new Error("read ECONNRESET");
+      return read(key);
+    };
+
+    const result = run(c, { startWorker: fakePython });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2 });
+    expect(c.failures).toEqual([]);
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+    expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
   });
 
   test("a document missing from both prefixes fails with its public key", async () => {
@@ -1028,6 +1060,29 @@ describe("timeouts", () => {
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
     expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
   });
+
+  test("a storage read that fails after the timeout is left unrecorded, not recorded as a timeout", async () => {
+    const c = corpus({ a: "ok", b: "ok" });
+    const read = c.storage.read;
+    c.storage.read = async (key) => {
+      if (key !== "documents/a.docx") return read(key);
+      await Bun.sleep(100);
+      throw new Error("read ECONNRESET");
+    };
+    let started = 0;
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      started++;
+      return { extractor: "fake/1", extract: async () => ok, stop: async () => {} };
+    };
+
+    const result = run(c, { startWorker, timeouts: { documentMs: 50, settleMs: 1_000 } });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2 });
+    expect(c.failures).toEqual([]);
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+    expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
+    expect(started).toBe(2);
+  });
 });
 
 describe("--retry-errors", () => {
@@ -1059,6 +1114,30 @@ describe("--retry-errors", () => {
     const extracted = [...c.rows].filter(([, row]) => row.extracted).map(([id]) => id);
     expect(extracted).toEqual(["crashed", "uninitialized", "malformed"]);
     expect(c.rows.get("docling")?.error).toBe(errors.docling);
+  });
+
+  test("storage selects documents whose file was missing or could not be read", async () => {
+    const c = corpus(
+      {
+        missing: "ok",
+        reset: "ok",
+        crashed: "ok",
+        docling: "ok",
+        unreadable: "ok",
+      },
+      {
+        missing: "File not found: documents/missing.docx",
+        reset: "read ECONNRESET",
+        crashed: WORKER_CRASHED,
+        docling: errors.docling,
+        unreadable: "Unreadable document: not a zip: File is not a zip file",
+      },
+    );
+
+    await run(c, { startWorker: fakePython, retryErrors: "storage" });
+
+    const extracted = [...c.rows].filter(([, row]) => row.extracted).map(([id]) => id);
+    expect(extracted).toEqual(["missing", "reset"]);
   });
 
   test("timeout selects documents over the extractor's time limit or the worker's timeout", () => {

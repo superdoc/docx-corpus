@@ -85,10 +85,13 @@ type SuperDocInstance = import("superdoc").SuperDoc;
 let loading: Promise<typeof import("superdoc").SuperDoc> | null = null;
 
 function loadSuperdoc(): Promise<typeof import("superdoc").SuperDoc> {
-  loading ??= Promise.all([import("superdoc"), import("superdoc/style.css")]).then(
+  const pending = (loading ??= Promise.all([import("superdoc"), import("superdoc/style.css")]).then(
     ([module]) => module.SuperDoc,
-  );
-  return loading;
+  ));
+  pending.catch(() => {
+    if (loading === pending) loading = null;
+  });
+  return pending;
 }
 
 function find<T extends Element>(
@@ -125,13 +128,20 @@ export function setupHeroDemo(root: HTMLElement): void {
   const original = find(overlay, ".demo-editor-original", HTMLAnchorElement);
   const save = find(overlay, ".demo-editor-save", HTMLButtonElement);
   const close = find(overlay, ".demo-editor-close", HTMLButtonElement);
+  const saveLabel = find(save, ".demo-editor-save-label", HTMLElement);
+  const saveText = saveLabel.textContent;
   const modes = Array.from(overlay.querySelectorAll<HTMLButtonElement>("[data-mode]"));
+  document.body.append(overlay);
+  const page = Array.from(document.body.children).filter(
+    (element): element is HTMLElement => element instanceof HTMLElement && element !== overlay,
+  );
 
   let index = 0;
   let file: File | null = null;
   let preview: SuperDocInstance | null = null;
   let editor: SuperDocInstance | null = null;
   let token = 0;
+  let session = 0;
 
   const current = (): DemoDocument => DEMO_DOCUMENTS[index] ?? DEMO_DOCUMENTS[0] ?? fallback();
 
@@ -170,7 +180,7 @@ export function setupHeroDemo(root: HTMLElement): void {
           editButton.disabled = false;
         },
         onContentError: () => {
-          showError(status, "Could not render this document");
+          if (mine === token) showError(status, "Could not render this document");
         },
       });
     } catch {
@@ -195,7 +205,9 @@ export function setupHeroDemo(root: HTMLElement): void {
   }
 
   async function openEditor(): Promise<void> {
-    if (!file) return;
+    if (!file || !overlay.hidden) return;
+    const mine = ++session;
+    const source = file;
     const doc = current();
     track("hero_demo_edit_opened");
     editorName.textContent = doc.file;
@@ -204,48 +216,63 @@ export function setupHeroDemo(root: HTMLElement): void {
     original.download = doc.file;
     showLoader(editorStatus);
     save.disabled = true;
-    overlay.hidden = false;
-    document.body.style.overflow = "hidden";
+    saveLabel.textContent = saveText;
     destroy(editor);
+    editor = null;
     find(overlay, "#demo-editor-document", HTMLElement).replaceChildren();
     find(overlay, "#demo-editor-toolbar", HTMLElement).replaceChildren();
     setMode("editing");
-    const SuperDoc = await loadSuperdoc();
-    editor = new SuperDoc({
-      selector: "#demo-editor-document",
-      ui: { loading: false, toolbar: { container: "#demo-editor-toolbar" } },
-      document: file,
-      documentMode: "editing",
-      role: "editor",
-      user: { name: "You", email: "you@example.com" },
-      onReady: () => {
-        editorStatus.hidden = true;
-        save.disabled = false;
-      },
-      onContentError: () => {
-        showError(editorStatus, "Could not open this document for editing");
-      },
-    });
+    overlay.hidden = false;
+    for (const element of page) element.inert = true;
+    document.body.style.overflow = "hidden";
+    close.focus();
+    try {
+      const SuperDoc = await loadSuperdoc();
+      if (mine !== session) return;
+      editor = new SuperDoc({
+        selector: "#demo-editor-document",
+        ui: { loading: false, toolbar: { container: "#demo-editor-toolbar" } },
+        document: source,
+        documentMode: "editing",
+        role: "editor",
+        user: { name: "You", email: "you@example.com" },
+        onReady: () => {
+          if (mine !== session) return;
+          editorStatus.hidden = true;
+          save.disabled = false;
+        },
+        onContentError: () => {
+          if (mine === session) showError(editorStatus, "Could not open this document for editing");
+        },
+      });
+    } catch {
+      if (mine === session) showError(editorStatus, "Could not load SuperDoc");
+    }
   }
 
   function closeEditor(): void {
+    if (overlay.hidden) return;
+    session++;
     destroy(editor);
     editor = null;
     overlay.hidden = true;
+    for (const element of page) element.inert = false;
     document.body.style.overflow = "";
     editButton.focus();
   }
 
   async function download(): Promise<void> {
-    if (!editor) return;
+    const active = editor;
+    if (!active) return;
     save.disabled = true;
-    const label = save.textContent;
-    save.textContent = "Preparing…";
+    saveLabel.textContent = "Preparing…";
     try {
-      await editor.export({ exportedName: editedName(current().file) });
+      await active.export({ exportedName: editedName(current().file) });
       track("hero_demo_edited_downloaded");
+      saveLabel.textContent = saveText;
+    } catch {
+      saveLabel.textContent = "Download failed. Try again";
     } finally {
-      save.textContent = label;
       save.disabled = false;
     }
   }
@@ -265,7 +292,7 @@ export function setupHeroDemo(root: HTMLElement): void {
     });
   }
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !overlay.hidden) closeEditor();
+    if (event.key === "Escape" && !event.defaultPrevented) closeEditor();
   });
 
   window.addEventListener("resize", fit);

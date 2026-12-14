@@ -1,0 +1,549 @@
+[
+  {
+    "license": "CC0 1.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Appendix A - Questionnaire Items-1.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/14542260",
+      "file_id": "14542260",
+      "published_at": "2026-12-12T14:48:51Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 37719,
+      "md5": "f34bb96ee99ea87a3f627995c902e33a",
+      "checksum": {
+        "type": "MD5",
+        "value": "f34bb96ee99ea87a3f627995c902e33a"
+      },
+      "dataset_name": "Green supply chain perceptions and brand loyalty among young consumers in Malaysia",
+      "dataset_id": "14485609",
+      "dataset_persistent_id": "doi:10.7910/DVN/ZEF2HI",
+      "dataset_citation": "Example Author, 2026, \"Green supply chain perceptions and brand loyalty among young consumers in Malaysia\", https://doi.org/10.7910/DVN/ZEF2HI, Harvard Dataverse, V2, UNF:6:Zma+iLKUsjEcfR3WeifUlg== [fileUNF]",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-12-12T14:48:51Z"
+    }
+  },
+  {
+    "license": "CC0 1.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Data and Methods Documentation-1.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/14542261",
+      "file_id": "14542261",
+      "published_at": "2026-12-12T14:48:51Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 45954,
+      "md5": "b178d08eb5593b09f37d30dc4bf5940b",
+      "checksum": {
+        "type": "MD5",
+        "value": "b178d08eb5593b09f37d30dc4bf5940b"
+      },
+      "dataset_name": "Green supply chain perceptions and brand loyalty among young consumers in Malaysia",
+      "dataset_id": "14485609",
+      "dataset_persistent_id": "doi:10.7910/DVN/ZEF2HI",
+      "dataset_citation": "Example Author, 2026, \"Green supply chain perceptions and brand loyalty among young consumers in Malaysia\", https://doi.org/10.7910/DVN/ZEF2HI, Harvard Dataverse, V2, UNF:6:Zma+iLKUsjEcfR3WeifUlg== [fileUNF]",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-12-12T14:48:51Z"
+    }
+  },
+  {
+    "license": "CC0 1.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "news_wave_table.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/7053406",
+      "file_id": "7053406",
+      "published_at": "2026-12-11T19:37:12Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 14675,
+      "md5": "17272e825b99fdc989117160c666f3ff",
+      "checksum": {
+        "type": "MD5",
+        "value": "17272e825b99fdc989117160c666f3ff"
+      },
+      "dataset_name": "Replication Data for: Media Use and Vaccine Resistance",
+      "dataset_id": "7053355",
+      "dataset_persistent_id": "doi:10.7910/DVN/3EYFML",
+      "dataset_citation": "Example Author, 2026, \"Replication Data for: Media Use and Vaccine Resistance\", https://doi.org/10.7910/DVN/3EYFML, Harvard Dataverse, V1, UNF:6:PcbPjulE7lvpGlP+5mVjIw== [fileUNF]",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-12-11T19:37:12Z"
+    }
+  },
+  {
+    "license": "CC0 1.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "AppendixA_Prompts.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/14536788",
+      "file_id": "14536788",
+      "description": "Self-presentational prompts",
+      "published_at": "2026-12-11T20:30:59Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 15273,
+      "md5": "7b16c1dc7cd986a6e1b54462889d258b",
+      "checksum": {
+        "type": "MD5",
+        "value": "7b16c1dc7cd986a6e1b54462889d258b"
+      },
+      "dataset_name": "Identity Shift - Behavioral Outcomes and Effect Duration",
+      "dataset_id": "14536784",
+      "dataset_persistent_id": "doi:10.7910/DVN/PCZOJN",
+      "dataset_citation": "Example Author, 2026, \"Identity Shift - Behavioral Outcomes and Effect Duration\", https://doi.org/10.7910/DVN/PCZOJN, Harvard Dataverse, V1, UNF:6:dxGEnQ/28f8c/HJ2pVIkWQ== [fileUNF]",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-12-11T20:30:59Z"
+    }
+  },
+  {
+    "license": "CC BY 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Table S1.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/14104800",
+      "file_id": "14104800",
+      "description": "Supplementary material - Table S1",
+      "published_at": "2026-07-31T06:41:25Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 13273,
+      "md5": "aec0bbe5dca3473f515f83ed6a489751",
+      "checksum": {
+        "type": "MD5",
+        "value": "aec0bbe5dca3473f515f83ed6a489751"
+      },
+      "dataset_name": "Replication Data for: “I worked so hard and then so far, in the end its doesn’t even matter”: A study on emotional exhaustion and health impairment of Italian public healthcare workers from the JD-R model perspective.",
+      "dataset_id": "12076468",
+      "dataset_persistent_id": "doi:10.7910/DVN/AJR5EZ",
+      "dataset_citation": "Example Author, 2025, \"Replication Data for: “I worked so hard and then so far, in the end its doesn’t even matter”: A study on emotional exhaustion and health impairment of Italian public healthcare workers from the JD-R model perspective.\", https://doi.org/10.7910/DVN/AJR5EZ, Harvard Dataverse, V3",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-07-31T06:41:25Z"
+    }
+  },
+  {
+    "license": "CC BY 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Interview_guide.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/14530509",
+      "file_id": "14530509",
+      "description": "Semi-structured interview protocols",
+      "published_at": "2026-12-13T18:09:46Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 22194,
+      "md5": "0344e26cfcf7327da908d3bdf9ca4a50",
+      "checksum": {
+        "type": "MD5",
+        "value": "0344e26cfcf7327da908d3bdf9ca4a50"
+      },
+      "dataset_name": "Data and Outputs from \"Evaluating the Effectiveness and Cost-Efficiency of School Monitoring Systems in Pakistan\"",
+      "dataset_id": "14298010",
+      "dataset_persistent_id": "doi:10.7910/DVN/GT9YYO",
+      "dataset_citation": "Example Author, 2027, \"Data and Outputs from \"Evaluating the Effectiveness and Cost-Efficiency of School Monitoring Systems in Pakistan\"\", https://doi.org/10.7910/DVN/GT9YYO, Harvard Dataverse, V1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-12-13T18:09:46Z"
+    }
+  },
+  {
+    "license": "CC BY 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "README_C4_CERP_Scoping.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/14530510",
+      "file_id": "14530510",
+      "published_at": "2026-12-13T18:09:46Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 30602,
+      "md5": "fbc11a4b456b5367dff9b590edd6f9c4",
+      "checksum": {
+        "type": "MD5",
+        "value": "fbc11a4b456b5367dff9b590edd6f9c4"
+      },
+      "dataset_name": "Data and Outputs from \"Evaluating the Effectiveness and Cost-Efficiency of School Monitoring Systems in Pakistan\"",
+      "dataset_id": "14298010",
+      "dataset_persistent_id": "doi:10.7910/DVN/GT9YYO",
+      "dataset_citation": "Example Author, 2027, \"Data and Outputs from \"Evaluating the Effectiveness and Cost-Efficiency of School Monitoring Systems in Pakistan\"\", https://doi.org/10.7910/DVN/GT9YYO, Harvard Dataverse, V1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-12-13T18:09:46Z"
+    }
+  },
+  {
+    "license": "CC BY-SA 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Harvard_Dataverse_homepage_survey_questions.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/2968911",
+      "file_id": "2968911",
+      "description": "Survey questions, exported from Qualtrics.",
+      "published_at": "2017-01-03T22:07:29Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 17635,
+      "md5": "804ba1904d66e999537d3340dbfcac9b",
+      "checksum": {
+        "type": "MD5",
+        "value": "804ba1904d66e999537d3340dbfcac9b"
+      },
+      "file_persistent_id": "doi:10.7910/DVN/2ZQQJI/GDUL2Q",
+      "dataset_name": "Homepage survey results",
+      "dataset_id": "2968909",
+      "dataset_persistent_id": "doi:10.7910/DVN/2ZQQJI",
+      "dataset_citation": "Example Author, 2017, \"Homepage survey results\", https://doi.org/10.7910/DVN/2ZQQJI, Harvard Dataverse, V4, UNF:6:4RW1qSUPEpS/59ScS+X25Q== [fileUNF]",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2017-01-03T22:07:29Z"
+    }
+  },
+  {
+    "license": "CC BY-SA 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Table_TS1_AmeriCephDatabase.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/10295528",
+      "file_id": "10295528",
+      "description": "Database of type specimens and distribution data for octopuses around the coast of the Americas",
+      "published_at": "2024-06-24T11:26:56Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 84444,
+      "md5": "b74edaecc121ba63bc4bd8558f6e48fd",
+      "checksum": {
+        "type": "MD5",
+        "value": "b74edaecc121ba63bc4bd8558f6e48fd"
+      },
+      "dataset_name": "Replication Data for: AmeriCeph Cephalopoda Species Database",
+      "dataset_id": "7341246",
+      "dataset_persistent_id": "doi:10.7910/DVN/JUVZLE",
+      "dataset_citation": "Example Author, 2024, \"Replication Data for: AmeriCeph Cephalopoda Species Database\", https://doi.org/10.7910/DVN/JUVZLE, Harvard Dataverse, V1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2024-06-24T11:26:56Z"
+    }
+  },
+  {
+    "license": "CC BY-SA 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Table_TS2_BarcodingMetadata.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/10295529",
+      "file_id": "10295529",
+      "description": "Reliable Barcode Metadata for octopus specimens associated with DNA sequences that can be used for species identification of octopuses around the coast of the Americas",
+      "published_at": "2024-06-24T11:26:56Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 26355,
+      "md5": "25def2caa4626b9787de408e542fa221",
+      "checksum": {
+        "type": "MD5",
+        "value": "25def2caa4626b9787de408e542fa221"
+      },
+      "dataset_name": "Replication Data for: AmeriCeph Cephalopoda Species Database",
+      "dataset_id": "7341246",
+      "dataset_persistent_id": "doi:10.7910/DVN/JUVZLE",
+      "dataset_citation": "Example Author, 2024, \"Replication Data for: AmeriCeph Cephalopoda Species Database\", https://doi.org/10.7910/DVN/JUVZLE, Harvard Dataverse, V1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2024-06-24T11:26:56Z"
+    }
+  },
+  {
+    "license": null,
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "Q14 Survey Documentation.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/2971594",
+      "file_id": "2971594",
+      "published_at": "2017-02-27T21:06:18Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 20313,
+      "md5": "35b8f289668c1f28ac558ea7edb8b485",
+      "checksum": {
+        "type": "MD5",
+        "value": "35b8f289668c1f28ac558ea7edb8b485"
+      },
+      "file_persistent_id": "doi:10.7910/DVN/J7GX4Y/Q9N5IA",
+      "dataset_name": "Methodological Appendix for Read My Lips",
+      "dataset_id": "2970339",
+      "dataset_persistent_id": "doi:10.7910/DVN/J7GX4Y",
+      "dataset_citation": "Example Author, 2017, \"Methodological Appendix for Read My Lips\", https://doi.org/10.7910/DVN/J7GX4Y, Harvard Dataverse, V1, UNF:6:esCtelIxG8LRBWFYeb0Ilw== [fileUNF]",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2017-02-27T21:06:18Z"
+    }
+  },
+  {
+    "license": null,
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "3wave-Codebook_2012.12.13.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/3088412",
+      "file_id": "3088412",
+      "published_at": "2017-12-11T09:16:31Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 123616,
+      "md5": "ae28ccec05ebcfc1087c1399159c6f0a",
+      "checksum": {
+        "type": "MD5",
+        "value": "ae28ccec05ebcfc1087c1399159c6f0a"
+      },
+      "file_persistent_id": "doi:10.7910/DVN/EUXWZI/OX2BSH",
+      "dataset_name": "Replication Data for How Political Trust Matters in Emergent Democracies: Evidence from East and Southeast Asia",
+      "dataset_id": "3088404",
+      "dataset_persistent_id": "doi:10.7910/DVN/EUXWZI",
+      "dataset_citation": "Example Author, 2017, \"Replication Data for How Political Trust Matters in Emergent Democracies: Evidence from East and Southeast Asia\", https://doi.org/10.7910/DVN/EUXWZI, Harvard Dataverse, V1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2017-12-11T09:16:31Z"
+    }
+  },
+  {
+    "license": null,
+    "source": "Harvard Dataverse",
+    "access": "Restricted",
+    "hit": {
+      "name": "Supplementary Table S1  Supporting information for rating bias.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/7477596",
+      "file_id": "7477596",
+      "published_at": "2023-10-23T12:51:25Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 19555,
+      "md5": "071e0fa46eed90422c27e575edc47aff",
+      "checksum": {
+        "type": "MD5",
+        "value": "071e0fa46eed90422c27e575edc47aff"
+      },
+      "dataset_name": "Replication Data for:A meta-analysis for Anisodine hydrobromide injection in treating acute ischemic stroke",
+      "dataset_id": "7477593",
+      "dataset_persistent_id": "doi:10.7910/DVN/2K4GWQ",
+      "dataset_citation": "Example Author, 2023, \"Replication Data for:A meta-analysis for Anisodine hydrobromide injection in treating acute ischemic stroke\", https://doi.org/10.7910/DVN/2K4GWQ, Harvard Dataverse, V1",
+      "restricted": true,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2023-10-23T12:51:25Z"
+    }
+  },
+  {
+    "license": null,
+    "source": "Harvested",
+    "access": "Public",
+    "hit": {
+      "name": "Provenance trial pests Survey_for_Uapaca kirkiana and Sclerocarya birrea .docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/3838914",
+      "file_id": "3838914",
+      "published_at": "2020-05-16T05:12:39Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 2531648,
+      "md5": "a2cf6b18f86760e591d02d5727e18722",
+      "checksum": {
+        "type": "MD5",
+        "value": "a2cf6b18f86760e591d02d5727e18722"
+      },
+      "dataset_name": "Survey on diseases and pests of Uapaca kirkiana and Sclerocarya birrea in Field genebanks in Mangochi, Machinga and Zomba Districts, Malawi, 2016.",
+      "dataset_id": "3838913",
+      "dataset_persistent_id": "doi:10.34725/DVN/ZGKVQX",
+      "dataset_citation": "Example Author, 2020, \"Survey on diseases and pests of Uapaca kirkiana and Sclerocarya birrea in Field genebanks in Mangochi, Machinga and Zomba Districts, Malawi, 2016.\", https://doi.org/10.34725/DVN/ZGKVQX",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "categories": ["Documentation"],
+      "releaseOrCreateDate": "2020-05-16T05:12:39Z"
+    }
+  },
+  {
+    "license": "Custom Terms",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "custom_terms.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/9000001",
+      "file_id": "9000001",
+      "published_at": "2026-01-02T00:00:00Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 30602,
+      "md5": "fbc11a4b456b5367dff9b590edd6f9c4",
+      "checksum": {
+        "type": "MD5",
+        "value": "fbc11a4b456b5367dff9b590edd6f9c4"
+      },
+      "dataset_name": "Synthetic dataset",
+      "dataset_id": "9000000",
+      "dataset_persistent_id": "doi:10.5072/FK2/SYNTH1",
+      "dataset_citation": "Example Author, 2026, \"Synthetic dataset\", https://doi.org/10.5072/FK2/SYNTH1, Harvard Dataverse, V2.1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-01-02T00:00:00Z",
+      "description": ""
+    }
+  },
+  {
+    "license": "CC BY-NC 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "noncommercial.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/9000002",
+      "file_id": "9000002",
+      "published_at": "2026-01-03T00:00:00Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 30602,
+      "md5": "fbc11a4b456b5367dff9b590edd6f9c4",
+      "checksum": {
+        "type": "MD5",
+        "value": "fbc11a4b456b5367dff9b590edd6f9c4"
+      },
+      "dataset_name": "Synthetic dataset",
+      "dataset_id": "9000000",
+      "dataset_persistent_id": "doi:10.5072/FK2/SYNTH1",
+      "dataset_citation": "Example Author, 2026, \"Synthetic dataset\", https://doi.org/10.5072/FK2/SYNTH1, Harvard Dataverse, V2.1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-01-03T00:00:00Z",
+      "description": ""
+    }
+  },
+  {
+    "license": "CC BY 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "flagged_restricted.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/9000003",
+      "file_id": "9000003",
+      "published_at": "2026-01-04T00:00:00Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 30602,
+      "md5": "fbc11a4b456b5367dff9b590edd6f9c4",
+      "checksum": {
+        "type": "MD5",
+        "value": "fbc11a4b456b5367dff9b590edd6f9c4"
+      },
+      "dataset_name": "Synthetic dataset",
+      "dataset_id": "9000000",
+      "dataset_persistent_id": "doi:10.5072/FK2/SYNTH1",
+      "dataset_citation": "Example Author, 2026, \"Synthetic dataset\", https://doi.org/10.5072/FK2/SYNTH1, Harvard Dataverse, V2.1",
+      "restricted": true,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-01-04T00:00:00Z",
+      "description": ""
+    }
+  },
+  {
+    "license": "CC BY 4.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "elsewhere.docx",
+      "type": "file",
+      "url": "https://dataverse.example.org/api/access/datafile/9000004",
+      "file_id": "9000004",
+      "published_at": "2026-01-05T00:00:00Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 30602,
+      "md5": "fbc11a4b456b5367dff9b590edd6f9c4",
+      "checksum": {
+        "type": "MD5",
+        "value": "fbc11a4b456b5367dff9b590edd6f9c4"
+      },
+      "dataset_name": "Synthetic dataset",
+      "dataset_id": "9000000",
+      "dataset_persistent_id": "doi:10.5072/FK2/SYNTH1",
+      "dataset_citation": "Example Author, 2026, \"Synthetic dataset\", https://doi.org/10.5072/FK2/SYNTH1, Harvard Dataverse, V2.1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-01-05T00:00:00Z",
+      "description": ""
+    }
+  },
+  {
+    "license": "MIT",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "mit.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/9000005",
+      "file_id": "9000005",
+      "published_at": "2026-01-06T00:00:00Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 30602,
+      "md5": "fbc11a4b456b5367dff9b590edd6f9c4",
+      "checksum": {
+        "type": "MD5",
+        "value": "fbc11a4b456b5367dff9b590edd6f9c4"
+      },
+      "dataset_name": "Synthetic dataset",
+      "dataset_id": "9000000",
+      "dataset_persistent_id": "doi:10.5072/FK2/SYNTH1",
+      "dataset_citation": "Example Author, 2026, \"Synthetic dataset\", https://doi.org/10.5072/FK2/SYNTH1, Harvard Dataverse, V2.1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-01-06T00:00:00Z",
+      "description": ""
+    }
+  }
+]

@@ -1,6 +1,12 @@
 Backfilling captures (dry run; pass --apply to write)
 
-Documents read: 25, up to id removed-2
+Documents by source: all, then public and uploaded
+  1         1         commoncrawl, corpus run
+  25        3         commoncrawl, legacy scraper
+  1         0         dataverse, corpus run
+  2         1         zenodo, corpus run
+
+Legacy scraper documents read: 25 of 29, up to id removed-2
   7         failed- failed
   3         sha256 uploaded
   2         dup- cross-crawl
@@ -35,8 +41,10 @@ Rows naming a document that has no capture of its own
 
 Collapsed into another row's capture
   1         failed
+  3 left to corpus run's capture of the same item and document
   1 captures replaced by a later row of higher rank
-  23 captures planned
+  20 captures planned
+  3 removals planned
   1 crawl and URL pairs stored more than one file
       C1 https://u2.example/file.docx
 
@@ -44,10 +52,17 @@ documents columns to set
   quarantine_reason on 1, canonical_id on 1
 
 Before and after
-  processed URLs                                 18        18        equal
+  processed URLs                                 21        21        equal
   processed URLs with --retry-failed             11        11        equal
   permanently failed URLs with --retry-failed    2         2         equal
-  removed URLs                                   3         3         equal
-  removed content                                1         1         equal
-  crawl and URL pairs                            22        22        equal
+  crawl and URL pairs                            24        24        equal
+  removed URLs                                   4         4         equal
+  removed content                                2         2         equal
   documents with a file but no capture: 0
+  public uploaded documents                      5         5         equal
+  public documents of other statuses             22        21        made private by removals
+      removed 0000000000000000000000000000000000000000000000000000000000000008
+  corpus run's documents                         4         4         equal
+  corpus run's captures                          9         9         equal
+  corpus run's collections                       2         2         equal
+  removals already recorded                      4         4         equal

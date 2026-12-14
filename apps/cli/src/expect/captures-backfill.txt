@@ -1,7 +1,7 @@
 capture commoncrawl | C1 | https://u1.example/file.docx | stored | - | 0000000000000000000000000000000000000000000000000000000000000001 | 0000000000000000000000000000000000000000000000000000000000000001 | - | 1 | true | true
 capture commoncrawl | C1 | https://u11.example/file.docx | failed | warc_forbidden | - | - | WARC fetch HTTP 403 | 1 | true | true
 capture commoncrawl | C1 | https://u12.example/file.docx | failed | invalid_too_small | - | - | File too small to be valid docx | 1 | true | true
-capture commoncrawl | C1 | https://u13.example/file.docx | interrupted | store_failed | - | - | R2 upload failed: socket hang up | 1 | true | true
+capture commoncrawl | C1 | https://u13.example/file.docx | failed | warc_forbidden | - | - | - | 1 | true | true
 capture commoncrawl | C1 | https://u14.example/file.docx | failed | warc_forbidden | - | - | WARC fetch HTTP 403 | 1 | true | true
 capture commoncrawl | C1 | https://u16.example/file.docx | removed | - | - | - | WARC fetch HTTP 403 | 1 | true | true
 capture commoncrawl | C1 | https://u18.example/file.docx | failed | legacy_unclassified_valid | - | - | File too small to be valid docx | 1 | true | true
@@ -11,19 +11,28 @@ capture commoncrawl | C1 | https://u2.example/file.docx | stored | - | 000000000
 capture commoncrawl | C1 | https://u3.example/file.docx | stored | - | 0000000000000000000000000000000000000000000000000000000000000004 | 0000000000000000000000000000000000000000000000000000000000000004 | - | 1 | true | true
 capture commoncrawl | C1 | https://u4.example/file.docx | failed | legacy_not_uploaded | - | 0000000000000000000000000000000000000000000000000000000000000005 | backfill: valid docx but not uploaded to R2 | 1 | true | true
 capture commoncrawl | C1 | https://u5.example/file.docx | failed | invalid_not_zip | - | 0000000000000000000000000000000000000000000000000000000000000006 | Not a valid ZIP (wrong magic bytes) | 1 | true | true
+capture commoncrawl | C1 | https://u61.example/file.docx | failed | warc_forbidden | - | - | - | 1 | true | true
 capture commoncrawl | C1 | https://u7.example/file.docx | removed | - | 0000000000000000000000000000000000000000000000000000000000000008 | 0000000000000000000000000000000000000000000000000000000000000008 | - | 1 | true | true
 capture commoncrawl | C2 | https://u1.example/file.docx | skipped | - | - | - | - | 0 | false | true
 capture commoncrawl | C2 | https://u10.example/file.docx | duplicate | - | - | - | duplicate content of 0000000000000000000000000000000000000000000000000000000000000005 | 1 | true | true
 capture commoncrawl | C2 | https://u13.example/file.docx | failed | invalid_too_small | - | - | File too small to be valid docx | 1 | true | true
 capture commoncrawl | C2 | https://u20.example/file.docx | duplicate | - | 0000000000000000000000000000000000000000000000000000000000000004 | - | - | 1 | true | true
 capture commoncrawl | C2 | https://u6.example/file.docx | stored | - | 0000000000000000000000000000000000000000000000000000000000000007 | 0000000000000000000000000000000000000000000000000000000000000007 | - | 1 | true | true
-capture commoncrawl | C2 | https://u8.example/file.docx | duplicate | - | 0000000000000000000000000000000000000000000000000000000000000001 | - | - | 1 | true | true
-capture commoncrawl | C2 | https://u9.example/file.docx | duplicate | - | - | - | duplicate content of 0000000000000000000000000000000000000000000000000000000000000063 | 1 | true | true
+capture commoncrawl | C2 | https://u8.example/file.docx | duplicate | - | 0000000000000000000000000000000000000000000000000000000000000001 | 0000000000000000000000000000000000000000000000000000000000000001 | - | 1 | true | true
+capture commoncrawl | C2 | https://u9.example/file.docx | failed | warc_forbidden | - | - | - | 1 | true | true
 capture commoncrawl | C3 | https://u15.example/file.docx | removed | - | 0000000000000000000000000000000000000000000000000000000000000008 | - | - | 1 | true | true
 capture commoncrawl | C3 | https://u7.example/file.docx | removed | - | - | - | same URL as 0000000000000000000000000000000000000000000000000000000000000008 | 1 | true | true
+capture commoncrawl | C4 | https://u60.example/file.docx | stored | - | 0000000000000000000000000000000000000000000000000000000000000035 | 0000000000000000000000000000000000000000000000000000000000000035 | - | 1 | true | true
+capture dataverse | dv | https://dataverse.example/1 | stored | - | 0000000000000000000000000000000000000000000000000000000000000034 | 0000000000000000000000000000000000000000000000000000000000000034 | - | 1 | true | true
+capture zenodo | records | https://zenodo.example/1 | stored | - | 0000000000000000000000000000000000000000000000000000000000000032 | 0000000000000000000000000000000000000000000000000000000000000032 | - | 1 | true | true
+capture zenodo | records | https://zenodo.example/2 | stored | - | 0000000000000000000000000000000000000000000000000000000000000033 | 0000000000000000000000000000000000000000000000000000000000000033 | - | 1 | true | false
+capture zenodo | records | https://zenodo.example/3 | failed | warc_forbidden | - | - | - | 1 | true | true
 document 0000000000000000000000000000000000000000000000000000000000000004 | failed | stored_truncated | -
 document 0000000000000000000000000000000000000000000000000000000000000007 | duplicate | - | 0000000000000000000000000000000000000000000000000000000000000001
 removal content | - | 0000000000000000000000000000000000000000000000000000000000000008 | Owner request 0000000000000000000000000000000000000000000000000000000000000008 | 2026-01-01 08:20
+removal content | - | 0000000000000000000000000000000000000000000000000000000000000034 | Runner takedown | 2026-01-01 05:00
+removal item | dataverse | https://dataverse.example/1 | Runner takedown | 2026-01-01 05:00
+removal url | - | https://dataverse.example/1 | Runner takedown | 2026-01-01 05:00
 removal url | - | https://u15.example/file.docx | Owner request removed-1 | 2026-01-01 11:40
-removal url | - | https://u16.example/file.docx | Owner request failed-6 | 2026-01-01 10:00
+removal url | - | https://u16.example/file.docx | Runner takedown | 2026-01-01 05:00
 removal url | - | https://u7.example/file.docx | Owner request 0000000000000000000000000000000000000000000000000000000000000008 | 2026-01-01 08:20

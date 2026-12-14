@@ -315,6 +315,15 @@ describe("declaredInflatedBytes", () => {
     expect(declaredInflatedBytes(zip)).toBe(encoder.encode(CONTENT_TYPES).length + body.length);
   });
 
+  test("reads the 64-bit sizes of zip64 entries", () => {
+    const body = "y".repeat(5000);
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES, zip64: true },
+      { name: "word/document.xml", data: body, zip64: true },
+    ]);
+    expect(declaredInflatedBytes(zip)).toBe(encoder.encode(CONTENT_TYPES).length + body.length);
+  });
+
   test("is null for bytes with no readable central directory", () => {
     expect(declaredInflatedBytes(new Uint8Array(10))).toBeNull();
     expect(declaredInflatedBytes(encoder.encode("not a zip ".repeat(20)))).toBeNull();

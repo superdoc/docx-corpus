@@ -24,6 +24,6 @@ export function fetchWarcRecord(
       length: record.length,
       itemUrl: record.url,
     },
-    { refusing: (status, budgetMs) => new CommonCrawlRefusing(status, budgetMs), ...options },
+    { ...options, refusing: (status, budgetMs) => new CommonCrawlRefusing(status, budgetMs) },
   );
 }

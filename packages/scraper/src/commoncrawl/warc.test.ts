@@ -31,6 +31,45 @@ describe("fetchWarcRecord", () => {
     expect(text(result.content)).toBe("hello");
     expect(unavailable.bodyUsed).toBe(true);
   });
+
+  test("asks data.commoncrawl.org for the record's byte range with the corpus User-Agent", async () => {
+    const seen: { url: string; headers: Headers }[] = [];
+    const archived = Bun.gzipSync(new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "hello")));
+    const fetch: Fetch = async (url, init) => {
+      seen.push({ url, headers: new Headers(init.headers) });
+      return new Response(archived, { status: 206 });
+    };
+    await fetchWarcRecord({ ...record, offset: 10 }, { fetch });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe(
+      "https://data.commoncrawl.org/crawl-data/CC-MAIN-2025-01/warc/a.warc.gz",
+    );
+    expect(seen[0]?.headers.get("range")).toBe("bytes=10-109");
+    expect(seen[0]?.headers.get("user-agent")).toBe(
+      "docx-corpus (https://github.com/superdoc/docx-corpus)",
+    );
+  });
+
+  test("stops with the Common Crawl refusal, whatever refusal the caller passes", async () => {
+    const reported: string[] = [];
+    const err = await fetchWarcRecord(record, {
+      fetch: async () => new Response("refused", { status: 503 }),
+      slowDownBudgetMs: 0,
+      refusing: () => new Error("other archive"),
+      onError: (status, url, message) => reported.push(`${status} ${url} ${message}`),
+    }).catch((e: unknown) => e);
+    if (!(err instanceof CommonCrawlRefusing))
+      throw new Error(`expected a refusal, got ${String(err)}`);
+    expect(err.name).toBe("CommonCrawlRefusing");
+    expect(err.status).toBe(503);
+    expect(err.message).toBe(
+      "Common Crawl kept refusing WARC requests (last HTTP 503) for 0 minutes with no successful " +
+        "fetch, so the scrape stopped. Rerun later to retry these records.",
+    );
+    expect(reported).toEqual([
+      "503 https://example.com/a.docx 503 Service Unavailable - slowing down",
+    ]);
+  });
 });
 
 function fakeClock() {

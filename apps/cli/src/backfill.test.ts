@@ -9,7 +9,7 @@ import {
   ScrapeInterrupted,
   type ScrapeResult,
 } from "@docx-corpus/scraper";
-import { ConfigError, createDb } from "@docx-corpus/shared";
+import { ConfigError, createDb, INTERRUPTED_PREFIX } from "@docx-corpus/shared";
 import { failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import { rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
@@ -736,7 +736,9 @@ describe.skipIf(!testUrl)("backfill with the real scraper and a stub cc-fetch La
       rows(
         "failure",
         { id: text, error_message: text },
-        await db()`SELECT id, error_message FROM documents WHERE source_url = ${URL}`,
+        await db()`
+          SELECT id, error_message FROM documents WHERE source_url = ${URL} ORDER BY id COLLATE "C"
+        `,
       ).map((row) => ({ id: row.id, code: failureReasonOf(row.error_message, null) }));
     const scopedId = new Bun.CryptoHasher("sha256").update(URL + CRAWL).digest("hex");
 
@@ -774,6 +776,33 @@ describe.skipIf(!testUrl)("backfill with the real scraper and a stub cc-fetch La
       await state.save({ completed: {} });
       expect(await run({ once: true })).toBe("complete");
       expect(invoked).toEqual([URL, URL]);
+    });
+
+    test("settles a record refused twice after an earlier pass timed out on it", async () => {
+      await db()`DELETE FROM documents WHERE source_url = ${URL}`;
+      const { deps, invoked } = scrapeDeps((call) => {
+        if (call === 1)
+          throw new Error("cc-fetch Lambda failed: Task timed out after 300.00 seconds");
+        return REFUSED;
+      });
+      const { run, state } = harness({
+        crawls: async () => [CRAWL],
+        scrape: scrapeCrawl(config, { region: "us-east-1", invocations: 1 }, deps),
+      });
+      const interrupted = {
+        id: `${INTERRUPTED_PREFIX}${scopedId}`,
+        code: "source_unavailable" as const,
+      };
+
+      expect(await run({ once: true })).toBe("failed");
+      expect(await failure()).toEqual([interrupted]);
+      expect(await run({ once: true })).toBe("failed");
+      expect(await failure()).toEqual([{ id: `failed-${scopedId}`, code: reason }, interrupted]);
+      expect(await run({ once: true })).toBe("complete");
+      expect(await failure()).toEqual([{ id: `failed-${scopedId}`, code: settled }, interrupted]);
+      await state.save({ completed: {} });
+      expect(await run({ once: true })).toBe("complete");
+      expect(invoked).toEqual([URL, URL, URL]);
     });
   });
 });

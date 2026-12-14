@@ -576,6 +576,7 @@ export async function createDb(
                  OR (status = 'duplicate' AND error_message = ${CROSS_CRAWL}))
         `;
         if (doc.status === "failed") {
+          const besideInterruption = doc.is_valid_docx === null;
           const priorityRows = rows(
             "recordOutcome priority capture",
             {},
@@ -583,7 +584,7 @@ export async function createDb(
               SELECT 1 FROM documents
               WHERE source_url = ${doc.source_url} AND crawl_id = ${doc.crawl_id}
                 AND (status <> 'failed' OR error_message = ANY(${quarantined})
-                     OR (id LIKE ${interrupted} AND id <> ${doc.id}))
+                     OR (id LIKE ${interrupted} AND id <> ${doc.id} AND NOT ${besideInterruption}))
               LIMIT 1
             `,
           );

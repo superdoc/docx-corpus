@@ -1,13 +1,12 @@
 """A stand-in for extract_server.py in the extractor's TypeScript tests, on fork_server, without
 docxir or the language models.
 
-The arguments before the socket path pick how the server starts: die-on-start, hang-on-start
-with a file to write its process ID to, nameless, bad-pid, which gives its workers' hello a
-process ID of 0, or quiet, which discards what it and its workers print. A document's content
-picks its answer:
-crash, crash-once with a marker file, hang with an optional file for its process ID,
-kill-server, noisy, which prints megabytes to stdout, incomplete, fail or tracked.
-Any other content is extracted.
+The arguments before the socket path pick how the server starts: die-on-start, garbled,
+unready, uninitialized, hang-on-start with a file to write its process ID to, nameless,
+bad-pid, which gives its workers' hello a process ID of 0, or quiet, which discards what it
+and its workers print. A document's content picks its answer: crash, crash-once with a marker
+file, hang with an optional file for its process ID, kill-server, noisy, which prints megabytes
+to stdout, incomplete, fail or tracked. Any other content is extracted.
 """
 
 import json
@@ -76,7 +75,11 @@ def main() -> None:
     mode, socket_path = sys.argv[1:-1], sys.argv[-1]
     if mode[:1] == ["die-on-start"]:
         sys.exit(1)
-    print(json.dumps({"ready": True}), flush=True)
+    if mode == ["garbled"]:
+        print("Some library printed this before the server was ready", flush=True)
+    print(json.dumps({"ready": mode != ["unready"]}), flush=True)
+    if mode == ["uninitialized"]:
+        print(json.dumps({"initialized": False}), flush=True)
     if mode[:1] == ["hang-on-start"]:
         Path(mode[1]).write_text(str(os.getpid()))
         while True:

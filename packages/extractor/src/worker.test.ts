@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pythonWorkerPool, WORKER_CRASHED, type WorkerPool } from "./worker";
+import { MALFORMED_RESPONSE, pythonWorkerPool, WORKER_CRASHED, type WorkerPool } from "./worker";
 
 const SERVER = join(import.meta.dir, "..", "python", "fake_extract_server.py");
 
@@ -95,5 +95,18 @@ test("a worker whose hello carries no usable process ID is not started", async (
     await expect(badPid.start()).rejects.toThrow("did not send its process ID");
   } finally {
     await badPid.stop();
+  }
+});
+
+test.each([
+  ["garbled", MALFORMED_RESPONSE],
+  ["unready", "did not signal ready"],
+  ["uninitialized", "did not signal initialized"],
+])("a %s server is not started", async (mode, error) => {
+  const server = pythonWorkerPool(["python3", SERVER, mode]);
+  try {
+    await expect(server.start()).rejects.toThrow(error);
+  } finally {
+    await server.stop();
   }
 });

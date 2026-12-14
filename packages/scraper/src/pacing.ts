@@ -40,6 +40,21 @@ function hostOf(url: string): string {
   }
 }
 
+function sleepUnlessStopped(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) return realSleep(ms);
+  return new Promise((resolve) => {
+    if (signal.aborted) return;
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
 async function until(wait: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
   if (signal === undefined) return wait;
   if (signal.aborted) return;
@@ -100,7 +115,7 @@ export function createHostPacer({
   fallback = DEFAULT_HOST_RATE,
   maxRetryAfterMs = MAX_RETRY_AFTER_MS,
   now = Date.now,
-  sleep = realSleep,
+  sleep = (ms) => sleepUnlessStopped(ms, signal),
   signal,
 }: HostPacerOptions = {}): HostPacer {
   const limiters = new Map<string, HostLimiter>();

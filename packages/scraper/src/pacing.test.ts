@@ -93,6 +93,25 @@ describe("the host pacer", () => {
     await host.acquire();
     expect(held).toBe(1);
   });
+
+  test("cancels its real timers on a stop, so the process can exit without waiting for them", async () => {
+    const script = `
+      const { createHostPacer } = await import(${JSON.stringify(`${import.meta.dir}/pacing.ts`)});
+      const controller = new AbortController();
+      const pacer = createHostPacer({ rates: { "slow.example": { rps: 0.01 } }, signal: controller.signal });
+      const held = pacer.limiter("https://held.example/");
+      held.retryAfter(60_000);
+      const waits = [held.acquire(), pacer.limiter("https://slow.example/").acquire()];
+      setTimeout(() => controller.abort(), 10);
+      await Promise.all(waits);
+    `;
+    const child = Bun.spawn([process.execPath, "-e", script], { timeout: 10_000 });
+    await child.exited;
+    expect({ exitCode: child.exitCode, signalCode: child.signalCode }).toEqual({
+      exitCode: 0,
+      signalCode: null,
+    });
+  }, 20_000);
 });
 
 test("Retry-After is read as seconds or as an HTTP date", () => {

@@ -5,11 +5,13 @@ import {
   type DbClient,
   type FileState,
   type KeyListing,
+  type ListedKey,
   loadDatabaseUrl,
   loadR2Config,
   publish,
   type PublicationRetry,
   type Storage,
+  supersedes,
   writeLine,
 } from "@docx-corpus/shared";
 import { PRIVATE_PREFIX } from "@docx-corpus/shared/storage/keys";
@@ -31,13 +33,19 @@ between those steps can leave a public document without its public files, or
 in rare cases a file of a document that is no longer public.
 
 --repair lists documents/, extracted/ and the same prefixes under private/,
-in order, and compares each key with the database:
+in order, with the time each file was last written, and compares each key
+with the database:
 
   a public key of a document that is not public is deleted, after copying it
-  under private/ when the document has no private copy and was neither taken
-  down nor removed by its content, so no stored file is lost;
-  a private file of a public document with no public copy is copied to the
-  public key, then the document is checked again, as every publication is.
+  under private/ when it is newer than the document's private copy, or there
+  is none, and the document was neither taken down nor removed by its
+  content, so no stored file is lost;
+  a private file of a public document with no public copy, or with an older
+  one that a failed publication left stale, is copied to the public key, then
+  the document is checked again, as every publication is.
+
+A publication copies a private file to its public key, so a private file
+newer than its public copy is one no publication has copied yet.
 
 A file named by the SHA-256 a public document serves, the corrected bytes of
 a legacy Common Crawl document, stays public.
@@ -57,7 +65,7 @@ Environment Variables
                       R2 bucket holding the files (required)
 `;
 
-type RepairStorage = Pick<Storage, "copy" | "exists" | "delete"> & KeyListing;
+type RepairStorage = Pick<Storage, "copy" | "delete"> & KeyListing;
 
 export interface PublishDeps {
   openDb: () => Promise<Pick<DbClient, "isPublic" | "publicationStates" | "close">>;
@@ -84,13 +92,14 @@ const BATCH = 1000;
 interface Entry {
   key: string;
   id: string;
-  published: boolean;
-  kept: boolean;
+  published: number | null;
+  kept: number | null;
 }
 
 export interface RepairTally {
   withdrawn: number;
   published: number;
+  stale: number;
   unconfirmed: number;
   hidden: number;
   skipped: number;
@@ -99,23 +108,30 @@ export interface RepairTally {
 async function* merged(storage: KeyListing, prefix: string): AsyncGenerator<Entry | string> {
   const published = storage.list(prefix)[Symbol.asyncIterator]();
   const kept = storage.list(`${PRIVATE_PREFIX}${prefix}`)[Symbol.asyncIterator]();
-  const next = async (it: AsyncIterator<string>, strip: number) => {
+  const next = async (it: AsyncIterator<ListedKey>, strip: number) => {
     const step = await it.next();
-    return step.done ? undefined : step.value.slice(strip);
+    return step.done ? undefined : { ...step.value, key: step.value.key.slice(strip) };
   };
   let a = await next(published, 0);
   let b = await next(kept, PRIVATE_PREFIX.length);
   while (a !== undefined || b !== undefined) {
-    const key = a === undefined ? b : b === undefined ? a : a < b ? a : b;
+    const key = a === undefined ? b?.key : b === undefined || a.key < b.key ? a.key : b.key;
     if (key === undefined) break;
-    const inPublic = a === key;
-    const inPrivate = b === key;
+    const inPublic = a?.key === key ? a : undefined;
+    const inPrivate = b?.key === key ? b : undefined;
     if (inPublic) a = await next(published, 0);
     if (inPrivate) b = await next(kept, PRIVATE_PREFIX.length);
     const match = FILE_KEY.exec(key);
     const id = match?.[1] ?? match?.[2];
     if (id === undefined) yield key;
-    else yield { key, id, published: inPublic, kept: inPrivate };
+    else {
+      yield {
+        key,
+        id,
+        published: inPublic?.modified ?? null,
+        kept: inPrivate?.modified ?? null,
+      };
+    }
   }
 }
 
@@ -131,30 +147,43 @@ export async function repairPublication(
     apply: boolean;
   },
 ): Promise<RepairTally> {
-  const tally: RepairTally = { withdrawn: 0, published: 0, unconfirmed: 0, hidden: 0, skipped: 0 };
+  const tally: RepairTally = {
+    withdrawn: 0,
+    published: 0,
+    stale: 0,
+    unconfirmed: 0,
+    hidden: 0,
+    skipped: 0,
+  };
+  const republish = async (entry: Entry, kind: "published" | "stale") => {
+    log(kind === "stale" ? `  republish ${entry.key} (stale)` : `  publish ${entry.key}`);
+    if (!apply) {
+      tally[kind]++;
+      return;
+    }
+    const outcome = await publish(
+      entry.id,
+      [{ from: `${PRIVATE_PREFIX}${entry.key}`, to: entry.key }],
+      { db, storage, ...(retry ? { retry } : {}) },
+    );
+    tally[outcome.state === "published" ? kind : outcome.state]++;
+  };
   const settle = async (entries: Entry[]) => {
     const states = await db.publicationStates([...new Set(entries.map((e) => e.id))]);
     for (const entry of entries) {
       const state: FileState = states.get(entry.id) ?? "gone";
-      if (entry.published && (state === "private" || state === "gone")) {
+      if (entry.published !== null && (state === "private" || state === "gone")) {
         log(`  withdraw ${entry.key} (${state})`);
         tally.withdrawn++;
         if (!apply) continue;
         const kept = `${PRIVATE_PREFIX}${entry.key}`;
-        if (state === "private" && !entry.kept) await storage.copy(entry.key, kept);
-        await storage.delete(entry.key);
-      } else if (!entry.published && entry.kept && state === "public") {
-        log(`  publish ${entry.key}`);
-        if (!apply) {
-          tally.published++;
-          continue;
+        if (state === "private" && supersedes(entry.published, entry.kept)) {
+          await storage.copy(entry.key, kept);
         }
-        const outcome = await publish(
-          entry.id,
-          [{ from: `${PRIVATE_PREFIX}${entry.key}`, to: entry.key }],
-          { db, storage, ...(retry ? { retry } : {}) },
-        );
-        tally[outcome.state === "published" ? "published" : outcome.state]++;
+        await storage.delete(entry.key);
+      } else if (entry.kept !== null && state === "public") {
+        if (entry.published === null) await republish(entry, "published");
+        else if (entry.published < entry.kept) await republish(entry, "stale");
       }
     }
   };
@@ -200,6 +229,9 @@ export async function runPublish(args: string[], deps: PublishDeps = defaultDeps
     );
     log(
       `${flags.apply ? "Published" : "Would publish"} ${tally.published} private files of public documents.`,
+    );
+    log(
+      `${flags.apply ? "Republished" : "Would republish"} ${tally.stale} public files older than their private copies.`,
     );
     if (tally.hidden > 0) log(`${tally.hidden} documents stopped being public meanwhile.`);
     if (tally.unconfirmed > 0) {

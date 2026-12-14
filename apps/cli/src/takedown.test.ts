@@ -46,9 +46,9 @@ function fakeDeps(
           if (key === failDelete) throw new Error(`could not delete ${key}`);
           calls.push(`delete ${key}`);
         },
-        exists: async (key) => {
-          calls.push(`exists ${key}`);
-          return false;
+        modified: async (key) => {
+          calls.push(`modified ${key}`);
+          return key.startsWith("private/") ? null : 1;
         },
         copy: async (from, to) => {
           calls.push(`copy ${from} ${to}`);
@@ -152,7 +152,12 @@ describe("corpus takedown", () => {
       ...keys.map((k) => `delete ${k}`),
       ...parts.flatMap((part) => {
         const key = part.replace("{id}", "kept");
-        return [`exists private/${key}`, `copy ${key} private/${key}`, `delete ${key}`];
+        return [
+          `modified ${key}`,
+          `modified private/${key}`,
+          `copy ${key} private/${key}`,
+          `delete ${key}`,
+        ];
       }),
       ...parts.map((part) => `delete ${part.replace("{id}", "failed")}`),
       "manifest",

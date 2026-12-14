@@ -1,5 +1,5 @@
 import { type KeyCopy, PRIVATE_PREFIX, promotionCopies } from "./storage/keys";
-import type { Storage } from "./storage/types";
+import type { KeyAges, Storage } from "./storage/types";
 
 export interface PublicationCheck {
   isPublic(id: string): Promise<boolean>;
@@ -121,13 +121,22 @@ export async function publish(
   return { state: confirmed === false ? "hidden" : "unconfirmed", written };
 }
 
+export const supersedes = (published: number | null, kept: number | null): boolean =>
+  published !== null && (kept === null || published > kept);
+
 export async function withdraw(
   id: string,
-  storage: Pick<Storage, "copy" | "exists" | "delete">,
+  storage: Pick<Storage, "copy" | "delete"> & KeyAges,
   { keepPrivately }: { keepPrivately: boolean },
 ): Promise<void> {
   for (const { from: kept, to: published } of promotionCopies(id)) {
-    if (keepPrivately && !(await storage.exists(kept))) await storage.copy(published, kept);
+    if (keepPrivately) {
+      const [publishedAt, keptAt] = await Promise.all([
+        storage.modified(published),
+        storage.modified(kept),
+      ]);
+      if (supersedes(publishedAt, keptAt)) await storage.copy(published, kept);
+    }
     await storage.delete(published);
   }
 }

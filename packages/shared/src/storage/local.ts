@@ -1,8 +1,8 @@
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Storage } from "./types";
+import type { KeyAges, Storage } from "./types";
 
-export function createLocalStorage(basePath: string): Storage {
+export function createLocalStorage(basePath: string): Storage & KeyAges {
   return {
     async read(key: string): Promise<Uint8Array | null> {
       const file = Bun.file(join(basePath, key));
@@ -37,6 +37,15 @@ export function createLocalStorage(basePath: string): Storage {
 
     async delete(key: string): Promise<void> {
       await rm(join(basePath, key), { force: true });
+    },
+
+    async modified(key: string): Promise<number | null> {
+      try {
+        return (await stat(join(basePath, key))).mtimeMs;
+      } catch (err) {
+        if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
+        throw err;
+      }
     },
   };
 }

@@ -115,6 +115,41 @@ describe.skipIf(!url)("corpus publish --repair", () => {
     expect(output).toContain("Would publish 1 private files of public documents.");
   });
 
+  test("republishes a public file older than its private copy and keeps the newer copy of what it withdraws", async () => {
+    const files = createMemoryStorage();
+    await files.write(`extracted/${PUBLIC}.json`, "old json");
+    await files.write(`private/extracted/${PUBLIC}.txt`, "new text");
+    await files.write(`private/extracted/${PUBLIC}.json`, "new json");
+    await files.copy(`private/extracted/${PUBLIC}.txt`, `extracted/${PUBLIC}.txt`);
+    await files.write(`private/extracted/${KEPT}.txt`, "old text");
+    await files.write(`extracted/${KEPT}.txt`, "current text");
+    await files.write(`extracted/${KEPT}.json`, "unpublished json");
+    await files.write(`private/extracted/${KEPT}.json`, "current json");
+
+    const dryRun = await repair(files, []);
+    expect(dryRun.filter((line) => line.startsWith("  "))).toEqual([
+      `  republish extracted/${PUBLIC}.json (stale)`,
+      `  withdraw extracted/${KEPT}.json (private)`,
+      `  withdraw extracted/${KEPT}.txt (private)`,
+    ]);
+    expect(dryRun).toContain("Would republish 1 public files older than their private copies.");
+
+    const applied = await repair(files, ["--apply"]);
+    expect(applied).toContain("Republished 1 public files older than their private copies.");
+    const contents = Object.fromEntries(
+      [...files.objects].map(([key, bytes]) => [key, new TextDecoder().decode(bytes)]),
+    );
+    expect(contents).toEqual({
+      [`extracted/${PUBLIC}.json`]: "new json",
+      [`extracted/${PUBLIC}.txt`]: "new text",
+      [`private/extracted/${PUBLIC}.json`]: "new json",
+      [`private/extracted/${PUBLIC}.txt`]: "new text",
+      [`private/extracted/${KEPT}.json`]: "current json",
+      [`private/extracted/${KEPT}.txt`]: "current text",
+    });
+    expect((await repair(files, [])).filter((line) => line.startsWith("  "))).toEqual([]);
+  });
+
   test("with --apply publishes what a public document is missing and withdraws the rest", async () => {
     const files = await bucket();
     await repair(files, ["--apply"]);

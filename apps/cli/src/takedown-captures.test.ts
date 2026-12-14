@@ -115,7 +115,7 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
           deleted.push(key);
           await files?.delete(key);
         },
-        exists: async (key) => files?.exists(key) ?? true,
+        modified: async (key) => files?.modified(key) ?? null,
         copy: async (from, to) => files?.copy(from, to) ?? true,
       }),
       publishManifest: async () => 0,

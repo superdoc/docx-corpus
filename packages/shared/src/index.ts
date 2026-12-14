@@ -35,6 +35,7 @@ export {
   type PublicationState,
   publish,
   type Publisher,
+  supersedes,
   withdraw,
 } from "./publication";
 export {
@@ -43,7 +44,9 @@ export {
   createR2Client,
   createR2Storage,
   isMissingObjectError,
+  type KeyAges,
   type KeyListing,
+  type ListedKey,
   type MemoryStorage,
   type R2Config,
   type Storage,

@@ -7,7 +7,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import type { KeyListing, R2Config, Storage } from "./types";
+import type { KeyAges, KeyListing, R2Config, Storage } from "./types";
 
 export function isMissingObjectError(err: unknown, name: string): boolean {
   if (typeof err !== "object" || err === null) return false;
@@ -38,9 +38,17 @@ function bytesWithKnownLengthForS3(content: Uint8Array | string): Uint8Array {
   return typeof content === "string" ? new TextEncoder().encode(content) : content;
 }
 
-export function createR2Storage(config: R2Config): Storage & KeyListing {
-  const client = createR2Client(config);
+type R2Storage = Storage & KeyListing & KeyAges;
 
+function modifiedAt(key: string, at: Date | undefined): number {
+  if (at === undefined) throw new Error(`R2 reported no last-modified time for ${key}`);
+  return at.getTime();
+}
+
+export function createR2Storage(
+  config: R2Config,
+  client: S3Client = createR2Client(config),
+): R2Storage {
   const bucket = config.bucket;
 
   async function exists(key: string): Promise<boolean> {
@@ -55,7 +63,7 @@ export function createR2Storage(config: R2Config): Storage & KeyListing {
     }
   }
 
-  const storage: Storage & KeyListing = {
+  const storage: R2Storage = {
     async read(key: string): Promise<Uint8Array | null> {
       try {
         const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
@@ -110,14 +118,26 @@ export function createR2Storage(config: R2Config): Storage & KeyListing {
       await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
 
-    async *list(prefix: string): AsyncIterable<string> {
+    async modified(key: string): Promise<number | null> {
+      try {
+        const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+        return modifiedAt(key, head.LastModified);
+      } catch (err) {
+        if (isMissingObjectError(err, "NotFound")) return null;
+        throw err;
+      }
+    },
+
+    async *list(prefix: string) {
       let token: string | undefined;
       do {
         const page = await client.send(
           new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }),
         );
         for (const object of page.Contents ?? []) {
-          if (object.Key !== undefined) yield object.Key;
+          if (object.Key !== undefined) {
+            yield { key: object.Key, modified: modifiedAt(object.Key, object.LastModified) };
+          }
         }
         token = page.IsTruncated ? page.NextContinuationToken : undefined;
       } while (token !== undefined);

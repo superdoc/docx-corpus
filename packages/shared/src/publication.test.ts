@@ -168,6 +168,34 @@ describe("withdraw", () => {
     expect(new TextDecoder().decode(files.objects.get(`private/extracted/${ID}.txt`))).toBe("kept");
   });
 
+  test("keeps the public file privately when it is newer than the private copy", async () => {
+    const files = createMemoryStorage();
+    await files.write(`private/extracted/${ID}.json`, "stale");
+    for (const { to } of promotionCopies(ID)) await files.write(to, to);
+    await withdraw(ID, files, { keepPrivately: true });
+    expect(keysOf(files)).toEqual(PRIVATE_KEYS);
+    expect(new TextDecoder().decode(files.objects.get(`private/extracted/${ID}.json`))).toBe(
+      `extracted/${ID}.json`,
+    );
+  });
+
+  test("keeps the private copy when both were written at the same time", async () => {
+    const files = createMemoryStorage();
+    await files.write(`extracted/${ID}.json`, "public");
+    await files.write(`private/extracted/${ID}.json`, "private");
+    await withdraw(
+      ID,
+      { ...files, modified: async (key) => ((await files.exists(key)) ? 5 : null) },
+      {
+        keepPrivately: true,
+      },
+    );
+    expect(keysOf(files)).toEqual([`private/extracted/${ID}.json`]);
+    expect(new TextDecoder().decode(files.objects.get(`private/extracted/${ID}.json`))).toBe(
+      "private",
+    );
+  });
+
   test("only deletes the public files of a document no longer stored", async () => {
     const files = createMemoryStorage();
     for (const { to } of promotionCopies(ID)) await files.write(to, to);

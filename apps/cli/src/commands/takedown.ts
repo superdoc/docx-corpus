@@ -3,6 +3,7 @@ import {
   createDb,
   createR2Storage,
   type DbClient,
+  type KeyAges,
   loadDatabaseUrl,
   loadR2Config,
   MANIFEST_KEY,
@@ -35,7 +36,8 @@ prints what it would change.
 The removals it records can make other documents private, such as another
 file from a removed URL that no other source lets us publish. It deletes their
 public files too, and those of the corrected bytes they served, keeping a
-private copy of each one not taken down.
+private copy of each one not taken down: the public file when it is newer
+than the private one or there is none, else the private one.
 
 An --id is the document's id (or the SHA-256 the API lists for it). A --url
 removes every capture and row from that URL, in any source. An --item removes
@@ -90,7 +92,7 @@ export interface TakedownDeps {
   openDb: () => Promise<
     Pick<DbClient, "getTakedownPlan" | "markRemoved" | "getRemovedFileIds" | "close">
   >;
-  openStorage: () => Pick<Storage, "delete" | "copy" | "exists">;
+  openStorage: () => Pick<Storage, "delete" | "copy"> & KeyAges;
   publishManifest: () => Promise<number>;
   log: (line: string) => void;
 }

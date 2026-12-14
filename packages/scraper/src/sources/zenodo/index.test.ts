@@ -1,0 +1,464 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { docxBytes } from "../../test-zip";
+import { memoryCaptureStore } from "../capture-store";
+import { contextFor } from "../context";
+import { describeSourceContract } from "../contract";
+import { findSource } from "../registry";
+import { runSource } from "../runner";
+import { defineSource, type FetchOutcome } from "../types";
+import { loadDeletions, withDeletions } from "./deletions";
+import {
+  DELETIONS_URL,
+  deletionsOf,
+  DUMP_URL,
+  DUMP_VERSION,
+  dumpOf,
+  type FakeZenodoOptions,
+  fakeZenodo,
+  type FileSpec,
+  recordWith,
+} from "./fake-zenodo";
+import { HOST, LOW_REMAINING, mentionsDocx, type ZenodoOptions, zenodoAdapter } from "./index";
+import { candidateFor, contentUrl, type ZenodoLocator } from "./records";
+import { EXPORTER } from "./dump";
+import { formatCursor, INDEX_HELP, memoryIndex, parseCursor, parseManifest } from "./shards";
+
+let files = 0;
+const docx = (recid: number, key: string): FileSpec => ({
+  key,
+  id: `00000000-0000-4000-8000-${String(++files).padStart(12, "0")}`,
+  bytes: docxBytes(`${recid} ${key}`),
+});
+
+const rightsOf =
+  (...ids: (string | null)[]) =>
+  (record: Record<string, unknown>) => {
+    record["metadata"] = {
+      rights: ids.map((id) =>
+        id === null ? { title: { en: "All rights reserved, ask the author" } } : { id },
+      ),
+    };
+  };
+
+const OPEN = docx(2001, "paper.docx");
+const TWO_A = docx(2003, "a.docx");
+const TWO_B = docx(2003, "b.docx");
+const NON_COMMERCIAL = docx(2005, "nc.docx");
+const FREE_TEXT = docx(2011, "terms.docx");
+const DELETED = docx(2013, "gone.docx");
+const MISSING = docx(2015, "missing.docx");
+
+const records = [
+  await recordWith(2001, [OPEN, { key: "data.csv", id: "csv-1", bytes: new Uint8Array(4) }]),
+  await recordWith(2003, [TWO_B, TWO_A], rightsOf("cc0-1.0")),
+  await recordWith(2005, [NON_COMMERCIAL], rightsOf("cc-by-nc-4.0")),
+  await recordWith(2007, [docx(2007, "locked.docx")], (r) => {
+    r["access"] = { record: "public", files: "restricted", embargo: { active: false } };
+  }),
+  await recordWith(2009, [docx(2009, "old.docx")], (r) => {
+    r["versions"] = { is_latest: false, index: 1 };
+  }),
+  await recordWith(2011, [FREE_TEXT], rightsOf(null)),
+  await recordWith(2013, [DELETED]),
+  await recordWith(2015, [MISSING]),
+  await recordWith(2017, [{ key: "paper.pdf", id: "pdf-1", bytes: new Uint8Array(4) }]),
+];
+const dump = dumpOf(records);
+const deletions = deletionsOf([
+  "2013,10.5281/zenodo.2013,2012,10.5281/zenodo.2012,a note,spam,2026-03-04 05:06:07,a citation\n",
+]);
+const servedFiles: [number, FileSpec][] = [
+  [2001, OPEN],
+  [2003, TWO_A],
+  [2003, TWO_B],
+  [2005, NON_COMMERCIAL],
+  [2011, FREE_TEXT],
+];
+const served = Object.fromEntries(
+  servedFiles.map(([recid, file]) => [contentUrl(String(recid), file.key), file.bytes]),
+);
+const keyOf = (recid: number, file: FileSpec) => `${recid}:${file.id}`;
+const ORDER = [
+  keyOf(2001, OPEN),
+  keyOf(2003, TWO_A),
+  keyOf(2003, TWO_B),
+  keyOf(2005, NON_COMMERCIAL),
+  keyOf(2011, FREE_TEXT),
+  keyOf(2015, MISSING),
+];
+
+function setup(server: Partial<FakeZenodoOptions> = {}, options: ZenodoOptions = {}) {
+  const fake = fakeZenodo({ dump, deletions, files: served, ...server });
+  const index = memoryIndex();
+  let clock = 0;
+  const adapter = zenodoAdapter({
+    index: () => index,
+    shardSize: 2,
+    now: () => clock,
+    stream: { sleep: async () => {} },
+    fetch: { sleep: async () => {} },
+    ...options,
+  });
+  const ctx = contextFor(adapter, {
+    http: fake.http,
+    env: {},
+    storage: { writeIfNotExists: async () => true },
+    pacer: {
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  });
+  return { fake, index, adapter, ctx, clock: () => clock };
+}
+
+type Run = ReturnType<typeof setup>;
+
+async function prepared(run: Run = setup()): Promise<Run> {
+  expect(await run.adapter.prepare?.("records", run.ctx)).toEqual({ ready: true });
+  return run;
+}
+
+async function enumerateAll({ adapter, ctx }: Run, cursor: string | null = null) {
+  const pages: { keys: string[]; cursor: string | null }[] = [];
+  for await (const page of adapter.enumerate("records", cursor, ctx)) {
+    pages.push({ keys: page.candidates.map((c) => c.itemKey), cursor: page.cursor });
+  }
+  return pages;
+}
+
+async function candidateOf(run: Run, itemKey: string) {
+  for await (const page of run.adapter.enumerate("records", null, run.ctx)) {
+    const found = page.candidates.find((c) => c.itemKey === itemKey);
+    if (found) return found;
+  }
+  throw new Error(`no candidate ${itemKey}`);
+}
+
+const contractRun = await prepared();
+
+describe("the Zenodo source", () => {
+  describeSourceContract(defineSource(contractRun.adapter), () => ({
+    context: contractRun.ctx,
+    maxPages: 4,
+    fetchSample: 6,
+  }));
+
+  test("is registered as ready, with one request every 3 seconds to zenodo.org", () => {
+    expect(findSource("zenodo")?.status).toBe("ready");
+    expect(zenodoAdapter().pacing).toEqual({ [HOST]: { rps: 1 / 3 } });
+    expect(zenodoAdapter().limits).toEqual({
+      maxDownloadBytes: 100 * 1024 * 1024,
+      maxInflatedBytes: 512 * 1024 * 1024,
+    });
+  });
+
+  test("prepares a snapshot into candidate shards, a manifest and the deletions list", async () => {
+    const run = await prepared();
+    expect([...run.index.files.keys()].sort()).toEqual([
+      `${DUMP_VERSION}/deletions.jsonl`,
+      `${DUMP_VERSION}/manifest.json`,
+      `${DUMP_VERSION}/shard-00000.jsonl`,
+      `${DUMP_VERSION}/shard-00001.jsonl`,
+      `${DUMP_VERSION}/shard-00002.jsonl`,
+      "head.json",
+    ]);
+    expect(
+      parseManifest(run.index.files.get(`${DUMP_VERSION}/manifest.json`) ?? null),
+    ).toMatchObject({
+      version_id: DUMP_VERSION,
+      shards: 3,
+      candidates: 6,
+      records: 9,
+      skipped: { restricted: 1, "old-version": 1, deleted: 1, "no-docx": 1 },
+      deletions: { records: 1 },
+    });
+    expect([...(await loadDeletions(run.index, DUMP_VERSION)).values()]).toEqual([
+      { recid: "2013", parent_id: "2012", reason: "spam", date: "2026-03-04" },
+    ]);
+    expect(run.fake.requests.map((r) => r.url)).toEqual([EXPORTER, DELETIONS_URL, DUMP_URL]);
+  });
+
+  test("does not download a snapshot it has already prepared", async () => {
+    const run = await prepared();
+    await prepared(run);
+    expect(run.fake.requests.map((r) => r.url)).toEqual([
+      EXPORTER,
+      DELETIONS_URL,
+      DUMP_URL,
+      EXPORTER,
+    ]);
+  });
+
+  test("is not ready without a place for its shards, and writes to ZENODO_INDEX_DIR", async () => {
+    const plain = zenodoAdapter();
+    const ctx = contextFor(plain, {
+      http: fakeZenodo({ dump, deletions }).http,
+      env: {},
+      storage: { writeIfNotExists: async () => true },
+      pacer: { now: () => 0, sleep: async () => {} },
+    });
+    expect(await plain.prepare?.("records", ctx)).toEqual({ ready: false, reason: INDEX_HELP });
+    expect(await plain.prepare?.("other", ctx)).toEqual({
+      ready: false,
+      reason: "Zenodo has no collection other",
+    });
+    const dir = await mkdtemp(join(tmpdir(), "zenodo-index-"));
+    try {
+      const local = { ...ctx, env: { ZENODO_INDEX_DIR: dir } };
+      expect(await plain.prepare?.("records", local)).toEqual({ ready: true });
+      expect((await readdir(join(dir, "zenodo-index/v1", DUMP_VERSION))).sort()).toEqual([
+        "deletions.jsonl",
+        "manifest.json",
+        "shard-00000.jsonl",
+      ]);
+      const keys: string[] = [];
+      for await (const page of plain.enumerate("records", null, local)) {
+        keys.push(...page.candidates.map((c) => c.itemKey));
+      }
+      expect(keys).toEqual(ORDER);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("is not ready, and publishes no manifest, when the dump's MD5 does not match", async () => {
+    const run = setup({ dumpMd5: "0".repeat(32) });
+    const prepared = await run.adapter.prepare?.("records", run.ctx);
+    expect(prepared).toMatchObject({ ready: false });
+    expect(prepared?.ready === false ? prepared.reason : "").toContain("has MD5");
+    expect(run.index.files.has(`${DUMP_VERSION}/manifest.json`)).toBe(false);
+    expect(run.index.files.has("head.json")).toBe(false);
+    await expect(enumerateAll(run)).rejects.toThrow("no Zenodo snapshot is prepared yet");
+  });
+
+  test("is not ready when the export listing cannot be read", async () => {
+    const run = setup({
+      onRequest: (url) => (url === EXPORTER ? new Response("gone", { status: 404 }) : undefined),
+    });
+    expect(await run.adapter.prepare?.("records", run.ctx)).toMatchObject({ ready: false });
+  });
+
+  test("pages through one shard at a time and resumes from any cursor", async () => {
+    const run = await prepared();
+    const pages = await enumerateAll(run);
+    expect(pages.flatMap((page) => page.keys)).toEqual(ORDER);
+    expect(pages.map((page) => (page.cursor === null ? null : parseCursor(page.cursor)))).toEqual([
+      { version: DUMP_VERSION, shard: 1 },
+      { version: DUMP_VERSION, shard: 2 },
+      null,
+    ]);
+    for (const [at, page] of pages.slice(0, -1).entries()) {
+      const resumed = await enumerateAll(run, page.cursor);
+      expect(resumed.flatMap((p) => p.keys)).toEqual(pages.slice(at + 1).flatMap((p) => p.keys));
+    }
+  });
+
+  test("rejects a cursor it did not write or for a snapshot it has not prepared", async () => {
+    const run = await prepared();
+    for (const cursor of ["7", '{"version":"x y","shard":0}', '{"version":"abc","shard":-1}']) {
+      await expect(enumerateAll(run, cursor)).rejects.toThrow("bad Zenodo cursor");
+    }
+    await expect(enumerateAll(run, formatCursor({ version: "abc", shard: 0 }))).rejects.toThrow(
+      "Zenodo snapshot abc is not prepared",
+    );
+  });
+
+  test("records stored files, their licenses and whether they may be published", async () => {
+    const run = await prepared();
+    const store = memoryCaptureStore();
+    const [result] = await runSource(defineSource(run.adapter), { store, context: run.ctx });
+    expect(result?.status).toBe("complete");
+    const byKey = new Map([...store.captures.values()].map((c) => [c.itemKey, c]));
+    expect(byKey.get(keyOf(2001, OPEN))).toMatchObject({
+      outcome: "stored",
+      publishable: true,
+      license: { id: "CC-BY-4.0" },
+      filename: "paper.docx",
+      provenanceUrl: "https://zenodo.org/records/2001",
+    });
+    expect(byKey.get(keyOf(2003, TWO_A))).toMatchObject({
+      outcome: "stored",
+      publishable: true,
+      license: { id: "CC0-1.0" },
+    });
+    expect(byKey.get(keyOf(2005, NON_COMMERCIAL))).toMatchObject({
+      outcome: "stored",
+      publishable: false,
+      license: { id: null },
+    });
+    expect(byKey.get(keyOf(2011, FREE_TEXT))).toMatchObject({
+      outcome: "stored",
+      publishable: false,
+      license: { id: null },
+    });
+    expect(byKey.get(keyOf(2015, MISSING))).toMatchObject({
+      outcome: "failed",
+      failureReason: "warc_not_found",
+    });
+    expect(store.captures.size).toBe(ORDER.length);
+    const stored = store.documents.get(byKey.get(keyOf(2001, OPEN))?.sha256 ?? "");
+    expect(stored?.md5).toBe(new Bun.CryptoHasher("md5").update(OPEN.bytes).digest("hex"));
+  });
+
+  test("lets the runner treat files of records Zenodo deleted as removed", async () => {
+    const run = await prepared();
+    const store = memoryCaptureStore();
+    const gone = new Map([
+      ["2003", { recid: "2003", parent_id: "2002", reason: "copyright", date: "2026-12-01" }],
+    ]);
+    await runSource(defineSource(run.adapter), {
+      store: withDeletions(store, gone),
+      context: run.ctx,
+    });
+    const removed = [...store.captures.values()].find((c) => c.itemKey === keyOf(2003, TWO_B));
+    expect(removed).toMatchObject({
+      outcome: "removed",
+      detail: "deleted from Zenodo (copyright) on 2026-12-01",
+    });
+    expect(run.fake.requests.some((r) => r.url.includes("/records/2003/"))).toBe(false);
+  });
+
+  test("spaces every request to zenodo.org at least 3 seconds apart", async () => {
+    const run = setup();
+    const times: number[] = [];
+    const context = {
+      ...run.ctx,
+      http: (url: string, init: RequestInit) => {
+        times.push(run.clock());
+        return run.ctx.http(url, init);
+      },
+    };
+    await runSource(defineSource(run.adapter), { store: memoryCaptureStore(), context });
+    expect(times.length).toBe(3 + ORDER.length);
+    const gaps = times.slice(1).map((at, i) => at - (times[i] ?? 0));
+    expect(Math.round(Math.min(...gaps))).toBeGreaterThanOrEqual(3000);
+  });
+});
+
+describe("fetching a Zenodo file", () => {
+  const fetchOne = async (
+    itemKey: string,
+    server: Partial<FakeZenodoOptions> = {},
+    change: (locator: ZenodoLocator) => ZenodoLocator = (l) => l,
+  ): Promise<{ outcome: FetchOutcome; run: Run }> => {
+    const run = await prepared(setup(server, { fetch: { sleep: async () => {}, attempts: 3 } }));
+    const found = await candidateOf(run, itemKey);
+    const before = run.fake.requests.length;
+    const outcome = await run.adapter
+      .open(run.ctx)
+      .fetch(candidateFor(change(found.locator)), new AbortController().signal);
+    run.fake.requests.splice(0, before);
+    return { outcome, run };
+  };
+
+  test("stores a file whose size and MD5 match the record", async () => {
+    const { outcome, run } = await fetchOne(keyOf(2001, OPEN));
+    expect(outcome).toMatchObject({
+      kind: "docx",
+      sizeBytes: OPEN.bytes.length,
+      digests: { md5: new Bun.CryptoHasher("md5").update(OPEN.bytes).digest("hex") },
+    });
+    expect(run.fake.requests).toEqual([
+      { url: "https://zenodo.org/api/records/2001/files/paper.docx/content", range: null },
+    ]);
+  });
+
+  test("reports a missing file as not found", async () => {
+    const { outcome } = await fetchOne(keyOf(2015, MISSING));
+    expect(outcome).toMatchObject({ kind: "failed", reason: "warc_not_found" });
+  });
+
+  test("waits out Retry-After on a 429 and then stores the file", async () => {
+    let refused = 0;
+    const { outcome, run } = await fetchOne(keyOf(2001, OPEN), {
+      onRequest: (url) =>
+        url.includes("/files/") && refused++ === 0
+          ? new Response("slow down", { status: 429, headers: { "Retry-After": "60" } })
+          : undefined,
+    });
+    expect(outcome.kind).toBe("docx");
+    expect(run.fake.requests).toHaveLength(2);
+    expect(run.clock()).toBeGreaterThanOrEqual(60_000);
+  });
+
+  test("gives up as throttled when every attempt is refused", async () => {
+    const { outcome } = await fetchOne(keyOf(2001, OPEN), {
+      onRequest: (url) =>
+        url.includes("/files/") ? new Response(null, { status: 429 }) : undefined,
+    });
+    expect(outcome).toMatchObject({ kind: "failed", reason: "warc_throttled" });
+  });
+
+  test("fails with checksum_mismatch when the size or MD5 differs from the record", async () => {
+    const size = await fetchOne(keyOf(2001, OPEN), {}, (l) => ({ ...l, size: l.size - 1 }));
+    expect(size.outcome).toMatchObject({ kind: "failed", reason: "checksum_mismatch" });
+    const md5 = await fetchOne(keyOf(2001, OPEN), {}, (l) => ({ ...l, md5: "0".repeat(32) }));
+    expect(md5.outcome).toMatchObject({ kind: "failed", reason: "checksum_mismatch" });
+  });
+
+  test("skips a file listed over the 100 MiB cap without fetching it", async () => {
+    const huge = 100 * 1024 * 1024 + 1;
+    const { outcome, run } = await fetchOne(keyOf(2001, OPEN), {}, (l) => ({ ...l, size: huge }));
+    expect(outcome).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_too_large",
+      sizeBytes: huge,
+    });
+    expect(run.fake.requests).toEqual([]);
+  });
+
+  test("pauses until the reset when fewer than 10 requests are left in the window", async () => {
+    let clockAt = () => 0;
+    const run = await prepared(
+      setup({
+        headers: (url): Record<string, string> =>
+          url.includes("/files/")
+            ? {
+                "X-RateLimit-Remaining": String(LOW_REMAINING - 1),
+                "X-RateLimit-Reset": String((clockAt() + 45_000) / 1000),
+              }
+            : {},
+      }),
+    );
+    clockAt = run.clock;
+    const fetcher = run.adapter.open(run.ctx);
+    const signal = new AbortController().signal;
+    await fetcher.fetch(await candidateOf(run, keyOf(2001, OPEN)), signal);
+    const after = run.clock();
+    await fetcher.fetch(await candidateOf(run, keyOf(2003, TWO_A)), signal);
+    expect(run.clock() - after).toBeGreaterThanOrEqual(45_000);
+  });
+
+  test("reports a file cut off by a stop as interrupted", async () => {
+    const controller = new AbortController();
+    const run = await prepared(
+      setup({
+        onRequest: (url) => {
+          if (!url.includes("/files/")) return undefined;
+          controller.abort();
+          throw new DOMException("aborted", "AbortError");
+        },
+      }),
+    );
+    const ctx = { ...run.ctx, signal: controller.signal };
+    const candidate = await candidateOf(run, keyOf(2001, OPEN));
+    const outcome = await run.adapter.open(ctx).fetch(candidate, controller.signal);
+    expect(outcome).toMatchObject({ kind: "interrupted", reason: "source_unavailable" });
+  });
+});
+
+describe("the dump pre-filter", () => {
+  test("parses only records that mention a .docx name in any letter case", () => {
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    expect(mentionsDocx(bytes('{"key":"a.docx"}'))).toBe(true);
+    expect(mentionsDocx(bytes('{"key":"A.DocX"}'))).toBe(true);
+    expect(mentionsDocx(bytes('{"key":"a.doc","note":"docx"}'))).toBe(false);
+    expect(mentionsDocx(bytes('{"key":"a.docs"}'))).toBe(false);
+    expect(mentionsDocx(bytes("."))).toBe(false);
+  });
+});

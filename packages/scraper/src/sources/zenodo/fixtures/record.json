@@ -1,0 +1,131 @@
+{
+  "id": "1000001",
+  "created": "2023-10-12T09:23:59.611702+00:00",
+  "updated": "2023-10-12T09:23:59.611702+00:00",
+  "revision_id": 0,
+  "parent": {
+    "id": "1000000",
+    "access": {
+      "owned_by": {
+        "user": "1"
+      }
+    },
+    "pids": {
+      "doi": {
+        "identifier": "10.5281/zenodo.1000000",
+        "provider": "datacite",
+        "client": "datacite"
+      }
+    }
+  },
+  "versions": {
+    "is_latest": true,
+    "index": 1
+  },
+  "is_published": true,
+  "is_draft": false,
+  "pids": {
+    "doi": {
+      "identifier": "10.5281/zenodo.1000001",
+      "provider": "datacite",
+      "client": "datacite"
+    },
+    "oai": {
+      "identifier": "oai:zenodo.org:1000001",
+      "provider": "oai"
+    }
+  },
+  "metadata": {
+    "resource_type": {
+      "id": "publication-article",
+      "title": {
+        "en": "Journal article"
+      }
+    },
+    "creators": [
+      {
+        "person_or_org": {
+          "type": "personal",
+          "name": "Example, Author",
+          "given_name": "Author",
+          "family_name": "Example"
+        }
+      }
+    ],
+    "title": "An example record",
+    "publisher": "Zenodo",
+    "publication_date": "2023-10-12",
+    "rights": [
+      {
+        "id": "cc-by-4.0",
+        "title": {
+          "en": "Creative Commons Attribution 4.0 International"
+        },
+        "description": {
+          "en": "The Creative Commons Attribution license allows re-distribution and re-use of a licensed work on the condition that the creator is appropriately credited."
+        },
+        "icon": "cc-by-icon",
+        "props": {
+          "url": "https://creativecommons.org/licenses/by/4.0/legalcode",
+          "scheme": "spdx"
+        }
+      }
+    ],
+    "description": "<p>An example description.</p>"
+  },
+  "custom_fields": {},
+  "access": {
+    "record": "public",
+    "files": "public",
+    "embargo": {
+      "active": false,
+      "reason": null
+    },
+    "status": "open"
+  },
+  "files": {
+    "enabled": true,
+    "order": [],
+    "count": 2,
+    "total_bytes": 509797,
+    "entries": {
+      "article.docx": {
+        "id": "5edfc5aa-36ab-4e26-b5da-1f8eb448e925",
+        "checksum": "md5:67908e130caf7e0d4e6c6c96c0c3f1a6",
+        "ext": "docx",
+        "size": 509397,
+        "mimetype": "application/octet-stream",
+        "key": "article.docx",
+        "metadata": {},
+        "access": {
+          "hidden": false
+        }
+      },
+      "data.csv": {
+        "id": "3da48193-4fa7-49cd-85c8-444c82bdd4ee",
+        "checksum": "md5:771bdcdbb75088c4e7051111856a5b6a",
+        "ext": "csv",
+        "size": 400,
+        "mimetype": "text/csv",
+        "key": "data.csv",
+        "metadata": {},
+        "access": {
+          "hidden": false
+        }
+      }
+    }
+  },
+  "media_files": {
+    "enabled": false,
+    "order": [],
+    "count": 0,
+    "total_bytes": 0,
+    "entries": {}
+  },
+  "status": "published",
+  "deletion_status": {
+    "is_deleted": false,
+    "status": "P"
+  },
+  "swh": null
+}

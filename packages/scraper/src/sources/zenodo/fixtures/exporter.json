@@ -1,0 +1,167 @@
+{
+  "biosyslit/records-deleted.csv.gz": [
+    {
+      "checksum": "md5:b1afc0cc0dff9b77cb5f2ee6b0acc965",
+      "created": "2026-03-27T10:43:38.003765+00:00",
+      "is_head": true,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/biosyslit/records-deleted.csv.gz/6db8cb6a-f4ff-4a56-92c6-d400d000140e",
+        "self_head": "https://zenodo.org/api/exporter/biosyslit/records-deleted.csv.gz"
+      },
+      "size": 4254,
+      "version_id": "6db8cb6a-f4ff-4a56-92c6-d400d000140e"
+    },
+    {
+      "checksum": "md5:01a8a9af0e7ba1f33f543da962242d0c",
+      "created": "2025-10-04T11:10:46.329605+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/biosyslit/records-deleted.csv.gz/0e871594-f944-4538-a87d-3f0aaa6e717d"
+      },
+      "size": 4354,
+      "version_id": "0e871594-f944-4538-a87d-3f0aaa6e717d"
+    },
+    {
+      "checksum": "md5:1c1fd4ab805d52729cdee94d199f7729",
+      "created": "2025-09-13T06:25:32.054451+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/biosyslit/records-deleted.csv.gz/8895fd00-c73f-461d-b923-e435fbd83e21"
+      },
+      "size": 4354,
+      "version_id": "8895fd00-c73f-461d-b923-e435fbd83e21"
+    }
+  ],
+  "biosyslit/records-json.tar.gz": [
+    {
+      "checksum": "md5:dec434d13d4044d3b98e828ae869fe63",
+      "created": "2026-03-27T10:43:11.421413+00:00",
+      "is_head": true,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/biosyslit/records-json.tar.gz/0a692e47-6e4b-46e4-83b2-811e934f7c75",
+        "self_head": "https://zenodo.org/api/exporter/biosyslit/records-json.tar.gz"
+      },
+      "size": 3347045730,
+      "version_id": "0a692e47-6e4b-46e4-83b2-811e934f7c75"
+    },
+    {
+      "checksum": "md5:fbcf722f43d8bafd9042262aa07c1235",
+      "created": "2025-10-04T11:10:23.714546+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/biosyslit/records-json.tar.gz/6e325015-2d0e-4f22-b5a1-4d28075bf576"
+      },
+      "size": 3181300176,
+      "version_id": "6e325015-2d0e-4f22-b5a1-4d28075bf576"
+    },
+    {
+      "checksum": "md5:79958b92fedb34496c8edb1a853045e8",
+      "created": "2025-09-13T06:25:09.506905+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/biosyslit/records-json.tar.gz/28f28f72-f4c4-499e-9ae6-4b249710a065"
+      },
+      "size": 3153220427,
+      "version_id": "28f28f72-f4c4-499e-9ae6-4b249710a065"
+    }
+  ],
+  "records-deleted.csv.gz": [
+    {
+      "checksum": "md5:7970b04cdc7816ff49ed78b33db6d7e2",
+      "created": "2026-11-15T17:57:50.836591+00:00",
+      "is_head": true,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-deleted.csv.gz/c5970bf2-517f-4a60-a40f-7f0addfd8863",
+        "self_head": "https://zenodo.org/api/exporter/records-deleted.csv.gz"
+      },
+      "size": 28575826,
+      "version_id": "c5970bf2-517f-4a60-a40f-7f0addfd8863"
+    },
+    {
+      "checksum": "md5:ae0a20c27dacfa074f60b8cdecc7451b",
+      "created": "2026-10-03T00:57:06.755960+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-deleted.csv.gz/8609b60f-c6a3-4e68-b093-b34ef7d4b7ec"
+      },
+      "size": 27423086,
+      "version_id": "8609b60f-c6a3-4e68-b093-b34ef7d4b7ec"
+    },
+    {
+      "checksum": "md5:57457b6d06ad14191f4121b7889e994e",
+      "created": "2026-09-05T17:19:02.417655+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-deleted.csv.gz/85e0212e-9226-4da2-8176-6a6ab6aa90cd"
+      },
+      "size": 26173922,
+      "version_id": "85e0212e-9226-4da2-8176-6a6ab6aa90cd"
+    }
+  ],
+  "records-json.tar.gz": [
+    {
+      "checksum": "md5:022bafe4c8d9a52931e7935d6a152a87",
+      "created": "2026-11-15T17:55:13.709681+00:00",
+      "is_head": true,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-json.tar.gz/6e2e62dc-aa5d-4f9b-abe8-50c0ab2248f9",
+        "self_head": "https://zenodo.org/api/exporter/records-json.tar.gz"
+      },
+      "size": 14031590584,
+      "version_id": "6e2e62dc-aa5d-4f9b-abe8-50c0ab2248f9"
+    },
+    {
+      "checksum": "md5:7f80b1cf2a42b45b7b50cfa22a33bac9",
+      "created": "2026-10-03T00:54:40.176018+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-json.tar.gz/d6fbfe07-f769-4eae-a94f-42b5e82cbe26"
+      },
+      "size": 13301530688,
+      "version_id": "d6fbfe07-f769-4eae-a94f-42b5e82cbe26"
+    },
+    {
+      "checksum": "md5:fe58b885ce18309b240c691c4b93a521",
+      "created": "2026-09-05T17:16:41.165675+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-json.tar.gz/571ba30d-0f93-4115-af9d-9668690f45d6"
+      },
+      "size": 12850571662,
+      "version_id": "571ba30d-0f93-4115-af9d-9668690f45d6"
+    }
+  ],
+  "records-xml.tar.gz": [
+    {
+      "checksum": "md5:f2ae9b03f3d150e133b578f2264318a6",
+      "created": "2026-11-15T17:56:57.037049+00:00",
+      "is_head": true,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-xml.tar.gz/972daa0a-e5d1-4fa8-bfc2-ed40c208d629",
+        "self_head": "https://zenodo.org/api/exporter/records-xml.tar.gz"
+      },
+      "size": 6956536979,
+      "version_id": "972daa0a-e5d1-4fa8-bfc2-ed40c208d629"
+    },
+    {
+      "checksum": "md5:ddf5595f6b15bfb23479d2862970cd94",
+      "created": "2026-10-03T00:56:20.485913+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-xml.tar.gz/6d2de517-d53a-42aa-82a1-cca19863014b"
+      },
+      "size": 6465721152,
+      "version_id": "6d2de517-d53a-42aa-82a1-cca19863014b"
+    },
+    {
+      "checksum": "md5:1399117324e9d195881f8f293c41daf7",
+      "created": "2026-09-05T17:18:15.784624+00:00",
+      "is_head": false,
+      "links": {
+        "self": "https://zenodo.org/api/exporter/records-xml.tar.gz/ca2186e2-f35b-4193-82c9-e6d2203669c7"
+      },
+      "size": 6237851985,
+      "version_id": "ca2186e2-f35b-4193-82c9-e6d2203669c7"
+    }
+  ]
+}

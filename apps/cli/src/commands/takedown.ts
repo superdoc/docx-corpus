@@ -34,7 +34,8 @@ prints what it would change.
 
 The removals it records can make other documents private, such as another
 file from a removed URL that no other source lets us publish. It deletes their
-public files too, keeping a private copy of each one still stored.
+public files too, and those of the corrected bytes they served, keeping a
+private copy of each one not taken down.
 
 An --id is the document's id (or the SHA-256 the API lists for it). A --url
 removes every capture and row from that URL, in any source. An --item removes
@@ -191,10 +192,12 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
       reason,
       plan.removals,
     );
+    const deleted = new Set(plan.fileIds);
+    const unpublished = marked.unpublished.filter(({ id }) => !deleted.has(id));
     let listed: number;
     try {
       for (const key of keys) await storage.delete(key);
-      for (const { id, stored } of marked.unpublished) {
+      for (const { id, stored } of unpublished) {
         await withdraw(id, storage, { keepPrivately: stored });
       }
     } finally {
@@ -206,10 +209,10 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
       `Marked ${marked.rows} rows removed, recorded ${marked.removals} new removals ` +
         `and deleted ${keys.length} files.`,
     );
-    const withdrawn = marked.unpublished.flatMap(({ id }) => everyDocumentKey(id)).filter(isServed);
-    if (marked.unpublished.length > 0) {
-      log(`Withdrew the public files of ${marked.unpublished.length} documents left private:`);
-      for (const { id } of marked.unpublished) log(`  ${id}`);
+    const withdrawn = unpublished.flatMap(({ id }) => everyDocumentKey(id)).filter(isServed);
+    if (unpublished.length > 0) {
+      log(`Withdrew the public files of ${unpublished.length} documents left private:`);
+      for (const { id } of unpublished) log(`  ${id}`);
     }
     log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");

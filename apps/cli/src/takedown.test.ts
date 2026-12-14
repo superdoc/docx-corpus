@@ -140,6 +140,7 @@ describe("corpus takedown", () => {
   test("withdraws, after the commit, the public files of documents its removals left private", async () => {
     const { deps, calls, output } = fakeDeps(plan, {
       unpublished: [
+        { id: "clean", stored: true },
         { id: "kept", stored: true },
         { id: "failed", stored: false },
       ],

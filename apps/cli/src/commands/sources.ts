@@ -63,9 +63,13 @@ records it and stops; press it again to quit at once.
 For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 `;
 
-export function runSources(args: string[], write: (line: string) => void = writeLine) {
+export function runSources(
+  args: string[],
+  write: (line: string) => void = writeLine,
+  sources: RegisteredSource[] = listSources(),
+) {
   parseFlags(args, SOURCES_HELP, {});
-  for (const source of listSources()) {
+  for (const source of sources) {
     write(
       source.status === "ready"
         ? `${source.id.padEnd(12)} ready    ${source.name}`

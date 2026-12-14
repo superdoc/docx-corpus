@@ -15,7 +15,7 @@ type FakeLocator = { readonly v: 1; readonly n: number };
 
 const ITEMS: Record<string, number> = { a: 3, b: 1, empty: 0, closed: 1 };
 
-function fakeRegistry({ halt = false, onFetch = () => {} } = {}) {
+function fakeRegistry({ halt = false, onFetch = () => {}, storeWhileEnumerating = false } = {}) {
   const log: string[] = [];
   const candidate = (collection: string, n: number): Candidate<FakeLocator> => ({
     collection,
@@ -36,7 +36,8 @@ function fakeRegistry({ halt = false, onFetch = () => {} } = {}) {
         ? { ready: false, reason: "Nothing is there yet." }
         : { ready: true };
     },
-    async *enumerate(collection, cursor) {
+    async *enumerate(collection, cursor, ctx) {
+      if (storeWhileEnumerating) await ctx.storage.writeIfNotExists("stray", new Uint8Array(1));
       const total = ITEMS[collection] ?? 0;
       for (let at = cursor === null ? 0 : Number(cursor); at < total; at += 2) {
         log.push(`page ${collection} ${at}`);
@@ -70,7 +71,7 @@ function fakeRegistry({ halt = false, onFetch = () => {} } = {}) {
     },
   };
   const entry = defineSource(adapter);
-  return { log, find: (id: string) => (id === "fake" ? entry : undefined) };
+  return { log, entry, find: (id: string) => (id === "fake" ? entry : undefined) };
 }
 
 describe("corpus sources", () => {
@@ -81,6 +82,12 @@ describe("corpus sources", () => {
     expect(lines.find((line) => line.startsWith("zenodo"))).toBe(
       "zenodo       planned  Zenodo (https://zenodo.org)",
     );
+  });
+
+  test("lists a ready source without its homepage", () => {
+    const lines: string[] = [];
+    runSources([], (line) => lines.push(line), [fakeRegistry().entry]);
+    expect(lines).toEqual(["pmc          ready    Fake"]);
   });
 });
 
@@ -135,6 +142,12 @@ describe("corpus enumerate", () => {
       new ConfigError("closed is not ready: Nothing is there yet."),
     );
     expect(registry.log).toEqual([]);
+  });
+
+  test("refuses to store anything while it enumerates", async () => {
+    await expect(
+      enumerate(["fake"], fakeRegistry({ storeWhileEnumerating: true })),
+    ).rejects.toThrow("corpus enumerate does not store files, but was asked to store stray");
   });
 
   test("refuses an unknown source, a planned one, a missing name and a bad limit", async () => {

@@ -3,16 +3,19 @@ import {
   contextFor,
   findSource,
   listSources,
+  processStopSignals,
   type ReadySource,
+  type RegisteredSource,
   runSource,
 } from "@docx-corpus/scraper";
 import {
   ConfigError,
   createR2Storage,
-  keyValue,
   loadR2Config,
   positiveInt,
   type R2Config,
+  type Storage,
+  writeErrorLine,
   writeLine,
 } from "@docx-corpus/shared";
 import { parseFlags } from "../flags";
@@ -48,14 +51,14 @@ Usage
   corpus run <source> [options]
 
 Options
-  --collection <c>  Run only this collection (repeatable as a comma list)
+  --collection <c>  Run only these collections, comma-separated
   --retry-failed    Also refetch failed items whose failure may pass
   --help, -h        Show this help
 
 Each collection resumes from its saved cursor and completes once nothing in
 it is interrupted. A transient R2 error on a store is retried, then the item
 is left interrupted and the run goes on. Ctrl-C finishes the page in flight,
-records it and stops.
+records it and stops; press it again to quit at once.
 
 For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 `;
@@ -78,9 +81,11 @@ function splitSource(args: string[]): { id: string | undefined; rest: string[] }
     : { id: first, rest };
 }
 
-function readySource(id: string | undefined, help: string): ReadySource {
+type FindSource = (id: string) => RegisteredSource | undefined;
+
+function readySource(id: string | undefined, help: string, find: FindSource): ReadySource {
   if (id === undefined) throw new ConfigError(`Name a source.\n${help}`);
-  const source = findSource(id);
+  const source = find(id);
   if (source === undefined) {
     throw new ConfigError(`Unknown source "${id}". Run 'corpus sources' for the IDs.`);
   }
@@ -97,13 +102,20 @@ const DRY_RUN_STORAGE = {
 };
 
 export interface EnumerateDeps {
+  find?: FindSource;
   r2?: () => R2Config | null;
   write?: (line: string) => void;
+  warn?: (line: string) => void;
 }
 
 export async function runEnumerate(
   args: string[],
-  { r2 = loadR2Config, write = writeLine }: EnumerateDeps = {},
+  {
+    find = findSource,
+    r2 = loadR2Config,
+    write = writeLine,
+    warn = writeErrorLine,
+  }: EnumerateDeps = {},
 ) {
   const { id, rest } = splitSource(args);
   const flags = parseFlags(rest, ENUMERATE_HELP, {
@@ -111,7 +123,7 @@ export async function runEnumerate(
     limit: { type: "string" },
   });
   const limit = positiveInt(flags.limit, "--limit") ?? 20;
-  const source = readySource(id, ENUMERATE_HELP);
+  const source = readySource(id, ENUMERATE_HELP, find);
   await source.use(async (adapter) => {
     const ctx = contextFor(adapter, { storage: DRY_RUN_STORAGE, r2: r2() });
     const collection = flags.collection ?? (await adapter.collections(ctx))[0];
@@ -123,12 +135,27 @@ export async function runEnumerate(
         write(JSON.stringify(candidate));
       }
     }
+    if (printed === 0) warn(`${collection} listed no candidates.`);
   });
 }
 
 export interface RunDeps {
+  find?: FindSource;
   openStore?: () => Promise<CaptureStore>;
   r2?: () => R2Config | null;
+  storage?: (r2: R2Config) => Pick<Storage, "writeIfNotExists">;
+  onStopSignal?: (stop: () => void) => () => void;
+  write?: (line: string) => void;
+  warn?: (line: string) => void;
+}
+
+function collectionList(value: string): string[] {
+  const collections = value
+    .split(",")
+    .map((c) => c.trim())
+    .filter((c) => c !== "");
+  if (collections.length === 0) throw new ConfigError("--collection needs at least one name");
+  return collections;
 }
 
 const NO_CAPTURE_TABLES = async (): Promise<CaptureStore> => {
@@ -140,46 +167,54 @@ const NO_CAPTURE_TABLES = async (): Promise<CaptureStore> => {
 
 export async function runSourceCommand(
   args: string[],
-  { openStore = NO_CAPTURE_TABLES, r2 = loadR2Config }: RunDeps = {},
+  {
+    find = findSource,
+    openStore = NO_CAPTURE_TABLES,
+    r2 = loadR2Config,
+    storage = createR2Storage,
+    onStopSignal = processStopSignals,
+    write = writeLine,
+    warn = writeErrorLine,
+  }: RunDeps = {},
 ) {
   const { id, rest } = splitSource(args);
   const flags = parseFlags(rest, RUN_HELP, {
     collection: { type: "string" },
     "retry-failed": { type: "boolean" },
   });
-  const source = readySource(id, RUN_HELP);
+  const collections = flags.collection === undefined ? undefined : collectionList(flags.collection);
+  const source = readySource(id, RUN_HELP, find);
   const store = await openStore();
   const config = r2();
   if (!config) throw new ConfigError("corpus run needs R2 credentials to store documents.");
   const controller = new AbortController();
-  const stop = () => controller.abort();
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  const unsubscribe = onStopSignal(() => {
+    if (controller.signal.aborted) return;
+    controller.abort();
+    warn("Stopping after the page in flight is recorded. Press Ctrl-C again to quit now.");
+  });
   try {
     const runs = await source.use((adapter) =>
       runSource(source, {
         store,
         context: contextFor(adapter, {
-          storage: createR2Storage(config),
+          storage: storage(config),
           r2: config,
           signal: controller.signal,
         }),
         retryFailed: flags["retry-failed"] ?? false,
-        ...(flags.collection === undefined
-          ? {}
-          : { collections: flags.collection.split(",").map((c) => c.trim()) }),
+        ...(collections === undefined ? {} : { collections }),
       }),
     );
     for (const run of runs) {
       const { stored, duplicate, removed, skipped, failed, interrupted } = run.tally;
-      keyValue(
-        run.collection,
-        `${run.status}: ${stored} stored, ${duplicate} duplicate, ${removed} removed, ` +
-          `${skipped} skipped, ${failed} failed, ${interrupted} interrupted`,
+      write(
+        `  ${run.collection.padEnd(10)} ${run.status}: ${stored} stored, ${duplicate} duplicate, ` +
+          `${removed} removed, ${skipped} skipped, ${failed} failed, ${interrupted} interrupted` +
+          (run.detail === undefined ? "" : `. ${run.detail}`),
       );
     }
   } finally {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
+    unsubscribe();
   }
 }

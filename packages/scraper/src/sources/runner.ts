@@ -259,7 +259,7 @@ async function collectionRun<L extends Locator>(
 }
 
 export function runSource(entry: ReadySource, options: RunOptions): Promise<CollectionRun[]> {
-  const storeGuard = options.storeGuard ?? createStoreGuard();
+  const storeGuard = options.storeGuard ?? createStoreGuard({});
   return entry.use(async (adapter) => {
     const runs: CollectionRun[] = [];
     const collections = options.collections ?? (await adapter.collections(options.context));

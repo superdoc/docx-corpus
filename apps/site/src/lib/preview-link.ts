@@ -16,12 +16,26 @@ export interface PreviewAccessDeps {
   signedIn: boolean;
   sessionToken: () => Promise<string | null>;
   fetch: Fetch;
+  timeoutMs?: number;
 }
 
 const ANONYMOUS: PreviewAccess = { kind: "anonymous" };
+const ACCESS_TIMEOUT_MS = 5000;
 
 export async function previewAccess(id: string, deps: PreviewAccessDeps): Promise<PreviewAccess> {
   if (!deps.signedIn) return ANONYMOUS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<PreviewAccess>((resolve) => {
+    timer = setTimeout(resolve, deps.timeoutMs ?? ACCESS_TIMEOUT_MS, ANONYMOUS);
+  });
+  try {
+    return await Promise.race([signedAccess(id, deps), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function signedAccess(id: string, deps: PreviewAccessDeps): Promise<PreviewAccess> {
   try {
     const token = await deps.sessionToken();
     if (!token) return ANONYMOUS;

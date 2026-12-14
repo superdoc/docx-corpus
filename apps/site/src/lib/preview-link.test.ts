@@ -93,6 +93,18 @@ describe("previewAccess", () => {
     const failing = { ...deps, sessionToken: () => Promise.reject(new Error("Clerk failed")) };
     expect(await previewAccess(ID, failing)).toEqual({ kind: "anonymous" });
   });
+
+  test("falls back when the session or the link takes too long", async () => {
+    const { deps } = signedIn({ [PREVIEW_API]: () => Response.json({ url: SIGNED }) });
+    const never = () => new Promise<never>(() => {});
+    const stalled = [
+      { ...deps, sessionToken: never, timeoutMs: 10 },
+      { ...deps, fetch: never, timeoutMs: 10 },
+    ];
+    for (const slow of stalled) {
+      expect(await previewAccess(ID, slow)).toEqual({ kind: "anonymous" });
+    }
+  });
 });
 
 describe("downloadPreview", () => {

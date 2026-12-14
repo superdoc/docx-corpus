@@ -1,4 +1,4 @@
-import { SQL } from "bun";
+import { SQL, type TransactionSQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
 import { STORED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
@@ -145,26 +145,67 @@ WHERE (match = 'url' AND source IS NULL AND value = ANY($1::text[]))
          SELECT s, k FROM unnest($2::text[], $3::text[]) AS i(s, k)))
 `;
 
-const RECORD_REMOVALS = `
-INSERT INTO removals (match, source, value, reason)
-SELECT DISTINCT match, source, value, $5::text FROM (
+const NAMED_REMOVALS = `
   SELECT 'url' AS match, NULL::text AS source, v AS value FROM unnest($1::text[]) v
   UNION ALL
   SELECT 'item', s, k FROM unnest($2::text[], $3::text[]) AS i(s, k)
   UNION ALL
   SELECT 'content', NULL, v FROM unnest($4::text[]) v
   UNION ALL
-  SELECT 'url', NULL, source_url FROM documents WHERE id = ANY($6::text[])
+  SELECT 'url', NULL, source_url FROM documents WHERE id = ANY($5::text[])
   UNION ALL
-  SELECT 'content', NULL, id FROM documents WHERE id = ANY($6::text[]) AND id ~ '^[0-9a-f]{64}$'
+  SELECT 'content', NULL, id FROM documents WHERE id = ANY($5::text[]) AND id ~ '^[0-9a-f]{64}$'
   UNION ALL
   SELECT 'content', NULL, served_sha256 FROM documents
-  WHERE id = ANY($6::text[]) AND served_sha256 IS NOT NULL
-) named
+  WHERE id = ANY($5::text[]) AND served_sha256 IS NOT NULL
+`;
+
+const RECORD_REMOVALS = `
+INSERT INTO removals (match, source, value, reason)
+SELECT DISTINCT match, source, value, $6::text FROM (${NAMED_REMOVALS}) named
 ON CONFLICT (match, source, value) DO NOTHING
 `;
 
+const COVERED_BY_REMOVALS = `
+WITH named AS (${NAMED_REMOVALS})
+SELECT d.id FROM named r JOIN documents d ON d.id = r.value WHERE r.match = 'content'
+UNION
+SELECT d.id FROM named r JOIN documents d ON d.served_sha256 = r.value WHERE r.match = 'content'
+UNION
+SELECT c.document_id FROM named r
+JOIN captures c ON c.url_hash = decode(md5(r.value), 'hex') AND c.source_url = r.value
+WHERE r.match = 'url' AND c.document_id IS NOT NULL
+UNION
+SELECT c.document_id FROM named r
+JOIN captures c ON c.source = r.source AND c.item_key = r.value
+WHERE r.match = 'item' AND c.document_id IS NOT NULL
+`;
+
+const FILE_STATE = `
+CASE
+  WHEN EXISTS (
+    SELECT FROM documents d WHERE d.id = k AND d.status = 'uploaded' AND d.visibility = 'public'
+  ) THEN 'public'
+  WHEN EXISTS (
+    SELECT FROM documents d
+    WHERE d.served_sha256 = k AND d.status = 'uploaded' AND d.visibility = 'public'
+  ) THEN 'served'
+  WHEN EXISTS (SELECT FROM documents d WHERE d.id = k AND d.status <> 'removed')
+    AND NOT EXISTS (
+      SELECT FROM removals r WHERE r.match = 'content' AND r.source IS NULL AND r.value = k
+    )
+    AND NOT EXISTS (SELECT FROM documents d WHERE d.served_sha256 = k AND d.status = 'removed')
+    THEN 'private'
+  ELSE 'gone'
+END`;
+
 const NO_REMOVALS: TakedownRemovals = { urls: [], items: [], content: [] };
+
+class RolledBack extends Error {
+  constructor(readonly unpublished: UnpublishedDocument[]) {
+    super("rolled back a preview");
+  }
+}
 
 interface DocumentRecord {
   id: string;
@@ -265,6 +306,14 @@ export interface TakedownTarget {
   items?: readonly SourceItem[];
 }
 
+export interface UnpublishedDocument {
+  id: string;
+  stored: boolean;
+}
+
+export const FILE_STATES = ["public", "served", "private", "gone"] as const;
+export type FileState = (typeof FILE_STATES)[number];
+
 export interface TakedownRemovals {
   urls: string[];
   items: SourceItem[];
@@ -345,8 +394,15 @@ export interface DbClient {
     ids: readonly string[],
     reason: string,
     removals?: TakedownRemovals,
-  ): Promise<{ rows: number; removals: number }>;
+  ): Promise<{ rows: number; removals: number; unpublished: UnpublishedDocument[] }>;
+  previewRemoval(
+    ids: readonly string[],
+    reason: string,
+    removals?: TakedownRemovals,
+  ): Promise<UnpublishedDocument[]>;
   getRemovedFileIds(): Promise<string[]>;
+  isPublic(id: string): Promise<boolean>;
+  publicationStates(fileIds: readonly string[]): Promise<Map<string, FileState>>;
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
   checkExtraction(
@@ -454,6 +510,54 @@ export async function createDb(
       }
       throw err;
     }
+  };
+
+  const removeIn = async (
+    tx: TransactionSQL,
+    ids: readonly string[],
+    reason: string,
+    removals: TakedownRemovals,
+  ) => {
+    const idList = sql.array([...ids], "TEXT");
+    const named = [
+      removals.urls,
+      removals.items.map((i) => i.source),
+      removals.items.map((i) => i.itemKey),
+      removals.content,
+      [...ids],
+    ];
+    const covered = rows(
+      "markRemoved covered documents",
+      { id: text },
+      await tx.unsafe(COVERED_BY_REMOVALS, named),
+    ).map((row) => row.id);
+    const recorded: unknown = await tx.unsafe(RECORD_REMOVALS, [...named, reason]);
+    if (!hasCount(recorded)) throw new Error("INSERT INTO removals did not report a row count");
+    const changed: unknown = await tx`
+      UPDATE documents
+      SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
+      WHERE id = ANY(${idList}) AND status IS DISTINCT FROM 'removed'
+    `;
+    if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
+    await tx`DELETE FROM extractions WHERE document_id = ANY(${idList})`;
+    await tx`DELETE FROM labels WHERE document_id = ANY(${idList})`;
+    const unpublished = rows(
+      "markRemoved unpublished documents",
+      { id: text, state: oneOf(FILE_STATES) },
+      await tx`
+        WITH files(k) AS (
+          SELECT id FROM documents
+          WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+          UNION
+          SELECT served_sha256 FROM documents
+          WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+            AND served_sha256 IS NOT NULL
+        ),
+        states AS (SELECT k, ${sql.unsafe(FILE_STATE)} AS state FROM files)
+        SELECT k AS id, state FROM states WHERE state IN ('private', 'gone') ORDER BY k
+      `,
+    ).map((row) => ({ id: row.id, stored: row.state === "private" }));
+    return { rows: changed.count, removals: recorded.count, unpublished };
   };
 
   const client: DbClient = {
@@ -724,27 +828,44 @@ export async function createDb(
     },
 
     async markRemoved(ids, reason, removals = NO_REMOVALS) {
+      return sql.begin((tx) => removeIn(tx, ids, reason, removals));
+    },
+
+    async previewRemoval(ids, reason, removals = NO_REMOVALS) {
+      try {
+        await sql.begin(async (tx) => {
+          await tx`SET LOCAL lock_timeout = '10s'`;
+          throw new RolledBack((await removeIn(tx, ids, reason, removals)).unpublished);
+        });
+      } catch (err) {
+        if (err instanceof RolledBack) return err.unpublished;
+        throw err;
+      }
+      throw new Error("previewRemoval did not roll back");
+    },
+
+    async isPublic(id) {
       return sql.begin(async (tx) => {
-        const idList = sql.array([...ids], "TEXT");
-        const recorded: unknown = await tx.unsafe(RECORD_REMOVALS, [
-          removals.urls,
-          removals.items.map((i) => i.source),
-          removals.items.map((i) => i.itemKey),
-          removals.content,
-          reason,
-          [...ids],
-        ]);
-        if (!hasCount(recorded)) throw new Error("INSERT INTO removals did not report a row count");
-        const changed: unknown = await tx`
-          UPDATE documents
-          SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
-          WHERE id = ANY(${idList}) AND status IS DISTINCT FROM 'removed'
-        `;
-        if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
-        await tx`DELETE FROM extractions WHERE document_id = ANY(${idList})`;
-        await tx`DELETE FROM labels WHERE document_id = ANY(${idList})`;
-        return { rows: changed.count, removals: recorded.count };
+        await tx`SET LOCAL lock_timeout = '10s'`;
+        const [doc] = rows(
+          "isPublic document",
+          { status: nullable(oneOf(DOCUMENT_STATUSES)), visibility: text },
+          await tx`SELECT status, visibility FROM documents WHERE id = ${id} FOR SHARE`,
+        );
+        return doc?.status === "uploaded" && doc.visibility === "public";
       });
+    },
+
+    async publicationStates(fileIds) {
+      const found = rows(
+        "publicationStates",
+        { id: text, state: oneOf(FILE_STATES) },
+        await sql`
+          SELECT k AS id, ${sql.unsafe(FILE_STATE)} AS state
+          FROM unnest(${sql.array([...fileIds], "TEXT")}::text[]) k
+        `,
+      );
+      return new Map(found.map((row) => [row.id, row.state]));
     },
 
     async getRemovedFileIds() {

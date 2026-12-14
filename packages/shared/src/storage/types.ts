@@ -12,6 +12,19 @@ export interface Storage {
   delete(key: string): Promise<void>;
 }
 
+export interface ListedKey {
+  key: string;
+  modified: number;
+}
+
+export interface KeyListing {
+  list(prefix: string): AsyncIterable<ListedKey>;
+}
+
+export interface KeyAges {
+  modified(key: string): Promise<number | null>;
+}
+
 export interface R2Config {
   accountId: string;
   accessKeyId: string;

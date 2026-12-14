@@ -3,6 +3,7 @@ import {
   createDb,
   createR2Storage,
   type DbClient,
+  type KeyAges,
   loadDatabaseUrl,
   loadR2Config,
   MANIFEST_KEY,
@@ -10,6 +11,8 @@ import {
   type R2Config,
   type SourceItem,
   type Storage,
+  type UnpublishedDocument,
+  withdraw,
   writeLine,
 } from "@docx-corpus/shared";
 import { everyDocumentKey, PRIVATE_PREFIX, publicUrl } from "@docx-corpus/shared/storage/keys";
@@ -30,6 +33,14 @@ three under private/, where a document no source lets us publish is kept, for
 the document's id and for the corrected bytes served in its place, then
 rewrites manifest.txt so it no longer lists them. Without --delete it only
 prints what it would change.
+
+The removals it records can make other documents private, such as another
+file from a removed URL that no other source lets us publish. It deletes their
+public files too, and those of the corrected bytes they served, keeping a
+private copy of each one not taken down: the public file when it is newer
+than the private one or there is none, else the private one. Without --delete
+it lists those files, from the same removals recorded in a transaction it
+rolls back.
 
 An --id is the document's id (or the SHA-256 the API lists for it). A --url
 removes every capture and row from that URL, in any source. An --item removes
@@ -82,9 +93,12 @@ const MAX_REASON_LENGTH = 200;
 
 export interface TakedownDeps {
   openDb: () => Promise<
-    Pick<DbClient, "getTakedownPlan" | "markRemoved" | "getRemovedFileIds" | "close">
+    Pick<
+      DbClient,
+      "getTakedownPlan" | "markRemoved" | "previewRemoval" | "getRemovedFileIds" | "close"
+    >
   >;
-  openStorage: () => Pick<Storage, "delete">;
+  openStorage: () => Pick<Storage, "delete" | "copy"> & KeyAges;
   publishManifest: () => Promise<number>;
   log: (line: string) => void;
 }
@@ -107,7 +121,14 @@ const defaultDeps: TakedownDeps = {
   log: (line) => writeLine(line),
 };
 
-const served = (keys: string[]) => keys.filter((key) => !key.startsWith(PRIVATE_PREFIX));
+const isServed = (key: string) => !key.startsWith(PRIVATE_PREFIX);
+const served = (keys: string[]) => keys.filter(isServed);
+const servedKeys = (ids: string[]) => served(ids.flatMap(everyDocumentKey));
+
+const othersThan = (unpublished: UnpublishedDocument[], fileIds: string[]) => {
+  const deleted = new Set(fileIds);
+  return unpublished.filter(({ id }) => !deleted.has(id));
+};
 
 const SOURCE_ITEM = /^([a-z][a-z0-9-]{0,39}):(.+)$/s;
 
@@ -178,16 +199,30 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     log(`Files to delete if present (${keys.length}):`);
     for (const key of keys) log(`  ${key}`);
 
-    if (!storage) return;
+    if (!storage) {
+      const ids = plan.rows.map((r) => r.id);
+      const others = othersThan(await db.previewRemoval(ids, reason, plan.removals), plan.fileIds);
+      const kept = servedKeys(others.filter((d) => d.stored).map((d) => d.id));
+      const dropped = servedKeys(others.filter((d) => !d.stored).map((d) => d.id));
+      log(`Public files of other documents it makes private, to keep privately (${kept.length}):`);
+      for (const key of kept) log(`  ${key}`);
+      log(`Public files of other documents it leaves unstored, to delete (${dropped.length}):`);
+      for (const key of dropped) log(`  ${key}`);
+      return;
+    }
 
     const marked = await db.markRemoved(
       plan.rows.map((r) => r.id),
       reason,
       plan.removals,
     );
+    const unpublished = othersThan(marked.unpublished, plan.fileIds);
     let listed: number;
     try {
       for (const key of keys) await storage.delete(key);
+      for (const { id, stored } of unpublished) {
+        await withdraw(id, storage, { keepPrivately: stored });
+      }
     } finally {
       listed = await deps.publishManifest();
     }
@@ -197,9 +232,14 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
       `Marked ${marked.rows} rows removed, recorded ${marked.removals} new removals ` +
         `and deleted ${keys.length} files.`,
     );
+    const withdrawn = servedKeys(unpublished.map(({ id }) => id));
+    if (unpublished.length > 0) {
+      log(`Withdrew the public files of ${unpublished.length} documents left private:`);
+      for (const { id } of unpublished) log(`  ${id}`);
+    }
     log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
-    for (const key of [...served(keys), MANIFEST_KEY]) log(`  ${publicUrl(key)}`);
+    for (const key of [...served(keys), ...withdrawn, MANIFEST_KEY]) log(`  ${publicUrl(key)}`);
     log("The next `corpus export --push` drops them from Hugging Face.");
   } finally {
     await db.close();

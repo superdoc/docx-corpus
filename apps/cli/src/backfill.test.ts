@@ -127,16 +127,13 @@ describe("runBackfillLoop", () => {
     );
   });
 
-  test("skips crawls recorded complete under the current filter version and redoes older ones", async () => {
+  test("skips crawls recorded complete under a filter version still read and redoes older ones", async () => {
     const state = memoryStateStore();
     await state.save({
       completed: {
         [NEWEST]: { filterVersion: CDX_FILTER_VERSION, completedAt: "2026-12-01T00:00:00.000Z" },
-        [SECOND]: {
-          filterVersion: CDX_FILTER_VERSION - 1,
-          completedAt: "2026-01-01T00:00:00.000Z",
-        },
-        [OLDEST]: { filterVersion: CDX_FILTER_VERSION, completedAt: "2026-12-01T00:00:00.000Z" },
+        [SECOND]: { filterVersion: 1, completedAt: "2026-01-01T00:00:00.000Z" },
+        [OLDEST]: { filterVersion: 2, completedAt: "2026-12-01T00:00:00.000Z" },
       },
     });
     const { run, events } = harness({ state });
@@ -576,7 +573,7 @@ describe("filterCrawl", () => {
       async ({ cdxPath, crawlId }) => {
         invoked.push(cdxPath);
         if (cdxPath === shard(2)) throw new Error("throttled");
-        const outputKey = `cdx-filtered/v2/${crawlId}/cdx-00000.jsonl`;
+        const outputKey = `cdx-filtered/v3/${crawlId}/cdx-00000.jsonl`;
         present.add(outputKey);
         return {
           filterVersion: CDX_FILTER_VERSION,

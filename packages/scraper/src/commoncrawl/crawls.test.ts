@@ -80,6 +80,22 @@ describe("crawl completeness", () => {
     expect((await listFilteredCrawls(deps)).map((c) => [c.id, c.files])).toEqual([["C", 1]]);
   });
 
+  test("shards the previous filter version wrote still count, so its crawls are not filtered again", async () => {
+    const deps = fakeDeps({ C: 3 }, [
+      "cdx-filtered/v2/C/cdx-00000.jsonl",
+      "cdx-filtered/v2/C/cdx-00001.jsonl",
+      "cdx-filtered/v3/C/cdx-00001.jsonl",
+      "cdx-filtered/v3/C/cdx-00002.jsonl",
+    ]);
+    expect(await planCdxFilter("C", deps)).toMatchObject({
+      completeness: { status: "complete", missing: [] },
+      shardPaths: [],
+    });
+    expect((await listFilteredCrawls(deps)).map((c) => [c.id, c.files, c.totalSize])).toEqual([
+      ["C", 3, 30],
+    ]);
+  });
+
   test("a crawl with no shards is unfiltered", async () => {
     expect(await getCrawlCompleteness("C", fakeDeps({ C: 2 }, []))).toMatchObject({
       status: "unfiltered",

@@ -12,6 +12,7 @@ import {
   loadConfig,
   processStopSignals,
   r2CrawlDeps,
+  READABLE_CDX_FILTER_VERSIONS,
   type ScrapeDeps,
   ScrapeInterrupted,
   type ScrapeOptions,
@@ -41,9 +42,9 @@ Usage
 Walks every crawl Common Crawl lists, newest first. For each crawl it does
 what 'corpus cdx-filter --crawl <id>' and then
 'corpus scrape --crawl <id> --fetch lambda --retry-failed' do: it invokes
-the cdx-filter Lambda for the CDX shards the current filter version has
-not written, and once every shard is there, scrapes the crawl through the
-cc-fetch Lambda. The two steps run one after the other, so no more than
+the cdx-filter Lambda for the CDX shards that are not filtered yet (see
+'corpus cdx-filter --help'), and once every shard is there, scrapes the
+crawl through the cc-fetch Lambda. The two steps run one after the other, so no more than
 --filter-concurrency or --lambda-concurrency Lambdas run at once. Keep
 each within the AWS account's Lambda concurrency limit (10).
 
@@ -52,8 +53,8 @@ finishes without an error and without records that failed for a reason
 that may pass, such as Common Crawl throttling. Records that are not a
 docx, truncated or corrupt do not hold a crawl back. With --state, completed crawls are recorded in
 that file with the filter version, so a restart skips them. A crawl
-completed under an older filter version is done again. The run stops
-before the first crawl if it cannot write the file.
+completed under a filter version whose shards are no longer read is done
+again. The run stops before the first crawl if it cannot write the file.
 
 A crawl that fails, in either step, or is left incomplete is logged and
 retried on the next pass, whose scrape fetches again only the records
@@ -367,7 +368,7 @@ export async function runBackfillLoop(
     }
 
     const pending = crawls.filter(
-      (id) => state.completed[id]?.filterVersion !== CDX_FILTER_VERSION,
+      (id) => !READABLE_CDX_FILTER_VERSIONS.includes(state.completed[id]?.filterVersion ?? 0),
     );
     log(
       `pass ${pass}: ${pending.length} of ${crawls.length} crawls to filter and scrape, newest first`,

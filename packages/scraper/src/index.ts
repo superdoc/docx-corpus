@@ -11,6 +11,7 @@ export {
   CDX_FILTER_VERSION,
   type CdxFilterResponse,
   isCrawlId,
+  READABLE_CDX_FILTER_VERSIONS,
 } from "./commoncrawl/cdx-filter-protocol";
 export {
   type CrawlCompleteness,

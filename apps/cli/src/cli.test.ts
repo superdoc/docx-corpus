@@ -37,7 +37,7 @@ describe("filterMissingShards", () => {
         return {
           filterVersion: CDX_FILTER_VERSION,
           cdxPath,
-          outputKey: `cdx-filtered/v2/${crawlId}/cdx-00000.jsonl`,
+          outputKey: `cdx-filtered/v3/${crawlId}/cdx-00000.jsonl`,
           records: 2,
           docx: 1,
           ooxml: 1,

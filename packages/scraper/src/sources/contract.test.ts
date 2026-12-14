@@ -3,7 +3,7 @@ import { docxBytes } from "../test-zip";
 import { createSourceContext } from "./context";
 import { checkSourceContract, describeSourceContract } from "./contract";
 import { type FakeItem, type FakeLocator, fakeSource } from "./fake-source";
-import { defineSource } from "./types";
+import { type Candidate, defineSource } from "./types";
 
 const storage = { writeIfNotExists: async () => true };
 const context = () => createSourceContext({ storage, env: {} });
@@ -95,6 +95,23 @@ describe("the source contract", () => {
     expect(await checkSourceContract(entry, { context: context() })).toEqual([
       "a is enumerated twice in one page of c",
     ]);
+  });
+
+  test("is met when one candidate object is yielded on two pages", async () => {
+    const { adapter } = fakeSource({ collections: { c: items } });
+    const reused = defineSource<FakeLocator>({
+      ...adapter,
+      async *enumerate(collection) {
+        const candidate = {
+          collection,
+          itemKey: "a",
+          locator: { v: 1, index: 0 },
+        } satisfies Candidate<FakeLocator>;
+        yield { candidates: [candidate], cursor: "1" };
+        yield { candidates: [candidate], cursor: null };
+      },
+    });
+    expect(await checkSourceContract(reused, { context: context() })).toEqual([]);
   });
 
   test("is not met when the locator does not survive JSON or the cursor does not resume", async () => {

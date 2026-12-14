@@ -95,6 +95,14 @@ export interface NewDocument {
 
 export type PromotionResult = "promoted" | "public" | "unpublishable" | "gone";
 
+export const storedPublicly = (writes: readonly CaptureWrite[]): string[] => [
+  ...new Set(
+    writes.flatMap((w) =>
+      w.outcome === "stored" && w.publishable && w.documentId !== undefined ? [w.documentId] : [],
+    ),
+  ),
+];
+
 export interface CaptureStore {
   collectionState(source: SourceId, collection: string): Promise<CollectionState | null>;
   saveCursor(
@@ -269,6 +277,9 @@ export function memoryCaptureStore(): MemoryCaptureStore {
           continue;
         }
         captures.set(key, { ...write, attempts });
+      }
+      for (const id of storedPublicly(writes)) {
+        if (visibility.get(id) === "private" && publishable(id)) visibility.set(id, "public");
       }
     },
   };

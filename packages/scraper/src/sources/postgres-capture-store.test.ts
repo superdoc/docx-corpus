@@ -331,7 +331,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       ]);
     });
 
-    test("leaves a stored document private when its capture is never recorded, and promotes it in one transaction", async () => {
+    test("leaves a stored document private until the publishable capture that stored it is recorded", async () => {
       const visibility = async (id: string) =>
         rows(
           "visibility",
@@ -360,11 +360,9 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
           locator: { v: 1 },
         }),
       ]);
-      expect(await visibility(id)).toBe("private");
-      expect(await store.pendingPromotions(10)).toEqual([id]);
+      expect(await visibility(id)).toBe("public");
       await db`UPDATE documents SET status = 'removed', removed_at = NOW(), removal_reason = 'x' WHERE id = ${id}`;
       expect(await store.promoteDocument(id)).toBe("gone");
-      expect(await visibility(id)).toBe("private");
     });
 
     test("finds a file served in place of another document's bytes as that document", async () => {

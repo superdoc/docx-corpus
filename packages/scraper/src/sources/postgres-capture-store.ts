@@ -17,6 +17,7 @@ import {
   type PromotionResult,
   type Removal,
   replaces,
+  storedPublicly,
 } from "./capture-store";
 
 export interface PostgresCaptureStore extends CaptureStore, DocumentPromotions {
@@ -442,6 +443,15 @@ export function postgresCaptureStore(
             await tx`SELECT pg_advisory_xact_lock(hashtext(${scope}))`;
           }
           for (const round of rounds) await recordRound(tx, round);
+          const published = storedPublicly(writes);
+          if (published.length > 0) {
+            const ids = tx.array(published, "TEXT");
+            await tx`
+              UPDATE documents SET visibility = 'public'
+              WHERE id = ANY(${ids}) AND visibility = 'private'
+                AND id IN (SELECT id FROM publishable_documents WHERE id = ANY(${ids}))
+            `;
+          }
         }),
       );
     },

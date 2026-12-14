@@ -122,6 +122,11 @@ describe("the Dataverse source", () => {
     const other = dataverseAdapter({ host: "borealisdata.ca", metadataSource: "Borealis" });
     expect(await other.collections(run.ctx)).toEqual(["borealisdata.ca"]);
     expect(other.pacing).toEqual({ "borealisdata.ca": { rps: 1 } });
+    const borealis = setup({}, { host: "borealisdata.ca", metadataSource: "Borealis" });
+    for await (const page of borealis.adapter.enumerate("borealisdata.ca", null, borealis.ctx)) {
+      expect(page.candidates).toEqual([]);
+    }
+    expect(borealis.fake.searches[0]?.filters).toContain('metadataSource:"Borealis"');
     const elsewhere = async () => {
       for await (const page of run.adapter.enumerate("x", null, run.ctx)) return page;
       return null;

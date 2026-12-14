@@ -27,15 +27,17 @@ export type { DataverseLocator } from "./catalog";
 
 export const HARVARD = "dataverse.harvard.edu";
 
-export interface DataverseOptions {
-  host?: string;
-  metadataSource?: string;
+export type DataverseInstall =
+  | { host?: undefined; metadataSource?: undefined }
+  | { host: string; metadataSource: string };
+
+export type DataverseOptions = DataverseInstall & {
   licenses?: readonly string[];
   pageSize?: number;
   concurrency?: number;
   search?: Partial<SearchOptions>;
   fetch?: Pick<ObjectFetchOptions, "attempts" | "sleep">;
-}
+};
 
 const REFUSED = new Set([400, 401, 403]);
 const MAX_REFUSAL_BYTES = 4096;

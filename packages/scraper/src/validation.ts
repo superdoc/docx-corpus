@@ -60,6 +60,7 @@ export async function validateDocx(
 
   const end = findEndOfCentralDirectory(view);
   if (end === -1) {
+    if (archiveEndsEarly(view)) return invalid("invalid_excess_bytes");
     return invalid(
       data.length === archive.truncationCapBytes ? "invalid_truncated_at_cap" : "invalid_truncated",
     );
@@ -116,6 +117,18 @@ function findEndOfCentralDirectory(view: DataView): number {
     if (view.getUint32(at, true) === END_OF_CENTRAL_DIRECTORY) return at;
   }
   return -1;
+}
+
+function archiveEndsEarly(view: DataView): boolean {
+  for (let at = view.byteLength - END_LENGTH - MAX_COMMENT_LENGTH - 1; at >= 0; at--) {
+    if (view.getUint32(at, true) !== END_OF_CENTRAL_DIRECTORY) continue;
+    const size = view.getUint32(at + 12, true);
+    const offset = view.getUint32(at + 16, true);
+    if (offset + size === at && view.getUint32(offset, true) === CENTRAL_HEADER) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function readUint64(view: DataView, at: number): number {

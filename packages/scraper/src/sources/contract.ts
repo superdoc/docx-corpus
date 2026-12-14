@@ -36,6 +36,21 @@ async function pagesOf<L extends Locator>(
   return pages;
 }
 
+function pacingProblems(pacing: SourceAdapter<Locator>["pacing"]): string[] {
+  return Object.entries(pacing ?? {}).flatMap(([host, rate]) => {
+    const problems: string[] = [];
+    const parsed = URL.parse(`https://${host}`);
+    if (parsed === null || parsed.host !== host.toLowerCase()) {
+      problems.push(`pacing names "${host}", which is not a host`);
+    }
+    const rates = [rate.rps, rate.minRps ?? rate.rps, rate.maxRps ?? rate.rps];
+    if (!rates.every((rps) => Number.isFinite(rps) && rps > 0)) {
+      problems.push(`pacing for ${host} needs positive requests per second`);
+    }
+    return problems;
+  });
+}
+
 const keysOf = <L extends Locator>(pages: { candidates: Candidate<L>[] }[]) =>
   pages.flatMap((page) => page.candidates.map((c) => c.itemKey));
 
@@ -71,11 +86,14 @@ async function adapterProblems<L extends Locator>(
       problems.push(`parseLocator accepted ${JSON.stringify(garbage) ?? "undefined"}`);
     }
   }
+  problems.push(...pacingProblems(adapter.pacing));
 
   const collection = named ?? (await adapter.collections(ctx))[0];
   if (collection === undefined) return [...problems, "collections() listed no collection"];
   if (!/^\S{1,200}$/.test(collection))
     problems.push(`collection "${collection}" is not 1-200 non-space characters`);
+  const prepared = (await adapter.prepare?.(collection, ctx)) ?? { ready: true };
+  if (!prepared.ready) return [...problems, `${collection} is not ready: ${prepared.reason}`];
 
   const pages = await pagesOf(adapter, collection, null, ctx, maxPages);
   const keys = keysOf(pages);

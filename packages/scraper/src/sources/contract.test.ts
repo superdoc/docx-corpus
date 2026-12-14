@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { docxBytes } from "../test-zip";
 import { createSourceContext } from "./context";
 import { checkSourceContract, describeSourceContract } from "./contract";
-import { type FakeItem, fakeSource } from "./fake-source";
+import { type FakeItem, type FakeLocator, fakeSource } from "./fake-source";
 import { defineSource } from "./types";
 
 const storage = { writeIfNotExists: async () => true };
@@ -59,5 +59,72 @@ describe("the source contract", () => {
       ),
       "resuming c from the first page's cursor did not give the next pages",
     ]);
+  });
+
+  test("is not met by a loose locator parser, a shifting order, bad pacing or a malformed docx", async () => {
+    const { adapter } = fakeSource({ collections: { c: items } });
+    let runs = 0;
+    const broken = defineSource<FakeLocator>({
+      ...adapter,
+      enumeratorVersion: 0,
+      pacing: { "https://fake.example": { rps: 1 }, "fake.example": { rps: 0 } },
+      parseLocator: (value) => adapter.parseLocator(value) ?? { v: 1, index: 0 },
+      async *enumerate(collection, cursor, ctx) {
+        runs++;
+        for await (const page of adapter.enumerate(collection, cursor, ctx)) {
+          yield {
+            ...page,
+            candidates: runs === 2 ? [...page.candidates].reverse() : page.candidates,
+          };
+        }
+      },
+      open: (ctx) => {
+        const fetcher = adapter.open(ctx);
+        return {
+          concurrency: 0,
+          fetch: async (candidate, signal) => {
+            const outcome = await fetcher.fetch(candidate, signal);
+            return outcome.kind === "docx"
+              ? { ...outcome, sha256: outcome.sha256.toUpperCase() }
+              : outcome;
+          },
+        };
+      },
+    });
+    expect(await checkSourceContract(broken, { context: context(), fetchSample: 1 })).toEqual([
+      "enumeratorVersion must be a positive integer",
+      "parseLocator accepted null",
+      "parseLocator accepted undefined",
+      'parseLocator accepted "x"',
+      "parseLocator accepted 1",
+      "parseLocator accepted []",
+      "parseLocator accepted {}",
+      'parseLocator accepted {"v":"1"}',
+      'pacing names "https://fake.example", which is not a host',
+      "pacing for fake.example needs positive requests per second",
+      "enumerating c twice gave different item keys",
+      "the fetcher's concurrency must be a positive integer",
+      "a: a docx outcome needs a lowercase SHA-256 and a size",
+    ]);
+  });
+
+  test("prepares a collection before enumerating it and stops when it is not ready", async () => {
+    const { adapter } = fakeSource({ collections: { c: items } });
+    const calls: string[] = [];
+    const waiting = defineSource({
+      ...adapter,
+      prepare: async (collection) => {
+        calls.push(`prepare ${collection}`);
+        return { ready: false, reason: "the index is not built" };
+      },
+      enumerate: (collection, cursor, ctx) => {
+        calls.push(`enumerate ${collection}`);
+        return adapter.enumerate(collection, cursor, ctx);
+      },
+    });
+    expect(await checkSourceContract(waiting, { context: context() })).toEqual([
+      "c is not ready: the index is not built",
+    ]);
+    expect(calls).toEqual(["prepare c"]);
   });
 });

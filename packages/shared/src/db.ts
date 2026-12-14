@@ -301,7 +301,7 @@ export const DEFAULT_MIN_WORDS = 10;
 export const CHARS_PER_WORD = 5;
 
 const UNCLASSIFIED_TEXT_WHERE =
-  "status = 'uploaded' AND visibility = 'public' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
+  "status = 'uploaded' AND extracted_at IS NOT NULL AND extraction_error IS NULL AND classification_model IS NULL";
 
 function longEnoughSql(minWords: number): string {
   if (!Number.isInteger(minWords) || minWords < 1) {

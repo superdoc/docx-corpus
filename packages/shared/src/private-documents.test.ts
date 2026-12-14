@@ -72,8 +72,8 @@ describe.skipIf(!url)("a private document", () => {
     }
   });
 
-  test("is never queued for classification", async () => {
-    expect(await db.getClassificationStats()).toMatchObject({ classified: 0, pending: 1 });
+  test("is queued for classification, which reads its text privately", async () => {
+    expect(await db.getClassificationStats()).toMatchObject({ classified: 0, pending: 2 });
   });
 
   test("still counts as stored content for deduplication", async () => {

@@ -42,11 +42,25 @@ Options
   --gpu <type>             Modal GPU type (default: a10g)
   --help, -h               Show this help
 
+Environment Variables
+  Public documents' text is fetched from docxcorp.us. Private documents' text
+  is read from the bucket, and nothing is written to it. --modal runs take the
+  R2 variables from the docx-r2-read Modal secret.
+  DATABASE_URL            PostgreSQL connection string (required)
+  CLOUDFLARE_ACCOUNT_ID   Cloudflare account ID (for private documents)
+  R2_ACCESS_KEY_ID        R2 access key; read-only is enough (for private documents)
+  R2_SECRET_ACCESS_KEY    R2 secret key (for private documents)
+  R2_BUCKET_NAME          R2 bucket (default: docx-corpus)
+  R2_ENDPOINT             S3-compatible endpoint to use in place of R2 (e.g. local)
+
 Setup
   Install uv (https://docs.astral.sh/uv/). --modal also installs the
-  project's modal group and needs Modal set up once:
+  project's modal group and needs Modal set up once, with a read-only R2
+  token scoped to the bucket:
     uv run --project ml --only-group modal modal setup
     uv run --project ml --only-group modal modal secret create docx-db DATABASE_URL="postgres://..."
+    uv run --project ml --only-group modal modal secret create docx-r2-read \\
+      CLOUDFLARE_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... R2_BUCKET_NAME=docx-corpus
 
 Examples
   corpus classify                              # Classify all pending

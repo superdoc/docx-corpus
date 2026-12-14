@@ -158,7 +158,7 @@ The metadata in this dataset is licensed under [ODC-BY 1.0](https://opendatacomm
 }
 ```
 
-The pipeline's source code is MIT. Copyright in each `.docx` file stays with its original author.
+The pipeline's source code is MIT. Each `.docx` file keeps its original copyright status and any license it was published under.
 
 ## Links
 

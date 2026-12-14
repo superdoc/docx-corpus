@@ -46,6 +46,8 @@ export interface Timeouts {
   settleMs: number;
   startMs: number;
   errorWriteMs: number;
+  checkMs: number;
+  checkRetryMs: number;
 }
 
 const DEFAULT_TIMEOUTS: Timeouts = {
@@ -53,7 +55,11 @@ const DEFAULT_TIMEOUTS: Timeouts = {
   settleMs: 10_000,
   startMs: 300_000,
   errorWriteMs: 5_000,
+  checkMs: 180_000,
+  checkRetryMs: 1_000,
 };
+
+const CHECK_RETRY_CAP_MS = 30_000;
 
 export const RETRYABLE_ERRORS = {
   worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE],
@@ -219,14 +225,20 @@ export async function processDirectory(
     await rm(tempDir, { recursive: true, force: true });
   }
 
-  const { extracted, failed, selected, exhausted, fatal } = result;
+  const { extracted, failed, selected, exhausted, fatal, unconfirmed } = result;
   writeLine(`Processed: ${extracted} success, ${failed} errors`);
 
   const total = exhausted ? selected : Math.max(source.total, selected);
   const unprocessed = total - extracted - failed;
+  const kept =
+    unconfirmed > 0
+      ? `the database could not confirm ${unconfirmed} document(s), whose extracted files may remain; if any was removed meanwhile, \`corpus takedown --sweep --delete\` deletes its files`
+      : undefined;
   if (unprocessed > 0 || fatal) {
-    throw new IncompleteExtractionError(unprocessed, total, fatal);
+    const reason = [fatal, kept].filter(Boolean).join("; ");
+    throw new IncompleteExtractionError(unprocessed, total, reason || undefined);
   }
+  if (kept) writeErrorLine(`Warning: ${kept}`);
 
   writeLine("\nExtraction complete!");
   writeLine(`  Output: ${extractedTextKey("{hash}")}, ${extractedJsonKey("{hash}")}`);
@@ -238,6 +250,7 @@ interface BatchResult {
   selected: number;
   exhausted: boolean;
   fatal?: string;
+  unconfirmed: number;
 }
 
 type Attempt =
@@ -255,6 +268,11 @@ class AttemptAbandoned extends Error {
 }
 
 class PublicationFailed extends Error {}
+
+interface Publication {
+  started: boolean;
+  unconfirmed: boolean;
+}
 
 const isDataError = (err: unknown) =>
   err instanceof SQL.PostgresError && /^2[23]/.test(err.errno ?? "");
@@ -291,6 +309,50 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined
   }
 }
 
+interface Deadline {
+  expired: Promise<undefined>;
+  pause(): void;
+  resume(): void;
+  clear(): void;
+}
+
+function deadline(ms: number): Deadline {
+  let expire = () => {};
+  const expired = new Promise<undefined>((resolve) => {
+    expire = () => resolve(undefined);
+  });
+  let remaining = ms;
+  let since = Date.now();
+  let state: "running" | "paused" | "done" = "running";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    since = Date.now();
+    timer = setTimeout(() => {
+      state = "done";
+      expire();
+    }, remaining);
+  };
+  arm();
+  return {
+    expired,
+    pause() {
+      if (state !== "running") return;
+      clearTimeout(timer);
+      remaining -= Date.now() - since;
+      state = "paused";
+    },
+    resume() {
+      if (state !== "paused") return;
+      state = "running";
+      arm();
+    },
+    clear() {
+      clearTimeout(timer);
+      state = "done";
+    },
+  };
+}
+
 async function processBatch(
   source: DocumentSource,
   config: ExtractConfig,
@@ -302,6 +364,7 @@ async function processBatch(
   const timeouts = { ...DEFAULT_TIMEOUTS, ...config.timeouts };
   let extracted = 0;
   let failed = 0;
+  let unconfirmed = 0;
   let fatal: string | undefined;
   let selected = 0;
   let queue: { id: string }[] = [];
@@ -389,10 +452,39 @@ async function processBatch(
     }
   };
 
+  const check = async (
+    extraction: SuccessfulExtraction,
+    signal: AbortSignal,
+    clock: Deadline,
+  ): Promise<"recorded" | "uploaded" | "gone" | undefined> => {
+    clock.pause();
+    try {
+      const giveUp = Date.now() + timeouts.checkMs;
+      for (let delay = timeouts.checkRetryMs; ; delay = Math.min(delay * 2, CHECK_RETRY_CAP_MS)) {
+        const state = await within(
+          db.checkExtraction(extraction).catch((err: unknown) => {
+            if (verbose) {
+              writeErrorLine(`  Could not check ${extraction.document_id}: ${errorMessage(err)}`);
+            }
+            return undefined;
+          }),
+          Math.max(giveUp - Date.now(), 0),
+        );
+        if (state) return state;
+        if (signal.aborted || Date.now() + delay >= giveUp) return undefined;
+        await Bun.sleep(delay);
+      }
+    } finally {
+      clock.resume();
+    }
+  };
+
   const processDocument = async (
     doc: { id: string },
     worker: ExtractionWorker,
     signal: AbortSignal,
+    clock: Deadline,
+    publication: Publication,
   ): Promise<number> => {
     const guard = () => {
       if (signal.aborted) throw new AttemptAbandoned();
@@ -444,6 +536,7 @@ async function processBatch(
         }
       };
       const publish = async (): Promise<boolean> => {
+        publication.started = true;
         try {
           await storage.write(textKey, result.text);
           guard();
@@ -451,9 +544,17 @@ async function processBatch(
           guard();
           if (await db.recordExtraction(extraction)) return true;
         } catch (err) {
-          const state = await db.checkExtraction(extraction).catch(() => "gone");
+          const state = await check(extraction, signal, clock);
           if (state === "recorded") return true;
           if (state === "gone") await unpublish();
+          if (state === undefined) {
+            publication.unconfirmed = true;
+            if (!isDataError(err)) {
+              throw new PublicationFailed(
+                `${errorMessage(err)}; the database could not be checked, so the extracted files were kept`,
+              );
+            }
+          }
           throw err;
         }
         await unpublish();
@@ -462,7 +563,9 @@ async function processBatch(
 
       guard();
       const recorded = await publish().catch((err: unknown) => {
-        throw isDataError(err) ? err : new PublicationFailed(errorMessage(err));
+        throw isDataError(err) || err instanceof PublicationFailed
+          ? err
+          : new PublicationFailed(errorMessage(err));
       });
       if (!recorded) throw new Error("Document is no longer uploaded");
       return result.wordCount;
@@ -472,8 +575,28 @@ async function processBatch(
   };
 
   const attempt = async (doc: { id: string }, worker: ExtractionWorker): Promise<Attempt> => {
+    const publication: Publication = { started: false, unconfirmed: false };
+    const outcome = await attemptWith(doc, worker, publication);
+    if (outcome.kind === "abandoned" ? publication.started : publication.unconfirmed) {
+      unconfirmed++;
+    }
+    return outcome;
+  };
+
+  const attemptWith = async (
+    doc: { id: string },
+    worker: ExtractionWorker,
+    publication: Publication,
+  ): Promise<Attempt> => {
     const controller = new AbortController();
-    const work: Promise<Attempt> = processDocument(doc, worker, controller.signal).then(
+    const clock = deadline(timeouts.documentMs);
+    const work: Promise<Attempt> = processDocument(
+      doc,
+      worker,
+      controller.signal,
+      clock,
+      publication,
+    ).then(
       (wordCount) => ({ kind: "extracted", wordCount }),
       (err) =>
         err instanceof WorkerError
@@ -483,7 +606,8 @@ async function processBatch(
             : { kind: "failed", error: errorMessage(err) },
     );
 
-    const onTime = await within(work, timeouts.documentMs);
+    const onTime = await Promise.race([work, clock.expired]);
+    clock.clear();
     if (onTime) return onTime;
 
     controller.abort();
@@ -594,6 +718,7 @@ async function processBatch(
       failed,
       selected,
       exhausted,
+      unconfirmed,
       fatal: `Could not start the Python extractor: ${errorMessage(err)}`,
     };
   }
@@ -610,5 +735,5 @@ async function processBatch(
     }
   }
 
-  return { extracted, failed, selected, exhausted, fatal };
+  return { extracted, failed, selected, exhausted, fatal, unconfirmed };
 }

@@ -30,6 +30,12 @@ const SETTLED_CAPTURE = `(
   OR (status = 'failed' AND error_message IN (${QUARANTINE_LIST}))
 )`;
 
+export const NEVER_STORED = `(
+  (documents.status = 'failed' AND documents.quarantine_reason IS NULL
+   AND (documents.error_message IS NULL OR documents.error_message NOT IN (${QUARANTINE_LIST})))
+  OR (documents.status = 'duplicate' AND documents.error_message IS NOT DISTINCT FROM '${CROSS_CRAWL}')
+)`;
+
 const SYNTHETIC_ID = "'^(dup|failed|removed)-'";
 const DUPLICATE_OF = "duplicate content of ";
 
@@ -494,7 +500,8 @@ export async function createDb(
           SELECT id, source_url, 0 AS rank FROM documents
           WHERE served_sha256 = ${sha256} AND id <> ${sha256} AND ${sql.unsafe(STORED)}
           UNION ALL
-          SELECT id, source_url, 1 AS rank FROM documents WHERE id = ${sha256}
+          SELECT id, source_url, 1 AS rank FROM documents
+          WHERE id = ${sha256} AND NOT ${sql.unsafe(NEVER_STORED)}
         ) matches
         ORDER BY rank, id
         LIMIT 1

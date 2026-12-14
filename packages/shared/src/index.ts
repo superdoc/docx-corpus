@@ -16,6 +16,7 @@ export {
   type ExtractionFacets,
   type ExtractionTarget,
   INTERRUPTED_PREFIX,
+  NEVER_STORED,
   type SourceItem,
   type SuccessfulExtraction,
   type TakedownPlan,

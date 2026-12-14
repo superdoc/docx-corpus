@@ -10,6 +10,7 @@ import {
 import { createDb, type DbClient } from "@docx-corpus/shared";
 import type { FailureReason } from "@docx-corpus/shared/failure-reasons";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
+import { everyDocumentKey } from "@docx-corpus/shared/storage/keys";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
@@ -116,8 +117,7 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
     return { deleted, output };
   };
 
-  const filesOf = (...ids: string[]) =>
-    ids.flatMap((id) => [`documents/${id}.docx`, `extracted/${id}.txt`, `extracted/${id}.json`]);
+  const filesOf = (...ids: string[]) => ids.flatMap(everyDocumentKey);
 
   const outcomes = async () =>
     rows(
@@ -214,7 +214,7 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
       const { deleted, output } = await takedown(["--url", URL_B, "--delete"]);
       expect(deleted).toEqual(filesOf(SAME));
       expect(output).toContain(
-        "Marked 0 rows removed, recorded 0 new removals and deleted 3 files.",
+        "Marked 0 rows removed, recorded 0 new removals and deleted 6 files.",
       );
     });
 

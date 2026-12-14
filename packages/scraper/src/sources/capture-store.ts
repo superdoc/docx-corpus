@@ -1,4 +1,5 @@
 import { FAILURE_REASONS } from "@docx-corpus/shared/failure-reasons";
+import type { Visibility } from "@docx-corpus/shared/storage/keys";
 import type { CaptureFailure, Candidate, License, Locator, SourceId } from "./types";
 
 export const CAPTURE_OUTCOMES = [
@@ -92,6 +93,16 @@ export interface NewDocument {
   sha1?: string;
 }
 
+export type PromotionResult = "promoted" | "public" | "unpublishable" | "gone";
+
+export const storedPublicly = (writes: readonly CaptureWrite[]): string[] => [
+  ...new Set(
+    writes.flatMap((w) =>
+      w.outcome === "stored" && w.publishable && w.documentId !== undefined ? [w.documentId] : [],
+    ),
+  ),
+];
+
 export interface CaptureStore {
   collectionState(source: SourceId, collection: string): Promise<CollectionState | null>;
   saveCursor(
@@ -114,13 +125,19 @@ export interface CaptureStore {
   interruptedCount(source: SourceId, collection: string): Promise<number>;
 }
 
+export interface DocumentPromotions {
+  pendingPromotions(limit: number): Promise<string[]>;
+  promoteDocument(id: string): Promise<PromotionResult>;
+}
+
 export interface StoredCapture extends CaptureWrite {
   attempts: number;
 }
 
-export interface MemoryCaptureStore extends CaptureStore {
+export interface MemoryCaptureStore extends CaptureStore, DocumentPromotions {
   readonly captures: ReadonlyMap<string, StoredCapture>;
   readonly documents: ReadonlyMap<string, NewDocument>;
+  readonly visibility: ReadonlyMap<string, Visibility>;
   readonly collections: ReadonlyMap<string, CollectionState>;
   remove(removal: { kind: "content" | "url"; value: string; reason: string }): void;
   removeItem(source: SourceId, itemKey: string, reason: string): void;
@@ -152,18 +169,37 @@ export function memoryCaptureStore(): MemoryCaptureStore {
   const documents = new Map<string, NewDocument>();
   const collections = new Map<string, CollectionState>();
   const removals = new Map<string, Removal>();
+  const visibility = new Map<string, Visibility>();
   const removalKey = (kind: Removal["match"], value: string, source = "") =>
     JSON.stringify([kind, source, value]);
+  const publishable = (id: string) =>
+    !removals.has(removalKey("content", id)) &&
+    [...captures.values()].some(
+      (c) =>
+        c.documentId === id &&
+        c.publishable &&
+        (c.outcome === "stored" || c.outcome === "duplicate") &&
+        !removals.has(removalKey("item", c.itemKey, c.source)) &&
+        (c.sourceUrl === undefined || !removals.has(removalKey("url", c.sourceUrl))),
+    );
+  const unpublishRemoved = () => {
+    for (const [id, seen] of visibility) {
+      if (seen === "public" && !publishable(id)) visibility.set(id, "private");
+    }
+  };
 
   return {
     captures,
     documents,
+    visibility,
     collections,
     remove({ kind, value, reason }) {
       removals.set(removalKey(kind, value), { match: kind, reason });
+      unpublishRemoved();
     },
     removeItem(source, itemKey, reason) {
       removals.set(removalKey("item", itemKey, source), { match: "item", reason });
+      unpublishRemoved();
     },
     async collectionState(source, collection) {
       return collections.get(collectionKey(source, collection)) ?? null;
@@ -208,7 +244,23 @@ export function memoryCaptureStore(): MemoryCaptureStore {
     async insertDocument(document) {
       if (documents.has(document.id)) return false;
       documents.set(document.id, document);
+      visibility.set(document.id, "private");
       return true;
+    },
+    async pendingPromotions(limit) {
+      return [...visibility]
+        .filter(([id, seen]) => seen === "private" && publishable(id))
+        .map(([id]) => id)
+        .sort()
+        .slice(0, limit);
+    },
+    async promoteDocument(id) {
+      const seen = visibility.get(id);
+      if (seen === undefined) return "gone";
+      if (seen === "public") return "public";
+      if (!publishable(id)) return "unpublishable";
+      visibility.set(id, "public");
+      return "promoted";
     },
     async interruptedCount(source, collection) {
       return [...captures.values()].filter(
@@ -225,6 +277,9 @@ export function memoryCaptureStore(): MemoryCaptureStore {
           continue;
         }
         captures.set(key, { ...write, attempts });
+      }
+      for (const id of storedPublicly(writes)) {
+        if (visibility.get(id) === "private" && publishable(id)) visibility.set(id, "public");
       }
     },
   };

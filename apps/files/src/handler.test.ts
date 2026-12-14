@@ -183,6 +183,8 @@ describe("id validation", () => {
     `/documents/..%2F${ID}.docx`,
     `/documents/sub/${ID}.docx`,
     `/extracted/${ID}.docx`,
+    `/private/documents/${ID}.docx`,
+    `/documents/..%2Fprivate%2Fdocuments%2F${ID}.docx`,
     "/documents/",
   ];
 

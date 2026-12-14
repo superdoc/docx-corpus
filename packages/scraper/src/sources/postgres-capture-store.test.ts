@@ -318,16 +318,51 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       });
       const revived = rows(
         "revived",
-        { id: text, status: text, crawl_id: text, error_message: nullable(text) },
+        { id: text, status: text, crawl_id: text, error_message: nullable(text), visibility: text },
         await db`
-          SELECT id, status, crawl_id, error_message FROM documents
+          SELECT id, status, crawl_id, error_message, visibility FROM documents
           WHERE id IN (${ids.failed}, ${ids.crossCrawl}) ORDER BY id
         `,
       );
+      const uploaded = { status: "uploaded", crawl_id: "zenodo/records", error_message: null };
       expect(revived).toEqual([
-        { id: ids.failed, status: "uploaded", crawl_id: "zenodo/records", error_message: null },
-        { id: ids.crossCrawl, status: "uploaded", crawl_id: "zenodo/records", error_message: null },
+        { id: ids.failed, ...uploaded, visibility: "private" },
+        { id: ids.crossCrawl, ...uploaded, visibility: "private" },
       ]);
+    });
+
+    test("leaves a stored document private until the publishable capture that stored it is recorded", async () => {
+      const visibility = async (id: string) =>
+        rows(
+          "visibility",
+          { visibility: text },
+          await db`SELECT visibility FROM documents WHERE id = ${id}`,
+        )[0]?.visibility;
+      const id = hex("c");
+      await store.insertDocument({
+        id,
+        source: "pmc",
+        collection: "c1",
+        sourceUrl: "https://pmc.example/c",
+        sizeBytes: 1,
+      });
+      expect(await visibility(id)).toBe("private");
+      await legacyDocument(hex("d"), "uploaded");
+      expect(await visibility(hex("d"))).toBe("public");
+      await store.recordCaptures([
+        write({
+          source: "pmc",
+          collection: "c1",
+          outcome: "stored",
+          documentId: id,
+          sha256: id,
+          failureReason: undefined,
+          locator: { v: 1 },
+        }),
+      ]);
+      expect(await visibility(id)).toBe("public");
+      await db`UPDATE documents SET status = 'removed', removed_at = NOW(), removal_reason = 'x' WHERE id = ${id}`;
+      expect(await store.promoteDocument(id)).toBe("gone");
     });
 
     test("finds a file served in place of another document's bytes as that document", async () => {

@@ -2,6 +2,7 @@ import { isLostConnection } from "@docx-corpus/shared";
 import { UPLOADED } from "@docx-corpus/shared/document-sets";
 import { isFailureReason, QUARANTINE_MESSAGES } from "@docx-corpus/shared/failure-reasons";
 import { type Column, integer, nullable, oneOf, rows, text } from "@docx-corpus/shared/rows";
+import { VISIBILITIES } from "@docx-corpus/shared/storage/keys";
 import { SQL } from "bun";
 import {
   better,
@@ -9,14 +10,17 @@ import {
   type CaptureOutcome,
   type CaptureStore,
   type CaptureWrite,
+  type DocumentPromotions,
   isRetryableFailure,
   isSettled,
   type PriorCapture,
+  type PromotionResult,
   type Removal,
   replaces,
+  storedPublicly,
 } from "./capture-store";
 
-export interface PostgresCaptureStore extends CaptureStore {
+export interface PostgresCaptureStore extends CaptureStore, DocumentPromotions {
   missingTables(): Promise<string[]>;
   close(): Promise<void>;
 }
@@ -399,14 +403,14 @@ export function postgresCaptureStore(
         db.unsafe(
           `INSERT INTO documents (
              id, source_url, crawl_id, original_filename, file_size_bytes, status, is_valid_docx,
-             downloaded_at, uploaded_at, served_sha256
-           ) VALUES ($1, $2, $3, $4, $5, 'uploaded', true, NOW(), NOW(), $1)
+             downloaded_at, uploaded_at, served_sha256, visibility
+           ) VALUES ($1, $2, $3, $4, $5, 'uploaded', true, NOW(), NOW(), $1, 'private')
            ON CONFLICT (id) DO UPDATE SET
              source_url = EXCLUDED.source_url, crawl_id = EXCLUDED.crawl_id,
              original_filename = EXCLUDED.original_filename,
              file_size_bytes = EXCLUDED.file_size_bytes, status = 'uploaded', error_message = NULL,
              is_valid_docx = true, downloaded_at = NOW(), uploaded_at = NOW(),
-             served_sha256 = EXCLUDED.served_sha256
+             served_sha256 = EXCLUDED.served_sha256, visibility = EXCLUDED.visibility
            WHERE ${REVIVABLE}
            RETURNING id`,
           [
@@ -439,6 +443,53 @@ export function postgresCaptureStore(
             await tx`SELECT pg_advisory_xact_lock(hashtext(${scope}))`;
           }
           for (const round of rounds) await recordRound(tx, round);
+          const published = storedPublicly(writes);
+          if (published.length > 0) {
+            const ids = tx.array(published, "TEXT");
+            await tx`
+              UPDATE documents SET visibility = 'public'
+              WHERE id = ANY(${ids}) AND visibility = 'private'
+                AND id IN (SELECT id FROM publishable_documents WHERE id = ANY(${ids}))
+            `;
+          }
+        }),
+      );
+    },
+
+    async pendingPromotions(limit) {
+      const pending = rows(
+        "pending promotions",
+        { id: text },
+        await onPool(
+          (db) => db`
+            SELECT id FROM publishable_documents
+            WHERE id IN (SELECT id FROM documents WHERE visibility = 'private')
+            ORDER BY id
+            LIMIT ${limit}
+          `,
+        ),
+      );
+      return pending.map((row) => row.id);
+    },
+
+    async promoteDocument(id) {
+      return onPool((db) =>
+        db.begin(async (tx): Promise<PromotionResult> => {
+          const [document] = rows(
+            "document to promote",
+            { status: text, visibility: oneOf(VISIBILITIES) },
+            await tx`SELECT status, visibility FROM documents WHERE id = ${id} FOR NO KEY UPDATE`,
+          );
+          if (document?.status !== "uploaded") return "gone";
+          if (document.visibility === "public") return "public";
+          const publishable = rows(
+            "publishable document",
+            {},
+            await tx`SELECT FROM publishable_documents WHERE id = ${id}`,
+          );
+          if (publishable.length === 0) return "unpublishable";
+          await tx`UPDATE documents SET visibility = 'public' WHERE id = ${id}`;
+          return "promoted";
         }),
       );
     },

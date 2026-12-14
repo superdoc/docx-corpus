@@ -50,7 +50,8 @@ WHERE {
 ${bounds.length === 0 ? "" : `  FILTER(${bounds.join(" && ")})\n`}  ?expr0 cdm:expression_belongs_to_work ?work0 ; cdm:expression_uses_language ?lang0 .
   ?manif0 cdm:manifestation_manifests_expression ?expr0 ; cdm:manifestation_type ?t .
   FILTER(STR(?t) = "docx")
-  ?item cdm:item_belongs_to_manifestation ?manif0 ; cmr:manifestationMimeType ${literal(DOCX_MIME)} .
+  ?item cdm:item_belongs_to_manifestation ?manif0 ; cmr:manifestationMimeType ?mime .
+  FILTER(STR(?mime) = ${literal(DOCX_MIME)})
   FILTER(STR(?item) > ${literal(after)})
   OPTIONAL { ?item tdm:stream_size ?size0 }
   OPTIONAL { ?item tdm:stream_name ?name0 }
@@ -64,7 +65,7 @@ ${bounds.length === 0 ? "" : `  FILTER(${bounds.join(" && ")})\n`}  ?expr0 cdm:e
   }
 }
 GROUP BY ?item
-ORDER BY ?item
+ORDER BY STR(?item)
 LIMIT ${limit}
 `;
 }

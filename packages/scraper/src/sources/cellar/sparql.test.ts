@@ -31,10 +31,20 @@ function setup(server: Partial<FakeCellarOptions> = {}) {
 }
 
 describe("the enumeration query", () => {
-  test("matches the docx manifestation type whether its literal is typed or plain", () => {
+  test("matches the docx manifestation type and MIME type whether their literals are typed or plain", () => {
     const query = enumerationQuery(MAY, "", 10);
     expect(query).toContain('FILTER(STR(?t) = "docx")');
     expect(query).not.toContain('manifestation_type "docx"');
+    expect(query).toContain(
+      'FILTER(STR(?mime) = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml")',
+    );
+    expect(query).not.toContain('manifestationMimeType "');
+  });
+
+  test("orders items by the same string the keyset filter compares", () => {
+    const query = enumerationQuery(MAY, "", 10);
+    expect(query).toContain('FILTER(STR(?item) > "")');
+    expect(query).toContain("ORDER BY STR(?item)\n");
   });
 
   test("bounds each partition by work date and leaves the first and last open", () => {

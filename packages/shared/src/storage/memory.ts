@@ -1,6 +1,6 @@
-import type { Storage } from "./types";
+import type { KeyListing, Storage } from "./types";
 
-export interface MemoryStorage extends Storage {
+export interface MemoryStorage extends Storage, KeyListing {
   readonly objects: ReadonlyMap<string, Uint8Array>;
 }
 
@@ -29,6 +29,9 @@ export function createMemoryStorage(): MemoryStorage {
     },
     async delete(key) {
       objects.delete(key);
+    },
+    async *list(prefix) {
+      yield* [...objects.keys()].filter((key) => key.startsWith(prefix)).sort();
     },
   };
 }

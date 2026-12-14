@@ -5,6 +5,7 @@ import {
   type DbClient,
   manifestIds,
   type TakedownPlan,
+  type UnpublishedDocument,
 } from "@docx-corpus/shared";
 import { postgresCaptureStore } from "@docx-corpus/scraper";
 import { SQL } from "bun";
@@ -16,7 +17,14 @@ import { publicUrl } from "@docx-corpus/shared/storage/keys";
 const URL_A = "https://a.example/1.docx";
 const URL_B = "https://b.example/1.docx";
 
-function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
+function fakeDeps(
+  plan: TakedownPlan,
+  {
+    r2 = true,
+    failDelete = "",
+    unpublished = [],
+  }: { r2?: boolean; failDelete?: string; unpublished?: UnpublishedDocument[] } = {},
+) {
   const calls: string[] = [];
   const output: string[] = [];
   const deps: TakedownDeps = {
@@ -24,7 +32,7 @@ function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
       getTakedownPlan: async () => plan,
       markRemoved: async (ids, reason, removals) => {
         calls.push(`mark ${ids.join(",")} (${reason}) ${removals?.urls.length ?? 0} URLs`);
-        return { rows: ids.length, removals: 3 };
+        return { rows: ids.length, removals: 3, unpublished };
       },
       getRemovedFileIds: async () => ["gone"],
       close: async () => {
@@ -37,6 +45,14 @@ function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
         delete: async (key) => {
           if (key === failDelete) throw new Error(`could not delete ${key}`);
           calls.push(`delete ${key}`);
+        },
+        exists: async (key) => {
+          calls.push(`exists ${key}`);
+          return false;
+        },
+        copy: async (from, to) => {
+          calls.push(`copy ${from} ${to}`);
+          return true;
         },
       };
     },
@@ -119,6 +135,30 @@ describe("corpus takedown", () => {
       ...servedKeys.map((key) => `  ${publicUrl(key)}`),
       "  https://docxcorp.us/manifest.txt",
     ]);
+  });
+
+  test("withdraws, after the commit, the public files of documents its removals left private", async () => {
+    const { deps, calls, output } = fakeDeps(plan, {
+      unpublished: [
+        { id: "kept", stored: true },
+        { id: "failed", stored: false },
+      ],
+    });
+    await runTakedown(["--url", URL_A, "--reason", "Owner request", "--delete"], deps);
+    const parts = ["documents/{id}.docx", "extracted/{id}.txt", "extracted/{id}.json"];
+    expect(calls).toEqual([
+      "mark dup-1,raw (Owner request) 3 URLs",
+      ...keys.map((k) => `delete ${k}`),
+      ...parts.flatMap((part) => {
+        const key = part.replace("{id}", "kept");
+        return [`exists private/${key}`, `copy ${key} private/${key}`, `delete ${key}`];
+      }),
+      ...parts.map((part) => `delete ${part.replace("{id}", "failed")}`),
+      "manifest",
+      "close",
+    ]);
+    expect(output).toContain("Withdrew the public files of 2 documents left private:");
+    expect(output).toContain(`  ${publicUrl("extracted/failed.json")}`);
   });
 
   test("still rewrites the manifest when a file fails to delete, then reports the failure", async () => {

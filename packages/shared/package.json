@@ -14,6 +14,7 @@
     "./neon": "./src/neon.ts",
     "./rows": "./src/rows.ts",
     "./psql": "./src/psql.ts",
+    "./publication": "./src/publication.ts",
     "./storage/keys": "./src/storage/keys.ts",
     "./worker-log": "./src/worker-log.ts",
     "./test-database": "./src/test-database.ts"

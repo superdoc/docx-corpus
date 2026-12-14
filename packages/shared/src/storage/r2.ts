@@ -3,10 +3,11 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import type { R2Config, Storage } from "./types";
+import type { KeyListing, R2Config, Storage } from "./types";
 
 export function isMissingObjectError(err: unknown, name: string): boolean {
   if (typeof err !== "object" || err === null) return false;
@@ -37,7 +38,7 @@ function bytesWithKnownLengthForS3(content: Uint8Array | string): Uint8Array {
   return typeof content === "string" ? new TextEncoder().encode(content) : content;
 }
 
-export function createR2Storage(config: R2Config): Storage {
+export function createR2Storage(config: R2Config): Storage & KeyListing {
   const client = createR2Client(config);
 
   const bucket = config.bucket;
@@ -54,7 +55,7 @@ export function createR2Storage(config: R2Config): Storage {
     }
   }
 
-  const storage: Storage = {
+  const storage: Storage & KeyListing = {
     async read(key: string): Promise<Uint8Array | null> {
       try {
         const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
@@ -107,6 +108,19 @@ export function createR2Storage(config: R2Config): Storage {
 
     async delete(key: string): Promise<void> {
       await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+    },
+
+    async *list(prefix: string): AsyncIterable<string> {
+      let token: string | undefined;
+      do {
+        const page = await client.send(
+          new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }),
+        );
+        for (const object of page.Contents ?? []) {
+          if (object.Key !== undefined) yield object.Key;
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (token !== undefined);
     },
   };
 

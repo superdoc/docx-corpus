@@ -1,0 +1,133 @@
+import { type KeyCopy, PRIVATE_PREFIX, promotionCopies } from "./storage/keys";
+import type { Storage } from "./storage/types";
+
+export interface PublicationCheck {
+  isPublic(id: string): Promise<boolean>;
+}
+
+export interface PublicationRetry {
+  giveUpMs: number;
+  firstDelayMs: number;
+  maxDelayMs: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export const DEFAULT_PUBLICATION_RETRY: PublicationRetry = {
+  giveUpMs: 180_000,
+  firstDelayMs: 1_000,
+  maxDelayMs: 30_000,
+};
+
+export interface Publisher {
+  db: PublicationCheck;
+  storage: Pick<Storage, "copy" | "delete">;
+  retry?: Partial<PublicationRetry>;
+  onCheckError?: (err: unknown) => void;
+}
+
+export type PublicationState = "published" | "hidden" | "unconfirmed";
+
+export interface Publication {
+  state: PublicationState;
+  written: string[];
+}
+
+export class PublicationLeak extends Error {
+  override name = "PublicationLeak";
+
+  constructor(
+    readonly keys: readonly string[],
+    cause: unknown,
+  ) {
+    super(
+      `could not delete ${keys.join(", ")} of a document that is not public: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
+}
+
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function askPublic(
+  id: string,
+  { db, retry, onCheckError }: Pick<Publisher, "db" | "retry" | "onCheckError">,
+): Promise<boolean | undefined> {
+  const { giveUpMs, firstDelayMs, maxDelayMs, sleep } = { ...DEFAULT_PUBLICATION_RETRY, ...retry };
+  const wait = sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const giveUp = Date.now() + giveUpMs;
+  for (let delay = firstDelayMs; ; delay = Math.min(delay * 2, maxDelayMs)) {
+    const answer = await within(
+      db.isPublic(id).catch((err: unknown) => {
+        onCheckError?.(err);
+        return undefined;
+      }),
+      Math.max(giveUp - Date.now(), 0),
+    );
+    if (answer !== undefined) return answer;
+    if (Date.now() + delay >= giveUp) return undefined;
+    await wait(delay);
+  }
+}
+
+async function deleteAll(storage: Pick<Storage, "delete">, keys: readonly string[]) {
+  const deleted = await Promise.allSettled(keys.map((key) => storage.delete(key)));
+  const failed = keys.filter((_, i) => deleted[i]?.status === "rejected");
+  const first = deleted.find((outcome) => outcome.status === "rejected");
+  if (first) throw new PublicationLeak(failed, first.reason);
+}
+
+const isPublicKey = (key: string) => !key.startsWith(PRIVATE_PREFIX);
+
+export async function publish(
+  id: string,
+  copies: readonly KeyCopy[],
+  publisher: Publisher,
+): Promise<Publication> {
+  for (const { to } of copies) {
+    if (!isPublicKey(to)) throw new Error(`${to} is not a public key`);
+  }
+  const authorized = await askPublic(id, publisher);
+  if (authorized !== true) {
+    return { state: authorized === false ? "hidden" : "unconfirmed", written: [] };
+  }
+  const written: string[] = [];
+  let failure: { err: unknown } | undefined;
+  for (const { from, to } of copies) {
+    try {
+      if (await publisher.storage.copy(from, to)) written.push(to);
+    } catch (err) {
+      written.push(to);
+      failure = { err };
+      break;
+    }
+  }
+  if (written.length === 0) return { state: "published", written };
+  const confirmed = await askPublic(id, publisher);
+  if (confirmed === true) {
+    if (failure) throw failure.err;
+    return { state: "published", written };
+  }
+  await deleteAll(publisher.storage, written);
+  return { state: confirmed === false ? "hidden" : "unconfirmed", written };
+}
+
+export async function withdraw(
+  id: string,
+  storage: Pick<Storage, "copy" | "exists" | "delete">,
+  { keepPrivately }: { keepPrivately: boolean },
+): Promise<void> {
+  for (const { from: kept, to: published } of promotionCopies(id)) {
+    if (keepPrivately && !(await storage.exists(kept))) await storage.copy(published, kept);
+    await storage.delete(published);
+  }
+}

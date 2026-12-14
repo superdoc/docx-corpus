@@ -7,7 +7,12 @@ import {
   runSource,
   type SourceAdapter,
 } from "@docx-corpus/scraper";
-import { createDb, createMemoryStorage, type DbClient } from "@docx-corpus/shared";
+import {
+  createDb,
+  createMemoryStorage,
+  type DbClient,
+  type MemoryStorage,
+} from "@docx-corpus/shared";
 import type { FailureReason } from "@docx-corpus/shared/failure-reasons";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
 import { everyDocumentKey } from "@docx-corpus/shared/storage/keys";
@@ -100,7 +105,7 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
     return stub.fetched;
   };
 
-  const takedown = async (args: string[]) => {
+  const takedown = async (args: string[], files?: MemoryStorage) => {
     const deleted: string[] = [];
     const output: string[] = [];
     const deps: TakedownDeps = {
@@ -108,7 +113,10 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
       openStorage: () => ({
         delete: async (key) => {
           deleted.push(key);
+          await files?.delete(key);
         },
+        exists: async (key) => files?.exists(key) ?? true,
+        copy: async (from, to) => files?.copy(from, to) ?? true,
       }),
       publishManifest: async () => 0,
       log: (line) => output.push(line),
@@ -366,6 +374,32 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
     test("a takedown by one file's id leaves the other", async () => {
       expect((await db.getTakedownPlan({ ids: [FIRST], urls: [] })).fileIds).toEqual([FIRST]);
       expect((await db.getTakedownPlan({ ids: [SECOND], urls: [] })).fileIds).toEqual([SECOND]);
+    });
+
+    test("a takedown by one file's id withdraws the public files of the other, which its URL removal leaves private", async () => {
+      const files = createMemoryStorage();
+      for (const id of [FIRST, SECOND, LATER]) {
+        await files.write(`documents/${id}.docx`, id);
+        await files.write(`extracted/${id}.txt`, id);
+      }
+
+      const { output } = await takedown(["--id", FIRST, "--delete"], files);
+
+      expect(await statusOf(SECOND)).toBe("uploaded");
+      const [second] = rows(
+        "visibility",
+        { visibility: text },
+        await sql`SELECT visibility FROM documents WHERE id = ${SECOND}`,
+      );
+      expect(second?.visibility).toBe("private");
+      expect([...files.objects.keys()].sort()).toEqual([
+        `documents/${LATER}.docx`,
+        `extracted/${LATER}.txt`,
+        `private/documents/${SECOND}.docx`,
+        `private/extracted/${SECOND}.txt`,
+      ]);
+      expect(output).toContain("Withdrew the public files of 1 documents left private:");
+      expect(output).toContain(`  https://docxcorp.us/documents/${SECOND}.docx`);
     });
 
     test("a takedown by the URL, or by its Common Crawl item, takes every file from it", async () => {

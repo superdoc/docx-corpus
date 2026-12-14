@@ -12,6 +12,7 @@ import { runExport } from "./commands/export";
 import { runExtract } from "./commands/extract";
 import { runIncoming } from "./commands/incoming";
 import { runManifest } from "./commands/manifest";
+import { runPublish } from "./commands/publish";
 import { runScrape } from "./commands/scrape";
 import { runEnumerate, runSourceCommand, runSources } from "./commands/sources";
 import { runStatus } from "./commands/status";
@@ -39,6 +40,7 @@ Commands
   export      Export corpus metadata to HuggingFace
   status      Show corpus statistics
   takedown    Remove documents on request
+  publish     Make the public files in R2 match the database (corpus publish --repair)
   db          Run database migrations (corpus db migrate)
   captures    Fill the captures table from documents (corpus captures backfill)
   accounts    List download key sign-ups and their downloads
@@ -117,6 +119,9 @@ async function main() {
       break;
     case "takedown":
       await runTakedown(commandArgs);
+      break;
+    case "publish":
+      await runPublish(commandArgs);
       break;
     case "db":
       await runDb(commandArgs);

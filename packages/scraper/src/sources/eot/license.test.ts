@@ -3,7 +3,10 @@ import { FEDERAL_GOV_DOMAINS } from "./federal-domains";
 import {
   citation,
   isFederalHost,
+  isFederalWork,
   licenseFor,
+  THIRD_PARTY_AREAS,
+  thirdPartyArea,
   US_GOV_PUBLIC_DOMAIN,
   US_GOV_PUBLIC_DOMAIN_URL,
 } from "./license";
@@ -62,5 +65,46 @@ describe("End of Term licenses", () => {
       attribution,
     });
     expect(licenseFor("not a url", "2026-12-13")).toEqual({ id: null, attribution });
+  });
+
+  test("leaves federal areas that hold other people's works unpublished", () => {
+    const thirdParty = [
+      "https://www.ncbi.nlm.nih.gov/books/NBK45610/bin/a.docx",
+      "https://NCBI.NLM.NIH.GOV./books/NBK1/a.docx",
+      "https://ftp.ncbi.nlm.nih.gov/pub/litarch/a.docx",
+      "https://collections.nlm.nih.gov/a.docx",
+      "https://stacks.cdc.gov/view/cdc/1/a.docx",
+      "https://downloads.regulations.gov/EPA-HQ-OAR-2020-0001-0002/attachment_1.docx",
+      "https://www.regulations.gov/a.docx",
+      "https://apps.fcc.gov/ecfs/document/view?id=1",
+      "https://www.fcc.gov/ecfs/filing/1",
+      "https://ecfsapi.fcc.gov/file/1.docx",
+      "https://elibrary.ferc.gov/eLibrary/filedownload?fileid=1",
+      "https://www.sec.gov/Archives/edgar/data/1/a.docx",
+      "https://ecf.dcd.uscourts.gov/doc1/1",
+      "https://www.vendorportal.ecms.va.gov/FBODocumentServer/a.docx",
+      "https://oncprojectracking.healthit.gov/support/secure/attachment/1/a.docx",
+      "https://interact.gsa.gov/sites/default/files/a.docx",
+    ];
+    for (const url of thirdParty) {
+      expect([url, isFederalWork(url)]).toEqual([url, false]);
+      expect(licenseFor(url, "2026-12-13").id).toBeNull();
+    }
+    for (const url of [
+      "https://www.ncbi.nlm.nih.gov/guide/a.docx",
+      "https://www.nlm.nih.gov/a.docx",
+      "https://www.cdc.gov/a.docx",
+      "https://www.fcc.gov/document/a.docx",
+      "https://www.sec.gov/rules/a.docx",
+      "https://www.uscourts.gov/forms/a.docx",
+      "https://pji.ca11.uscourts.gov/a.docx",
+      "https://www.va.gov/a.docx",
+    ]) {
+      expect([url, isFederalWork(url)]).toEqual([url, true]);
+    }
+    expect(thirdPartyArea("not a url")).toBeUndefined();
+    expect(THIRD_PARTY_AREAS.every((area) => isFederalHost(area.host) && area.holds !== "")).toBe(
+      true,
+    );
   });
 });

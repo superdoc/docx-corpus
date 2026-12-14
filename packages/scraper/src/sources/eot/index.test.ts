@@ -353,6 +353,30 @@ describe("the End of Term adapter", () => {
     expect(again?.status).toBe("done-before");
   });
 
+  test("stores federally hosted third-party works unpublished, unless a federal copy leads", async () => {
+    const shards = {
+      "shard-00000.jsonl": [
+        capture("https://www.ncbi.nlm.nih.gov/books/NBK1/bin/a.docx", "bookshelf.warc.gz"),
+        capture("https://www.ncbi.nlm.nih.gov/books/NBK2/bin/b.docx", "mixed-a.warc.gz", {
+          digest: "sha1:MIXED",
+        }),
+        capture("https://www.epa.gov/b.docx", "mixed-b.warc.gz", { digest: "sha1:MIXED" }),
+        capture("https://downloads.regulations.gov/X-1/attachment_1.docx", "docket.warc.gz"),
+      ],
+    };
+    const store = memoryCaptureStore();
+    await runSource(defineSource(adapterOver(shardFiles(shards), { concurrency: 1 })), {
+      store,
+      collections: [CRAWL],
+      context: context(archive().http),
+    });
+    expect([...store.captures.values()].map((c) => [c.sourceUrl, c.publishable])).toEqual([
+      ["https://www.ncbi.nlm.nih.gov/books/NBK1/bin/a.docx", false],
+      ["https://www.epa.gov/b.docx", true],
+      ["https://downloads.regulations.gov/X-1/attachment_1.docx", false],
+    ]);
+  });
+
   test("says how to prepare a crawl that has no shards, or only some", async () => {
     const http = archive().http;
     const prepare = (files: Record<string, string>, crawl = CRAWL) =>

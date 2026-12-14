@@ -15,7 +15,7 @@ import {
   type SourceContext,
   SourceHalt,
 } from "../types";
-import { hostOf, isFederalHost, licenseFor, US_GOV_PUBLIC_DOMAIN } from "./license";
+import { isFederalWork, licenseFor, US_GOV_PUBLIC_DOMAIN } from "./license";
 
 export const EOT_BUCKET = "eotarchive";
 export const EOT_HOST = `${EOT_BUCKET}.s3.amazonaws.com`;
@@ -252,7 +252,7 @@ export function candidatesOf(
     if (group === undefined) groups.set(key, [record]);
     else group.push(record);
   }
-  const federal = (record: CdxRecord) => (isFederalHost(hostOf(record.url)) ? 0 : 1);
+  const federal = (record: CdxRecord) => (isFederalWork(record.url) ? 0 : 1);
   return [...groups.values()].flatMap((records) => {
     const [first, ...others] = [...records].sort((a, b) => federal(a) - federal(b));
     return first === undefined

@@ -7,7 +7,9 @@ import {
   SourceHalt,
 } from "@docx-corpus/scraper";
 import { ConfigError } from "@docx-corpus/shared";
-import { runEnumerate, runSourceCommand, runSources } from "./sources";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { SQL } from "bun";
+import { openPostgresStore, runEnumerate, runSourceCommand, runSources } from "./sources";
 
 const R2 = { accountId: "a", accessKeyId: "k", secretAccessKey: "s", bucket: "b" };
 
@@ -15,7 +17,12 @@ type FakeLocator = { readonly v: 1; readonly n: number };
 
 const ITEMS: Record<string, number> = { a: 3, b: 1, empty: 0, closed: 1 };
 
-function fakeRegistry({ halt = false, onFetch = () => {}, storeWhileEnumerating = false } = {}) {
+function fakeRegistry({
+  halt = false,
+  onFetch = () => {},
+  storeWhileEnumerating = false,
+  publishable = (_candidate: Candidate<FakeLocator>): boolean => true,
+} = {}) {
   const log: string[] = [];
   const candidate = (collection: string, n: number): Candidate<FakeLocator> => ({
     collection,
@@ -28,7 +35,7 @@ function fakeRegistry({ halt = false, onFetch = () => {}, storeWhileEnumerating 
     name: "Fake",
     enumeratorVersion: 1,
     urlSkip: "collection",
-    publishable: () => true,
+    publishable,
     parseLocator: () => null,
     collections: async () => Object.keys(ITEMS),
     async prepare(collection) {
@@ -173,9 +180,13 @@ describe("corpus run", () => {
     const lines: string[] = [];
     const warnings: string[] = [];
     const stored: string[] = [];
+    const opened: string[] = [];
     const result = runSourceCommand(args, {
       find: registry.find,
-      openStore: async () => memoryCaptureStore(),
+      openStore: async () => {
+        opened.push("open");
+        return { store: memoryCaptureStore(), close: async () => void opened.push("close") };
+      },
       r2: () => R2,
       storage: () => ({
         writeIfNotExists: async (key) => {
@@ -191,7 +202,7 @@ describe("corpus run", () => {
       write: (line) => lines.push(line),
       warn: (line) => warnings.push(line),
     });
-    return { result, lines, warnings, signals, stored };
+    return { result, lines, warnings, signals, stored, opened };
   };
 
   test("runs each collection, says why one is not ready, and lets go of the stop signals", async () => {
@@ -231,16 +242,60 @@ describe("corpus run", () => {
     expect(signals.unsubscribed).toBe(1);
   });
 
-  test("lets go of the stop signals when the source halts", async () => {
-    const { result, signals } = run(["fake"], fakeRegistry({ halt: true }));
+  test("lets go of the stop signals and closes the capture store when the source halts", async () => {
+    const { result, signals, opened } = run(["fake"], fakeRegistry({ halt: true }));
     await expect(result).rejects.toBeInstanceOf(SourceHalt);
     expect(signals).toMatchObject({ subscribed: 1, unsubscribed: 1 });
+    expect(opened).toEqual(["open", "close"]);
   });
 
-  test("refuses a planned source, and a ready one while there is no capture store", async () => {
+  test("stops before fetching a candidate its source may not publish, recording the rest of the page", async () => {
+    const registry = fakeRegistry({
+      publishable: (candidate) => candidate.itemKey !== "a-1",
+    });
+    const { result, stored, opened } = run(["fake", "--collection", "a"], registry);
+    await expect(result).rejects.toThrow("a-1 in a may not be published");
+    expect(stored).toEqual([`a-0`.padEnd(64, "0").replace(/[^0-9a-f]/g, "0")]);
+    expect(opened).toEqual(["open", "close"]);
+  });
+
+  test("refuses a planned source, and opens no capture store without R2 credentials", async () => {
     await expect(runSourceCommand(["figshare"])).rejects.toThrow("is planned");
-    await expect(runSourceCommand(["fake"], { find: fakeRegistry().find })).rejects.toThrow(
-      "the database has no captures tables yet",
-    );
+    const opened: string[] = [];
+    await expect(
+      runSourceCommand(["fake"], {
+        find: fakeRegistry().find,
+        r2: () => null,
+        openStore: async () => {
+          opened.push("open");
+          return { store: memoryCaptureStore(), close: async () => {} };
+        },
+      }),
+    ).rejects.toThrow("needs R2 credentials");
+    expect(opened).toEqual([]);
+  });
+});
+
+describe.skipIf(!testDatabaseUrl())("corpus run's capture store", () => {
+  test("opens on a database with migration 025's tables, and names them on one without", async () => {
+    const url = testDatabaseUrl() ?? "";
+    const { store, close } = await openPostgresStore(url);
+    expect(await store.interruptedCount("pmc", "none")).toBe(0);
+    await close();
+
+    const admin = new SQL({ url, max: 1 });
+    const name = `corpus_run_bare_${process.pid}`;
+    const bare = new URL(url);
+    bare.pathname = `/${name}`;
+    try {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await admin.unsafe(`CREATE DATABASE ${name}`);
+      await expect(openPostgresStore(bare.toString())).rejects.toThrow(
+        "the database has no captures, removals, source_collections. Run 'corpus db migrate'.",
+      );
+    } finally {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await admin.close();
+    }
   });
 });

@@ -83,6 +83,8 @@ export interface RemovalProbe {
 
 export interface NewDocument {
   id: string;
+  source: SourceId;
+  collection: string;
   sourceUrl?: string;
   filename?: string;
   sizeBytes: number;
@@ -137,7 +139,7 @@ function prior(capture: StoredCapture): PriorCapture {
   };
 }
 
-function better(a: PriorCapture | undefined, b: PriorCapture): PriorCapture {
+export function better(a: PriorCapture | undefined, b: PriorCapture): PriorCapture {
   if (a === undefined) return b;
   if (CAPTURE_RANK[b.outcome] !== CAPTURE_RANK[a.outcome]) {
     return CAPTURE_RANK[b.outcome] > CAPTURE_RANK[a.outcome] ? b : a;

@@ -506,6 +506,18 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     await db`DELETE FROM documents WHERE id = 'odd-1'`;
   });
 
+  test("refuses to run once corpus run has stored a file from another source", async () => {
+    await db`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+      VALUES (${h(70)}, 'https://zenodo.example/1', 'zenodo/records', 'uploaded', ${h(70)})
+    `;
+    try {
+      await expect(backfill([])).rejects.toThrow("came from zenodo/records");
+    } finally {
+      await db`DELETE FROM documents WHERE id = ${h(70)}`;
+    }
+  });
+
   test("rejects --after on a dry run and both modes at once", async () => {
     await expect(backfill(["--after", "x"])).rejects.toThrow("--after resumes an --apply");
     await expect(backfill(["--apply", "--dry-run"])).rejects.toThrow("not both");

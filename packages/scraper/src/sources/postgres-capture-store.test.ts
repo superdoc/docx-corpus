@@ -1,0 +1,390 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { boolean, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
+import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { SQL } from "bun";
+import { isTransientDbError } from "@docx-corpus/shared";
+import type { CaptureWrite } from "./capture-store";
+import { describeCaptureStore } from "./capture-store-contract";
+import { candidateOf } from "./commoncrawl";
+import { postgresCaptureStore } from "./postgres-capture-store";
+
+const url = testDatabaseUrl();
+const hex = (c: string) => c.repeat(64);
+const name = `capture_store_test_${process.pid}`;
+const SCHEMA = new URL("../../../../db/schema.sql", import.meta.url);
+
+function scratchUrl(): string {
+  const target = new URL(url ?? "postgres://localhost/x");
+  target.pathname = `/${name}`;
+  return target.toString();
+}
+
+let admin: SQL;
+let db: SQL;
+
+const reset = () =>
+  db.unsafe(`TRUNCATE captures, removals, source_collections, documents RESTART IDENTITY CASCADE`);
+
+describe.skipIf(!url)("the PostgreSQL capture store", () => {
+  beforeAll(async () => {
+    admin = new SQL({ url: url ?? "", max: 1 });
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.unsafe(`CREATE DATABASE ${name}`);
+    db = new SQL({ url: scratchUrl(), max: 1 });
+    await db.unsafe(await Bun.file(SCHEMA).text());
+  });
+
+  afterAll(async () => {
+    await db?.close();
+    await admin?.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin?.close();
+  });
+
+  describeCaptureStore("the PostgreSQL capture store", async () => {
+    await reset();
+    const store = postgresCaptureStore(scratchUrl(), { max: 2 });
+    const removal = async (match: string, source: string | null, value: string, reason: string) => {
+      await db`INSERT INTO removals (match, source, value, reason) VALUES (${match}, ${source}, ${value}, ${reason})`;
+    };
+    return {
+      store,
+      removeContent: (value, reason) => removal("content", null, value, reason),
+      removeUrl: (value, reason) => removal("url", null, value, reason),
+      removeItem: (source, itemKey, reason) => removal("item", source, itemKey, reason),
+      close: () => store.close(),
+    };
+  });
+
+  describe("beyond the contract", () => {
+    let store: ReturnType<typeof postgresCaptureStore>;
+
+    beforeEach(async () => {
+      await reset();
+      await store?.close();
+      store = postgresCaptureStore(scratchUrl(), { max: 2 });
+    });
+
+    afterAll(async () => {
+      await store?.close();
+    });
+
+    const legacyDocument = (id: string, status: string, message: string | null = null) => db`
+      INSERT INTO documents (id, source_url, crawl_id, status, error_message, served_sha256,
+                             removed_at, removal_reason)
+      VALUES (${id}, ${`https://legacy.example/${id.slice(0, 4)}.docx`}, 'C1', ${status}, ${message},
+              ${id}, ${status === "removed" ? new Date() : null},
+              ${status === "removed" ? "Owner request" : null})
+    `;
+    const captureRows = async () =>
+      rows(
+        "captures",
+        {
+          collection: text,
+          item_key: text,
+          outcome: text,
+          document_id: nullable(text),
+          attempts: integer,
+          publishable: boolean,
+        },
+        await db`
+          SELECT collection, item_key, outcome, document_id, attempts, publishable FROM captures
+          ORDER BY id
+        `,
+      );
+    const write = (fields: Partial<CaptureWrite>): CaptureWrite => ({
+      source: "commoncrawl",
+      collection: "C1",
+      itemKey: "k",
+      outcome: "failed",
+      failureReason: "warc_network",
+      publishable: true,
+      locator: { v: 1, filename: "f.warc.gz", offset: 1, length: 2, digest: "A".repeat(32) },
+      ...fields,
+    });
+    const stored = (id: string) =>
+      write({ outcome: "stored", documentId: id, sha256: id, failureReason: undefined });
+
+    test("keeps a row for each file stored under one item, and counts later attempts on them", async () => {
+      await legacyDocument(hex("a"), "uploaded");
+      await legacyDocument(hex("b"), "uploaded");
+      await store.recordCaptures([stored(hex("a"))]);
+      await store.recordCaptures([stored(hex("b"))]);
+      await store.recordCaptures([write({})]);
+      expect(await captureRows()).toEqual([
+        {
+          collection: "C1",
+          item_key: "k",
+          outcome: "stored",
+          document_id: hex("a"),
+          attempts: 2,
+          publishable: true,
+        },
+        {
+          collection: "C1",
+          item_key: "k",
+          outcome: "stored",
+          document_id: hex("b"),
+          attempts: 1,
+          publishable: true,
+        },
+      ]);
+    });
+
+    test("does not count a backfilled interruption of an item that also stored a file", async () => {
+      await legacyDocument(hex("a"), "uploaded");
+      await db`
+        INSERT INTO captures (source, collection, item_key, outcome, failure_reason, document_id,
+                              sha256, publishable)
+        VALUES ('commoncrawl', 'C1', 'k', 'stored', NULL, ${hex("a")}, ${hex("a")}, true),
+               ('commoncrawl', 'C1', 'k', 'interrupted', 'store_failed', NULL, NULL, true),
+               ('commoncrawl', 'C1', 'other', 'interrupted', 'store_failed', NULL, NULL, true)
+      `;
+      expect(await store.interruptedCount("commoncrawl", "C1")).toBe(1);
+      expect((await store.priorCaptures("commoncrawl", "C1", ["k"])).here.get("k")?.outcome).toBe(
+        "stored",
+      );
+    });
+
+    test("turns an item's unsettled row into its stored file's row", async () => {
+      await legacyDocument(hex("a"), "uploaded");
+      await store.recordCaptures([
+        write({ outcome: "interrupted", failureReason: "store_failed" }),
+      ]);
+      await store.recordCaptures([stored(hex("a"))]);
+      expect(await captureRows()).toEqual([
+        {
+          collection: "C1",
+          item_key: "k",
+          outcome: "stored",
+          document_id: hex("a"),
+          attempts: 2,
+          publishable: true,
+        },
+      ]);
+    });
+
+    test("lets two runs record the same items at once, keeping one row per item and every attempt", async () => {
+      const other = postgresCaptureStore(scratchUrl(), { max: 2 });
+      try {
+        await legacyDocument(hex("a"), "uploaded");
+        const keys = Array.from({ length: 10 }, (_, i) => `k${i}`);
+        await Promise.all([
+          ...keys.flatMap((itemKey) => [
+            store.recordCaptures([write({ itemKey })]),
+            other.recordCaptures([write({ itemKey, outcome: "interrupted" })]),
+          ]),
+          store.recordCaptures([{ ...stored(hex("a")), itemKey: "s" }]),
+          other.recordCaptures([write({ itemKey: "s" })]),
+        ]);
+        const found = rows(
+          "captures",
+          { item_key: text, n: integer, attempts: integer, settled: integer },
+          await db`
+            SELECT item_key, count(*)::int AS n, sum(attempts)::int AS attempts,
+                   count(*) FILTER (WHERE outcome = 'stored')::int AS settled
+            FROM captures GROUP BY item_key ORDER BY item_key
+          `,
+        );
+        expect(found).toEqual(
+          [...keys, "s"].sort().map((item_key) => ({
+            item_key,
+            n: 1,
+            attempts: 2,
+            settled: item_key === "s" ? 1 : 0,
+          })),
+        );
+      } finally {
+        await other.close();
+      }
+    });
+
+    test("finds a backfilled Common Crawl capture under the key the adapter enumerates", async () => {
+      const record = {
+        url: "https://a.example/1.docx",
+        mime: "application/msword",
+        status: "200",
+        digest: "A".repeat(32),
+        offset: 1,
+        length: 2,
+        filename: "f.warc.gz",
+      };
+      await db`
+        INSERT INTO captures (source, collection, item_key, source_url, outcome, publishable)
+        VALUES ('commoncrawl', 'CC-MAIN-2026-01', md5(${record.url}), ${record.url}, 'skipped', true)
+      `;
+      const candidate = candidateOf("CC-MAIN-2026-01", record);
+      const prior = await store.priorCaptures("commoncrawl", candidate.collection, [
+        candidate.itemKey,
+      ]);
+      expect(prior.here.get(candidate.itemKey)?.outcome).toBe("skipped");
+    });
+
+    test("keeps the source's locator, license and checksum, and Common Crawl's capture time", async () => {
+      await store.recordCaptures([
+        write({
+          locator: {
+            v: 1,
+            filename: "f.warc.gz",
+            offset: 1,
+            length: 2,
+            digest: "A".repeat(32),
+            timestamp: "20260102030405",
+          },
+          license: { id: null },
+          expected: { sizeBytes: 10, checksum: { algorithm: "md5", hex: "ab" } },
+          provenanceUrl: "https://a.example/record/1",
+        }),
+      ]);
+      const [row] = rows(
+        "capture",
+        {
+          captured_at: text,
+          license: text,
+          expected: text,
+          cdx_digest: text,
+          provenance_url: text,
+        },
+        await db`
+          SELECT to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS captured_at,
+                 license::text, expected::text, cdx_digest, provenance_url FROM captures
+        `,
+      );
+      expect(row).toEqual({
+        captured_at: "2026-01-02 03:04:05",
+        license: '{"id": null}',
+        expected: '{"checksum": {"hex": "ab", "algorithm": "md5"}, "sizeBytes": 10}',
+        cdx_digest: "A".repeat(32),
+        provenance_url: "https://a.example/record/1",
+      });
+    });
+
+    test("stores again a file a legacy row never stored, but never one removed, quarantined or retired", async () => {
+      const ids = {
+        failed: hex("1"),
+        crossCrawl: hex("2"),
+        removed: hex("3"),
+        quarantined: hex("4"),
+        retired: hex("5"),
+        legacyQuarantined: hex("6"),
+        unexplainedDuplicate: hex("7"),
+      };
+      await legacyDocument(ids.failed, "failed", "backfill: valid docx but not uploaded to R2");
+      await legacyDocument(ids.crossCrawl, "duplicate", "cross-crawl duplicate");
+      await legacyDocument(ids.removed, "removed");
+      await db`
+        INSERT INTO documents (id, source_url, crawl_id, status, quarantine_reason, served_sha256)
+        VALUES (${ids.quarantined}, 'https://q.example/1', 'C1', 'quarantined', 'stored_truncated', ${ids.quarantined})
+      `;
+      await legacyDocument(
+        ids.legacyQuarantined,
+        "failed",
+        "stored file is truncated: no end of central directory",
+      );
+      await legacyDocument(ids.unexplainedDuplicate, "duplicate");
+      await legacyDocument(hex("9"), "uploaded");
+      await db`
+        INSERT INTO documents (id, source_url, crawl_id, status, canonical_id, served_sha256)
+        VALUES (${ids.retired}, 'https://r.example/1', 'C1', 'retired', ${hex("9")}, ${ids.retired})
+      `;
+      const found: Record<string, boolean> = {};
+      const inserted: Record<string, boolean> = {};
+      for (const [kind, id] of Object.entries(ids)) {
+        found[kind] = (await store.findDocument(id)) !== null;
+        inserted[kind] = await store.insertDocument({
+          id,
+          source: "zenodo",
+          collection: "records",
+          sourceUrl: `https://zenodo.example/${kind}`,
+          sizeBytes: 5,
+        });
+      }
+      expect(found).toEqual({
+        failed: false,
+        crossCrawl: false,
+        removed: true,
+        quarantined: true,
+        retired: true,
+        legacyQuarantined: true,
+        unexplainedDuplicate: true,
+      });
+      expect(inserted).toEqual({
+        failed: true,
+        crossCrawl: true,
+        removed: false,
+        quarantined: false,
+        retired: false,
+        legacyQuarantined: false,
+        unexplainedDuplicate: false,
+      });
+      const revived = rows(
+        "revived",
+        { id: text, status: text, crawl_id: text, error_message: nullable(text) },
+        await db`
+          SELECT id, status, crawl_id, error_message FROM documents
+          WHERE id IN (${ids.failed}, ${ids.crossCrawl}) ORDER BY id
+        `,
+      );
+      expect(revived).toEqual([
+        { id: ids.failed, status: "uploaded", crawl_id: "zenodo/records", error_message: null },
+        { id: ids.crossCrawl, status: "uploaded", crawl_id: "zenodo/records", error_message: null },
+      ]);
+    });
+
+    test("finds a file served in place of another document's bytes as that document", async () => {
+      await legacyDocument(hex("a"), "uploaded");
+      await db`UPDATE documents SET served_sha256 = ${hex("b")} WHERE id = ${hex("a")}`;
+      await legacyDocument(hex("b"), "duplicate", `duplicate content of ${hex("a")}`);
+      expect(await store.findDocument(hex("b"))).toEqual({ id: hex("a") });
+      expect(await store.findDocument(hex("a"))).toEqual({ id: hex("a") });
+      await db`UPDATE documents SET status = 'failed' WHERE id = ${hex("a")}`;
+      expect(await store.findDocument(hex("b"))).toEqual({ id: hex("b") });
+    });
+
+    test("honors a takedown recorded only in documents, by content and by URL", async () => {
+      await legacyDocument(hex("a"), "removed");
+      await db`UPDATE documents SET served_sha256 = ${hex("b")} WHERE id = ${hex("a")}`;
+      expect(await store.removedContent(hex("a"))).toEqual({
+        match: "content",
+        reason: "Owner request",
+      });
+      expect(await store.removedContent(hex("b"))).toEqual({
+        match: "content",
+        reason: "Owner request",
+      });
+      const legacyUrl = `https://legacy.example/${hex("a").slice(0, 4)}.docx`;
+      const found = await store.removedItems("commoncrawl", [{ itemKey: "x", urls: [legacyUrl] }]);
+      expect(Object.fromEntries(found)).toEqual({ x: { match: "url", reason: "Owner request" } });
+    });
+
+    test("names the tables migration 025 adds when the database lacks them", async () => {
+      expect(await store.missingTables()).toEqual([]);
+      await db.unsafe("ALTER TABLE source_collections RENAME TO source_collections_gone");
+      try {
+        expect(await store.missingTables()).toEqual(["source_collections"]);
+      } finally {
+        await db.unsafe("ALTER TABLE source_collections_gone RENAME TO source_collections");
+      }
+    });
+
+    test("refuses to insert a document without a source URL", async () => {
+      await expect(
+        store.insertDocument({ id: hex("a"), source: "pmc", collection: "c1", sizeBytes: 1 }),
+      ).rejects.toThrow("needs a source URL");
+    });
+
+    test("reconnects after the database drops the connection", async () => {
+      const proxy = cuttableProxy(scratchUrl());
+      const flaky = postgresCaptureStore(proxy.url, { max: 1 });
+      try {
+        expect(await flaky.interruptedCount("pmc", "c1")).toBe(0);
+        proxy.cut();
+        const dropped = await flaky.interruptedCount("pmc", "c1").catch((err: unknown) => err);
+        expect(isTransientDbError(dropped)).toBe(true);
+        expect(await flaky.interruptedCount("pmc", "c1")).toBe(0);
+      } finally {
+        await flaky.close();
+        proxy.stop();
+      }
+    });
+  });
+});

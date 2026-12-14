@@ -476,6 +476,17 @@ export async function backfillCaptures(
   sql: SQL,
   { apply, batchSize, after = "", log }: BackfillOptions,
 ): Promise<BackfillResult> {
+  const [other] = rows(
+    "documents of other sources",
+    { id: text, crawl_id: text },
+    await sql`SELECT id, crawl_id FROM documents WHERE crawl_id LIKE '%/%' LIMIT 1`,
+  );
+  if (other) {
+    throw new Error(
+      `documents ${other.id} came from ${other.crawl_id}, not a Common Crawl crawl: ` +
+        "the backfill reads documents only from before corpus run stored any file",
+    );
+  }
   if (!apply) await shadowTables(sql);
   const result = emptyResult();
   let cursor = after;

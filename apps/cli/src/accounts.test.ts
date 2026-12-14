@@ -108,14 +108,14 @@ describe.skipIf(!url)("getDownloadAccounts", () => {
     `;
     await sql`
       INSERT INTO download_keys (prefix, key_hash, clerk_user_id, last_used_on, revoked_at)
-      VALUES ('00000000000a', ${"a".repeat(64)}, 'user_new', CURRENT_DATE, NULL),
-             ('00000000000b', ${"b".repeat(64)}, 'user_new', CURRENT_DATE - 40, NOW())
+      VALUES ('00000000000a', ${"a".repeat(64)}, 'user_new', (NOW() AT TIME ZONE 'UTC')::date, NULL),
+             ('00000000000b', ${"b".repeat(64)}, 'user_new', (NOW() AT TIME ZONE 'UTC')::date - 40, NOW())
     `;
     await sql`
       INSERT INTO download_key_usage (key_prefix, day, downloads)
-      VALUES ('00000000000a', CURRENT_DATE, 5),
-             ('00000000000a', CURRENT_DATE - 6, 3),
-             ('00000000000b', CURRENT_DATE - 40, 100)
+      VALUES ('00000000000a', (NOW() AT TIME ZONE 'UTC')::date, 5),
+             ('00000000000a', (NOW() AT TIME ZONE 'UTC')::date - 6, 3),
+             ('00000000000b', (NOW() AT TIME ZONE 'UTC')::date - 40, 100)
     `;
     const accounts = await db.getDownloadAccounts(7);
     expect(accounts.map((a) => a.email)).toEqual(["new@example.com", "old@example.com"]);

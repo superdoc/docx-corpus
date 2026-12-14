@@ -177,7 +177,8 @@ def get_unclassified_documents(
         with conn.cursor() as cur:
             cur.execute(
                 *unclassified_query(
-                    "id, source_url, original_filename, word_count, language, visibility",
+                    "id, source_url, original_filename, word_count, language, visibility,"
+                    " extracted_text_sha256",
                     languages,
                     limit,
                     min_words,
@@ -191,6 +192,7 @@ def get_unclassified_documents(
                     "word_count": r[3],
                     "language": r[4],
                     "visibility": r[5],
+                    "text_sha256": r[6],
                 }
                 for r in cur.fetchall()
             ]
@@ -270,7 +272,7 @@ def fetch_batch_texts(
     """Texts by document id and errors by document id: public documents' from
     their public URL, private documents' from private_store."""
     return fetch_by_visibility(
-        [(d["id"], d["visibility"]) for d in docs],
+        [(d["id"], d["visibility"], d.get("text_sha256")) for d in docs],
         max_chars,
         lambda ids, mc: fetch_texts(ids, max_chars=mc),
         private_store,
@@ -454,7 +456,7 @@ def run_modal(args):
     @app.function(
         image=inference_image, timeout=300, secrets=[db_secret, r2_secret], serialized=True
     )
-    def fetch_unclassified_ids(query: str, params: list) -> list[tuple[str, str]]:
+    def fetch_unclassified_ids(query: str, params: list) -> list[tuple[str, str, str | None]]:
         import os
 
         import psycopg2
@@ -465,10 +467,10 @@ def run_modal(args):
         try:
             with conn.cursor() as cur:
                 cur.execute(query, params)
-                docs = [(r[0], r[1]) for r in cur.fetchall()]
+                docs = [(r[0], r[1], r[2]) for r in cur.fetchall()]
         finally:
             conn.close()
-        if any(visibility == "private" for _, visibility in docs):
+        if any(visibility == "private" for _, visibility, _ in docs):
             # Fail before any worker writes a label if the secret is incomplete.
             stored_text.PrivateTextStore.from_env()
         return docs
@@ -482,7 +484,7 @@ def run_modal(args):
         serialized=True,
     )
     def classify_chunk(
-        docs: list[tuple[str, str]],
+        docs: list[tuple[str, str, str | None]],
         worker_id: int,
         total_workers: int,
         max_length: int,
@@ -501,11 +503,11 @@ def run_modal(args):
         import label_store
         import stored_text
 
-        visibility_of = dict(docs)
-        doc_ids = [did for did, _ in docs]
+        doc_of = {doc[0]: doc for doc in docs}
+        doc_ids = [did for did, _, _ in docs]
         private_store = (
             stored_text.PrivateTextStore.from_env(max_connections=50)
-            if "private" in visibility_of.values()
+            if any(visibility == "private" for _, visibility, _ in docs)
             else None
         )
 
@@ -588,7 +590,7 @@ def run_modal(args):
         for i in range(0, len(doc_ids), 100):
             batch = doc_ids[i : i + 100]
             texts, errs = stored_text.fetch_by_visibility(
-                [(did, visibility_of[did]) for did in batch],
+                [doc_of[did] for did in batch],
                 max_chars,
                 fetch_parallel,
                 private_store,
@@ -653,10 +655,12 @@ def run_modal(args):
 
     with app.run():
         print("Fetching unclassified document IDs...")
-        query, params = unclassified_query("id, visibility", languages, args.limit, args.min_words)
+        query, params = unclassified_query(
+            "id, visibility, extracted_text_sha256", languages, args.limit, args.min_words
+        )
         all_ids = fetch_unclassified_ids.remote(query=query, params=params)
         print(f"  Found {len(all_ids):,} documents to classify")
-        private_count = sum(1 for _, visibility in all_ids if visibility == "private")
+        private_count = sum(1 for _, visibility, _ in all_ids if visibility == "private")
         if private_count:
             print(f"  {private_count:,} of them private, read from R2")
         if not all_ids:

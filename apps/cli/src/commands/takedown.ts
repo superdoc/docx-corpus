@@ -4,6 +4,7 @@ import {
   createR2Storage,
   type DbClient,
   type KeyAges,
+  type KeyListing,
   loadDatabaseUrl,
   loadR2Config,
   MANIFEST_KEY,
@@ -15,7 +16,12 @@ import {
   withdraw,
   writeLine,
 } from "@docx-corpus/shared";
-import { everyDocumentKey, PRIVATE_PREFIX, publicUrl } from "@docx-corpus/shared/storage/keys";
+import {
+  everyDocumentKey,
+  keptExtractionPrefix,
+  PRIVATE_PREFIX,
+  publicUrl,
+} from "@docx-corpus/shared/storage/keys";
 import { parseFlags } from "../flags";
 
 const HELP = `
@@ -28,11 +34,11 @@ Usage
   corpus takedown --sweep [--delete]
 
 Marks the named documents removed and deletes their files from R2:
-documents/{id}.docx, extracted/{id}.txt, and extracted/{id}.json, and the same
-three under private/, where a document no source lets us publish is kept, for
-the document's id and for the corrected bytes served in its place, then
-rewrites manifest.txt so it no longer lists them. Without --delete it only
-prints what it would change.
+documents/{id}.docx, extracted/{id}.txt, and extracted/{id}.json, the same
+three under private/, where a document no source lets us publish is kept, and
+every extraction kept under private/extracted/{id}/, for the document's id and
+for the corrected bytes served in its place, then rewrites manifest.txt so it
+no longer lists them. Without --delete it only prints what it would change.
 
 The removals it records can make other documents private, such as another
 file from a removed URL that no other source lets us publish. It deletes their
@@ -63,7 +69,7 @@ anything from a removed URL or item. Rerunning a takedown is safe. Stop
 running scrapes before passing --delete: a scrape already past its removal
 check can store the file again after it is deleted.
 
---sweep deletes those six files for every document already marked removed,
+--sweep deletes those files for every document already marked removed,
 and for its corrected bytes unless an uploaded document still serves them, in
 case a run that was interrupted before cleaning up stored one again after its
 takedown. It changes no rows and is safe to rerun.
@@ -98,7 +104,7 @@ export interface TakedownDeps {
       "getTakedownPlan" | "markRemoved" | "previewRemoval" | "getRemovedFileIds" | "close"
     >
   >;
-  openStorage: () => Pick<Storage, "delete" | "copy"> & KeyAges;
+  openStorage: () => Pick<Storage, "delete" | "copy"> & KeyAges & KeyListing;
   publishManifest: () => Promise<number>;
   log: (line: string) => void;
 }
@@ -124,6 +130,25 @@ const defaultDeps: TakedownDeps = {
 const isServed = (key: string) => !key.startsWith(PRIVATE_PREFIX);
 const served = (keys: string[]) => keys.filter(isServed);
 const servedKeys = (ids: string[]) => served(ids.flatMap(everyDocumentKey));
+
+async function deleteKeptExtractions(
+  storage: Pick<Storage, "delete"> & KeyListing,
+  ids: readonly string[],
+): Promise<number> {
+  let deleted = 0;
+  for (const id of ids) {
+    const keys: string[] = [];
+    for await (const { key } of storage.list(keptExtractionPrefix(id))) keys.push(key);
+    for (const key of keys) await storage.delete(key);
+    deleted += keys.length;
+  }
+  return deleted;
+}
+
+const logKeptExtractions = (log: (line: string) => void, ids: readonly string[]) => {
+  log(`Kept extractions to delete, every file under (${ids.length}):`);
+  for (const id of ids) log(`  ${keptExtractionPrefix(id)}`);
+};
 
 const othersThan = (unpublished: UnpublishedDocument[], fileIds: string[]) => {
   const deleted = new Set(fileIds);
@@ -198,6 +223,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     for (const sha of removals.content) log(`  content  ${sha}`);
     log(`Files to delete if present (${keys.length}):`);
     for (const key of keys) log(`  ${key}`);
+    logKeptExtractions(log, plan.fileIds);
 
     if (!storage) {
       const ids = plan.rows.map((r) => r.id);
@@ -218,8 +244,10 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     );
     const unpublished = othersThan(marked.unpublished, plan.fileIds);
     let listed: number;
+    let deleted = keys.length;
     try {
       for (const key of keys) await storage.delete(key);
+      deleted += await deleteKeptExtractions(storage, plan.fileIds);
       for (const { id, stored } of unpublished) {
         await withdraw(id, storage, { keepPrivately: stored });
       }
@@ -230,7 +258,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     log("");
     log(
       `Marked ${marked.rows} rows removed, recorded ${marked.removals} new removals ` +
-        `and deleted ${keys.length} files.`,
+        `and deleted ${deleted} files.`,
     );
     const withdrawn = servedKeys(unpublished.map(({ id }) => id));
     if (unpublished.length > 0) {
@@ -250,16 +278,19 @@ async function sweep(apply: boolean, deps: TakedownDeps) {
   const storage = apply ? deps.openStorage() : null;
   const db = await deps.openDb();
   try {
-    const keys = (await db.getRemovedFileIds()).flatMap(everyDocumentKey);
+    const ids = await db.getRemovedFileIds();
+    const keys = ids.flatMap(everyDocumentKey);
     const { log } = deps;
     log(storage ? "Sweep" : "Sweep (dry run; pass --delete to apply)");
     log(`Files of removed documents to delete if present (${keys.length}):`);
     if (!storage) {
       for (const key of keys) log(`  ${key}`);
+      logKeptExtractions(log, ids);
       return;
     }
     for (const key of keys) await storage.delete(key);
-    log(`Deleted ${keys.length} files.`);
+    const kept = await deleteKeptExtractions(storage, ids);
+    log(`Deleted ${keys.length + kept} files.`);
     log("Purge these URLs from the CDN cache:");
     for (const key of served(keys)) log(`  ${publicUrl(key)}`);
   } finally {

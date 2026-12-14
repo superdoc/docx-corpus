@@ -10,11 +10,13 @@ const bytesOf = (content: Uint8Array | string): Uint8Array =>
 export function createMemoryStorage(): MemoryStorage {
   const objects = new Map<string, Uint8Array>();
   const modified = new Map<string, number>();
+  const etags = new Map<string, string>();
   let clock = 0;
   const put = (key: string, content: Uint8Array) => {
     clock = Math.max(Date.now(), clock + 1);
     objects.set(key, content);
     modified.set(key, clock);
+    etags.set(key, `"${new Bun.CryptoHasher("md5").update(content).digest("hex")}"`);
   };
   return {
     objects,
@@ -37,12 +39,14 @@ export function createMemoryStorage(): MemoryStorage {
     async delete(key) {
       objects.delete(key);
       modified.delete(key);
+      etags.delete(key);
     },
     modified: async (key) => modified.get(key) ?? null,
     async *list(prefix) {
       for (const key of [...objects.keys()].filter((k) => k.startsWith(prefix)).sort()) {
         const at = modified.get(key);
-        if (at !== undefined) yield { key, modified: at };
+        const etag = etags.get(key);
+        if (at !== undefined && etag !== undefined) yield { key, modified: at, etag };
       }
     },
   };

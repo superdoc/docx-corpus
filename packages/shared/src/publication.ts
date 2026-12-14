@@ -1,4 +1,4 @@
-import { type KeyCopy, PRIVATE_PREFIX, promotionCopies } from "./storage/keys";
+import { documentKeys, type KeyCopy, PRIVATE_PREFIX } from "./storage/keys";
 import type { KeyAges, Storage } from "./storage/types";
 
 export interface PublicationCheck {
@@ -129,7 +129,11 @@ export async function withdraw(
   storage: Pick<Storage, "copy" | "delete"> & KeyAges,
   { keepPrivately }: { keepPrivately: boolean },
 ): Promise<void> {
-  for (const { from: kept, to: published } of promotionCopies(id)) {
+  const keptKeys = documentKeys(id, "private");
+  const publishedKeys = documentKeys(id, "public");
+  for (const name of ["document", "text", "json"] as const) {
+    const kept = keptKeys[name];
+    const published = publishedKeys[name];
     if (keepPrivately) {
       const [publishedAt, keptAt] = await Promise.all([
         storage.modified(published),

@@ -28,9 +28,11 @@ Storage is auto-selected based on environment:
   - With R2 credentials: reads from r2://documents/, writes to r2://extracted/
   - Without R2 credentials: reads from ./corpus/documents/, writes to ./corpus/extracted/
 
-Each document's text and JSON go to extracted/{id}.txt and .json. A file kept
-privately, because its source does not let the corpus publish it, is read from
-private/documents/ and its text and JSON go to private/extracted/. The
+Each document's text and JSON are written to private/extracted/{id}/, named by
+their SHA-256, and recorded with the extraction, which names those two hashes.
+A public document's are then copied to extracted/{id}.txt and .json. A file
+kept privately, because its source does not let the corpus publish it, is read
+from private/documents/ and its text and JSON stay under private/. The
 extractions table records each document's latest extraction: the extractor's
 name and version, its counts, language and facets, or its error. The documents
 table keeps the counts, language and extractor of the last successful one. A
@@ -65,6 +67,17 @@ Options
                           failed with other versions, skips ones this version already
                           tried, and resumes where a stopped run left off. The name
                           must be the installed extractor's.
+  --unrecorded            Extract again, with the installed extractor, every private
+                          document whose last successful extraction recorded no file
+                          hashes because it ran before migration 034, in id order,
+                          instead of pending documents. A promotion publishes only
+                          the recorded text and JSON, so without this such a document
+                          becomes public with its DOCX alone.
+  --ids <id,...>          Extract again, with the installed extractor, the uploaded
+                          documents with these ids, whatever their extraction state,
+                          instead of pending documents. \`corpus publish --repair\`
+                          prints this command for every public document whose
+                          recorded text or JSON it cannot publish.
   --retry-errors <kind>   Re-extract documents that previously failed with an error
                           of this kind, instead of pending documents. With
                           --reextract, the documents whose extraction by that
@@ -77,7 +90,7 @@ Options
                                      private/documents/, or an earlier version
                                      recorded a read reset (ECONNRESET)
   --watch                 Run again 30 minutes after each run ends, until stopped.
-                          Cannot be combined with --retry-errors
+                          Cannot be combined with --retry-errors, --unrecorded or --ids
   --verbose, -v           Show detailed progress
   --help, -h              Show this help
 
@@ -101,6 +114,8 @@ Examples
   corpus extract --reextract docxir/1.1.0 --retry-errors timeout
   corpus extract --reextract docxir/1.1.0 --retry-errors storage
   corpus extract --reextract docxir/1.1.0 -w 16 --watch   # Keep up with new documents
+  corpus extract --unrecorded       # Record the files of private documents extracted before migration 034
+  corpus extract --ids <id>,<id>    # Extract these documents again
 `;
 
 export const WATCH_PAUSE_MS = 30 * 60_000;
@@ -187,6 +202,8 @@ export async function runExtract(args: string[]) {
     workers: { type: "string", short: "w" },
     "retry-errors": { type: "string" },
     reextract: { type: "string" },
+    unrecorded: { type: "boolean", default: false },
+    ids: { type: "string" },
     watch: { type: "boolean", default: false },
     verbose: { type: "boolean", short: "v", default: false },
   });
@@ -201,6 +218,18 @@ export async function runExtract(args: string[]) {
       `--reextract must name an extractor and version, such as docxir/1.1.0, got "${flags.reextract}"`,
     );
   }
+  const ids = documentIds(flags.ids);
+  const selection = [
+    ["--ids", ids !== undefined],
+    ["--unrecorded", flags.unrecorded],
+    ["--reextract", flags.reextract !== undefined],
+    ["--retry-errors", retryErrors !== undefined],
+    ["--watch", flags.watch],
+  ].flatMap(([flag, set]) => (set ? [flag] : []));
+  const [only] = selection;
+  if ((ids !== undefined || flags.unrecorded) && selection.length > 1) {
+    throw new ConfigError(`${only} cannot be combined with ${selection.slice(1).join(", ")}`);
+  }
   const { storage, location } = loadStorage();
   const db = await createDb(loadDatabaseUrl());
 
@@ -214,6 +243,8 @@ export async function runExtract(args: string[]) {
       4,
     retryErrors,
     reextract: flags.reextract,
+    ids,
+    unrecorded: flags.unrecorded,
   };
 
   writeLine("Text Extractor");
@@ -222,6 +253,8 @@ export async function runExtract(args: string[]) {
   writeLine(`Workers: ${config.workers}`);
   writeLine(`Batch:   ${config.limit ?? "all"}`);
   if (flags.reextract) writeLine(`Target:  ${flags.reextract}`);
+  if (ids) writeLine(`Target:  ${ids.length} given documents`);
+  if (flags.unrecorded) writeLine(`Target:  private documents whose extraction recorded no files`);
   if (retryErrors) writeLine(`Retry:   ${retryErrors} errors`);
   if (flags.watch)
     writeLine(`Watch:   runs again ${WATCH_PAUSE_MS / 60_000} minutes after each run`);
@@ -243,6 +276,16 @@ export async function runExtract(args: string[]) {
     await db.close();
   }
   if (code !== 0) process.exit(code);
+}
+
+export function documentIds(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  const ids = value.split(",").map((id) => id.trim());
+  const bad = ids.find((id) => !/^[0-9a-f]{64}$/.test(id));
+  if (bad !== undefined) {
+    throw new ConfigError(`--ids takes document ids, 64 lowercase hex characters, got "${bad}"`);
+  }
+  return ids;
 }
 
 export function retryKind(value: string | undefined): RetryKind | undefined {

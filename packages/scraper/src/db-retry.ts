@@ -59,5 +59,6 @@ export function guardPromotions(
       guard.run(() => promotions.pendingPromotions(limit, after)),
     promoteDocument: (id) => guard.run(() => promotions.promoteDocument(id)),
     isPublic: (id) => promotions.isPublic(id),
+    committedExtraction: (id) => guard.run(() => promotions.committedExtraction(id)),
   };
 }

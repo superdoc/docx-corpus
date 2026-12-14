@@ -23,8 +23,10 @@ DENIED = "c" * 64
 GONE = "d" * 64
 EMPTY = "e" * 64
 PUBLISHED = "a" * 64
+RECORDED = "1" * 64
 
 OBJECTS = {
+    f"/corpus/private/extracted/{PRIVATE}/{RECORDED}.txt": b"Recorded text",
     f"/corpus/private/extracted/{PRIVATE}.txt": b"Private text",
     f"/corpus/private/extracted/{EMPTY}.txt": b"",
     f"/corpus/extracted/{GONE}.txt": b"Public text",
@@ -87,30 +89,35 @@ class PrivateTextStoreTests(unittest.TestCase):
     def paths(self):
         return [path for _, path, _ in FakeS3.requests]
 
-    def test_reads_the_private_extracted_text(self):
-        self.assertEqual(self.store.read_text(PRIVATE, 7), "Private")
+    def test_reads_the_text_the_database_recorded(self):
+        self.assertEqual(self.store.read_text(PRIVATE, RECORDED, 8), "Recorded")
+        self.assertEqual(self.paths(), [f"/corpus/private/extracted/{PRIVATE}/{RECORDED}.txt"])
+
+    def test_reads_the_text_of_a_document_extracted_before_its_hash_was_recorded(self):
+        self.assertEqual(self.store.read_text(PRIVATE, None, 7), "Private")
         self.assertEqual(self.paths(), [f"/corpus/private/extracted/{PRIVATE}.txt"])
 
     def test_never_reads_the_public_key_even_when_it_has_text(self):
         with self.assertRaises(stored_text.TextNotFound) as missing:
-            self.store.read_text(GONE, 2000)
+            self.store.read_text(GONE, None, 2000)
         self.assertEqual(str(missing.exception), f"no text at private/extracted/{GONE}.txt")
         self.assertEqual(self.paths(), [f"/corpus/private/extracted/{GONE}.txt"])
 
     def test_a_failure_other_than_a_missing_key_is_raised_as_it_is(self):
         with self.assertRaisesRegex(Exception, "AccessDenied"):
-            self.store.read_text(DENIED, 2000)
+            self.store.read_text(DENIED, None, 2000)
 
     def test_fetch_texts_reports_each_failure_and_empty_text(self):
-        texts, errors = self.store.fetch_texts([PRIVATE, GONE, EMPTY, DENIED], 7)
-        self.assertEqual(texts, {PRIVATE: "Private"})
+        docs = [(PRIVATE, RECORDED), (GONE, RECORDED), (EMPTY, None), (DENIED, None)]
+        texts, errors = self.store.fetch_texts(docs, 8)
+        self.assertEqual(texts, {PRIVATE: "Recorded"})
         self.assertEqual(sorted(errors), sorted([GONE, EMPTY, DENIED]))
         self.assertIn("TextNotFound", errors[GONE])
         self.assertEqual(errors[EMPTY], "extracted text is empty")
         self.assertIn("AccessDenied", errors[DENIED])
 
     def test_every_request_is_a_signed_get_under_private(self):
-        self.store.fetch_texts([PRIVATE, GONE, EMPTY, DENIED, PUBLISHED])
+        self.store.fetch_texts([(d, None) for d in [PRIVATE, GONE, EMPTY, DENIED, PUBLISHED]])
         self.assertEqual(len(FakeS3.requests), 5)
         for method, path, signed in FakeS3.requests:
             self.assertEqual((method, signed), ("GET", True))
@@ -123,9 +130,9 @@ class FetchByVisibilityTests(unittest.TestCase):
             super().__init__(None, "corpus")
             self.asked = []
 
-        def fetch_texts(self, doc_ids, max_chars=2000, max_workers=20):
-            self.asked.extend(doc_ids)
-            return {d: "private" for d in doc_ids}, {}
+        def fetch_texts(self, docs, max_chars=2000, max_workers=20):
+            self.asked.extend(docs)
+            return {d: "private" for d, _ in docs}, {}
 
     def test_private_ids_go_only_to_the_store_and_the_rest_only_to_the_public_fetch(self):
         asked_public = []
@@ -135,21 +142,36 @@ class FetchByVisibilityTests(unittest.TestCase):
             return {d: "public" for d in ids}, {}
 
         store = self.Store()
-        docs = [("p1", "public"), ("s1", "private"), ("p2", "public"), ("s2", "private")]
+        docs = [
+            ("p1", "public", RECORDED),
+            ("s1", "private", RECORDED),
+            ("p2", "public", None),
+            ("s2", "private", None),
+        ]
         texts, errors = stored_text.fetch_by_visibility(docs, 10, fetch_public, store)
         self.assertEqual(asked_public, ["p1", "p2"])
-        self.assertEqual(store.asked, ["s1", "s2"])
+        self.assertEqual(store.asked, [("s1", RECORDED), ("s2", None)])
         self.assertEqual(texts, {"p1": "public", "p2": "public", "s1": "private", "s2": "private"})
         self.assertEqual(errors, {})
 
     def test_private_ids_without_a_store_are_refused_not_dropped(self):
         with self.assertRaisesRegex(ValueError, "PrivateTextStore"):
-            stored_text.fetch_by_visibility([("s1", "private")], 10, lambda ids, mc: ({}, {}), None)
+            stored_text.fetch_by_visibility(
+                [("s1", "private", None)], 10, lambda ids, mc: ({}, {}), None
+            )
 
 
 class KeyTests(unittest.TestCase):
-    def test_the_key_matches_document_keys_for_a_private_document(self):
-        self.assertEqual(stored_text.private_text_key(PRIVATE), f"private/extracted/{PRIVATE}.txt")
+    def test_the_key_matches_kept_extraction_keys_for_a_recorded_text(self):
+        self.assertEqual(
+            stored_text.private_text_key(PRIVATE, RECORDED),
+            f"private/extracted/{PRIVATE}/{RECORDED}.txt",
+        )
+
+    def test_the_key_matches_document_keys_for_a_text_with_no_recorded_hash(self):
+        self.assertEqual(
+            stored_text.private_text_key(PRIVATE, None), f"private/extracted/{PRIVATE}.txt"
+        )
 
 
 class FromEnvTests(unittest.TestCase):

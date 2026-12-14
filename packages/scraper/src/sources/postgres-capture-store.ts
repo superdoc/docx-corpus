@@ -494,6 +494,21 @@ export function postgresCaptureStore(
       );
     },
 
+    async committedExtraction(id) {
+      const [document] = rows(
+        "committed extraction",
+        { text_sha256: nullable(text), json_sha256: nullable(text) },
+        await onPool(
+          (db) => db`
+            SELECT extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
+            FROM documents WHERE id = ${id}
+          `,
+        ),
+      );
+      if (!document?.text_sha256 || !document.json_sha256) return null;
+      return { text: document.text_sha256, json: document.json_sha256 };
+    },
+
     async interruptedCount(source, collection) {
       const [row] = rows(
         "interrupted count",

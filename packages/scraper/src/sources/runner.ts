@@ -103,7 +103,7 @@ export class PublicationFailed extends Error {
 
 interface Publisher {
   storage: SourceStorage;
-  promotions: Pick<DocumentPromotions, "isPublic">;
+  promotions: Pick<DocumentPromotions, "isPublic" | "committedExtraction">;
   storeGuard: RetryGuard;
   retry?: Partial<PublicationRetry>;
 }
@@ -115,7 +115,8 @@ async function publishKept(
   for (const [i, id] of ids.entries()) {
     let state: PublicationState;
     try {
-      ({ state } = await publish(id, promotionCopies(id), {
+      const extraction = await promotions.committedExtraction(id);
+      ({ state } = await publish(id, promotionCopies(id, extraction), {
         db: promotions,
         storage: {
           copy: (from, to) => storeGuard.run(() => storage.copy(from, to)),

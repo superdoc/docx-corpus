@@ -4,6 +4,7 @@ import { STORED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
+import type { ExtractionHashes } from "./storage/keys";
 
 const DOCUMENT_STATUSES = [
   "uploaded",
@@ -281,6 +282,8 @@ export interface SuccessfulExtraction {
   language_confidence: number | null;
   facets: ExtractionFacets;
   doc_props: Record<string, string> | null;
+  text_sha256: string;
+  json_sha256: string;
 }
 
 export interface FailedExtraction {
@@ -290,10 +293,13 @@ export interface FailedExtraction {
   error: string;
 }
 
-export interface ExtractionTarget {
-  extractor: string;
-  errorPatterns?: readonly string[];
-}
+export type ExtractionTarget =
+  | { extractor: string; errorPatterns?: readonly string[] }
+  | { unrecorded: true }
+  | { ids: readonly string[] };
+
+const UNRECORDED_PRIVATE = `${STORED} AND visibility = 'private'
+  AND extracted_at IS NOT NULL AND extracted_text_sha256 IS NULL`;
 
 export interface SourceItem {
   source: string;
@@ -404,6 +410,7 @@ export interface DbClient {
   getRemovedFileIds(): Promise<string[]>;
   isPublic(id: string): Promise<boolean>;
   publicationStates(fileIds: readonly string[]): Promise<Map<string, FileState>>;
+  committedExtractions(ids: readonly string[]): Promise<Map<string, ExtractionHashes>>;
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
   checkExtraction(
@@ -887,6 +894,21 @@ export async function createDb(
       return new Map(found.map((row) => [row.id, row.state]));
     },
 
+    async committedExtractions(ids) {
+      const found = rows(
+        "committedExtractions",
+        { id: text, text_sha256: text, json_sha256: text },
+        await sql`
+          SELECT id, extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
+          FROM documents
+          WHERE id = ANY(${sql.array([...ids], "TEXT")}) AND extracted_text_sha256 IS NOT NULL
+        `,
+      );
+      return new Map(
+        found.map((row) => [row.id, { text: row.text_sha256, json: row.json_sha256 }]),
+      );
+    },
+
     async getRemovedFileIds() {
       const removed = rows(
         "getRemovedFileIds",
@@ -954,7 +976,9 @@ export async function createDb(
             language = ${e.language ?? UNKNOWN_LANGUAGE},
             language_confidence = ${e.language_confidence ?? 0},
             extractor = ${e.extractor},
-            extraction_error = NULL
+            extraction_error = NULL,
+            extracted_text_sha256 = ${e.text_sha256},
+            extracted_json_sha256 = ${e.json_sha256}
           WHERE id = ${e.document_id}
         `;
         return true;
@@ -1005,7 +1029,22 @@ export async function createDb(
       });
     },
 
-    async countExtractionTargets({ extractor, errorPatterns }) {
+    async countExtractionTargets(target) {
+      if ("ids" in target || "unrecorded" in target) {
+        const [found] = rows(
+          "countExtractionTargets",
+          { count: integer },
+          "ids" in target
+            ? await sql`
+                SELECT COUNT(*)::int AS count FROM documents
+                WHERE ${sql.unsafe(STORED)} AND id = ANY(${sql.array([...target.ids], "TEXT")})
+              `
+            : await sql`SELECT COUNT(*)::int AS count FROM documents WHERE ${sql.unsafe(UNRECORDED_PRIVATE)}`,
+        );
+        if (!found) throw new Error("Extraction target count returned no row");
+        return found.count;
+      }
+      const { extractor, errorPatterns } = target;
       const [row] = rows(
         "countExtractionTargets",
         { count: integer },
@@ -1026,7 +1065,28 @@ export async function createDb(
       return row.count;
     },
 
-    async getExtractionTargets({ extractor, errorPatterns }, after, limit) {
+    async getExtractionTargets(target, after, limit) {
+      if ("ids" in target || "unrecorded" in target) {
+        return rows(
+          "getExtractionTargets",
+          { id: text },
+          "ids" in target
+            ? await sql`
+                SELECT id FROM documents
+                WHERE ${sql.unsafe(STORED)} AND id = ANY(${sql.array([...target.ids], "TEXT")})
+                  AND id > ${after}
+                ORDER BY id
+                LIMIT ${limit}
+              `
+            : await sql`
+                SELECT id FROM documents
+                WHERE ${sql.unsafe(UNRECORDED_PRIVATE)} AND id > ${after}
+                ORDER BY id
+                LIMIT ${limit}
+              `,
+        );
+      }
+      const { extractor, errorPatterns } = target;
       return rows(
         "getExtractionTargets",
         { id: text },

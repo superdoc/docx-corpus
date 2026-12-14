@@ -55,17 +55,33 @@ function shouldFetch(here: PriorCapture | undefined, retryFailed: boolean): bool
   return here.outcome === "interrupted" || (retryFailed && here.retryable);
 }
 
-async function pooled<T, R>(items: readonly T[], size: number, work: (item: T) => Promise<R>) {
+interface Pooled<R> {
+  results: R[];
+  errors: unknown[];
+}
+
+async function pooled<T, R>(
+  items: readonly T[],
+  size: number,
+  stopped: () => boolean,
+  work: (item: T) => Promise<R>,
+): Promise<Pooled<R>> {
   const results: R[] = [];
+  const errors: unknown[] = [];
   let next = 0;
-  const lanes = Array.from({ length: Math.max(1, Math.min(size, items.length)) }, async () => {
-    for (let at = next++; at < items.length; at = next++) {
-      const item = items[at];
-      if (item !== undefined) results[at] = await work(item);
+  const lane = async () => {
+    while (errors.length === 0 && !stopped() && next < items.length) {
+      const item = items[next++];
+      if (item === undefined) continue;
+      try {
+        results.push(await work(item));
+      } catch (err) {
+        errors.push(err);
+      }
     }
-  });
-  await Promise.all(lanes);
-  return results;
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(size, items.length)) }, lane));
+  return { results, errors };
 }
 
 async function collectionRun<L extends Locator>(
@@ -97,7 +113,6 @@ async function collectionRun<L extends Locator>(
   });
 
   const fetcher = adapter.open(ctx);
-  await fetcher.preflight?.();
 
   const settle = async (candidate: Candidate<L>, outcome: FetchOutcome): Promise<CaptureWrite> => {
     const row = base(candidate);
@@ -168,6 +183,7 @@ async function collectionRun<L extends Locator>(
   };
 
   try {
+    await fetcher.preflight?.();
     for await (const page of adapter.enumerate(
       collection,
       sameVersion ? state.cursor : null,
@@ -207,15 +223,25 @@ async function collectionRun<L extends Locator>(
           writes.push({ ...base(candidate), outcome: "removed", detail: removal.reason });
         return removal === undefined;
       });
-      writes.push(
-        ...(await pooled(fetchable, fetcher.concurrency, async (candidate) =>
-          settle(candidate, await fetcher.fetch(candidate, ctx.signal)),
-        )),
+      const { results, errors } = await pooled(
+        fetchable,
+        fetcher.concurrency,
+        () => ctx.signal.aborted,
+        async (candidate) => settle(candidate, await fetcher.fetch(candidate, ctx.signal)),
       );
+      writes.push(...results);
       await store.recordCaptures(writes);
+      if (errors.length > 0) throw errors[0];
       writes.forEach(count);
-      await store.saveCursor(adapter.id, collection, version, page.cursor);
-      if (ctx.signal.aborted) return { collection, status: "stopped", tally };
+      const aborted = ctx.signal.aborted;
+      const finished =
+        results.length === fetchable.length && !results.some((w) => w.outcome === "interrupted");
+      if (!aborted || finished) {
+        await store.saveCursor(adapter.id, collection, version, page.cursor);
+      }
+      if (aborted && !(finished && page.cursor === null)) {
+        return { collection, status: "stopped", tally };
+      }
     }
   } finally {
     fetcher.stop?.();

@@ -171,8 +171,32 @@ async function recordDocx(
   filename: string,
 ): Promise<boolean> {
   const hash = fetched.sha256;
+  const interrupt = (failure: string, err: unknown) =>
+    db.recordOutcome({
+      id: `${INTERRUPTED_PREFIX}${scopedId}`,
+      source_url: record.url,
+      crawl_id: crawlId,
+      original_filename: filename,
+      file_size_bytes: fetched.sizeBytes,
+      status: "failed",
+      error_message: `${failure}: ${err instanceof Error ? err.message : String(err)}`,
+      is_valid_docx: true,
+    });
 
-  const removed = await db.findRemoved(hash, record.url);
+  let removed: Awaited<ReturnType<ProcessContext["db"]["findRemoved"]>>;
+  let existing: Awaited<ReturnType<ProcessContext["db"]["getDocument"]>> = null;
+  try {
+    removed = await db.findRemoved(hash, record.url);
+    if (!removed) existing = await db.getDocument(hash);
+  } catch (err) {
+    if (!isTransientDbError(err)) throw err;
+    await fetched.discard().catch(() => {});
+    await interrupt("Recording upload failed", err);
+    stats.failed++;
+    stats.retryable++;
+    return false;
+  }
+
   if (removed) {
     await fetched.discard();
     await db.recordOutcome({
@@ -192,7 +216,6 @@ async function recordDocx(
     return true;
   }
 
-  const existing = await db.getDocument(hash);
   if (existing && (existing.id !== hash || existing.source_url !== record.url)) {
     await fetched.discard();
     await db.recordOutcome({
@@ -227,23 +250,21 @@ async function recordDocx(
     if (failure === "R2 upload failed" && isAuthError(err)) {
       throw r2AuthError(err, `the upload of ${hash}`);
     }
-    await db.recordOutcome({
-      id: `${INTERRUPTED_PREFIX}${scopedId}`,
-      source_url: record.url,
-      crawl_id: crawlId,
-      original_filename: filename,
-      file_size_bytes: fetched.sizeBytes,
-      status: "failed",
-      error_message: `${failure}: ${err instanceof Error ? err.message : String(err)}`,
-      is_valid_docx: true,
-    });
-    if (failure === "R2 upload failed" && storeGuard && isTransientStoreError(err)) {
+    const storeFailed =
+      failure === "R2 upload failed" && storeGuard !== undefined && isTransientStoreError(err);
+    const recordFailed = failure === "Recording upload failed" && isTransientDbError(err);
+    try {
+      await interrupt(failure, err);
+    } catch (recordErr) {
+      throw storeFailed || recordFailed ? recordErr : err;
+    }
+    if (storeFailed) {
       await fetched.discard().catch(() => {});
       stats.failed++;
       stats.retryable++;
       return false;
     }
-    if (failure === "Recording upload failed" && isTransientDbError(err)) {
+    if (recordFailed) {
       stats.failed++;
       stats.retryable++;
       return false;

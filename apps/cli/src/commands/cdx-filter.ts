@@ -43,8 +43,10 @@ for a complete crawl. Each invocation waits for its shard to finish, so
 --concurrency is the number of Lambdas running at once. A shard that
 fails is retried, then reported; re-run the same command to resume.
 
-Only shards written by the current filter version count. Shards an
-older version wrote stay in R2 but are filtered again.
+Shards written by the current filter version or the one before it count,
+since the current version only drops records the one before it kept;
+readers drop those records as they read. Shards an older version wrote
+stay in R2 but are filtered again.
 
 Options
   --crawl <id>      Filter a specific crawl (e.g. CC-MAIN-2026-08)

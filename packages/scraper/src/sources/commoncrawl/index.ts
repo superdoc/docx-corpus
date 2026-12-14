@@ -12,7 +12,7 @@ import {
   r2CrawlDeps,
 } from "../../commoncrawl/crawls";
 import { getAllCrawlIds } from "../../commoncrawl/index";
-import { fetchWarcRecord, HttpError } from "../../commoncrawl/warc";
+import { type FetchOptions, fetchWarcRecord, HttpError } from "../../commoncrawl/warc";
 import { createRateLimiter } from "../../rate-limiter";
 import { type FetchedRecord, httpsSource, SourceError } from "../../source";
 import {
@@ -137,7 +137,12 @@ function failureOf(err: unknown): FetchOutcome {
   if (err instanceof HttpError) {
     return { kind: "failed", reason: reasonForHttpStatus(err.status), detail };
   }
-  return { kind: "failed", reason: failureReasonOf(detail, false), detail };
+  const reason = failureReasonOf(detail, null);
+  return {
+    kind: "failed",
+    reason: reason === "legacy_unclassified_valid" ? "warc_network" : reason,
+    detail,
+  };
 }
 
 function outcomeOf(fetched: FetchedRecord): FetchOutcome {
@@ -168,12 +173,14 @@ export interface CommonCrawlOptions {
   deps?: CommonCrawlDeps;
   concurrency?: number;
   rps?: { initial: number; min: number; max: number };
+  warc?: Pick<FetchOptions, "maxRetries" | "slowDownBudgetMs" | "sleep">;
 }
 
 export function commonCrawlAdapter({
   deps = COMMON_CRAWL_DEPS,
   concurrency = 1,
   rps = { initial: 2, min: 1, max: 5 },
+  warc = {},
 }: CommonCrawlOptions = {}): SourceAdapter<CcLocator> {
   return {
     id: "commoncrawl",
@@ -198,9 +205,8 @@ export function commonCrawlAdapter({
     async *enumerate(crawlId, cursor, ctx) {
       const r2 = requireR2(ctx);
       const shards = (await deps.listShards(r2, crawlId)).sort();
-      const start = cursor === null ? 0 : shards.indexOf(cursor);
-      if (start === -1) throw new Error(`${crawlId} has no filtered shard ${cursor ?? ""}`);
-      for (let at = start; at < shards.length; at++) {
+      const start = cursor === null ? 0 : shards.findIndex((key) => key >= cursor);
+      for (let at = start === -1 ? shards.length : start; at < shards.length; at++) {
         const key = shards[at];
         if (key === undefined) break;
         const seen = new Set<string>();
@@ -223,7 +229,12 @@ export function commonCrawlAdapter({
         maxRps: rps.max,
       });
       const source = httpsSource(ctx.storage, concurrency, (record, options) =>
-        fetchWarcRecord(record, { ...options, fetch: ctx.http, userAgent: ctx.userAgent }),
+        fetchWarcRecord(record, {
+          ...warc,
+          ...options,
+          fetch: ctx.http,
+          userAgent: ctx.userAgent,
+        }),
       );
       return {
         concurrency: source.concurrency,
@@ -237,7 +248,6 @@ export function commonCrawlAdapter({
               }),
             );
           } catch (err) {
-            if (ctx.signal.aborted) throw err;
             return failureOf(err);
           }
         },

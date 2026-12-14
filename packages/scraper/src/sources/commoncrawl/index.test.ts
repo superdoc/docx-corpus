@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { failureReasonOf } from "@docx-corpus/shared/failure-reasons";
+import { FAILURE_REASONS, failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import type { CdxRecord } from "../../commoncrawl/cdx-filter-protocol";
 import { fetchWarcRecord } from "../../commoncrawl/warc";
 import { httpsSource } from "../../source";
@@ -7,7 +7,7 @@ import { docxBytes } from "../../test-zip";
 import { warcRecord } from "../../warc/test-record";
 import { createSourceContext } from "../context";
 import { describeSourceContract } from "../contract";
-import { defineSource, type Http } from "../types";
+import { defineSource, type FetchOutcome, type Http, SourceHalt } from "../types";
 import { candidateOf, commonCrawlAdapter, type CommonCrawlDeps } from "./index";
 
 const R2 = { accountId: "a", accessKeyId: "k", secretAccessKey: "s", bucket: "b" };
@@ -18,6 +18,7 @@ const BODIES: Record<string, Uint8Array | number> = {
   "other.warc.gz": docxBytes("other"),
   "notzip.warc.gz": new TextEncoder().encode("<html>not a docx</html>".repeat(10)),
   "missing.warc.gz": 404,
+  "forbidden.warc.gz": 403,
 };
 
 const cdx = (url: string, filename: string): CdxRecord => ({
@@ -60,15 +61,35 @@ const deps: CommonCrawlDeps = {
 };
 
 const http: Http = async (url) => {
-  const body = BODIES[url.split("/").pop() ?? ""];
+  const name = url.split("/").pop() ?? "";
+  if (name === "reset.warc.gz") throw new TypeError("fetch failed");
+  const body = BODIES[name];
   if (body === undefined || typeof body === "number")
     return new Response(null, { status: body ?? 404 });
   const warc = warcRecord("HTTP/1.1 200 OK\r\n\r\n", body);
   return new Response(new Uint8Array(Bun.gzipSync(new Uint8Array(warc))), { status: 206 });
 };
 
-const context = () =>
-  createSourceContext({ http, r2: R2, env: {}, storage: { writeIfNotExists: async () => true } });
+const context = (signal?: AbortSignal) =>
+  createSourceContext({
+    http,
+    r2: R2,
+    env: {},
+    storage: { writeIfNotExists: async () => true },
+    ...(signal === undefined ? {} : { signal }),
+  });
+
+const keysFrom = async (cursor: string | null, listShards: CommonCrawlDeps["listShards"]) => {
+  const adapter = commonCrawlAdapter({ deps: { ...deps, listShards } });
+  const pages: (string | null)[] = [];
+  for await (const page of adapter.enumerate(CRAWL, cursor, context())) pages.push(page.cursor);
+  return pages;
+};
+
+const fetchOne = (url: string, filename: string, signal?: AbortSignal): Promise<FetchOutcome> =>
+  commonCrawlAdapter({ deps, warc: { maxRetries: 1, slowDownBudgetMs: 0, sleep: async () => {} } })
+    .open(context(signal))
+    .fetch(candidateOf(CRAWL, cdx(url, filename)), new AbortController().signal);
 
 describe("the Common Crawl adapter", () => {
   describeSourceContract(defineSource(commonCrawlAdapter({ deps })), () => ({
@@ -125,7 +146,7 @@ describe("the Common Crawl adapter", () => {
         )
         .catch(
           (err: unknown) =>
-            `failed ${failureReasonOf(String(err instanceof Error ? err.message : err), false)}`,
+            `failed ${failureReasonOf(String(err instanceof Error ? err.message : err), null)}`,
         );
       const outcome = await fetcher.fetch(candidateOf(CRAWL, record), new AbortController().signal);
       const after =
@@ -136,5 +157,32 @@ describe("the Common Crawl adapter", () => {
             : `${outcome.kind} ${outcome.reason}`;
       expect(after).toBe(before);
     }
+  });
+
+  test("resumes at the first shard at or after the cursor, even once that shard is gone", async () => {
+    const without = async () => ["cdx-00002.jsonl", "cdx-00000.jsonl"];
+    expect(await keysFrom("cdx-00001.jsonl", without)).toEqual([null]);
+    expect(await keysFrom("cdx-00001.jsonl", deps.listShards)).toEqual(["cdx-00002.jsonl", null]);
+    expect(await keysFrom("cdx-00003.jsonl", deps.listShards)).toEqual([]);
+  });
+
+  test("leaves a dropped connection retryable, as the scrape counts it", async () => {
+    const outcome = await fetchOne("https://a.example/5.docx", "reset.warc.gz");
+    expect(outcome).toEqual({ kind: "failed", reason: "warc_network", detail: "fetch failed" });
+    expect(FAILURE_REASONS.warc_network.retryable).toBe(true);
+    expect(FAILURE_REASONS[failureReasonOf("fetch failed", null)].retryable).toBe(true);
+  });
+
+  test("still records a failed record once the run is stopping", async () => {
+    const stopping = new AbortController();
+    stopping.abort();
+    const outcome = await fetchOne("https://a.example/3.docx", "missing.warc.gz", stopping.signal);
+    expect(outcome).toMatchObject({ kind: "failed", reason: "warc_not_found" });
+  });
+
+  test("halts the run when Common Crawl keeps refusing requests", async () => {
+    await expect(fetchOne("https://a.example/6.docx", "forbidden.warc.gz")).rejects.toBeInstanceOf(
+      SourceHalt,
+    );
   });
 });

@@ -1,6 +1,6 @@
-import { isLostConnection } from "@docx-corpus/shared";
+import { isLostConnection, NEVER_STORED } from "@docx-corpus/shared";
 import { STORED } from "@docx-corpus/shared/document-sets";
-import { isFailureReason, QUARANTINE_MESSAGES } from "@docx-corpus/shared/failure-reasons";
+import { isFailureReason } from "@docx-corpus/shared/failure-reasons";
 import { type Column, integer, nullable, oneOf, rows, text } from "@docx-corpus/shared/rows";
 import { VISIBILITIES } from "@docx-corpus/shared/storage/keys";
 import { SQL } from "bun";
@@ -40,7 +40,6 @@ interface CapturePlan {
   attempts: string[];
 }
 
-const CROSS_CRAWL = "cross-crawl duplicate";
 const DRAIN_SECONDS = 30;
 const CDX_TIMESTAMP = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/;
 
@@ -153,17 +152,6 @@ UPDATE captures c SET
 FROM ${RECORDSET}
 WHERE c.id = w.id
 `;
-
-const quoted = (values: readonly string[]) =>
-  values.map((v) => `'${v.replaceAll("'", "''")}'`).join(", ");
-
-const REVIVABLE = `(
-  (documents.status = 'failed' AND documents.quarantine_reason IS NULL
-   AND (documents.error_message IS NULL
-        OR documents.error_message NOT IN (${quoted(Object.values(QUARANTINE_MESSAGES))})))
-  OR (documents.status = 'duplicate'
-      AND documents.error_message IS NOT DISTINCT FROM ${quoted([CROSS_CRAWL])})
-)`;
 
 function crawlIdOf(source: string, collection: string): string {
   return source === "commoncrawl" ? collection : `${source}/${collection}`;
@@ -384,7 +372,7 @@ export function postgresCaptureStore(
                SELECT id, 0 AS rank FROM documents
                WHERE served_sha256 = $1 AND id <> $1 AND ${STORED}
                UNION ALL
-               SELECT id, 1 FROM documents WHERE id = $1 AND NOT ${REVIVABLE}
+               SELECT id, 1 FROM documents WHERE id = $1 AND NOT ${NEVER_STORED}
              ) found
              ORDER BY rank, id
              LIMIT 1`,
@@ -411,7 +399,7 @@ export function postgresCaptureStore(
              file_size_bytes = EXCLUDED.file_size_bytes, status = 'uploaded', error_message = NULL,
              is_valid_docx = true, downloaded_at = NOW(), uploaded_at = NOW(),
              served_sha256 = EXCLUDED.served_sha256, visibility = EXCLUDED.visibility
-           WHERE ${REVIVABLE}
+           WHERE ${NEVER_STORED}
            RETURNING id`,
           [
             document.id,

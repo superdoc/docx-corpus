@@ -290,7 +290,10 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     expect(await captures()).toEqual([`C1 failed ${URL_A}`]);
   });
 
-  describe("a valid file a legacy backfill recorded as failed and never stored", () => {
+  describe.each([
+    ["failed", "backfill: valid docx but not uploaded to R2"],
+    ["duplicate", "cross-crawl duplicate"],
+  ])("a valid file a legacy row recorded as %s (%s) and never stored", (status, message) => {
     let hash: string;
 
     beforeEach(async () => {
@@ -298,7 +301,7 @@ describe.skipIf(!url)("processRecord outcomes", () => {
       stored.length = 0;
       await sql`
         INSERT INTO documents (id, source_url, crawl_id, status, error_message, is_valid_docx, served_sha256)
-        VALUES (${hash}, ${URL_A}, 'C0', 'failed', 'backfill: valid docx but not uploaded to R2', true, ${hash})
+        VALUES (${hash}, ${URL_A}, 'C0', ${status}, ${message}, true, ${hash})
       `;
     });
 

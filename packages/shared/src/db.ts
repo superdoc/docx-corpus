@@ -30,9 +30,10 @@ const SETTLED_CAPTURE = `(
   OR (status = 'failed' AND error_message IN (${QUARANTINE_LIST}))
 )`;
 
-const NEVER_STORED = `(
-  status = 'failed' AND quarantine_reason IS NULL
-  AND (error_message IS NULL OR error_message NOT IN (${QUARANTINE_LIST}))
+export const NEVER_STORED = `(
+  (documents.status = 'failed' AND documents.quarantine_reason IS NULL
+   AND (documents.error_message IS NULL OR documents.error_message NOT IN (${QUARANTINE_LIST})))
+  OR (documents.status = 'duplicate' AND documents.error_message IS NOT DISTINCT FROM '${CROSS_CRAWL}')
 )`;
 
 const SYNTHETIC_ID = "'^(dup|failed|removed)-'";

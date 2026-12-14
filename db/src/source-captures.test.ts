@@ -79,6 +79,7 @@ describe.skipIf(!url)("025", () => {
     await sql`INSERT INTO captures (crawl_id, source_url, outcome) VALUES ('C1', 'https://a.example/1.docx', 'seen_url')`;
     await expect(migrate()).rejects.toThrow("captures has rows");
     expect(await columns("captures")).toContain("crawl_id");
+    expect(await columns("removed_urls")).toContain("source_url");
     expect(await codes()).toBe(0);
     await sql`DELETE FROM captures`;
     await sql`INSERT INTO removed_urls (source_url, reason, removed_at) VALUES ('https://a.example/1.docx', 'Owner request', NOW())`;
@@ -113,6 +114,17 @@ describe.skipIf(!url)("025", () => {
     await failed();
     await expect(failed()).rejects.toThrow("one_capture_per_document");
     expect(await sql`SELECT FROM captures`).toHaveLength(3);
+  });
+
+  test("names a stored capture's file by the SHA-256 of what it fetched", async () => {
+    const stored = (documentId: string | null, sha256: string | null) => sql`
+      INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256, publishable)
+      VALUES ('pmc', 'c1', ${crypto.randomUUID()}, 'stored', ${documentId}, ${sha256}, true)
+    `;
+    await stored(hex("1"), hex("1"));
+    await expect(stored(hex("1"), null)).rejects.toThrow("stored_has_document");
+    await expect(stored(null, hex("1"))).rejects.toThrow("stored_has_document");
+    await expect(stored(hex("1"), hex("2"))).rejects.toThrow("stored_has_document");
   });
 
   test("checks a Common Crawl locator is a whole WARC record with a CDX digest", async () => {
@@ -150,13 +162,19 @@ describe.skipIf(!url)("025", () => {
     await capture(hex("2"), "b", true, "https://z.example/b");
     await capture(hex("3"), "c", true, "https://z.example/c");
     await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+      VALUES (${hex("4")}, 'https://z.example/d', 'C1', 'uploaded', ${hex("5")})
+    `;
+    await capture(hex("4"), "d", true, "https://z.example/d");
+    await sql`
       INSERT INTO captures (source, collection, item_key, outcome, document_id, publishable, source_url)
       VALUES ('zenodo', 'records', 'a2', 'duplicate', ${hex("1")}, true, 'https://z.example/a2')
     `;
-    expect(await published()).toEqual([hex("1"), hex("2"), hex("3")]);
+    expect(await published()).toEqual([hex("1"), hex("2"), hex("3"), hex("4")]);
     await sql`INSERT INTO removals (match, value, reason) VALUES ('url', 'https://z.example/a2', 'Author request')`;
     await sql`INSERT INTO removals (match, source, value, reason) VALUES ('item', 'zenodo', 'b', 'Owner request')`;
     await sql`INSERT INTO removals (match, value, reason) VALUES ('content', ${hex("3")}, 'Owner request')`;
+    await sql`INSERT INTO removals (match, value, reason) VALUES ('content', ${hex("5")}, 'Owner request')`;
     expect(await published()).toEqual([]);
   });
 

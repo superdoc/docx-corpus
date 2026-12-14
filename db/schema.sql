@@ -179,7 +179,7 @@ CREATE TABLE IF NOT EXISTS captures (
       (outcome IN ('failed', 'interrupted')) = (failure_reason IS NOT NULL)
     ),
     CONSTRAINT stored_has_document CHECK (
-      outcome <> 'stored' OR (document_id IS NOT NULL AND sha256 = document_id)
+      outcome <> 'stored' OR COALESCE(sha256 = document_id, false)
     ),
     CONSTRAINT unsettled_has_no_document CHECK (
       outcome IN ('stored', 'duplicate', 'removed') OR document_id IS NULL

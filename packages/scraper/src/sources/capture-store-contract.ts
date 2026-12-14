@@ -182,6 +182,20 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.promoteDocument(hex("b"))).toBe("gone");
     });
 
+    test("lists documents waiting for promotion a page at a time, after the last id it was given", async () => {
+      const ids = [hex("a"), hex("b"), hex("c")];
+      for (const id of ids) {
+        await store.insertDocument(document(id));
+        await store.recordCaptures([
+          stored(id, { itemKey: id, publishable: false }),
+          write("duplicate", { itemKey: `copy-${id}`, documentId: id, publishable: true }),
+        ]);
+      }
+      expect(await store.pendingPromotions(2)).toEqual([hex("a"), hex("b")]);
+      expect(await store.pendingPromotions(2, hex("b"))).toEqual([hex("c")]);
+      expect(await store.pendingPromotions(2, hex("c"))).toEqual([]);
+    });
+
     test("makes a document public with the publishable capture that stored it, unless it was taken down", async () => {
       const [a, b] = [hex("a"), hex("b")];
       await store.insertDocument(document(a));

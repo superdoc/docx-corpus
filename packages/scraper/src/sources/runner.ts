@@ -92,13 +92,12 @@ interface Promoter {
 }
 
 async function promoteKeptCopies({ storage, promotions, storeGuard, signal }: Promoter) {
+  let after = "";
   for (;;) {
-    let settled = 0;
-    const pending = await promotions.pendingPromotions(PROMOTION_PAGE);
+    const pending = await promotions.pendingPromotions(PROMOTION_PAGE, after);
     for (const id of pending) {
       if (signal.aborted) return;
       if (!(await storeGuard.run(() => copyToPublic(storage, id)))) continue;
-      settled++;
       const result = await promotions.promoteDocument(id);
       if (result === "unpublishable" || result === "gone") {
         const { document, text, json } = documentKeys(id, "public");
@@ -107,7 +106,9 @@ async function promoteKeptCopies({ storage, promotions, storeGuard, signal }: Pr
         });
       }
     }
-    if (settled === 0 || pending.length < PROMOTION_PAGE) return;
+    const last = pending.at(-1);
+    if (last === undefined || pending.length < PROMOTION_PAGE) return;
+    after = last;
   }
 }
 

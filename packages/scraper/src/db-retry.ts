@@ -53,7 +53,8 @@ export function guardPromotions(
   guard: RetryGuard,
 ): DocumentPromotions {
   return {
-    pendingPromotions: (limit) => guard.run(() => promotions.pendingPromotions(limit)),
+    pendingPromotions: (limit, after) =>
+      guard.run(() => promotions.pendingPromotions(limit, after)),
     promoteDocument: (id) => guard.run(() => promotions.promoteDocument(id)),
   };
 }

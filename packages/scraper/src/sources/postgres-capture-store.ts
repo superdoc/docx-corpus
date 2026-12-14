@@ -456,14 +456,15 @@ export function postgresCaptureStore(
       );
     },
 
-    async pendingPromotions(limit) {
+    async pendingPromotions(limit, after = "") {
       const pending = rows(
         "pending promotions",
         { id: text },
         await onPool(
           (db) => db`
             SELECT id FROM publishable_documents
-            WHERE id IN (SELECT id FROM documents WHERE visibility = 'private')
+            WHERE id > ${after}
+              AND id IN (SELECT id FROM documents WHERE visibility = 'private')
             ORDER BY id
             LIMIT ${limit}
           `,

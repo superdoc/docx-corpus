@@ -626,6 +626,28 @@ describe("publishing a file kept privately", () => {
     expect(await memory.pendingPromotions(10)).toEqual([id]);
   });
 
+  test("pages past documents whose file is missing, so a later one is still published", async () => {
+    const files = createMemoryStorage();
+    const waiting = Array.from({ length: 101 }, (_, i) => i.toString(16).padStart(64, "0"));
+    const last = waiting.at(-1) ?? "";
+    await files.write(`private/documents/${last}.docx`, kept);
+    const promoted: string[] = [];
+    const memory = memoryCaptureStore();
+    const store = {
+      ...memory,
+      pendingPromotions: async (limit: number, after = "") =>
+        waiting.filter((id) => id > after && !promoted.includes(id)).slice(0, limit),
+      promoteDocument: async (promotedId: string) => {
+        promoted.push(promotedId);
+        return "promoted" as const;
+      },
+    };
+    const { entry } = fakeSource({ collections: { c1: [] } });
+    await runSource(entry, { store, context: createSourceContext({ env: {}, storage: files }) });
+    expect(promoted).toEqual([last]);
+    expect(files.objects.has(`documents/${last}.docx`)).toBe(true);
+  });
+
   test("deletes the public copies again when the document may no longer be published", async () => {
     for (const result of ["unpublishable", "gone"] as const) {
       const { files, run, keys } = harness({ promoteDocument: async () => result });

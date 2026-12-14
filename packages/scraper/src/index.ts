@@ -41,3 +41,17 @@ export {
   type ScrapeResult,
   scrape,
 } from "./scraper";
+export { type CaptureStore, memoryCaptureStore } from "./sources/capture-store";
+export { createSourceContext, contextFor } from "./sources/context";
+export { findSource, listSources, SOURCES } from "./sources/registry";
+export { type CollectionRun, runSource } from "./sources/runner";
+export {
+  type Candidate,
+  isSourceId,
+  type Locator,
+  type ReadySource,
+  type RegisteredSource,
+  SOURCE_IDS,
+  SourceHalt,
+  type SourceId,
+} from "./sources/types";

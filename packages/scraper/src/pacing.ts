@@ -40,10 +40,8 @@ function hostOf(url: string): string {
   }
 }
 
-const never = new Promise<void>(() => {});
-
 const sleepUnlessStopped = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
-  timer(ms, undefined, { signal }).catch(() => never);
+  timer(ms, undefined, { signal }).catch(() => new Promise<void>(() => {}));
 
 async function until(wait: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
   if (signal === undefined) return wait;

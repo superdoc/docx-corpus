@@ -141,6 +141,30 @@ describe("the host pacer", () => {
       signalCode: null,
     });
   }, 20_000);
+
+  test("lets the garbage collector reclaim waits a stop abandoned", async () => {
+    async function abandonedWaits(): Promise<WeakRef<AbortSignal>> {
+      const controller = new AbortController();
+      const pacer = createHostPacer({
+        rates: { "slow.example": { rps: 0.01 } },
+        signal: controller.signal,
+      });
+      const held = pacer.limiter("https://held.example/");
+      held.retryAfter(60_000);
+      const waits = Promise.all([held.acquire(), pacer.limiter("https://slow.example/").acquire()]);
+      controller.abort();
+      await waits;
+      return new WeakRef(controller.signal);
+    }
+    const signals: WeakRef<AbortSignal>[] = [];
+    for (let i = 0; i < 50; i++) signals.push(await abandonedWaits());
+    await Bun.sleep(0);
+    Bun.gc(true);
+    await Bun.sleep(0);
+    Bun.gc(true);
+    const reclaimed = signals.filter((signal) => signal.deref() === undefined).length;
+    expect(reclaimed).toBeGreaterThan(25);
+  });
 });
 
 test("Retry-After is read as seconds or as an HTTP date", () => {

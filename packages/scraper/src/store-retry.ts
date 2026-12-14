@@ -11,7 +11,10 @@ const TRANSIENT_NAMES = new Set([
   "AbortError",
 ]);
 
-const TRANSIENT_STATUSES = new Set([500, 502, 503, 504]);
+const PERMANENT_5XX = new Set([501, 505]);
+
+const isTransientStatus = (status: number) =>
+  status >= 500 && status <= 599 && !PERMANENT_5XX.has(status);
 
 const TRANSIENT_CODES = new Set([
   "ECONNRESET",
@@ -47,7 +50,7 @@ export function isTransientStoreError(err: unknown): boolean {
   return (
     (typeof name === "string" && TRANSIENT_NAMES.has(name)) ||
     (typeof code === "string" && TRANSIENT_CODES.has(code)) ||
-    (status !== undefined && TRANSIENT_STATUSES.has(status)) ||
+    (status !== undefined && isTransientStatus(status)) ||
     (typeof message === "string" && TRANSIENT_MESSAGE.test(message))
   );
 }

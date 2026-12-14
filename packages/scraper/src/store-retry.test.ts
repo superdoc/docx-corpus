@@ -19,11 +19,13 @@ const R2_INTERNAL = s3Error(
 );
 
 describe("a transient store error", () => {
-  test("is a 5xx, SlowDown or a dropped connection, never auth or an unknown failure", () => {
+  test("is a 5xx but 501 or 505, SlowDown or a dropped connection, never auth or unknown", () => {
     const cases: [string, unknown][] = [
       ["internal", R2_INTERNAL],
       ["slow down", s3Error("SlowDown", 503)],
       ["bad gateway", s3Error("Unknown", 502, "UnknownError")],
+      ["cloudflare origin", s3Error("Unknown", 520, "UnknownError")],
+      ["not implemented", s3Error("NotImplemented", 501)],
       ["reset", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })],
       ["hang up", new Error("socket hang up")],
       ["timeout", Object.assign(new Error("aborted"), { name: "TimeoutError" })],
@@ -40,6 +42,8 @@ describe("a transient store error", () => {
       internal: true,
       "slow down": true,
       "bad gateway": true,
+      "cloudflare origin": true,
+      "not implemented": false,
       reset: true,
       "hang up": true,
       timeout: true,

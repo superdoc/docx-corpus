@@ -50,14 +50,15 @@ Options
 Each crawl must be completely filtered (see 'corpus crawls'). A crawl
 missing CDX shards is refused unless --allow-partial is passed. The run
 exits non-zero and leaves the manifest unchanged if reading the index,
-invoking the Lambda, storing a document or recording its outcome fails.
-A store R2 refuses with a transient error (HTTP 5xx, SlowDown, a dropped
-connection) is retried 3 more times with backoff; if it still fails, the
-record is left interrupted for the rerun and the run goes on. After 5 such
-records in a row, stores pause for 15 to 30 seconds, doubling up to 5
-minutes, until one succeeds. Ctrl-C ends a pause. With --fetch lambda, a
-transient R2 failure inside the Lambda also leaves its record interrupted,
-and slows invocations as Common Crawl throttling does (see below).
+invoking the Lambda, storing a document or recording its outcome fails,
+unless the store failed with a transient R2 error: an HTTP 5xx other than
+501 or 505, SlowDown or a dropped connection. Such a store is retried 3
+more times with backoff; if it still fails, the record is left interrupted
+for the rerun and the run goes on. After 5 such records in a row, stores
+pause for 15 to 30 seconds, doubling up to 5 minutes, until one succeeds.
+Ctrl-C ends a pause. With --fetch lambda, a transient R2 failure inside
+the Lambda also leaves its record interrupted, and slows invocations as
+Common Crawl throttling does (see below).
 With --fetch lambda it invokes the Lambda once with no records before
 scanning, so if AWS refuses the credentials or cannot find the function, the
 run stops before fetching any record. If R2 refuses its keys, the run stops

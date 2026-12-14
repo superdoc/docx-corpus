@@ -452,6 +452,21 @@ describe("worker crashes", () => {
     expect(c.extractions.map((e) => e.document_id)).toEqual(["a", "b", "c", "d", "e"]);
   });
 
+  test("a worker that has served its share is not replaced when no documents are left", async () => {
+    const c = corpus({ a: "ok", b: "ok" });
+    let starts = 0;
+    const startWorker: WorkerFactory = (signal) => {
+      starts++;
+      if (starts > 1) return Promise.reject(new Error("no second worker"));
+      return fakePython(signal);
+    };
+
+    await run(c, { startWorker, documentsPerWorker: 2 });
+
+    expect(starts).toBe(1);
+    expect(c.extractions.map((e) => e.document_id)).toEqual(["a", "b"]);
+  });
+
   test("when no fresh worker can start, the run stops and leaves the remaining documents untouched", async () => {
     const c = corpus({ a: "ok", b: "crash", c: "ok", d: "ok" });
     let starts = 0;

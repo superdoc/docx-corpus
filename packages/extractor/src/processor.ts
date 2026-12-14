@@ -548,6 +548,10 @@ async function processBatch(
       while (worker && !fatal) {
         const doc = await take();
         if (!doc) break;
+        if (served >= documentsPerWorker) {
+          worker = await renew(worker);
+          if (!worker) break;
+        }
         let { extractor } = worker;
 
         let outcome = await attempt(doc, worker);
@@ -564,7 +568,7 @@ async function processBatch(
           outcome.kind === "failed" ||
           ((outcome.kind === "extracted" || outcome.kind === "unpublished") &&
             !outcome.workerStopped);
-        if (!workerUsable || served >= documentsPerWorker) {
+        if (!workerUsable) {
           worker = await renew(worker);
         }
         await record(doc, extractor, outcome);

@@ -38,7 +38,6 @@ export interface ScrapeItem {
 
 export interface Cursor {
   page: string | null;
-  skip: number;
   last: string | null;
 }
 
@@ -280,8 +279,7 @@ export function parseCursor(value: string): Cursor | null {
     return null;
   }
   if (!isRecord(parsed)) return null;
-  const { page, skip, last } = parsed;
+  const { page, last } = parsed;
   if (!isTextOrNull(page) || !isTextOrNull(last)) return null;
-  if (typeof skip !== "number" || !Number.isSafeInteger(skip) || skip < 0) return null;
-  return { page, skip, last };
+  return { page, last };
 }

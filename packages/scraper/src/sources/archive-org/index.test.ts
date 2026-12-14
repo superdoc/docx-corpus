@@ -152,7 +152,7 @@ describe("the archive.org source", () => {
   test("refuses a collection or a cursor it did not make", async () => {
     const run = setup();
     expect(() => run.adapter.enumerate("x", null, run.ctx)).toThrow("no collection x");
-    for (const cursor of ["7", '{"page":null,"skip":-1,"last":null}']) {
+    for (const cursor of ["7", '{"page":null,"last":1}']) {
       await expect(enumerateAll(run, "cc", cursor)).rejects.toThrow("bad archive.org cursor");
     }
   });
@@ -164,13 +164,13 @@ describe("the archive.org source", () => {
     expect(run.fake.scrapes.map((call) => call.count)).toEqual([5, 5, 5]);
     expect(run.fake.scrapes[0]?.cursor).toBeNull();
     const cursors = pages.map((page) => (page.cursor === null ? null : parseCursor(page.cursor)));
-    expect(cursors.map((c) => c && { skip: c.skip, last: c.last })).toEqual([
-      { skip: 2, last: GRIMOIRE },
-      { skip: 4, last: "example-by-sa-ported" },
-      { skip: 0, last: null },
-      { skip: 2, last: "example-noncommercial" },
-      { skip: 0, last: null },
-      { skip: 2, last: "rudolf-steiner-ga-058" },
+    expect(cursors.map((c) => c && c.last)).toEqual([
+      GRIMOIRE,
+      "example-by-sa-ported",
+      null,
+      "example-noncommercial",
+      null,
+      "rudolf-steiner-ga-058",
       null,
     ]);
     expect(cursors.slice(0, 2).every((c) => c?.page === null)).toBe(true);
@@ -188,21 +188,23 @@ describe("the archive.org source", () => {
     }
   });
 
-  test("resumes after the last item it finished even when an earlier one has gone", async () => {
+  test("resumes after the last item it finished, and relists the page when that item has gone", async () => {
     const options = { scrapeCount: 5, batchSize: 2 };
     const first = await enumerateAll(setup({}, options));
     const cursor = first[0]?.cursor ?? null;
-    expect(cursor === null ? null : parseCursor(cursor)).toEqual({
-      page: null,
-      skip: 2,
-      last: GRIMOIRE,
-    });
+    expect(cursor === null ? null : parseCursor(cursor)).toEqual({ page: null, last: GRIMOIRE });
     const shrunk = setup(
       { items: items.filter((item) => item.scrape["identifier"] !== ATLANTA) },
       options,
     );
     const keys = (await enumerateAll(shrunk, "cc", cursor)).flatMap((page) => page.keys);
     expect(keys).toEqual(CC_KEYS.slice(2));
+    const lastGone = setup(
+      { items: items.filter((item) => item.scrape["identifier"] !== GRIMOIRE) },
+      options,
+    );
+    const relisted = (await enumerateAll(lastGone, "cc", cursor)).flatMap((page) => page.keys);
+    expect(relisted).toEqual([ATLANTA_FILE, ...CC_KEYS.slice(2)]);
   });
 
   test("waits out a throttled or failing scrape and metadata call and still lists everything", async () => {

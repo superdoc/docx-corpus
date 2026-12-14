@@ -303,8 +303,8 @@ describe("locators", () => {
 describe("cursors", () => {
   test("read back what they write and refuse anything else", () => {
     for (const cursor of [
-      { page: null, skip: 0, last: null },
-      { page: "W3t9XQ==", skip: 25, last: "some-item" },
+      { page: null, last: null },
+      { page: "W3t9XQ==", last: "some-item" },
     ]) {
       expect(parseCursor(formatCursor(cursor))).toEqual(cursor);
     }
@@ -312,11 +312,11 @@ describe("cursors", () => {
       "",
       "null",
       "[]",
-      '{"page":null,"skip":0}',
-      '{"page":1,"skip":0,"last":null}',
-      '{"page":null,"skip":-1,"last":null}',
-      '{"page":null,"skip":1.5,"last":null}',
-      '{"page":"","skip":0,"last":null}',
+      '{"page":null}',
+      '{"page":1,"last":null}',
+      '{"page":null,"last":1}',
+      '{"page":null,"last":""}',
+      '{"page":"","last":null}',
     ]) {
       expect(parseCursor(bad)).toBeNull();
     }

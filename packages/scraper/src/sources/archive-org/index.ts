@@ -37,7 +37,7 @@ export interface ArchiveOrgOptions {
   fetch?: Pick<ObjectFetchOptions, "attempts" | "sleep">;
 }
 
-const START: Cursor = { page: null, skip: 0, last: null };
+const START: Cursor = { page: null, last: null };
 
 function startOf(cursor: string | null): Cursor {
   if (cursor === null) return START;
@@ -46,9 +46,8 @@ function startOf(cursor: string | null): Cursor {
   return parsed;
 }
 
-function resumeIndex(items: readonly ScrapeItem[], { skip, last }: Cursor): number {
-  const found = last === null ? -1 : items.findIndex((item) => item.identifier === last);
-  return found === -1 ? skip : found + 1;
+function resumeIndex(items: readonly ScrapeItem[], { last }: Cursor): number {
+  return last === null ? 0 : items.findIndex((item) => item.identifier === last) + 1;
 }
 
 function uniqueByKey<C extends { itemKey: string }>(candidates: readonly C[]): C[] {
@@ -106,7 +105,7 @@ export function archiveOrgAdapter({
           candidates.push(...candidatesOf(collection, item, metadata));
         }
         const last = items[end - 1]?.identifier ?? null;
-        const next: Cursor | null = end < items.length ? { page: at.page, skip: end, last } : after;
+        const next: Cursor | null = end < items.length ? { page: at.page, last } : after;
         yield {
           candidates: uniqueByKey(candidates),
           cursor: next === null ? null : formatCursor(next),

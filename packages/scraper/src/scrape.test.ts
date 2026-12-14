@@ -204,6 +204,103 @@ describe("scrape", () => {
     expect(calls.outcomes).toEqual([]);
   });
 
+  describe("a store R2 fails with a transient error", () => {
+    const r2Internal = () =>
+      Object.assign(new Error("We encountered an internal error. Please try again."), {
+        name: "InternalError",
+        $metadata: { httpStatusCode: 500 },
+      });
+    const docxSource =
+      (save: (url: string) => Promise<boolean>): ScrapeDeps["createSource"] =>
+      () => ({
+        concurrency: 1,
+        fetch: async (item) => ({
+          kind: "docx",
+          sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
+          sizeBytes: 1024,
+          save: () => save(item.url),
+          discard: async () => {},
+        }),
+      });
+    const urls = [
+      "https://a.example/1.docx",
+      "https://a.example/2.docx",
+      "https://a.example/3.docx",
+    ];
+    const streamCdx: ScrapeDeps["streamCdx"] = async function* () {
+      for (const url of urls) yield record(url);
+    };
+
+    test("is retried, and the record is stored", async () => {
+      const slept: number[] = [];
+      let calls = 0;
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        storeRetry: { sleep: async (ms) => void slept.push(ms) },
+        createSource: docxSource(async () => {
+          if (++calls % 2 === 1) throw r2Internal();
+          return true;
+        }),
+      });
+      const result = await scrape(options, deps);
+      expect(result).toMatchObject({ saved: 3, failed: 0, retryable: 0 });
+      expect(seen.outcomes.map((o) => o.status)).toEqual(["uploaded", "uploaded", "uploaded"]);
+      expect(slept).toHaveLength(3);
+      expect(seen.manifest).toBe(1);
+    });
+
+    test("that does not pass is left retryable, and the crawl goes on and publishes", async () => {
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        storeRetry: { sleep: async () => {} },
+        createSource: docxSource(async (url) => {
+          if (url.endsWith("/2.docx")) throw r2Internal();
+          return true;
+        }),
+      });
+      const result = await scrape(options, deps);
+      expect(result).toMatchObject({ saved: 2, failed: 1, retryable: 1 });
+      const failed = seen.outcomes.filter((o) => o.status === "failed");
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({
+        source_url: urls[1],
+        error_message: "R2 upload failed: We encountered an internal error. Please try again.",
+        is_valid_docx: true,
+      });
+      expect(failed[0]?.id).toStartWith("failed-infra-");
+      expect(seen.manifest).toBe(1);
+    });
+
+    test("on every record pauses stores instead of failing the crawl", async () => {
+      const paused: number[] = [];
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        storeRetry: {
+          sleep: async (ms) => {
+            if (ms >= 15_000) paused.push(ms);
+          },
+          breakerThreshold: 2,
+        },
+        createSource: docxSource(async () => {
+          throw r2Internal();
+        }),
+      });
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const result = await scrape(options, deps);
+        expect(result).toMatchObject({ saved: 0, failed: 3, retryable: 3 });
+      } finally {
+        errors.mockRestore();
+      }
+      expect(paused).toHaveLength(1);
+      expect(seen.outcomes.map((o) => o.id.startsWith("failed-infra-"))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    });
+  });
+
   test.skipIf(!testDatabaseUrl()).each(["save", "source"])(
     "a plain rerun recovers a %s failure before publishing and skips ordinary failures",
     async (failure) => {

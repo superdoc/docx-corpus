@@ -51,6 +51,11 @@ Each crawl must be completely filtered (see 'corpus crawls'). A crawl
 missing CDX shards is refused unless --allow-partial is passed. The run
 exits non-zero and leaves the manifest unchanged if reading the index,
 invoking the Lambda, storing a document or recording its outcome fails.
+A store R2 refuses with a transient error (HTTP 5xx, SlowDown, a dropped
+connection) is retried 3 more times with backoff; if it still fails, the
+record is left interrupted for the rerun and the run goes on. After 5 such
+records in a row, stores pause for 30 seconds, doubling up to 5 minutes,
+until one succeeds.
 With --fetch lambda it invokes the Lambda once with no records before
 scanning, so if AWS refuses the credentials or cannot find the function, the
 run stops before fetching any record. If R2 refuses its keys, the run stops

@@ -1,0 +1,122 @@
+import { describe, expect, test } from "bun:test";
+import { createStoreGuard, isTransientStoreError } from "./store-retry";
+
+const s3Error = (name: string, status: number, message = name) =>
+  Object.assign(new Error(message), { name, $metadata: { httpStatusCode: status } });
+
+const R2_INTERNAL = s3Error(
+  "InternalError",
+  500,
+  "We encountered an internal error. Please try again.",
+);
+
+describe("a transient store error", () => {
+  test("is a 5xx, SlowDown or a dropped connection, never auth or an unknown failure", () => {
+    const cases: [string, unknown][] = [
+      ["internal", R2_INTERNAL],
+      ["slow down", s3Error("SlowDown", 503)],
+      ["bad gateway", s3Error("Unknown", 502, "UnknownError")],
+      ["reset", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })],
+      ["hang up", new Error("socket hang up")],
+      ["timeout", Object.assign(new Error("aborted"), { name: "TimeoutError" })],
+      ["forbidden", s3Error("Unknown", 403, "UnknownError")],
+      ["bad key", s3Error("InvalidAccessKeyId", 403)],
+      ["not found", s3Error("NoSuchBucket", 404)],
+      ["plain", new Error("write unavailable")],
+      ["string", "InternalError"],
+    ];
+    expect(
+      Object.fromEntries(cases.map(([name, err]) => [name, isTransientStoreError(err)])),
+    ).toEqual({
+      internal: true,
+      "slow down": true,
+      "bad gateway": true,
+      reset: true,
+      "hang up": true,
+      timeout: true,
+      forbidden: false,
+      "bad key": false,
+      "not found": false,
+      plain: false,
+      string: false,
+    });
+  });
+});
+
+function recorder() {
+  const slept: number[] = [];
+  return { slept, sleep: async (ms: number) => void slept.push(ms) };
+}
+
+describe("the store guard", () => {
+  test("retries a transient failure with backoff and returns the save's result", async () => {
+    const { slept, sleep } = recorder();
+    const guard = createStoreGuard({ sleep, baseMs: 100, maxMs: 1000 });
+    let calls = 0;
+    const saved = await guard.save(async () => {
+      if (++calls < 3) throw R2_INTERNAL;
+      return true;
+    });
+    expect(saved).toBe(true);
+    expect(calls).toBe(3);
+    expect(slept).toHaveLength(2);
+    expect(guard.consecutiveFailures()).toBe(0);
+  });
+
+  test("gives up after its attempts, and throws anything not transient at once", async () => {
+    const { sleep } = recorder();
+    const guard = createStoreGuard({ sleep, attempts: 3 });
+    let calls = 0;
+    await expect(
+      guard.save(async () => {
+        calls++;
+        throw R2_INTERNAL;
+      }),
+    ).rejects.toBe(R2_INTERNAL);
+    expect(calls).toBe(3);
+    expect(guard.consecutiveFailures()).toBe(1);
+    const denied = s3Error("AccessDenied", 403);
+    calls = 0;
+    await expect(
+      guard.save(async () => {
+        calls++;
+        throw denied;
+      }),
+    ).rejects.toBe(denied);
+    expect(calls).toBe(1);
+  });
+
+  test("pauses stores once after too many failures in a row, then lets them through again", async () => {
+    const pauses: number[] = [];
+    const { sleep } = recorder();
+    const guard = createStoreGuard({
+      sleep,
+      attempts: 1,
+      breakerThreshold: 2,
+      breakerPauseMs: 30_000,
+      onPause: (ms) => pauses.push(ms),
+    });
+    const failing = () =>
+      guard
+        .save(async () => {
+          throw R2_INTERNAL;
+        })
+        .catch(() => "failed");
+    expect(await failing()).toBe("failed");
+    expect(await failing()).toBe("failed");
+    expect(pauses).toHaveLength(0);
+    const waiting = await Promise.all([
+      guard.save(async () => "a"),
+      guard.save(async () => "b"),
+      guard.save(async () => "c"),
+    ]);
+    expect(waiting).toEqual(["a", "b", "c"]);
+    expect(pauses).toHaveLength(1);
+    expect(pauses[0]).toBeGreaterThanOrEqual(15_000);
+    expect(guard.consecutiveFailures()).toBe(0);
+    expect(await failing()).toBe("failed");
+    expect(await failing()).toBe("failed");
+    await guard.save(async () => true);
+    expect(pauses).toHaveLength(2);
+  });
+});

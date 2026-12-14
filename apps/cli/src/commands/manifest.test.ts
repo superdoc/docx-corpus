@@ -25,6 +25,16 @@ describe("corpus manifest", () => {
     expect(calls).toEqual([["postgres://localhost/none", "/tmp/corpus", "b"]]);
   });
 
+  test("writes nothing when no document is published", async () => {
+    const out = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runManifest([], { r2, databaseUrl, generate: async () => null });
+      expect(out).toHaveBeenCalledWith("No published documents, so the manifest was not written.");
+    } finally {
+      out.mockRestore();
+    }
+  });
+
   test("needs R2 credentials", async () => {
     await expect(
       runManifest([], { r2: () => null, databaseUrl, generate: async () => null }),

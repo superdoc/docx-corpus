@@ -380,6 +380,38 @@ describe("running a source", () => {
     expect(fake.fetched).toEqual([]);
   });
 
+  test("names a document by the source's filename, and leaves it unnamed with no URL to name it by", async () => {
+    const { store, fake, context } = setup({
+      c1: [
+        { itemKey: "named", bytes: docxBytes("named") },
+        { itemKey: "bare", bytes: docxBytes("bare") },
+      ],
+    });
+    const urlless = defineSource({
+      ...fake.adapter,
+      async *enumerate(collection, cursor, ctx) {
+        for await (const page of fake.adapter.enumerate(collection, cursor, ctx)) {
+          yield {
+            ...page,
+            candidates: page.candidates.map((candidate) =>
+              candidate.itemKey === "named"
+                ? { ...candidate, filename: "Report.docx" }
+                : { ...candidate, sourceUrl: undefined },
+            ),
+          };
+        }
+      },
+    });
+    await runSource(urlless, { store, context });
+    const named = new Bun.CryptoHasher("sha256").update(docxBytes("named")).digest("hex");
+    const bare = new Bun.CryptoHasher("sha256").update(docxBytes("bare")).digest("hex");
+    expect(store.documents.get(named)?.filename).toBe("Report.docx");
+    const document = store.documents.get(bare);
+    expect(document?.id).toBe(bare);
+    expect(document?.filename).toBeUndefined();
+    expect(document?.sourceUrl).toBeUndefined();
+  });
+
   test("records the second of two identical files fetched at once as a duplicate", async () => {
     const same = docxBytes("same");
     const { store, run } = setup({

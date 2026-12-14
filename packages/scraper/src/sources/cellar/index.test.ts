@@ -167,6 +167,23 @@ describe("the Cellar source", () => {
     ]);
   });
 
+  test("spaces catalogue queries and file downloads a second apart, as one bucket", async () => {
+    const run = setup({}, { pageSize: 3, concurrency: 1 });
+    const requests: { url: string; at: number }[] = [];
+    const context = {
+      ...run.ctx,
+      http: (url: string, init: RequestInit) => {
+        requests.push({ url, at: run.clock() });
+        return run.ctx.http(url, init);
+      },
+    };
+    await runSource(defineSource(run.adapter), { store: memoryCaptureStore(), context });
+    expect(requests.some(({ url }) => url.endsWith("/sparql"))).toBe(true);
+    expect(requests.some(({ url }) => url.endsWith("/DOC_1"))).toBe(true);
+    const gaps = requests.slice(1).map((request, at) => request.at - (requests[at]?.at ?? 0));
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(1000);
+  });
+
   test("records a stored file, its license and whether it may be published", async () => {
     const run = setup({}, { pageSize: 3 });
     const store = memoryCaptureStore();

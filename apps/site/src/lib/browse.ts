@@ -6,6 +6,7 @@ import {
   type FilterKey,
   type Filters,
   hasActiveFilters,
+  type SourceFacet,
 } from "./browse-api";
 
 export interface BrowseView {
@@ -15,6 +16,7 @@ export interface BrowseView {
   showDocuments(result: DocumentsPage): void;
   showDocumentsError(): void;
   showFacets(facets: Facets, filters: Filters): void;
+  showSources(sources: SourceFacet[], active: string): void;
 }
 
 export interface BrowseActions {
@@ -65,6 +67,7 @@ export function createBrowse(
       latestFailed = false;
       view.showDocuments(result);
       view.showFacets(result.facets, filters);
+      view.showSources(result.facets.sources, filters.source);
       facetsDrawn = true;
     } catch {
       if (request !== latestRequest) return;

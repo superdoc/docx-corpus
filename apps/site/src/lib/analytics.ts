@@ -13,6 +13,7 @@ const KEPT_PARAMS = new Set([
   "type",
   "topic",
   "lang",
+  "source",
   "min_confidence",
 ]);
 const DROPPED_PROPERTIES = new Set([

@@ -87,9 +87,9 @@ test("only the production site counts, and GPC or Do Not Track turn it off", () 
 test("URLs keep the path, filters and campaign tags, and drop everything else", () => {
   expect(
     sanitizeUrl(
-      "https://docxcorp.us/browse?type=contract&email=a@b.c&utm_source=hn&__clerk_handshake=x#explore",
+      "https://docxcorp.us/browse?type=contract&email=a@b.c&source=dataverse&utm_source=hn&__clerk_handshake=x#explore",
     ),
-  ).toBe("https://docxcorp.us/browse?type=contract&utm_source=hn");
+  ).toBe("https://docxcorp.us/browse?type=contract&source=dataverse&utm_source=hn");
   expect(sanitizeUrl("https://docxcorp.us/keys?__clerk_status=callback")).toBe(
     "https://docxcorp.us/keys",
   );

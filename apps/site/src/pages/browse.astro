@@ -198,6 +198,49 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
       color: var(--muted);
     }
 
+    .source-filter {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .source-filter[hidden] {
+      display: none;
+    }
+
+    .source-option {
+      font: inherit;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+
+    .source-option:hover {
+      border-color: var(--blue);
+    }
+
+    .source-option.active {
+      border-color: var(--blue);
+      background: var(--tint);
+      color: var(--blue);
+    }
+
+    .source-count {
+      font-family: var(--mono);
+      font-weight: 400;
+      color: var(--muted);
+    }
+
     .conf-filter input[type="range"] {
       width: 180px;
       accent-color: var(--blue);
@@ -306,6 +349,11 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
       font-family: var(--mono);
       font-size: 0.68rem;
       color: var(--muted);
+    }
+
+    .license-none {
+      font-style: italic;
+      opacity: 0.75;
     }
 
     .doc-link {
@@ -477,9 +525,15 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 16px;
       padding: 14px 20px;
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
+    }
+
+    .preview-heading {
+      flex: 1;
+      min-width: 0;
     }
 
     .preview-title {
@@ -488,13 +542,59 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 60%;
+    }
+
+    .preview-meta {
+      margin-top: 2px;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .preview-meta a {
+      color: var(--blue);
+      text-decoration: none;
+      overflow-wrap: anywhere;
+    }
+
+    .preview-meta a:hover {
+      text-decoration: underline;
+    }
+
+    .preview-credit {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 8px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--paper);
+      font-size: 0.75rem;
+      flex-shrink: 0;
+    }
+
+    .preview-credit[hidden] {
+      display: none;
+    }
+
+    .preview-credit-label {
+      font-size: 0.65rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .preview-credit-text {
+      max-height: 4.5em;
+      overflow-y: auto;
+      overflow-wrap: anywhere;
     }
 
     .preview-actions {
       display: flex;
       gap: 8px;
       align-items: center;
+      flex-shrink: 0;
     }
 
     .preview-actions a,
@@ -597,8 +697,16 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
         border-radius: 8px;
       }
 
-      .preview-title {
-        max-width: 40%;
+      .dtable .fhash {
+        max-width: 160px;
+      }
+
+      .preview-header {
+        padding: 12px 14px;
+      }
+
+      .preview-credit {
+        padding: 8px 14px;
       }
 
       .preview-badge {
@@ -646,6 +754,8 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
         </div>
       </div>
 
+      <div class="source-filter" id="source-filter" hidden></div>
+
       <div class="conf-filter">
         <label for="conf-slider">Min confidence:</label>
         <input type="range" id="conf-slider" min="0" max="0.95" step="0.05" value="0">
@@ -688,12 +798,19 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
   <div class="preview-overlay" id="preview-overlay">
     <div class="preview-modal">
       <div class="preview-header">
-        <div class="preview-title" id="preview-title">document.docx</div>
+        <div class="preview-heading">
+          <div class="preview-title" id="preview-title">document.docx</div>
+          <div class="preview-meta" id="preview-meta"></div>
+        </div>
         <div class="preview-actions">
           <span class="preview-badge">Powered by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=preview" target="_blank">SuperDoc</a> — DOCX Editor and Agent SDK</span>
           <a class="preview-dl" id="preview-dl" role="link" aria-disabled="true" download>Download</a>
           <button class="preview-close" id="preview-close">Close</button>
         </div>
+      </div>
+      <div class="preview-credit" id="preview-credit" hidden>
+        <span class="preview-credit-label">Credit</span>
+        <span class="preview-credit-text" id="preview-credit-text"></span>
       </div>
       <div class="preview-body">
         <div class="preview-loading" id="preview-loading" role="status">Loading document…</div>

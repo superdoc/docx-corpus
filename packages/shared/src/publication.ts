@@ -61,6 +61,19 @@ export class ExtractionChanged extends Error {
   }
 }
 
+export class ExtractionMissing extends Error {
+  override name = "ExtractionMissing";
+
+  constructor(
+    readonly id: string,
+    readonly keys: readonly string[],
+  ) {
+    super(
+      `${keys.join(" and ")} of the extraction recorded for ${id} ${keys.length === 1 ? "is" : "are"} missing, so its public text and JSON may not be that extraction; run \`corpus extract --ids ${id}\` to extract it again and publish both, or \`corpus publish --repair\` to list every such document`,
+    );
+  }
+}
+
 export class PublicationLeak extends Error {
   override name = "PublicationLeak";
 
@@ -173,10 +186,14 @@ export async function publish(
   let pending = copies;
   for (let round = 1; ; round++) {
     let failure: { err: unknown } | undefined;
+    const kept = copied && keptExtractionKeys(id, copied);
+    const missing: string[] = [];
     for (const { from, to } of pending) {
       try {
         if (await publisher.storage.copy(from, to)) {
           if (!written.includes(to)) written.push(to);
+        } else if (kept && (from === kept.text || from === kept.json)) {
+          missing.push(from);
         }
       } catch (err) {
         if (!written.includes(to)) written.push(to);
@@ -184,7 +201,7 @@ export async function publish(
         break;
       }
     }
-    if (written.length === 0) return { state: "published", written };
+    if (written.length === 0 && missing.length === 0) return { state: "published", written };
     const confirmed = await confirm();
     if (confirmed?.isPublic !== true) {
       await deleteAll(publisher.storage, written);
@@ -193,6 +210,7 @@ export async function publish(
     if (failure) throw failure.err;
     const committed = confirmed.extraction;
     if (!copied || !committed || samePair(committed, copied)) {
+      if (missing.length > 0) throw new ExtractionMissing(id, missing);
       return { state: "published", written };
     }
     if (round >= MAX_EXTRACTION_ROUNDS) throw new ExtractionChanged(id, round);

@@ -4,6 +4,7 @@ import { createDb, type DbClient } from "./db";
 import {
   type CommittedPublication,
   ExtractionChanged,
+  ExtractionMissing,
   publish,
   PublicationLeak,
   withdraw,
@@ -269,6 +270,80 @@ describe("publish, while the database records another extraction", () => {
     expect(failed).toBeInstanceOf(ExtractionChanged);
     expect(String(failed)).toContain("corpus publish --repair --apply");
     expect(publicPair(files)).toEqual(Object.values(keptExtractionKeys(ID, V3)));
+  });
+
+  test("does not report published when the later recorded pair it copied lacks its JSON", async () => {
+    const files = await keptPairs(V1, V2);
+    const missingJson = keptExtractionKeys(ID, V2).json;
+    await files.delete(missingJson);
+    const deleted: string[] = [];
+    const failed = await publish(
+      ID,
+      promotionCopies(ID, V1).slice(1),
+      {
+        db: recorded([
+          { isPublic: true, extraction: V2 },
+          { isPublic: true, extraction: V2 },
+        ]),
+        storage: {
+          ...files,
+          delete: async (key) => {
+            deleted.push(key);
+            return files.delete(key);
+          },
+        },
+      },
+      V1,
+    ).catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(ExtractionMissing);
+    expect(failed).toMatchObject({ id: ID, keys: [missingJson] });
+    expect(String(failed)).toContain(`corpus extract --ids ${ID}`);
+    expect(publicPair(files)).toEqual([
+      keptExtractionKeys(ID, V2).text,
+      keptExtractionKeys(ID, V1).json,
+    ]);
+    expect(deleted).toEqual([]);
+  });
+
+  test("does not report published when a recorded file is missing on the first copy", async () => {
+    const files = await keptPairs(V1);
+    const missingText = keptExtractionKeys(ID, V1).text;
+    await files.delete(missingText);
+    await files.write(LEGACY.document, LEGACY.document);
+    const failed = await publish(
+      ID,
+      promotionCopies(ID, V1),
+      { db: recorded([{ isPublic: true, extraction: V1 }]), storage: files },
+      V1,
+    ).catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(ExtractionMissing);
+    expect(failed).toMatchObject({ keys: [missingText] });
+    expect(files.objects.has(PUBLIC.document)).toBe(true);
+  });
+
+  test("confirms a recorded pair it found nothing of, and publishes the pair recorded since", async () => {
+    const files = await keptPairs(V2);
+    const outcome = await publish(
+      ID,
+      promotionCopies(ID, V1).slice(1),
+      { db: recorded([{ isPublic: true, extraction: V2 }]), storage: files },
+      V1,
+    );
+    expect(outcome).toEqual({ state: "published", written: [PUBLIC.text, PUBLIC.json] });
+    expect(publicPair(files)).toEqual(Object.values(keptExtractionKeys(ID, V2)));
+  });
+
+  test("deletes nothing and reports hidden when a recorded file is missing and the document stopped being public", async () => {
+    const files = await keptPairs(V1);
+    await files.delete(keptExtractionKeys(ID, V1).json);
+    const outcome = await publish(
+      ID,
+      promotionCopies(ID, V1).slice(1),
+      { db: recorded([{ isPublic: false, extraction: V1 }]), storage: files },
+      V1,
+    );
+    expect(outcome.state).toBe("hidden");
+    expect(publicPair(files)).toEqual([undefined, undefined]);
   });
 });
 

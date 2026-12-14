@@ -1,4 +1,5 @@
 import {
+  ExtractionMissing,
   isTransientDbError,
   publish,
   type PublicationRetry,
@@ -115,7 +116,7 @@ export class PublicationFailed extends Error {
     cause: unknown,
   ) {
     super(
-      `could not publish the files of ${ids.join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\` once R2 answers`,
+      `could not publish the files of ${ids.join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\`${cause instanceof ExtractionMissing ? "" : " once R2 answers"}`,
       { cause },
     );
   }

@@ -3,6 +3,7 @@ import {
   createDb,
   createR2Storage,
   type DbClient,
+  ExtractionMissing,
   type FileState,
   type KeyListing,
   type ListedKey,
@@ -233,7 +234,16 @@ export async function repairPublication(
       copies,
       { db, storage, ...(retry ? { retry } : {}) },
       extraction,
-    );
+    ).catch((err: unknown) => {
+      if (!(err instanceof ExtractionMissing)) throw err;
+      for (const key of err.keys) {
+        log(`  missing ${key}: the recorded extraction, so ${id} is left as it is`);
+        tally.missing++;
+      }
+      tally.unextracted.push(id);
+      return undefined;
+    });
+    if (!outcome) return;
     if (outcome.state === "published") for (const { kind } of copies) tally[kind]++;
     else tally[outcome.state]++;
   };

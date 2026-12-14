@@ -97,6 +97,19 @@ const pausedAt = <S extends Storage>(files: S, key: string) => {
   return { storage, reached, release };
 };
 
+const vanishing = <S extends Storage>(files: S, key: string): S => ({
+  ...files,
+  copy: async (from, to) => {
+    if (from === key) await files.delete(key);
+    return files.copy(from, to);
+  },
+});
+
+const recordedKey = (files: MemoryStorage, extension: ".txt" | ".json") =>
+  [...files.objects.keys()].find(
+    (key) => key.startsWith(`private/extracted/${ID}/`) && key.endsWith(extension),
+  ) ?? "";
+
 const decode = (bytes: Uint8Array | undefined) =>
   bytes === undefined ? undefined : new TextDecoder().decode(bytes);
 
@@ -282,6 +295,56 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
     expect(publicPair(files)).toEqual(extraction(1));
     expect(await repair(files)).toEqual([]);
     expect(await recoveryCommand(files)).toEqual([]);
+  });
+
+  test("a repair whose recorded JSON disappears after it listed it names the document for extraction, and counts nothing published", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    const recordedJson = recordedKey(files, ".json");
+    await files.delete(`extracted/${ID}.txt`);
+    await files.delete(`extracted/${ID}.json`);
+
+    const output = await repairOutput(vanishing(files, recordedJson), "--apply");
+
+    expect(output.filter((line) => line.startsWith("  "))).toEqual([
+      `  publish extracted/${ID}.txt`,
+      `  publish extracted/${ID}.json`,
+      `  missing ${recordedJson}: the recorded extraction, so ${ID} is left as it is`,
+    ]);
+    expect(output).toContain("Published 0 private files of public documents.");
+    expect(output).toContain(`corpus extract --ids ${ID}`);
+    expect(publicPair(files)).toEqual({ txt: extraction(1).txt, json: undefined });
+  });
+
+  test("an extraction whose recorded JSON disappears before it is published is not counted extracted, and the command the repair prints publishes a whole pair", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+
+    const failed = await processDirectory({
+      db,
+      storage: {
+        ...files,
+        copy: async (from, to) => {
+          if (from.startsWith(`private/extracted/${ID}/`) && from.endsWith(".json")) {
+            await files.delete(from);
+          }
+          return files.copy(from, to);
+        },
+      },
+      workers: 1,
+      startWorker: extractor(2),
+      reextract: "fake/2",
+      timeouts: { checkMs: 2_000 },
+    }).catch((err: unknown) => err);
+
+    expect(String(failed)).toContain("may lack their text under extracted/");
+    expect(await recordedExtractor()).toBe("fake/2");
+    expect(publicPair(files)).toEqual({ txt: extraction(2).txt, json: extraction(1).json });
+    const command = await recoveryCommand(files);
+    expect(command).toEqual([`corpus extract --ids ${ID}`]);
+    await runRecovery(command[0], files);
+    expect(publicPair(files)).toEqual(extraction(1));
+    expect(await repair(files)).toEqual([]);
   });
 
   test("the repair withdraws the public text and JSON of a document made private, whose recorded pair stays kept", async () => {
@@ -503,6 +566,26 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
 
       expect(await recordedExtractor()).toBe("fake/2");
       expect(publicPair(files)).toEqual(extraction(2));
+      expect(await repair(files)).toEqual([]);
+    });
+
+    test("whose recorded text is missing stops the run, naming the command that publishes a whole pair", async () => {
+      const files = createMemoryStorage();
+      await collect(files, "kept");
+      await extract(1, files);
+      await files.delete(recordedKey(files, ".txt"));
+
+      const failed = await collect(files, "licensed").catch((err: unknown) => err);
+
+      expect(failed).toMatchObject({ name: "PublicationFailed", ids: [ID] });
+      expect(String(failed)).toContain(`corpus extract --ids ${ID}`);
+      expect(String(failed)).not.toContain("once R2 answers");
+      expect(await db.isPublic(ID)).toBe(true);
+      expect(publicPair(files)).toEqual({ txt: undefined, json: extraction(1).json });
+      const command = await recoveryCommand(files);
+      expect(command).toEqual([`corpus extract --ids ${ID}`]);
+      await runRecovery(command[0], files);
+      expect(publicPair(files)).toEqual(extraction(1));
       expect(await repair(files)).toEqual([]);
     });
 

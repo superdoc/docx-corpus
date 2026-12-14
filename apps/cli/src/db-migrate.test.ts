@@ -199,4 +199,13 @@ RESET lock_timeout;`,
       .sort();
     expect(await recorded()).toEqual(files);
   });
+
+  test("a database that ran every migration through 032_retired_copies.sql applies 033_publishing_sources.sql", async () => {
+    await runWithPsql(scratchUrl, join(repoDb, "schema.sql"));
+    const migrationsDir = join(repoDb, "migrations");
+    await migrate(["--baseline", "032_retired_copies.sql"], { migrationsDir });
+    await migrate(["--apply"], { migrationsDir });
+    expect(ran[0]).toBe("033_publishing_sources.sql");
+    expect(await recorded()).toContain("033_publishing_sources.sql");
+  });
 });

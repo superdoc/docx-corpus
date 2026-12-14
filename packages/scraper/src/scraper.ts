@@ -11,6 +11,7 @@ import {
   generateManifest,
   header,
   INTERRUPTED_PREFIX,
+  isTransientDbError,
   keyValue,
   logError,
   type R2Config,
@@ -27,10 +28,11 @@ import { streamCdxFromR2 } from "./commoncrawl/cdx-r2";
 import { type CrawlCompleteness, getCrawlCompleteness, r2CrawlDeps } from "./commoncrawl/crawls";
 import { getLatestCrawlId } from "./commoncrawl/index";
 import type { Config } from "./config";
+import { createDbGuard, guardDb, type ScrapeDb } from "./db-retry";
 import { isAuthError, r2AuthError } from "./fatal-errors";
 import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
-import { sleep } from "./retry";
+import { type RetryGuard, type RetryOptions, sleep } from "./retry";
 import {
   type FetchedRecord,
   httpsSource,
@@ -38,12 +40,7 @@ import {
   StoreInterrupted,
   type WarcSource,
 } from "./source";
-import {
-  createStoreGuard,
-  isTransientStoreError,
-  type StoreGuard,
-  type StoreRetryOptions,
-} from "./store-retry";
+import { createStoreGuard, isTransientStoreError } from "./store-retry";
 
 function md5Url(url: string): string {
   return new Bun.CryptoHasher("md5").update(url).digest("hex");
@@ -63,7 +60,7 @@ export interface ProcessContext {
   processedHashes: Set<string>;
   onError?: (status: number, url: string, message: string) => void;
   onDeferred?: (err: SourceError) => void;
-  storeGuard?: StoreGuard;
+  storeGuard?: RetryGuard;
 }
 
 export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
@@ -209,7 +206,7 @@ async function recordDocx(
   let isNew: boolean;
   let failure = "R2 upload failed";
   try {
-    isNew = await (storeGuard ? storeGuard.save(() => fetched.save()) : fetched.save());
+    isNew = await (storeGuard ? storeGuard.run(() => fetched.save()) : fetched.save());
     failure = "Recording upload failed";
     await db.recordOutcome({
       id: hash,
@@ -242,6 +239,11 @@ async function recordDocx(
       stats.retryable++;
       return false;
     }
+    if (failure === "Recording upload failed" && isTransientDbError(err)) {
+      stats.failed++;
+      stats.retryable++;
+      return false;
+    }
     throw err;
   }
   if (isNew) stats.saved++;
@@ -263,27 +265,15 @@ export interface ScrapeOptions {
 }
 
 export interface ScrapeDeps {
-  createDb: (
-    url: string,
-  ) => Promise<
-    Pick<
-      DbClient,
-      | "recordOutcome"
-      | "getDocument"
-      | "findRemoved"
-      | "getProcessedUrlHashes"
-      | "getPermanentlyFailedUrlHashes"
-      | "getUrlsForCrawl"
-      | "upsertDuplicateBatch"
-    >
-  >;
+  createDb: (url: string) => Promise<ScrapeDb>;
   createStorage: (r2: R2Config) => Storage;
   createSource: (storage: Storage, r2: R2Config, options: ScrapeOptions) => WarcSource;
   streamCdx: (r2: R2Config, crawlId: string, onInvalid: () => void) => AsyncIterable<CdxRecord>;
   crawlCompleteness: (r2: R2Config, crawlId: string) => Promise<CrawlCompleteness>;
   generateManifest: typeof generateManifest;
   onStopSignal?: (stop: () => void) => () => void;
-  storeRetry?: StoreRetryOptions;
+  storeRetry?: RetryOptions;
+  dbRetry?: RetryOptions;
 }
 
 export interface ScrapeResult {
@@ -471,7 +461,22 @@ export async function scrape(
       throw new ConfigError(incompleteCrawlMessage(completeness));
     }
 
-    const db = await deps.createDb(config.database.url);
+    const dbSleep = deps.dbRetry?.sleep ?? sleep;
+    const dbGuard = createDbGuard({
+      onPause: (ms, failures) => {
+        clearLines(progressLines);
+        progressLines = 0;
+        writeErrorLine(
+          `${failures} database calls in a row failed with a transient error; pausing ` +
+            `database calls for ${Math.round(ms / 1000)}s`,
+        );
+      },
+      ...deps.dbRetry,
+      sleep: async (ms) => {
+        await stop.race(dbSleep(ms));
+      },
+    });
+    const db = guardDb(await deps.createDb(config.database.url), dbGuard);
 
     section("Loading");
     const processedHashes = force
@@ -605,6 +610,16 @@ export async function scrape(
           await db.upsertDuplicateBatch(batch);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          if (isTransientDbError(err)) {
+            stats.retryable += batch.length;
+            clearLines(progressLines);
+            logError(
+              `Recording ${batch.length} cross-crawl duplicates failed: ${message}. ` +
+                "A rerun records them.",
+            );
+            progressLines = 0;
+            return;
+          }
           source.stop?.();
           processingFailure ??= new Error(
             `Recording duplicates for ${crawlId} failed: ${message}. The manifest was not regenerated.`,
@@ -666,6 +681,17 @@ export async function scrape(
               crawlUrls.add(record.url);
               updateProgress();
             } catch (err) {
+              if (isTransientDbError(err)) {
+                stats.failed++;
+                stats.retryable++;
+                clearLines(progressLines);
+                logError(
+                  `Recording ${record.url} failed: ${err instanceof Error ? err.message : String(err)}. ` +
+                    "A rerun fetches it again.",
+                );
+                progressLines = 0;
+                return;
+              }
               source.stop?.();
               if (err instanceof ConfigError) {
                 processingFailure ??= err;

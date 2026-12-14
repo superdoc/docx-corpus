@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { SQL } from "bun";
+import { createDbGuard } from "../db-retry";
 import { createStoreGuard } from "../store-retry";
 import { docxBytes } from "../test-zip";
-import { memoryCaptureStore } from "./capture-store";
+import { type CaptureStore, memoryCaptureStore } from "./capture-store";
 import { createSourceContext } from "./context";
 import { type FakeItem, fakeSource } from "./fake-source";
 import { runSource } from "./runner";
@@ -218,6 +220,76 @@ describe("running a source", () => {
     const storeGuard = createStoreGuard({ sleep: async () => {} });
     await expect(runSource(entry, { store, context, storeGuard })).rejects.toBe(denied);
     expect(store.captures.size).toBe(0);
+  });
+
+  describe("with a database call that fails", () => {
+    const closed = () =>
+      new SQL.PostgresError("Connection closed", { code: "ERR_POSTGRES_CONNECTION_CLOSED" });
+    const items = { c1: [{ itemKey: "a", bytes: docxBytes("a") }] };
+
+    function flaky(failures: Partial<Record<"insertDocument" | "recordCaptures", () => unknown>>) {
+      const memory = memoryCaptureStore();
+      const { entry } = fakeSource({ collections: items });
+      const context = createSourceContext({
+        env: {},
+        storage: { writeIfNotExists: async () => true },
+      });
+      const store: CaptureStore = {
+        ...memory,
+        insertDocument: async (document) => {
+          failures.insertDocument?.();
+          return memory.insertDocument(document);
+        },
+        recordCaptures: async (writes) => {
+          failures.recordCaptures?.();
+          await memory.recordCaptures(writes);
+        },
+      };
+      const slept: number[] = [];
+      const dbGuard = createDbGuard({ sleep: async (ms) => void slept.push(ms) });
+      const run = () => runSource(entry, { store, context, dbGuard });
+      return { memory, run, slept };
+    }
+
+    test("that drops once is retried, and the collection completes", async () => {
+      let drops = 1;
+      const { memory, run, slept } = flaky({
+        recordCaptures: () => {
+          if (drops-- > 0) throw closed();
+        },
+      });
+      expect((await run())[0]?.status).toBe("complete");
+      expect(outcomes(memory)).toEqual({ "c1/a": "stored" });
+      expect(slept).toHaveLength(1);
+    });
+
+    test("that keeps dropping leaves a stored item interrupted as record_failed for the rerun", async () => {
+      let down = true;
+      const { memory, run } = flaky({
+        insertDocument: () => {
+          if (down) throw closed();
+        },
+      });
+      expect((await run())[0]).toMatchObject({ status: "incomplete", tally: { interrupted: 1 } });
+      expect(outcomes(memory)).toEqual({ "c1/a": "interrupted record_failed" });
+      down = false;
+      expect((await run())[0]?.status).toBe("complete");
+      expect(outcomes(memory)).toEqual({ "c1/a": "stored" });
+    });
+
+    test("halts on an error that is not transient", async () => {
+      const missing = new SQL.PostgresError('relation "captures" does not exist', {
+        code: "ERR_POSTGRES_SERVER_ERROR",
+        errno: "42P01",
+      });
+      const { run, slept } = flaky({
+        insertDocument: () => {
+          throw missing;
+        },
+      });
+      await expect(run()).rejects.toBe(missing);
+      expect(slept).toEqual([]);
+    });
   });
 
   test("skips removed items and content, and items another collection settled when the source says so", async () => {

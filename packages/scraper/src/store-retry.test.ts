@@ -1,13 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  createStoreGuard,
-  isTransientStagingFailure,
-  isTransientStoreError,
-  STORE_ATTEMPTS,
-  STORE_BREAKER_MAX_PAUSE_MS,
-  STORE_BREAKER_PAUSE_MS,
-  STORE_BREAKER_THRESHOLD,
-} from "./store-retry";
+import { BREAKER_MAX_PAUSE_MS, BREAKER_PAUSE_MS, BREAKER_THRESHOLD, RETRY_ATTEMPTS } from "./retry";
+import { createStoreGuard, isTransientStagingFailure, isTransientStoreError } from "./store-retry";
 
 const s3Error = (name: string, status: number, message = name) =>
   Object.assign(new Error(message), { name, $metadata: { httpStatusCode: status } });
@@ -112,10 +105,10 @@ const turn = () => Bun.sleep(1);
 describe("the store guard", () => {
   test("defaults to what 'corpus scrape --help' says", () => {
     expect({
-      retries: STORE_ATTEMPTS - 1,
-      threshold: STORE_BREAKER_THRESHOLD,
-      pauseMs: STORE_BREAKER_PAUSE_MS,
-      maxPauseMs: STORE_BREAKER_MAX_PAUSE_MS,
+      retries: RETRY_ATTEMPTS - 1,
+      threshold: BREAKER_THRESHOLD,
+      pauseMs: BREAKER_PAUSE_MS,
+      maxPauseMs: BREAKER_MAX_PAUSE_MS,
     }).toEqual({ retries: 3, threshold: 5, pauseMs: 30_000, maxPauseMs: 300_000 });
   });
 
@@ -123,7 +116,7 @@ describe("the store guard", () => {
     const { slept, sleep } = recorder();
     const guard = createStoreGuard({ sleep, baseMs: 100, maxMs: 1000 });
     let calls = 0;
-    const saved = await guard.save(async () => {
+    const saved = await guard.run(async () => {
       if (++calls < 3) throw R2_INTERNAL;
       return true;
     });
@@ -138,7 +131,7 @@ describe("the store guard", () => {
     const guard = createStoreGuard({ sleep, attempts: 3 });
     let calls = 0;
     await expect(
-      guard.save(async () => {
+      guard.run(async () => {
         calls++;
         throw R2_INTERNAL;
       }),
@@ -148,7 +141,7 @@ describe("the store guard", () => {
     const denied = s3Error("AccessDenied", 403);
     calls = 0;
     await expect(
-      guard.save(async () => {
+      guard.run(async () => {
         calls++;
         throw denied;
       }),
@@ -168,7 +161,7 @@ describe("the store guard", () => {
     });
     const failing = () =>
       guard
-        .save(async () => {
+        .run(async () => {
           throw R2_INTERNAL;
         })
         .catch(() => "failed");
@@ -176,9 +169,9 @@ describe("the store guard", () => {
     expect(await failing()).toBe("failed");
     expect(pauses).toHaveLength(0);
     const waiting = await Promise.all([
-      guard.save(async () => "a"),
-      guard.save(async () => "b"),
-      guard.save(async () => "c"),
+      guard.run(async () => "a"),
+      guard.run(async () => "b"),
+      guard.run(async () => "c"),
     ]);
     expect(waiting).toEqual(["a", "b", "c"]);
     expect(pauses).toHaveLength(1);
@@ -186,7 +179,7 @@ describe("the store guard", () => {
     expect(guard.consecutiveFailures()).toBe(0);
     expect(await failing()).toBe("failed");
     expect(await failing()).toBe("failed");
-    await guard.save(async () => true);
+    await guard.run(async () => true);
     expect(pauses).toHaveLength(2);
   });
 
@@ -201,19 +194,19 @@ describe("the store guard", () => {
       breakerPauseMs: 1000,
     });
     const exhausted = guard
-      .save(async () => {
+      .run(async () => {
         throw R2_INTERNAL;
       })
       .catch(() => "failed");
     let retried = 0;
-    const retrying = guard.save(async () => {
+    const retrying = guard.run(async () => {
       if (++retried === 1) throw R2_INTERNAL;
       return "retried";
     });
     await turn();
     wake((ms) => ms <= 10);
     expect(await exhausted).toBe("failed");
-    const waiting = guard.save(async () => "waited");
+    const waiting = guard.run(async () => "waited");
     await turn();
     wake((ms) => ms <= 10);
     await turn();
@@ -236,13 +229,13 @@ describe("the store guard", () => {
     });
     const failing = () =>
       guard
-        .save(async () => {
+        .run(async () => {
           throw R2_INTERNAL;
         })
         .catch(() => "failed");
     expect(await failing()).toBe("failed");
     const { promise: landed, resolve: land } = Promise.withResolvers<string>();
-    const inFlight = guard.save(() => landed);
+    const inFlight = guard.run(() => landed);
     expect(await failing()).toBe("failed");
     const waiting = failing();
     await turn();

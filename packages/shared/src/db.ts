@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
-import { STORED, UPLOADED } from "./document-sets";
+import { STORED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";

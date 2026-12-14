@@ -31,11 +31,32 @@ export interface CcLicense {
 export const needsLicenseUrl = (code: string | null): boolean =>
   code !== null && Object.hasOwn(VERSIONED_CODES, code);
 
-function permissionsOf(xml: string): string | null {
-  const start = xml.search(/<permissions[\s>]/);
-  if (start === -1) return null;
-  const end = xml.indexOf("</permissions>", start);
-  return end === -1 ? null : xml.slice(start, end);
+const UNPARSED = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g;
+const TAG = /<(\/?)([A-Za-z_][\w.:-]*)(?:"[^"]*"|'[^']*'|[^'">])*?(\/?)>/g;
+
+export function articlePermissionsOf(xml: string): string | null {
+  const text = xml.replace(UNPARSED, "");
+  let depth = -1;
+  let from = -1;
+  for (const { 0: tag, 1: close, 2: name, 3: empty, index } of text.matchAll(TAG)) {
+    if (depth === -1) {
+      if (name === "article-meta" && close === "" && empty === "") depth = 0;
+      continue;
+    }
+    if (empty === "/") {
+      if (depth === 0 && name === "permissions") return "";
+      continue;
+    }
+    if (close === "") {
+      if (depth === 0 && name === "permissions") from = index + tag.length;
+      depth++;
+      continue;
+    }
+    if (depth === 0) return null;
+    if (depth === 1 && from !== -1) return name === "permissions" ? text.slice(from, index) : null;
+    depth--;
+  }
+  return null;
 }
 
 export function ccLicensesIn(text: string): CcLicense[] {
@@ -58,7 +79,7 @@ export function ccLicensesIn(text: string): CcLicense[] {
 export function licenseUrlIn(code: string | null, xml: string): string | null {
   const type = code === null ? undefined : VERSIONED_CODES[code];
   if (type === undefined) return null;
-  const permissions = permissionsOf(xml);
+  const permissions = articlePermissionsOf(xml);
   const licenses = permissions === null ? [] : ccLicensesIn(permissions);
   const [only] = licenses;
   return licenses.length === 1 && only?.type === type && only.spdx !== null ? only.url : null;

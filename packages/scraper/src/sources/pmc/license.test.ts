@@ -68,13 +68,36 @@ describe("PMC licenses", () => {
 
   test("reads only the article's permissions block, and normalises the URLs it finds", () => {
     const xml =
-      `<front><permissions><license xlink:href="http://www.creativecommons.org/licenses/by/4.0">` +
-      `<ali:license_ref>${BY_4}</ali:license_ref></license></permissions></front>` +
+      `<front><article-meta><permissions><license xlink:href="http://www.creativecommons.org/licenses/by/4.0">` +
+      `<ali:license_ref>${BY_4}</ali:license_ref></license></permissions></article-meta></front>` +
       `<body><permissions>https://creativecommons.org/licenses/by-nc/4.0/</permissions></body>`;
     expect(licenseUrlIn("CC BY", xml)).toBe(BY_4);
     expect(ccLicensesIn("https://creativecommons.org/publicdomain/zero/1.0/")).toEqual([
       { type: "zero", url: "https://creativecommons.org/publicdomain/zero/1.0/", spdx: "CC0-1.0" },
     ]);
+  });
+
+  test("takes the version only from permissions directly under article-meta", () => {
+    const BY_3 = "https://creativecommons.org/licenses/by/3.0/";
+    const figure = `<fig id="f1"><permissions><license>${BY_3}</license></permissions></fig>`;
+    const article = `<permissions><license>${BY_4}</license></permissions>`;
+    const meta = (inner: string) =>
+      `<article><front><article-meta>${inner}</article-meta></front></article>`;
+    expect(licenseUrlIn("CC BY", meta(`<author-notes>${figure}</author-notes>`))).toBeNull();
+    expect(licenseUrlIn("CC BY", `<front>${figure}</front>${meta("")}`)).toBeNull();
+    expect(licenseUrlIn("CC BY", `<front>${figure}<article-meta/>${article}</front>`)).toBeNull();
+    expect(licenseUrlIn("CC BY", meta(`<author-notes>${figure}</author-notes>${article}`))).toBe(
+      BY_4,
+    );
+    expect(
+      licenseUrlIn("CC BY", meta(`<!-- <permissions>${BY_3}</permissions> -->${article}`)),
+    ).toBe(BY_4);
+    expect(licenseUrlIn("CC BY", meta(`<title a="x>y" b='/'>T</title>${article}`))).toBe(BY_4);
+    expect(licenseUrlIn("CC BY", meta(`<permissions/>${article}`))).toBeNull();
+    expect(licenseUrlIn("CC BY", meta(`<permissions><license>${BY_4}</license>`))).toBeNull();
+    expect(
+      licenseUrlIn("CC BY", `<article-meta><permissions><license>${BY_4}</license>`),
+    ).toBeNull();
   });
 
   test("acknowledges NLM and names the article in the attribution", () => {

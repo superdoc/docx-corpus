@@ -93,6 +93,13 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
       rows.set(failure.document_id, { extracted: false, error: failure.error });
     },
     isPublic: async (id) => rows.has(id) && files.has(`documents/${id}.docx`),
+    committedPublication: async (id) => {
+      const recorded = extractions.findLast((e) => e.document_id === id);
+      return {
+        isPublic: await db.isPublic(id),
+        extraction: recorded ? { text: recorded.text_sha256, json: recorded.json_sha256 } : null,
+      };
+    },
   };
   const storage: Storage = {
     read: async (key) => {

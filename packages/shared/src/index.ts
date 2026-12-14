@@ -29,7 +29,10 @@ export { isLostConnection, isTransientDbError } from "./db-errors";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {
   askPublic,
+  type CommittedPublication,
   DEFAULT_PUBLICATION_RETRY,
+  type ExtractionCheck,
+  ExtractionChanged,
   type Publication,
   type PublicationCheck,
   PublicationLeak,

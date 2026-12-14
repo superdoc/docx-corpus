@@ -57,7 +57,32 @@ describe("the source contract", () => {
       ...["b", "c", "d", "e"].map(
         (key) => `${key}: parseLocator does not read back the locator saved as JSON`,
       ),
-      "resuming c from the first page's cursor did not give the next pages",
+      "resuming c from page 1's cursor did not give the pages after it",
+      "resuming c from page 2's cursor did not give the pages after it",
+    ]);
+  });
+
+  test("is not met unless every page boundary has a cursor that resumes there", async () => {
+    const { adapter } = fakeSource({ collections: { c: items.slice(0, 3) }, pageSize: 1 });
+    const withoutCursors = defineSource({
+      ...adapter,
+      async *enumerate(collection, cursor, ctx) {
+        for await (const page of adapter.enumerate(collection, cursor, ctx)) {
+          yield { ...page, cursor: null };
+        }
+      },
+    });
+    const restartsLate = defineSource({
+      ...adapter,
+      enumerate: (collection, cursor, ctx) =>
+        adapter.enumerate(collection, cursor === "2" ? null : cursor, ctx),
+    });
+    expect(await checkSourceContract(withoutCursors, { context: context() })).toEqual([
+      "page 1 of c has no cursor, but more pages follow it",
+      "page 2 of c has no cursor, but more pages follow it",
+    ]);
+    expect(await checkSourceContract(restartsLate, { context: context() })).toEqual([
+      "resuming c from page 2's cursor did not give the pages after it",
     ]);
   });
 

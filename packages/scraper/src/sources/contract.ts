@@ -119,13 +119,16 @@ async function adapterProblems<L extends Locator>(
   if (!Bun.deepEquals(keysOf(await pagesOf(adapter, collection, null, ctx, maxPages)), keys)) {
     problems.push(`enumerating ${collection} twice gave different item keys`);
   }
-  const [first, ...rest] = pages;
-  if (first?.cursor) {
-    const resumed = await pagesOf(adapter, collection, first.cursor, ctx, rest.length || 1);
-    const expected = keysOf(rest);
-    if (expected.length > 0 && !Bun.deepEquals(keysOf(resumed), expected)) {
+  for (const [at, page] of pages.slice(0, -1).entries()) {
+    const after = pages.slice(at + 1);
+    if (page.cursor === null) {
+      problems.push(`page ${at + 1} of ${collection} has no cursor, but more pages follow it`);
+      continue;
+    }
+    const resumed = await pagesOf(adapter, collection, page.cursor, ctx, after.length);
+    if (!Bun.deepEquals(keysOf(resumed), keysOf(after))) {
       problems.push(
-        `resuming ${collection} from the first page's cursor did not give the next pages`,
+        `resuming ${collection} from page ${at + 1}'s cursor did not give the pages after it`,
       );
     }
   }

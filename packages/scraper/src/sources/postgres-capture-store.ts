@@ -1,4 +1,5 @@
 import { isLostConnection } from "@docx-corpus/shared";
+import { UPLOADED } from "@docx-corpus/shared/document-sets";
 import { isFailureReason, QUARANTINE_MESSAGES } from "@docx-corpus/shared/failure-reasons";
 import { type Column, integer, nullable, oneOf, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
@@ -156,7 +157,8 @@ const REVIVABLE = `(
   (documents.status = 'failed' AND documents.quarantine_reason IS NULL
    AND (documents.error_message IS NULL
         OR documents.error_message NOT IN (${quoted(Object.values(QUARANTINE_MESSAGES))})))
-  OR (documents.status = 'duplicate' AND documents.error_message = ${quoted([CROSS_CRAWL])})
+  OR (documents.status = 'duplicate'
+      AND documents.error_message IS NOT DISTINCT FROM ${quoted([CROSS_CRAWL])})
 )`;
 
 function crawlIdOf(source: string, collection: string): string {
@@ -373,7 +375,17 @@ export function postgresCaptureStore(
         "stored document",
         { id: text },
         await onPool((db) =>
-          db.unsafe(`SELECT id FROM documents WHERE id = $1 AND NOT ${REVIVABLE}`, [sha256]),
+          db.unsafe(
+            `SELECT id FROM (
+               SELECT id, 0 AS rank FROM documents
+               WHERE served_sha256 = $1 AND id <> $1 AND ${UPLOADED}
+               UNION ALL
+               SELECT id, 1 FROM documents WHERE id = $1 AND NOT ${REVIVABLE}
+             ) found
+             ORDER BY rank, id
+             LIMIT 1`,
+            [sha256],
+          ),
         ),
       );
       return row ? { id: row.id } : null;

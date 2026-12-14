@@ -251,6 +251,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         quarantined: hex("4"),
         retired: hex("5"),
         legacyQuarantined: hex("6"),
+        unexplainedDuplicate: hex("7"),
       };
       await legacyDocument(ids.failed, "failed", "backfill: valid docx but not uploaded to R2");
       await legacyDocument(ids.crossCrawl, "duplicate", "cross-crawl duplicate");
@@ -264,6 +265,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         "failed",
         "stored file is truncated: no end of central directory",
       );
+      await legacyDocument(ids.unexplainedDuplicate, "duplicate");
       await legacyDocument(hex("9"), "uploaded");
       await db`
         INSERT INTO documents (id, source_url, crawl_id, status, canonical_id, served_sha256)
@@ -288,6 +290,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         quarantined: true,
         retired: true,
         legacyQuarantined: true,
+        unexplainedDuplicate: true,
       });
       expect(inserted).toEqual({
         failed: true,
@@ -296,6 +299,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         quarantined: false,
         retired: false,
         legacyQuarantined: false,
+        unexplainedDuplicate: false,
       });
       const revived = rows(
         "revived",
@@ -309,6 +313,16 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         { id: ids.failed, status: "uploaded", crawl_id: "zenodo/records", error_message: null },
         { id: ids.crossCrawl, status: "uploaded", crawl_id: "zenodo/records", error_message: null },
       ]);
+    });
+
+    test("finds a file served in place of another document's bytes as that document", async () => {
+      await legacyDocument(hex("a"), "uploaded");
+      await db`UPDATE documents SET served_sha256 = ${hex("b")} WHERE id = ${hex("a")}`;
+      await legacyDocument(hex("b"), "duplicate", `duplicate content of ${hex("a")}`);
+      expect(await store.findDocument(hex("b"))).toEqual({ id: hex("a") });
+      expect(await store.findDocument(hex("a"))).toEqual({ id: hex("a") });
+      await db`UPDATE documents SET status = 'failed' WHERE id = ${hex("a")}`;
+      expect(await store.findDocument(hex("b"))).toEqual({ id: hex("b") });
     });
 
     test("honors a takedown recorded only in documents, by content and by URL", async () => {

@@ -26,8 +26,7 @@ import {
   SourceHalt,
 } from "../types";
 
-export interface CcLocator {
-  readonly v: 1;
+export interface CcCapture {
   readonly filename: string;
   readonly offset: number;
   readonly length: number;
@@ -35,6 +34,10 @@ export interface CcLocator {
   readonly mime: string;
   readonly status: string;
   readonly [field: string]: Json;
+}
+
+export interface CcLocator extends CcCapture {
+  readonly v: 1;
 }
 
 export interface CommonCrawlDeps {
@@ -68,7 +71,7 @@ function requireR2(ctx: SourceContext): R2Config {
   );
 }
 
-function isCcLocator(value: unknown): value is CcLocator {
+function isCapture(value: unknown): value is CcCapture {
   if (typeof value !== "object" || value === null) return false;
   const field = (name: string): unknown => Reflect.get(value, name);
   const text = (name: string) => typeof field(name) === "string";
@@ -77,7 +80,6 @@ function isCcLocator(value: unknown): value is CcLocator {
     return typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   };
   return (
-    field("v") === 1 &&
     text("filename") &&
     count("offset") &&
     count("length") &&
@@ -87,45 +89,76 @@ function isCcLocator(value: unknown): value is CcLocator {
   );
 }
 
-export function candidateOf(crawlId: string, record: CdxRecord): Candidate<CcLocator> {
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? Array.from(value) : []);
+
+function isCcLocator(value: unknown): value is CcLocator {
+  if (!isCapture(value) || value["v"] !== 1) return false;
+  const others = value["alternates"];
+  return others === undefined || (Array.isArray(others) && listOf(others).every(isCapture));
+}
+
+function captureOf(record: CdxRecord): CcCapture {
+  return {
+    filename: record.filename,
+    offset: record.offset,
+    length: record.length,
+    digest: record.digest,
+    mime: record.mime,
+    status: record.status,
+    ...(record.timestamp === undefined ? {} : { timestamp: record.timestamp }),
+    ...(record["mime-detected"] === undefined ? {} : { mimeDetected: record["mime-detected"] }),
+    ...(record.truncated === undefined ? {} : { truncated: record.truncated }),
+  };
+}
+
+export function candidateOf(
+  crawlId: string,
+  record: CdxRecord,
+  others: readonly CdxRecord[] = [],
+): Candidate<CcLocator> {
   return {
     collection: crawlId,
     itemKey: md5(record.url),
     sourceUrl: record.url,
     locator: {
       v: 1,
-      filename: record.filename,
-      offset: record.offset,
-      length: record.length,
-      digest: record.digest,
-      mime: record.mime,
-      status: record.status,
-      ...(record.timestamp === undefined ? {} : { timestamp: record.timestamp }),
-      ...(record["mime-detected"] === undefined ? {} : { mimeDetected: record["mime-detected"] }),
-      ...(record.truncated === undefined ? {} : { truncated: record.truncated }),
+      ...captureOf(record),
+      ...(others.length === 0 ? {} : { alternates: others.map(captureOf) }),
     },
   };
 }
 
-export function recordOf({ sourceUrl, locator }: Candidate<CcLocator>): CdxRecord {
+function recordOf(url: string, capture: CcCapture): CdxRecord {
   const optional = (name: string) => {
-    const value = locator[name];
+    const value = capture[name];
     return typeof value === "string" ? value : undefined;
   };
   const timestamp = optional("timestamp");
   const mimeDetected = optional("mimeDetected");
   const truncated = optional("truncated");
   return {
-    url: sourceUrl ?? "",
-    mime: locator.mime,
-    status: locator.status,
-    digest: locator.digest,
-    offset: locator.offset,
-    length: locator.length,
-    filename: locator.filename,
+    url,
+    mime: capture.mime,
+    status: capture.status,
+    digest: capture.digest,
+    offset: capture.offset,
+    length: capture.length,
+    filename: capture.filename,
     ...(timestamp === undefined ? {} : { timestamp }),
     ...(mimeDetected === undefined ? {} : { "mime-detected": mimeDetected }),
     ...(truncated === undefined ? {} : { truncated }),
+  };
+}
+
+function capturesOf({ sourceUrl = "", locator }: Candidate<CcLocator>): {
+  first: CdxRecord;
+  others: CdxRecord[];
+} {
+  return {
+    first: recordOf(sourceUrl, locator),
+    others: listOf(locator["alternates"])
+      .filter(isCapture)
+      .map((capture) => recordOf(sourceUrl, capture)),
   };
 }
 
@@ -213,16 +246,19 @@ export function commonCrawlAdapter({
       for (let at = start === -1 ? shards.length : start; at < shards.length; at++) {
         const key = shards[at];
         if (key === undefined) break;
-        const seen = new Set<string>();
-        const candidates: Candidate<CcLocator>[] = [];
+        const byUrl = new Map<string, { first: CdxRecord; others: CdxRecord[] }>();
         for (const line of (await deps.readShard(r2, key)).split("\n")) {
           const record = line.trim() === "" ? null : parseCdxLine(line);
           if (record === null) continue;
-          const candidate = candidateOf(crawlId, record);
-          if (seen.has(candidate.itemKey)) continue;
-          seen.add(candidate.itemKey);
-          candidates.push(candidate);
+          const group = byUrl.get(record.url);
+          if (group === undefined) byUrl.set(record.url, { first: record, others: [] });
+          else if (![group.first, ...group.others].some((r) => r.digest === record.digest)) {
+            group.others.push(record);
+          }
         }
+        const candidates = [...byUrl.values()].map(({ first, others }) =>
+          candidateOf(crawlId, first, others),
+        );
         yield { candidates, cursor: shards[at + 1] ?? null };
       }
     },
@@ -248,17 +284,31 @@ export function commonCrawlAdapter({
       return {
         concurrency,
         async fetch(candidate, signal) {
-          try {
-            return outcomeOf(
-              await sourceFor(signal).fetch(recordOf(candidate), {
-                crawlId: candidate.collection,
-                timeoutMs,
-                rateLimiter,
-              }),
-            );
-          } catch (err) {
-            return failureOf(err, signal);
+          const source = sourceFor(signal);
+          const attempt = async (record: CdxRecord): Promise<FetchOutcome> => {
+            try {
+              return outcomeOf(
+                await source.fetch(record, {
+                  crawlId: candidate.collection,
+                  timeoutMs,
+                  rateLimiter,
+                }),
+              );
+            } catch (err) {
+              return failureOf(err, signal);
+            }
+          };
+          const final = (outcome: FetchOutcome) =>
+            outcome.kind === "docx" || outcome.kind === "interrupted";
+          const { first, others } = capturesOf(candidate);
+          let kept = await attempt(first);
+          if (final(kept)) return kept;
+          for (const record of others) {
+            const next = await attempt(record);
+            if (final(next)) return next;
+            if (kept.kind === "invalid" && next.kind === "failed") kept = next;
           }
+          return kept;
         },
       };
     },

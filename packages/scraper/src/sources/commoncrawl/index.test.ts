@@ -6,8 +6,10 @@ import { fetchWarcRecord } from "../../commoncrawl/warc";
 import { httpsSource } from "../../source";
 import { docxBytes } from "../../test-zip";
 import { warcRecord } from "../../warc/test-record";
+import { memoryCaptureStore } from "../capture-store";
 import { type ContextOptions, createSourceContext } from "../context";
 import { describeSourceContract } from "../contract";
+import { runSource } from "../runner";
 import { defineSource, type FetchOutcome, type Http, SourceHalt } from "../types";
 import { candidateOf, commonCrawlAdapter, type CommonCrawlDeps } from "./index";
 
@@ -19,6 +21,7 @@ const BODIES: Record<string, Uint8Array | number> = {
   "named.warc.gz": docxBytes("named"),
   "other.warc.gz": docxBytes("other"),
   "notzip.warc.gz": new TextEncoder().encode("<html>not a docx</html>".repeat(10)),
+  "notzip2.warc.gz": new TextEncoder().encode("<html>not a docx</html>".repeat(10)),
   "missing.warc.gz": 404,
   "forbidden.warc.gz": 403,
 };
@@ -133,6 +136,66 @@ describe("the Common Crawl adapter", () => {
     expect(pages[0]?.candidates[0]?.itemKey).toBe(
       new Bun.CryptoHasher("md5").update("https://a.example/1.docx").digest("hex"),
     );
+  });
+
+  test("tries a URL's other captures in its shard until one is a docx", async () => {
+    const url = "https://a.example/9.docx";
+    const shard = [
+      cdx(url, "notzip.warc.gz"),
+      { ...cdx(url, "copy.warc.gz"), digest: "sha1:notzip.warc.gz" },
+      cdx(url, "missing.warc.gz"),
+      cdx(url, "docx.warc.gz"),
+      cdx(url, "other.warc.gz"),
+      cdx("https://a.example/10.docx", "notzip.warc.gz"),
+    ];
+    const adapter = commonCrawlAdapter({
+      deps: {
+        ...deps,
+        listShards: async () => ["cdx-00000.jsonl"],
+        readShard: async () => shard.map(line).join("\n"),
+      },
+      warc: quick,
+    });
+    const { requests, counted } = counting();
+    const store = memoryCaptureStore();
+    const [run] = await runSource(defineSource(adapter), {
+      store,
+      context: context(undefined, { http: counted }),
+    });
+    expect(run).toMatchObject({ status: "complete", tally: { stored: 1, failed: 1 } });
+    expect(requests).toEqual([
+      "notzip.warc.gz",
+      "missing.warc.gz",
+      "docx.warc.gz",
+      "notzip.warc.gz",
+    ]);
+  });
+
+  test("keeps a URL retryable when one of its captures failed and none was a docx", async () => {
+    const url = "https://a.example/11.docx";
+    const fetcher = commonCrawlAdapter({ deps, warc: quick }).open(context());
+    const fetch = (...records: CdxRecord[]) => {
+      const [first, ...others] = records;
+      if (first === undefined) throw new Error("no capture");
+      return fetcher.fetch(candidateOf(CRAWL, first, others), new AbortController().signal);
+    };
+    expect(
+      await fetch(cdx(url, "notzip.warc.gz"), cdx(url, "missing.warc.gz"), cdx(url, "x.warc.gz")),
+    ).toMatchObject({ kind: "failed", reason: "warc_not_found" });
+    expect(await fetch(cdx(url, "notzip.warc.gz"), cdx(url, "notzip2.warc.gz"))).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_not_zip",
+    });
+  });
+
+  test("reads back a locator with other captures and refuses malformed ones", () => {
+    const adapter = commonCrawlAdapter({ deps });
+    const url = "https://a.example/12.docx";
+    const { locator } = candidateOf(CRAWL, cdx(url, "notzip.warc.gz"), [cdx(url, "docx.warc.gz")]);
+    const saved: unknown = JSON.parse(JSON.stringify(locator));
+    expect(adapter.parseLocator(saved)).toEqual(locator);
+    expect(adapter.parseLocator({ ...locator, alternates: "docx.warc.gz" })).toBeNull();
+    expect(adapter.parseLocator({ ...locator, alternates: [{ filename: "a" }] })).toBeNull();
   });
 
   test("refuses a crawl that is not completely filtered", async () => {

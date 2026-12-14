@@ -36,7 +36,7 @@ export type ExtractDb = Pick<
   | "countExtractionTargets"
   | "getExtractionTargets"
   | "recordExtraction"
-  | "hasExtraction"
+  | "checkExtraction"
   | "recordExtractionError"
 >;
 
@@ -436,8 +436,9 @@ async function processBatch(
           guard();
           if (await db.recordExtraction(extraction)) return true;
         } catch (err) {
-          if (await db.hasExtraction(extraction).catch(() => false)) return true;
-          await unpublish();
+          const state = await db.checkExtraction(extraction).catch(() => "gone");
+          if (state === "recorded") return true;
+          if (state === "gone") await unpublish();
           throw err;
         }
         await unpublish();

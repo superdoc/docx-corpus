@@ -169,9 +169,9 @@ export interface DbClient {
   getRemovedFileIds(): Promise<string[]>;
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
-  hasExtraction(
+  checkExtraction(
     extraction: Pick<SuccessfulExtraction, "document_id" | "extractor" | "extracted_at">,
-  ): Promise<boolean>;
+  ): Promise<"recorded" | "uploaded" | "gone">;
   recordExtractionError(failure: FailedExtraction): Promise<void>;
   countExtractionTargets(target: ExtractionTarget): Promise<number>;
   getExtractionTargets(
@@ -547,21 +547,25 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       });
     },
 
-    async hasExtraction(e) {
+    async checkExtraction(e) {
       return sql.begin(async (tx) => {
         await tx`SET LOCAL lock_timeout = '10s'`;
-        await tx`SELECT 1 FROM documents WHERE id = ${e.document_id} FOR SHARE`;
+        const [doc] = rows(
+          "checkExtraction document",
+          { status: nullable(oneOf(DOCUMENT_STATUSES)) },
+          await tx`SELECT status FROM documents WHERE id = ${e.document_id} FOR SHARE`,
+        );
+        if (doc?.status !== "uploaded") return "gone";
         const found = rows(
-          "hasExtraction",
+          "checkExtraction extraction",
           {},
           await tx`
-            SELECT 1 FROM extractions x JOIN documents d ON d.id = x.document_id
-            WHERE x.document_id = ${e.document_id} AND x.status = 'ok'
-              AND x.extractor = ${e.extractor} AND x.extracted_at = ${e.extracted_at}
-              AND d.status = 'uploaded'
+            SELECT 1 FROM extractions
+            WHERE document_id = ${e.document_id} AND status = 'ok'
+              AND extractor = ${e.extractor} AND extracted_at = ${e.extracted_at}
           `,
         );
-        return found.length > 0;
+        return found.length > 0 ? "recorded" : "uploaded";
       });
     },
 

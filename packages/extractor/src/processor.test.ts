@@ -59,8 +59,10 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
       rows.set(data.document_id, { extracted: true, error: null });
       return true;
     },
-    hasExtraction: async ({ document_id, extracted_at }) =>
-      extractions.some((e) => e.document_id === document_id && e.extracted_at === extracted_at),
+    checkExtraction: async ({ document_id, extracted_at }) =>
+      extractions.some((e) => e.document_id === document_id && e.extracted_at === extracted_at)
+        ? "recorded"
+        : "uploaded",
     recordExtractionError: async (failure) => {
       failures.push(failure);
       rows.set(failure.document_id, { extracted: false, error: failure.error });
@@ -283,21 +285,35 @@ describe("publication", () => {
     expect(c.failures.map((f) => f.error)).toEqual(["delete failed"]);
   });
 
-  test("a JSON write that fails after the text is written deletes the text", async () => {
-    const c = corpus({ a: "ok" });
+  const failingJson = (c: ReturnType<typeof corpus>) => {
     const write = c.storage.write;
     c.storage.write = async (key, content) => {
       if (key.endsWith(".json")) throw new Error("upload failed");
       return write(key, content);
     };
+  };
+
+  test("a JSON write that fails for a document still uploaded keeps the text", async () => {
+    const c = corpus({ a: "ok" });
+    failingJson(c);
+
+    await run(c, { startWorker: instant });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt"]);
+    expect(c.extractions).toEqual([]);
+  });
+
+  test("a JSON write that fails for a document taken down meanwhile deletes the text", async () => {
+    const c = corpus({ a: "ok" });
+    failingJson(c);
+    c.db.checkExtraction = async () => "gone";
 
     await run(c, { startWorker: instant });
 
     expect(c.outputs("a")).toEqual([]);
-    expect(c.extractions).toEqual([]);
   });
 
-  test("a record that fails deletes the files", async () => {
+  test("a record that fails for a document still uploaded keeps the files", async () => {
     const c = corpus({ a: "ok" });
     c.db.recordExtraction = async () => {
       throw new Error("connection lost");
@@ -305,7 +321,7 @@ describe("publication", () => {
 
     await run(c, { startWorker: instant });
 
-    expect(c.outputs("a")).toEqual([]);
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
   });
 
   test("a record that committed but lost its reply keeps the files and counts as extracted", async () => {
@@ -330,7 +346,7 @@ describe("publication", () => {
       await recordExtraction(data);
       throw new Error("connection lost");
     };
-    c.db.hasExtraction = async () => {
+    c.db.checkExtraction = async () => {
       throw new Error("connection lost");
     };
 

@@ -277,7 +277,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     expect(await history()).toEqual([]);
   });
 
-  test("a JSON upload that fails after the text upload leaves neither file", async () => {
+  test("a JSON upload that fails for a document still uploaded keeps both files", async () => {
     await insert("a", "extracted");
     await storage.write("extracted/a.json", "docling json");
     await recordLegacyExtractions();
@@ -291,12 +291,29 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
     await run({ storage: failing }).catch(() => {});
 
-    expect(await read("extracted/a.txt")).toBeNull();
-    expect(await read("extracted/a.json")).toBeNull();
+    expect(await read("extracted/a.txt")).toEndWith("/a.docx");
+    expect(await read("extracted/a.json")).toBe("docling json");
     expect(await history()).not.toContainEqual({
       document_id: "a",
       extractor: "fake/1",
       status: "ok",
     });
+  });
+
+  test("a JSON upload that fails after a takedown during the text upload leaves neither file", async () => {
+    await insert("a", "new");
+    const failing: Storage = {
+      ...storage,
+      write: async (key, content) => {
+        if (key === "extracted/a.json") throw new Error("storage unavailable");
+        await takeDown("a");
+        await storage.write(key, content);
+      },
+    };
+
+    await run({ storage: failing, workers: 1 }).catch(() => {});
+
+    expect(await read("extracted/a.txt")).toBeNull();
+    expect(await read("extracted/a.json")).toBeNull();
   });
 });

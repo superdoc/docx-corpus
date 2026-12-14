@@ -283,26 +283,27 @@ describe.skipIf(!url)("extractions", () => {
     });
   });
 
-  test("hasExtraction finds only this attempt's recorded extraction of an uploaded document", async () => {
+  test("checkExtraction finds this attempt's record, or says whether the document is still uploaded", async () => {
     const attempt = success("docxir/1.1.0", 4);
-    expect(await db.hasExtraction(attempt)).toBe(false);
+    expect(await db.checkExtraction(attempt)).toBe("uploaded");
 
     await db.recordExtraction(attempt);
-    expect(await db.hasExtraction(attempt)).toBe(true);
-    expect(await db.hasExtraction({ ...attempt, extractor: "docxir/1.0.0" })).toBe(false);
-    expect(await db.hasExtraction({ ...attempt, extracted_at: "2026-12-03T00:00:00Z" })).toBe(
-      false,
+    expect(await db.checkExtraction(attempt)).toBe("recorded");
+    expect(await db.checkExtraction({ ...attempt, extractor: "docxir/1.0.0" })).toBe("uploaded");
+    expect(await db.checkExtraction({ ...attempt, extracted_at: "2026-12-03T00:00:00Z" })).toBe(
+      "uploaded",
     );
 
     await db.recordExtractionError(failure("docxir/1.1.0", "boom"));
-    expect(await db.hasExtraction(attempt)).toBe(false);
+    expect(await db.checkExtraction(attempt)).toBe("uploaded");
 
     await db.recordExtraction(attempt);
     await db.markRemoved(["doc"], "Owner request");
-    expect(await db.hasExtraction(attempt)).toBe(false);
+    expect(await db.checkExtraction(attempt)).toBe("gone");
+    expect(await db.checkExtraction({ ...attempt, document_id: "missing" })).toBe("gone");
   });
 
-  test("hasExtraction waits for a record still committing and finds it", async () => {
+  test("checkExtraction waits for a record still committing and finds it", async () => {
     await db.recordExtraction(success("docxir/1.1.0", 4));
     const attempt = { ...success("docxir/1.1.0", 4), extracted_at: "2026-12-03T00:00:00Z" };
     let locked = () => {};
@@ -321,12 +322,12 @@ describe.skipIf(!url)("extractions", () => {
     });
     await lockTaken;
 
-    const check = db.hasExtraction(attempt);
+    const check = db.checkExtraction(attempt);
     await Bun.sleep(100);
     commit();
     await recording;
 
-    expect(await check).toBe(true);
+    expect(await check).toBe("recorded");
   });
 
   test("deleting a document deletes its extraction", async () => {

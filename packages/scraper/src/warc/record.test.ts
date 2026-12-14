@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { gzipSync } from "node:zlib";
 import { originalFilename } from "../filename";
 import { decodeWarcBytes, findPattern, parseWarcRecord, warcRange } from "./record";
 import { bytes, CRLF2, text, warcRecord } from "./test-record";
@@ -170,5 +171,53 @@ describe("parseWarcRecord", () => {
       "short",
     );
     expect(text(parseWarcRecord(data).content)).toBe("short");
+  });
+});
+
+describe("parseWarcRecord HTTP body encodings", () => {
+  const docx = bytes("PK\x03\x04", "the rest of the file");
+  const chunked = (body: Uint8Array) =>
+    bytes(
+      `${(5).toString(16)};ext=1\r\n`,
+      body.subarray(0, 5),
+      `\r\n${(body.length - 5).toString(16)}\r\n`,
+      body.subarray(5),
+      "\r\n0\r\nX-Trailer: yes\r\n\r\n",
+    );
+
+  test("joins the chunks of a chunked body", () => {
+    const record = warcRecord(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+      chunked(docx),
+    );
+    expect(parseWarcRecord(record).content).toEqual(docx);
+  });
+
+  test("inflates a gzip-encoded body, chunked or not", () => {
+    const zipped = new Uint8Array(gzipSync(docx));
+    const plain = warcRecord(
+      `HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${zipped.length}\r\n\r\n`,
+      zipped,
+    );
+    const both = warcRecord(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Encoding: x-gzip\r\n\r\n",
+      chunked(zipped),
+    );
+    expect(parseWarcRecord(plain).content).toEqual(docx);
+    expect(parseWarcRecord(both).content).toEqual(docx);
+  });
+
+  test("keeps a body that does not decode as its headers say", () => {
+    const record = warcRecord(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Encoding: gzip\r\n\r\n",
+      docx,
+    );
+    expect(parseWarcRecord(record).content).toEqual(docx);
+  });
+
+  test("keeps a gzip body that inflates past the limit", () => {
+    const zipped = new Uint8Array(gzipSync(new Uint8Array(1000)));
+    const record = warcRecord("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n", zipped);
+    expect(parseWarcRecord(record, { maxDecodedBytes: 100 }).content).toEqual(zipped);
   });
 });

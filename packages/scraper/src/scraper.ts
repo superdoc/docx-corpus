@@ -259,6 +259,7 @@ export interface ScrapeOptions {
   version: string;
   lambda?: { region: string; invocations: number };
   stopTimeoutMs?: number;
+  skipManifest?: boolean;
 }
 
 export interface ScrapeDeps {
@@ -751,7 +752,9 @@ export async function scrape(
       );
     }
 
-    const manifest = await deps.generateManifest(config.database.url, config.storage.localPath, r2);
+    const manifest = options.skipManifest
+      ? null
+      : await deps.generateManifest(config.database.url, config.storage.localPath, r2);
     if (manifest) {
       section("Manifest");
       keyValue("Documents", manifest.count);

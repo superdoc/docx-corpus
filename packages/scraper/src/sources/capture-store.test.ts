@@ -21,7 +21,7 @@ const write = (outcome: CaptureOutcome, fields: Partial<CaptureWrite> = {}): Cap
 });
 
 describe("the capture rank", () => {
-  test("lets a later attempt replace an earlier one until the capture settles", () => {
+  test("lets the latest attempt replace an unsettled capture, but never lets a skip replace an attempt", () => {
     const outcomes: CaptureOutcome[] = [
       "skipped",
       "failed",
@@ -39,7 +39,7 @@ describe("the capture rank", () => {
     expect(table).toEqual({
       skipped: "skipped failed interrupted stored duplicate removed",
       failed: "failed interrupted stored duplicate removed",
-      interrupted: "interrupted stored duplicate removed",
+      interrupted: "failed interrupted stored duplicate removed",
       stored: "",
       duplicate: "",
       removed: "",
@@ -55,7 +55,7 @@ describe("the capture rank", () => {
 });
 
 describe("the in-memory capture store", () => {
-  test("keeps the best outcome, counts attempts and splits this collection from others", async () => {
+  test("keeps a settled outcome, counts attempts and splits this collection from others", async () => {
     const store = memoryCaptureStore();
     await store.recordCaptures([write("failed")]);
     await store.recordCaptures([write("stored", { documentId: "d" })]);
@@ -107,7 +107,7 @@ describe("the in-memory capture store", () => {
     });
   });
 
-  test("inserts a document once and resumes a collection from its cursor until it completes", async () => {
+  test("inserts a document once and resumes a collection from its cursor until it completes, and reopens it on the next cursor", async () => {
     const store = memoryCaptureStore();
     expect(await store.insertDocument({ id: "a".repeat(64), sizeBytes: 1 })).toBe(true);
     expect(await store.insertDocument({ id: "a".repeat(64), sizeBytes: 1 })).toBe(false);
@@ -124,5 +124,11 @@ describe("the in-memory capture store", () => {
     expect(completed?.cursor).toBeNull();
     expect(completed?.version).toBe(1);
     expect(typeof completed?.completedAt).toBe("string");
+    await store.saveCursor("pmc", "2026-01", 1, null);
+    expect(await store.collectionState("pmc", "2026-01")).toEqual({
+      version: 1,
+      cursor: null,
+      completedAt: null,
+    });
   });
 });

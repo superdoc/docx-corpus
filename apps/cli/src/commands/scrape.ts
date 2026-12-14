@@ -44,6 +44,8 @@ Options
   --lambda-concurrency <n>
                     Maximum cc-fetch invocations in flight, 50 records each
                     (default: 5)
+  --no-manifest     Do not regenerate the manifest at the end (see
+                    'corpus manifest')
   --verbose, -v     Show detailed logs for debugging
   --help, -h        Show this help
 
@@ -136,6 +138,7 @@ export async function runScrape(
     fetch: { type: "string" },
     region: { type: "string" },
     "lambda-concurrency": { type: "string" },
+    "no-manifest": { type: "boolean" },
   });
   const lambda = parseFetchFlags(flags);
   const config = loadConfig();
@@ -173,6 +176,7 @@ export async function runScrape(
       crawlIds,
       version,
       lambda,
+      skipManifest: flags["no-manifest"],
     });
   } catch (err) {
     if (!(err instanceof ScrapeInterrupted)) throw err;

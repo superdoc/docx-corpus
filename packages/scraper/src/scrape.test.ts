@@ -204,6 +204,20 @@ describe("scrape", () => {
     expect(calls.outcomes).toEqual([]);
   });
 
+  test("leaves the manifest alone when asked to", async () => {
+    const { deps, calls } = fakeDeps({
+      streamCdx: async function* () {
+        yield record("https://a.example/x.docx");
+      },
+      createSource: () => ({
+        concurrency: 1,
+        fetch: async () => ({ kind: "invalid", sizeBytes: 1, error: "too small" }),
+      }),
+    });
+    await scrape({ ...options, skipManifest: true }, deps);
+    expect(calls.manifest).toBe(0);
+  });
+
   describe("a store R2 fails with a transient error", () => {
     const r2Internal = () =>
       Object.assign(new Error("We encountered an internal error. Please try again."), {

@@ -1,0 +1,427 @@
+import { describe, expect, test } from "bun:test";
+import { createStoreGuard } from "../store-retry";
+import { docxBytes } from "../test-zip";
+import { memoryCaptureStore } from "./capture-store";
+import { createSourceContext } from "./context";
+import { type FakeItem, fakeSource } from "./fake-source";
+import { runSource } from "./runner";
+import { defineSource, SourceHalt, type UrlSkip } from "./types";
+
+const r2Internal = () =>
+  Object.assign(new Error("We encountered an internal error. Please try again."), {
+    name: "InternalError",
+    $metadata: { httpStatusCode: 500 },
+  });
+
+function setup(
+  collections: Record<string, FakeItem[]>,
+  {
+    urlSkip = "collection",
+    failStores = 0,
+    concurrency = 2,
+  }: { urlSkip?: UrlSkip; failStores?: number; concurrency?: number } = {},
+) {
+  const written: string[] = [];
+  let failures = failStores;
+  const storage = {
+    writeIfNotExists: async (key: string) => {
+      if (failures-- > 0) throw r2Internal();
+      written.push(key);
+      return true;
+    },
+  };
+  const store = memoryCaptureStore();
+  const fake = fakeSource({ collections, urlSkip, concurrency });
+  const controller = new AbortController();
+  const context = createSourceContext({ storage, env: {}, signal: controller.signal });
+  const storeGuard = createStoreGuard({ sleep: async () => {}, attempts: 2 });
+  const run = (options: { retryFailed?: boolean; collections?: string[] } = {}) =>
+    runSource(fake.entry, { store, context, storeGuard, ...options });
+  return { store, fake, run, written, controller, context };
+}
+
+const outcomes = (store: ReturnType<typeof memoryCaptureStore>) =>
+  Object.fromEntries(
+    [...store.captures.values()].map((c) => [
+      `${c.collection}/${c.itemKey}`,
+      c.failureReason ? `${c.outcome} ${c.failureReason}` : c.outcome,
+    ]),
+  );
+
+describe("running a source", () => {
+  test("records each candidate's outcome, stores new documents once, and completes", async () => {
+    const same = docxBytes("same");
+    const { store, run, written } = setup(
+      {
+        c1: [
+          {
+            itemKey: "a",
+            bytes: same,
+            url: "https://x.example/files/a.docx",
+            license: "CC-BY-4.0",
+          },
+          { itemKey: "b", bytes: same },
+          { itemKey: "c", bytes: new Uint8Array(300) },
+          { itemKey: "d", fails: "warc_not_found" },
+        ],
+      },
+      { concurrency: 1 },
+    );
+    const [result] = await run();
+    expect(result).toMatchObject({
+      status: "complete",
+      tally: { stored: 1, duplicate: 1, failed: 2, interrupted: 0 },
+    });
+    expect(outcomes(store)).toEqual({
+      "c1/a": "stored",
+      "c1/b": "duplicate",
+      "c1/c": "failed invalid_not_zip",
+      "c1/d": "failed warc_not_found",
+    });
+    expect(written).toHaveLength(1);
+    const [document] = store.documents.values();
+    expect(document).toMatchObject({
+      sourceUrl: "https://x.example/files/a.docx",
+      filename: "a.docx",
+    });
+    expect(store.captures.get(JSON.stringify(["pmc", "c1", "a"]))).toMatchObject({
+      publishable: true,
+      license: { id: "CC-BY-4.0" },
+      sourceUrl: "https://x.example/files/a.docx",
+    });
+    expect(store.captures.get(JSON.stringify(["pmc", "c1", "b"]))?.publishable).toBe(false);
+    expect((await run())[0]?.status).toBe("done-before");
+  });
+
+  test("leaves a collection incomplete while an item is interrupted, and refetches failures only when asked", async () => {
+    const items: FakeItem[] = [
+      { itemKey: "a", bytes: docxBytes("a") },
+      { itemKey: "b", fails: "warc_throttled" },
+      { itemKey: "c", fails: "source_unavailable", interrupted: true },
+      { itemKey: "d", bytes: new Uint8Array(300) },
+    ];
+    const { store, run, fake } = setup({ c1: items });
+    expect((await run())[0]).toMatchObject({
+      status: "incomplete",
+      tally: { stored: 1, failed: 2, interrupted: 1 },
+    });
+    expect(await store.collectionState("pmc", "c1")).toMatchObject({
+      cursor: null,
+      completedAt: null,
+    });
+    items[1] = { itemKey: "b", bytes: docxBytes("b") };
+    items[2] = { itemKey: "c", bytes: docxBytes("c") };
+    fake.fetched.length = 0;
+    expect((await run())[0]?.status).toBe("complete");
+    expect(fake.fetched).toEqual(["c1/c"]);
+    fake.fetched.length = 0;
+    await run({ retryFailed: true });
+    expect(fake.fetched).toEqual(["c1/b"]);
+    expect(outcomes(store)).toMatchObject({ "c1/b": "stored", "c1/d": "failed invalid_not_zip" });
+  });
+
+  test("completes once an interrupted item's retry fails for good, and does not fetch it again", async () => {
+    const items: FakeItem[] = [{ itemKey: "a", fails: "source_unavailable", interrupted: true }];
+    const { store, run, fake } = setup({ c1: items });
+    expect((await run())[0]?.status).toBe("incomplete");
+    items[0] = { itemKey: "a", bytes: new Uint8Array(300) };
+    expect((await run())[0]).toMatchObject({ status: "complete", tally: { failed: 1 } });
+    expect(outcomes(store)).toEqual({ "c1/a": "failed invalid_not_zip" });
+    fake.fetched.length = 0;
+    expect((await run())[0]?.status).toBe("done-before");
+    expect(fake.fetched).toEqual([]);
+  });
+
+  test("reopens a completed collection while a retry pass leaves an item interrupted", async () => {
+    const items: FakeItem[] = [{ itemKey: "a", fails: "warc_throttled" }];
+    const { store, run, fake } = setup({ c1: items });
+    expect((await run())[0]?.status).toBe("complete");
+    items[0] = { itemKey: "a", fails: "source_unavailable", interrupted: true };
+    expect((await run({ retryFailed: true }))[0]?.status).toBe("incomplete");
+    expect((await store.collectionState("pmc", "c1"))?.completedAt).toBeNull();
+    items[0] = { itemKey: "a", bytes: docxBytes("a") };
+    fake.fetched.length = 0;
+    expect((await run())[0]?.status).toBe("complete");
+    expect(fake.fetched).toEqual(["c1/a"]);
+  });
+
+  test("reopens a completed collection when a retry pass stops mid-page", async () => {
+    const items: FakeItem[] = [{ itemKey: "a", fails: "warc_throttled" }];
+    const { store, fake, controller, context, run } = setup({ c1: items });
+    expect((await run())[0]?.status).toBe("complete");
+    items[0] = { itemKey: "a", fails: "source_unavailable", interrupted: true };
+    const stopping = defineSource({
+      ...fake.adapter,
+      open: (ctx) => {
+        const fetcher = fake.adapter.open(ctx);
+        return {
+          concurrency: 1,
+          fetch: async (candidate, signal) => {
+            controller.abort();
+            return fetcher.fetch(candidate, signal);
+          },
+        };
+      },
+    });
+    expect((await runSource(stopping, { store, context, retryFailed: true }))[0]?.status).toBe(
+      "stopped",
+    );
+    items[0] = { itemKey: "a", bytes: docxBytes("a") };
+    fake.fetched.length = 0;
+    const fresh = createSourceContext({ storage: context.storage, env: {} });
+    expect((await runSource(fake.entry, { store, context: fresh }))[0]?.status).toBe("complete");
+    expect(fake.fetched).toEqual(["c1/a"]);
+  });
+
+  test("retries a transient store failure, then leaves the item interrupted and keeps going", async () => {
+    const once = setup({ c1: [{ itemKey: "a", bytes: docxBytes("a") }] }, { failStores: 1 });
+    expect((await once.run())[0]?.status).toBe("complete");
+    expect(outcomes(once.store)).toEqual({ "c1/a": "stored" });
+
+    const twice = setup(
+      {
+        c1: [
+          { itemKey: "a", bytes: docxBytes("a") },
+          { itemKey: "b", bytes: docxBytes("b") },
+        ],
+      },
+      { failStores: 2 },
+    );
+    const [result] = await twice.run();
+    expect(result).toMatchObject({ status: "incomplete", tally: { stored: 1, interrupted: 1 } });
+    expect(Object.values(outcomes(twice.store)).sort()).toEqual([
+      "interrupted store_failed",
+      "stored",
+    ]);
+    expect(twice.store.documents.size).toBe(1);
+    expect((await twice.run())[0]?.status).toBe("complete");
+    expect(twice.store.documents.size).toBe(2);
+  });
+
+  test("halts on a store error that is not transient", async () => {
+    const { entry } = fakeSource({
+      collections: { c1: [{ itemKey: "a", bytes: docxBytes("a") }] },
+    });
+    const store = memoryCaptureStore();
+    const denied = Object.assign(new Error("Access Denied"), {
+      name: "AccessDenied",
+      $metadata: { httpStatusCode: 403 },
+    });
+    const context = createSourceContext({
+      env: {},
+      storage: {
+        writeIfNotExists: async () => {
+          throw denied;
+        },
+      },
+    });
+    const storeGuard = createStoreGuard({ sleep: async () => {} });
+    await expect(runSource(entry, { store, context, storeGuard })).rejects.toBe(denied);
+    expect(store.captures.size).toBe(0);
+  });
+
+  test("skips removed items and content, and items another collection settled when the source says so", async () => {
+    const shared = docxBytes("shared");
+    const { store, run, fake } = setup(
+      {
+        c1: [{ itemKey: "a", bytes: shared }],
+        c2: [
+          { itemKey: "a", bytes: shared },
+          { itemKey: "gone", bytes: docxBytes("gone") },
+          { itemKey: "byurl", bytes: docxBytes("u"), url: "https://x.example/u.docx" },
+          { itemKey: "content", bytes: docxBytes("content") },
+        ],
+      },
+      { urlSkip: "source" },
+    );
+    store.removeItem("pmc", "gone", "Owner request");
+    store.remove({ kind: "url", value: "https://x.example/u.docx", reason: "Author request" });
+    const contentSha = new Bun.CryptoHasher("sha256").update(docxBytes("content")).digest("hex");
+    store.remove({ kind: "content", value: contentSha, reason: "Owner request" });
+    await run();
+    expect(outcomes(store)).toEqual({
+      "c1/a": "stored",
+      "c2/a": "skipped",
+      "c2/gone": "removed",
+      "c2/byurl": "removed",
+      "c2/content": "removed",
+    });
+    expect(fake.fetched).toEqual(["c1/a", "c2/content"]);
+    expect(store.documents.size).toBe(1);
+  });
+
+  test("stops after the page in flight and resumes from its cursor, and propagates a halt", async () => {
+    const items: FakeItem[] = Array.from({ length: 6 }, (_, i) => ({
+      itemKey: `k${i}`,
+      bytes: docxBytes(`k${i}`),
+    }));
+    const { store, fake, controller, context } = setup({ c1: items });
+    const stopping = defineSource({
+      ...fake.adapter,
+      open: (ctx) => {
+        const fetcher = fake.adapter.open(ctx);
+        return {
+          concurrency: 1,
+          fetch: async (candidate, signal) => {
+            if (candidate.itemKey === "k1") controller.abort();
+            return fetcher.fetch(candidate, signal);
+          },
+        };
+      },
+    });
+    expect((await runSource(stopping, { store, context }))[0]?.status).toBe("stopped");
+    expect(await store.collectionState("pmc", "c1")).toMatchObject({ cursor: "2" });
+    const resumed = setup({ c1: items });
+    await resumed.store.saveCursor("pmc", "c1", 1, "2");
+    await resumed.run();
+    expect(resumed.fake.fetched).toEqual(["c1/k2", "c1/k3", "c1/k4", "c1/k5"]);
+
+    const halting = setup({ c1: [{ itemKey: "a", halts: "the archive is down" }] });
+    await expect(halting.run()).rejects.toBeInstanceOf(SourceHalt);
+  });
+
+  test("records what a page finished before a halt, and starts nothing after it", async () => {
+    const page: FakeItem[] = [
+      { itemKey: "halt", halts: "the archive is down" },
+      { itemKey: "b", bytes: docxBytes("b") },
+    ];
+    const alone = setup({ c1: page }, { concurrency: 1 });
+    await expect(alone.run()).rejects.toBeInstanceOf(SourceHalt);
+    expect(alone.fake.fetched).toEqual(["c1/halt"]);
+    expect(alone.store.captures.size).toBe(0);
+
+    const together = setup({ c1: page }, { concurrency: 2 });
+    await expect(together.run()).rejects.toBeInstanceOf(SourceHalt);
+    expect(outcomes(together.store)).toEqual({ "c1/b": "stored" });
+    expect(await together.store.collectionState("pmc", "c1")).toBeNull();
+  });
+
+  test("starts nothing once stopped, and resumes the page it stopped in", async () => {
+    const items: FakeItem[] = Array.from({ length: 6 }, (_, i) => ({
+      itemKey: `k${i}`,
+      bytes: docxBytes(`k${i}`),
+    }));
+    const { store, fake, controller, context } = setup({ c1: items });
+    const stopping = defineSource({
+      ...fake.adapter,
+      open: (ctx) => {
+        const fetcher = fake.adapter.open(ctx);
+        return {
+          concurrency: 1,
+          fetch: async (candidate, signal) => {
+            if (candidate.itemKey === "k0") controller.abort();
+            return fetcher.fetch(candidate, signal);
+          },
+        };
+      },
+    });
+    expect((await runSource(stopping, { store, context }))[0]?.status).toBe("stopped");
+    expect(fake.fetched).toEqual(["c1/k0"]);
+    expect(await store.collectionState("pmc", "c1")).toBeNull();
+    fake.fetched.length = 0;
+    const fresh = createSourceContext({ storage: context.storage, env: {} });
+    expect((await runSource(fake.entry, { store, context: fresh }))[0]?.status).toBe("complete");
+    expect(fake.fetched).toEqual(["c1/k1", "c1/k2", "c1/k3", "c1/k4", "c1/k5"]);
+  });
+
+  test("completes a collection stopped after its last page finished", async () => {
+    const { store, fake, controller, context } = setup({
+      c1: [
+        { itemKey: "a", bytes: docxBytes("a") },
+        { itemKey: "b", bytes: docxBytes("b") },
+      ],
+    });
+    const stopping = defineSource({
+      ...fake.adapter,
+      open: (ctx) => {
+        const fetcher = fake.adapter.open(ctx);
+        return {
+          concurrency: 1,
+          fetch: async (candidate, signal) => {
+            if (candidate.itemKey === "b") controller.abort();
+            return fetcher.fetch(candidate, signal);
+          },
+        };
+      },
+    });
+    expect((await runSource(stopping, { store, context }))[0]?.status).toBe("complete");
+    expect((await store.collectionState("pmc", "c1"))?.completedAt).not.toBeNull();
+  });
+
+  test("refetches an interrupted item another collection settled since, so the collection can complete", async () => {
+    const shared = docxBytes("shared");
+    const { store, run } = setup(
+      { c1: [{ itemKey: "a", bytes: shared }], c2: [{ itemKey: "a", bytes: shared }] },
+      { urlSkip: "source", failStores: 2 },
+    );
+    expect((await run({ collections: ["c2"] }))[0]?.status).toBe("incomplete");
+    expect((await run({ collections: ["c1"] }))[0]?.status).toBe("complete");
+    expect((await run({ collections: ["c2"] }))[0]?.status).toBe("complete");
+    expect(outcomes(store)).toEqual({ "c1/a": "stored", "c2/a": "duplicate" });
+  });
+
+  test("stops the fetcher when its preflight fails", async () => {
+    const { store, fake, context } = setup({ c1: [{ itemKey: "a", bytes: docxBytes("a") }] });
+    let stopped = false;
+    const refused = defineSource({
+      ...fake.adapter,
+      open: (ctx) => ({
+        ...fake.adapter.open(ctx),
+        preflight: async () => {
+          throw new Error("credentials refused");
+        },
+        stop: () => {
+          stopped = true;
+        },
+      }),
+    });
+    await expect(runSource(refused, { store, context })).rejects.toThrow("credentials refused");
+    expect(stopped).toBe(true);
+    expect(fake.fetched).toEqual([]);
+  });
+
+  test("names a document by the source's filename, and leaves it unnamed with no URL to name it by", async () => {
+    const { store, fake, context } = setup({
+      c1: [
+        { itemKey: "named", bytes: docxBytes("named") },
+        { itemKey: "bare", bytes: docxBytes("bare") },
+      ],
+    });
+    const urlless = defineSource({
+      ...fake.adapter,
+      async *enumerate(collection, cursor, ctx) {
+        for await (const page of fake.adapter.enumerate(collection, cursor, ctx)) {
+          yield {
+            ...page,
+            candidates: page.candidates.map((candidate) =>
+              candidate.itemKey === "named"
+                ? { ...candidate, filename: "Report.docx" }
+                : { ...candidate, sourceUrl: undefined },
+            ),
+          };
+        }
+      },
+    });
+    await runSource(urlless, { store, context });
+    const named = new Bun.CryptoHasher("sha256").update(docxBytes("named")).digest("hex");
+    const bare = new Bun.CryptoHasher("sha256").update(docxBytes("bare")).digest("hex");
+    expect(store.documents.get(named)?.filename).toBe("Report.docx");
+    const document = store.documents.get(bare);
+    expect(document?.id).toBe(bare);
+    expect(document?.filename).toBeUndefined();
+    expect(document?.sourceUrl).toBeUndefined();
+  });
+
+  test("records the second of two identical files fetched at once as a duplicate", async () => {
+    const same = docxBytes("same");
+    const { store, run } = setup({
+      c1: [
+        { itemKey: "a", bytes: same },
+        { itemKey: "b", bytes: same },
+      ],
+    });
+    await run();
+    expect(Object.values(outcomes(store)).sort()).toEqual(["duplicate", "stored"]);
+    expect(store.documents.size).toBe(1);
+  });
+});

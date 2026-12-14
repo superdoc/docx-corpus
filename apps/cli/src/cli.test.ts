@@ -273,7 +273,7 @@ describe("runScrape", () => {
     throw new Exited(code);
   };
 
-  async function scrapeWith(run: typeof scrape) {
+  async function scrapeWith(run: typeof scrape, args = ["--crawl", "C"]) {
     const saved = process.env.DATABASE_URL;
     process.env.DATABASE_URL = "postgres://localhost/unused";
     const errors: string[] = [];
@@ -281,7 +281,7 @@ describe("runScrape", () => {
       errors.push(line);
     });
     try {
-      const outcome = await runScrape(["--crawl", "C"], { run, exit }).catch((e: unknown) => e);
+      const outcome = await runScrape(args, { run, exit }).catch((e: unknown) => e);
       return { outcome, errors };
     } finally {
       writeError.mockRestore();
@@ -299,6 +299,17 @@ describe("runScrape", () => {
     expect(scraped).toEqual([["C"]]);
     expect(outcome).toEqual(new Exited(0));
     expect(errors).toEqual([]);
+  });
+
+  test("regenerates the manifest unless --no-manifest is passed", async () => {
+    const skipped: (boolean | undefined)[] = [];
+    const run: typeof scrape = async (options) => {
+      skipped.push(options.skipManifest);
+      return { saved: 0, skipped: 0, failed: 0, retryable: 0 };
+    };
+    await scrapeWith(run);
+    await scrapeWith(run, ["--crawl", "C", "--no-manifest"]);
+    expect(skipped).toEqual([undefined, true]);
   });
 
   test("prints why a stopped scrape ended and exits 130", async () => {

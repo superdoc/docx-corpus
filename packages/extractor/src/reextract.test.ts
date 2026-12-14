@@ -303,8 +303,12 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
       },
     };
     try {
-      await run({ db: losing, workers: 1, timeouts: { checkRetryMs: 50 } }).catch(() => {});
+      const ended = await run({ db: losing, workers: 1, timeouts: { checkRetryMs: 50 } }).then(
+        () => undefined,
+        (err: unknown) => err,
+      );
       await outage;
+      return ended;
     } finally {
       await flaky.close();
       proxy.stop();
@@ -314,7 +318,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
   test("a record whose reply is lost and whose check fails until the database is back keeps its files and counts as extracted", async () => {
     await insert("a", "new");
 
-    await lostReply();
+    expect(await lostReply()).toBeUndefined();
 
     expect(await read("extracted/a.txt")).toEndWith("/a.docx");
     expect(await read("extracted/a.json")).toBe(JSON.stringify({ name: "doc" }));
@@ -325,7 +329,10 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
   test("a takedown while the database is unreachable after a lost reply leaves no files", async () => {
     await insert("a", "new");
 
-    await lostReply(() => db.markRemoved(["a"], "Owner request"));
+    const ended = await lostReply(() => db.markRemoved(["a"], "Owner request"));
+
+    expect(ended).toBeInstanceOf(IncompleteExtractionError);
+    expect(ended).toMatchObject({ unprocessed: 1, reason: undefined });
 
     expect(await read("extracted/a.txt")).toBeNull();
     expect(await read("extracted/a.json")).toBeNull();

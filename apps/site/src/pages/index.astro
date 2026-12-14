@@ -297,9 +297,9 @@ const bibtex = [
   const bib = document.getElementById('bibtex');
   if (button && bib) {
     button.addEventListener('click', async () => {
-      track('citation_copied');
       try {
         await navigator.clipboard.writeText(bib.textContent ?? '');
+        track('citation_copied');
         button.textContent = 'Copied';
       } catch {
         const range = document.createRange();

@@ -194,7 +194,7 @@ describe("corpus run", () => {
     );
   });
 
-  test("records the page in flight and stops when the stop signal fires", async () => {
+  test("finishes the fetch in flight, starts no other, and stops when the stop signal fires", async () => {
     const signals = newSignals();
     const registry = fakeRegistry({ onFetch: () => signals.stop() });
     const { result, lines, warnings } = run(["fake"], registry, signals);
@@ -203,7 +203,7 @@ describe("corpus run", () => {
       "Stopping after the page in flight is recorded. Press Ctrl-C again to quit now.",
     ]);
     expect(lines).toEqual([
-      "  a          stopped: 1 stored, 0 duplicate, 0 removed, 0 skipped, 1 failed, 0 interrupted",
+      "  a          stopped: 1 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted",
     ]);
     expect(registry.log).toEqual(["open", "page a 0"]);
     expect(signals.unsubscribed).toBe(1);

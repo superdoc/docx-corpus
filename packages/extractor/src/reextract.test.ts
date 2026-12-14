@@ -13,11 +13,12 @@ import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { type ExtractConfig, IncompleteExtractionError, processDirectory } from "./processor";
-import { type ExtractionWorker, pythonWorkerFactory, WORKER_CRASHED } from "./worker";
+import { type ExtractionWorker, pythonWorkerPool, WORKER_CRASHED } from "./worker";
 
 const url = testDatabaseUrl() ?? "";
-const SERVER = join(import.meta.dir, "fake-extract-server.ts");
-const fakePython = pythonWorkerFactory([process.execPath, SERVER]);
+const SERVER = join(import.meta.dir, "..", "python", "fake_extract_server.py");
+const python = pythonWorkerPool(["python3", SERVER]);
+const fakePython = python.start;
 
 describe.skipIf(!url)("corpus extract --reextract", () => {
   let db: DbClient;
@@ -50,6 +51,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
   });
 
   afterAll(async () => {
+    await python.stop();
     await db?.close();
     await sql?.close();
   });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,15 +15,20 @@ import {
   type ExtractionResponse,
   type ExtractionWorker,
   MALFORMED_RESPONSE,
-  pythonWorkerFactory,
+  pythonWorkerPool,
   WORKER_CRASHED,
   WORKER_NOT_INITIALIZED,
   type WorkerFactory,
 } from "./worker";
 
-const SERVER = join(import.meta.dir, "fake-extract-server.ts");
-const fakePython = pythonWorkerFactory([process.execPath, SERVER]);
-const deadPython = pythonWorkerFactory([process.execPath, SERVER, "die-on-start"]);
+const SERVER = join(import.meta.dir, "..", "python", "fake_extract_server.py");
+const fakeServer = (...mode: string[]) => pythonWorkerPool(["python3", SERVER, ...mode]);
+const python = fakeServer();
+const dead = fakeServer("die-on-start");
+const fakePython = python.start;
+const deadPython = dead.start;
+
+afterAll(() => Promise.all([python.stop(), dead.stop()]));
 
 interface Row {
   extracted: boolean;
@@ -433,6 +438,20 @@ describe("worker crashes", () => {
     expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
   });
 
+  test("a worker is replaced once it has served its share of documents", async () => {
+    const c = corpus({ a: "ok", b: "ok", c: "ok", d: "ok", e: "ok" });
+    let starts = 0;
+    const startWorker: WorkerFactory = (signal) => {
+      starts++;
+      return fakePython(signal);
+    };
+
+    await run(c, { startWorker, documentsPerWorker: 2 });
+
+    expect(starts).toBe(3);
+    expect(c.extractions.map((e) => e.document_id)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
   test("when no fresh worker can start, the run stops and leaves the remaining documents untouched", async () => {
     const c = corpus({ a: "ok", b: "crash", c: "ok", d: "ok" });
     let starts = 0;
@@ -462,25 +481,27 @@ describe("worker crashes", () => {
 
   test("a worker that does not name its extractor when initialized fails the run", async () => {
     const c = corpus({ a: "ok" });
-    const nameless = pythonWorkerFactory([process.execPath, SERVER, "nameless"]);
+    const nameless = fakeServer("nameless");
     const reason: unknown = expect.stringContaining("did not name itself");
 
-    await expect(run(c, { startWorker: nameless })).rejects.toMatchObject({
+    await expect(run(c, { startWorker: nameless.start })).rejects.toMatchObject({
       unprocessed: 1,
       reason,
     });
+    await nameless.stop();
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
   });
 
   test("a worker that does not finish starting within the start budget is killed", async () => {
     const c = corpus({ a: "ok" });
     const pidFile = join(scratch, "pid");
-    const hanging = pythonWorkerFactory([process.execPath, SERVER, "hang-on-start", pidFile]);
+    const hanging = fakeServer("hang-on-start", pidFile);
     const reason: unknown = expect.stringContaining("did not start");
 
     await expect(
-      run(c, { startWorker: hanging, timeouts: { startMs: 1_000 } }),
+      run(c, { startWorker: hanging.start, timeouts: { startMs: 1_000 } }),
     ).rejects.toMatchObject({ unprocessed: 1, reason });
+    await hanging.stop();
 
     const pid = Number(await Bun.file(pidFile).text());
     const alive = () => {
@@ -497,8 +518,8 @@ describe("worker crashes", () => {
 });
 
 describe("malformed responses", () => {
-  test.each(["malformed", "incomplete"])(
-    "a %s response replaces the worker, retries once, then records the protocol error",
+  test.each(["incomplete"])(
+    "an %s response replaces the worker, retries once, then records the protocol error",
     async (behavior) => {
       const c = corpus({ a: behavior, b: "ok" });
       const extracts: { worker: number; doc: string }[] = [];

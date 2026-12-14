@@ -20,7 +20,7 @@ import {
   DOCUMENT_TIME_LIMIT_SECONDS,
   type ExtractionWorker,
   MALFORMED_RESPONSE,
-  pythonWorkerFactory,
+  pythonWorkerPool,
   timeoutMessage,
   WORKER_CRASHED,
   WORKER_NOT_INITIALIZED,
@@ -75,6 +75,7 @@ export interface ExtractConfig {
   pageSize?: number;
   pageRetryMs?: number;
   startWorker?: WorkerFactory;
+  documentsPerWorker?: number;
   timeouts?: Partial<Timeouts>;
 }
 
@@ -98,6 +99,7 @@ interface DocumentSource {
 }
 
 const DEFAULT_PAGE_SIZE = 1000;
+const DOCUMENTS_PER_WORKER = 100;
 const PAGE_ATTEMPTS = 3;
 const PAGE_RETRY_MS = 2_000;
 
@@ -207,11 +209,13 @@ export async function processDirectory(
   writeLine(`Found ${source.total} documents to extract`);
 
   const tempDir = await mkdtemp(join(tmpdir(), "docx-extract-"));
+  const pool = pythonWorkerPool();
 
   let result: BatchResult;
   try {
-    result = await processBatch(source, config, tempDir, verbose);
+    result = await processBatch(source, config, config.startWorker ?? pool.start, tempDir, verbose);
   } finally {
+    await pool.stop();
     await rm(tempDir, { recursive: true, force: true });
   }
 
@@ -290,11 +294,11 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined
 async function processBatch(
   source: DocumentSource,
   config: ExtractConfig,
+  startWorker: WorkerFactory,
   tempDir: string,
   verbose: boolean,
 ): Promise<BatchResult> {
   const { db, storage, workers } = config;
-  const startWorker = config.startWorker ?? pythonWorkerFactory();
   const timeouts = { ...DEFAULT_TIMEOUTS, ...config.timeouts };
   let extracted = 0;
   let failed = 0;
@@ -532,8 +536,14 @@ async function processBatch(
     if (verbose) writeErrorLine(`  Failed: ${doc.id}: ${outcome.error}`);
   };
 
+  const documentsPerWorker = config.documentsPerWorker ?? DOCUMENTS_PER_WORKER;
   const runSlot = async (initial: ExtractionWorker): Promise<void> => {
     let worker: ExtractionWorker | undefined = initial;
+    let served = 0;
+    const renew = (current: ExtractionWorker) => {
+      served = 0;
+      return replace(current);
+    };
     try {
       while (worker && !fatal) {
         const doc = await take();
@@ -541,19 +551,21 @@ async function processBatch(
         let { extractor } = worker;
 
         let outcome = await attempt(doc, worker);
+        served++;
         if (outcome.kind === "worker-failed") {
           if (verbose) writeErrorLine(`  Worker failed on ${doc.id}: ${outcome.error}, retrying`);
-          worker = await replace(worker);
+          worker = await renew(worker);
           if (!worker) break;
           extractor = worker.extractor;
           outcome = await attempt(doc, worker);
+          served++;
         }
         const workerUsable =
           outcome.kind === "failed" ||
           ((outcome.kind === "extracted" || outcome.kind === "unpublished") &&
             !outcome.workerStopped);
-        if (!workerUsable) {
-          worker = await replace(worker);
+        if (!workerUsable || served >= documentsPerWorker) {
+          worker = await renew(worker);
         }
         await record(doc, extractor, outcome);
       }

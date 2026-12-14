@@ -1,0 +1,86 @@
+"""A stand-in for extract_server.py in the extractor's TypeScript tests, on fork_server, without
+docxir or the language models.
+
+The arguments before the socket path pick how the server starts: die-on-start, hang-on-start
+with a file to write its process ID to, or nameless. A document's content picks its answer:
+crash, crash-once with a marker file, hang with an optional file for its process ID,
+kill-server, noisy, incomplete, fail or tracked.
+Any other content is extracted.
+"""
+
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from fork_server import serve
+
+FACETS = (
+    "hasTrackedChanges",
+    "hasMergedCells",
+    "hasNestedTables",
+    "hasContentControls",
+    "hasFields",
+    "hasTextBoxes",
+    "hasFootnotes",
+    "hasComments",
+    "hasRtl",
+    "hasEquations",
+    "isProtected",
+)
+
+
+def answer(path: str) -> dict[str, Any]:
+    behavior, _, arg = Path(path).read_text().partition(":")
+    if behavior == "crash" or (behavior == "crash-once" and not Path(arg).exists()):
+        if behavior == "crash-once":
+            Path(arg).touch()
+        os._exit(1)
+    if behavior == "hang":
+        if arg:
+            Path(arg).write_text(str(os.getpid()))
+        while True:
+            time.sleep(60)
+    if behavior == "kill-server":
+        os.kill(os.getppid(), signal.SIGKILL)
+    if behavior == "noisy":
+        print("Some library printed this to stdout", flush=True)
+    if behavior == "incomplete":
+        return {"success": True, "text": "missing counts"}
+    if behavior == "fail":
+        return {"success": False, "error": "Unreadable document: not a zip"}
+    return {
+        "success": True,
+        "text": f"text of {path}",
+        "wordCount": 3,
+        "charCount": 20,
+        "tableCount": 0,
+        "imageCount": 0,
+        "pageCount": 2,
+        "sectionCount": 1,
+        "language": "en",
+        "languageConfidence": 0.9,
+        "extraction": {"name": "doc"},
+        "facets": {name: name == "hasTrackedChanges" and behavior == "tracked" for name in FACETS},
+        "docProps": {"title": "Doc"},
+        "extractor": "fake/1",
+    }
+
+
+def main() -> None:
+    mode, socket_path = sys.argv[1:-1], sys.argv[-1]
+    if mode[:1] == ["die-on-start"]:
+        sys.exit(1)
+    print(json.dumps({"ready": True}), flush=True)
+    if mode[:1] == ["hang-on-start"]:
+        Path(mode[1]).write_text(str(os.getpid()))
+        while True:
+            time.sleep(60)
+    serve(socket_path, {"extractor": "" if mode == ["nameless"] else "fake/1"}, answer)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,7 @@
 """
 stdlib unittest tests for extract_server.py: what it answers for documents built in code,
-recorded in expect/, and that extracted/{id}.json keeps the DoclingDocument shape.
+recorded in expect/, that extracted/{id}.json keeps the DoclingDocument shape, and that its
+workers outlive each other.
 
 Run from packages/extractor/python with:
   uv run --locked python -I test_extract_server.py
@@ -11,9 +12,12 @@ Set UPDATE_EXPECT=1 to rewrite the recordings, then read the diff before committ
 import difflib
 import json
 import os
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -174,17 +178,57 @@ def empty():
     return synthetic.write_docx(synthetic.doc(""))
 
 
+class Server:
+    def __init__(self, time_limit=TIME_LIMIT):
+        self.dir = tempfile.TemporaryDirectory()
+        self.socket_path = os.path.join(self.dir.name, "pool.sock")
+        self.proc = subprocess.Popen(
+            [sys.executable, str(HERE / "extract_server.py"), time_limit, self.socket_path],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert self.proc.stdout is not None
+        self.signals = [json.loads(self.proc.stdout.readline()) for _ in range(2)]
+
+    def close(self):
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.close()
+        self.proc.wait(timeout=60)
+        self.proc.stdout.close()
+        self.dir.cleanup()
+
+
+class Worker:
+    def __init__(self, server):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(300)
+        self.sock.connect(server.socket_path)
+        self.stream = self.sock.makefile("rwb")
+        self.hello = self.read()
+
+    def read(self):
+        return json.loads(self.stream.readline())
+
+    def extract(self, path):
+        self.stream.write(f"{path}\n".encode())
+        self.stream.flush()
+        return self.read()
+
+    def close(self):
+        self.stream.close()
+        self.sock.close()
+
+
 def run_server(paths, time_limit=TIME_LIMIT):
-    proc = subprocess.run(
-        [sys.executable, str(HERE / "extract_server.py"), time_limit],
-        input="".join(f"{p}\n" for p in paths),
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=True,
-    )
-    lines = [json.loads(line) for line in proc.stdout.splitlines()]
-    return lines[:2], lines[2:]
+    server = Server(time_limit)
+    try:
+        worker = Worker(server)
+        responses = [worker.extract(path) for path in paths]
+        worker.close()
+        return server.signals, worker.hello, responses
+    finally:
+        server.close()
 
 
 class ExtractServerTests(unittest.TestCase):
@@ -213,7 +257,7 @@ class ExtractServerTests(unittest.TestCase):
         not_zip.write_text("plain text")
         cls.documents = list(builds)
         cls.names = [*builds, "not_a_zip", "missing"]
-        cls.signals, responses = run_server([*paths, not_zip, tmp / "missing.docx"])
+        cls.signals, cls.hello, responses = run_server([*paths, not_zip, tmp / "missing.docx"])
         cls.responses = dict(zip(cls.names, responses, strict=True))
         cls.tmp_path = str(tmp)
 
@@ -221,11 +265,44 @@ class ExtractServerTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def test_the_server_signals_ready_then_initialized(self):
+    def test_the_server_signals_ready_then_initialized_and_each_worker_names_itself(self):
         extractor = self.responses["empty"]["extractor"]
         self.assertEqual(
             self.signals, [{"ready": True}, {"initialized": True, "extractor": extractor}]
         )
+        self.assertEqual(self.hello, {"pid": self.hello["pid"], "extractor": extractor})
+
+    def test_a_killed_worker_leaves_the_server_and_the_other_workers_answering(self):
+        server = Server()
+        workers = [Worker(server), Worker(server)]
+        try:
+            killed, survivor = workers
+            os.kill(killed.hello["pid"], signal.SIGKILL)
+            self.assertEqual(killed.stream.readline(), b"")
+            empty = str(Path(self.tmp_path) / "empty.docx")
+            self.assertEqual(survivor.extract(empty), self.responses["empty"])
+            workers.append(Worker(server))
+            self.assertEqual(workers[-1].extract(empty), self.responses["empty"])
+        finally:
+            for worker in workers:
+                worker.close()
+            server.close()
+
+    def test_the_server_exits_when_its_stdin_closes_and_its_workers_when_their_socket_does(self):
+        server = Server()
+        worker = Worker(server)
+        pid = worker.hello["pid"]
+        server.close()
+        self.assertIsNotNone(server.proc.returncode)
+        worker.close()
+        for _ in range(100):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail(f"worker {pid} still runs after its socket closed")
 
     def test_extracted_json_keeps_the_docling_document_shape(self):
         for name in self.documents:
@@ -241,7 +318,7 @@ class ExtractServerTests(unittest.TestCase):
                 self.assert_recorded(name, self.responses[name])
 
     def test_a_document_still_compiling_at_the_time_limit_is_reported_as_timed_out(self):
-        _, responses = run_server([self.long_report], time_limit="0")
+        _, _, responses = run_server([self.long_report], time_limit="0")
         self.assert_recorded("time_limit", responses)
 
     def assert_recorded(self, name, response):

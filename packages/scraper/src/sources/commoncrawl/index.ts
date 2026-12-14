@@ -1,3 +1,249 @@
-import { plannedSource } from "../types";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { ConfigError, createR2Client, type R2Config } from "@docx-corpus/shared";
+import { failureReasonOf, reasonForHttpStatus } from "@docx-corpus/shared/failure-reasons";
+import {
+  CDX_FILTERED_PREFIX,
+  type CdxRecord,
+  parseCdxLine,
+} from "../../commoncrawl/cdx-filter-protocol";
+import {
+  type CrawlCompleteness,
+  getCrawlCompleteness,
+  r2CrawlDeps,
+} from "../../commoncrawl/crawls";
+import { getAllCrawlIds } from "../../commoncrawl/index";
+import { fetchWarcRecord, HttpError } from "../../commoncrawl/warc";
+import { createRateLimiter } from "../../rate-limiter";
+import { type FetchedRecord, httpsSource, SourceError } from "../../source";
+import {
+  type Candidate,
+  defineSource,
+  type FetchOutcome,
+  type Json,
+  type SourceAdapter,
+  type SourceContext,
+  SourceHalt,
+} from "../types";
 
-export const commonCrawl = plannedSource("commoncrawl", "Common Crawl", "https://commoncrawl.org");
+export interface CcLocator {
+  readonly v: 1;
+  readonly filename: string;
+  readonly offset: number;
+  readonly length: number;
+  readonly digest: string;
+  readonly mime: string;
+  readonly status: string;
+  readonly [field: string]: Json;
+}
+
+export interface CommonCrawlDeps {
+  crawlIds(): Promise<string[]>;
+  completeness(r2: R2Config, crawlId: string): Promise<CrawlCompleteness>;
+  listShards(r2: R2Config, crawlId: string): Promise<string[]>;
+  readShard(r2: R2Config, key: string): Promise<string>;
+}
+
+export const COMMON_CRAWL_DEPS: CommonCrawlDeps = {
+  crawlIds: getAllCrawlIds,
+  completeness: (r2, crawlId) => getCrawlCompleteness(crawlId, r2CrawlDeps(r2)),
+  async listShards(r2, crawlId) {
+    const objects = await r2CrawlDeps(r2).listObjects(`${CDX_FILTERED_PREFIX}${crawlId}/`);
+    return objects.map((o) => o.key).filter((key) => key.endsWith(".jsonl"));
+  },
+  async readShard(r2, key) {
+    const response = await createR2Client(r2).send(
+      new GetObjectCommand({ Bucket: r2.bucket, Key: key }),
+    );
+    return (await response.Body?.transformToString()) ?? "";
+  },
+};
+
+const md5 = (value: string) => new Bun.CryptoHasher("md5").update(value).digest("hex");
+
+function requireR2(ctx: SourceContext): R2Config {
+  if (ctx.r2) return ctx.r2;
+  throw new ConfigError(
+    "Common Crawl's filtered CDX shards are in R2, so this needs R2 credentials.",
+  );
+}
+
+function isCcLocator(value: unknown): value is CcLocator {
+  if (typeof value !== "object" || value === null) return false;
+  const field = (name: string): unknown => Reflect.get(value, name);
+  const text = (name: string) => typeof field(name) === "string";
+  const count = (name: string) => {
+    const n = field(name);
+    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  };
+  return (
+    field("v") === 1 &&
+    text("filename") &&
+    count("offset") &&
+    count("length") &&
+    text("digest") &&
+    text("mime") &&
+    text("status")
+  );
+}
+
+export function candidateOf(crawlId: string, record: CdxRecord): Candidate<CcLocator> {
+  return {
+    collection: crawlId,
+    itemKey: md5(record.url),
+    sourceUrl: record.url,
+    locator: {
+      v: 1,
+      filename: record.filename,
+      offset: record.offset,
+      length: record.length,
+      digest: record.digest,
+      mime: record.mime,
+      status: record.status,
+      ...(record.timestamp === undefined ? {} : { timestamp: record.timestamp }),
+      ...(record["mime-detected"] === undefined ? {} : { mimeDetected: record["mime-detected"] }),
+      ...(record.truncated === undefined ? {} : { truncated: record.truncated }),
+    },
+  };
+}
+
+export function recordOf({ sourceUrl, locator }: Candidate<CcLocator>): CdxRecord {
+  const optional = (name: string) => {
+    const value = locator[name];
+    return typeof value === "string" ? value : undefined;
+  };
+  const timestamp = optional("timestamp");
+  const mimeDetected = optional("mimeDetected");
+  const truncated = optional("truncated");
+  return {
+    url: sourceUrl ?? "",
+    mime: locator.mime,
+    status: locator.status,
+    digest: locator.digest,
+    offset: locator.offset,
+    length: locator.length,
+    filename: locator.filename,
+    ...(timestamp === undefined ? {} : { timestamp }),
+    ...(mimeDetected === undefined ? {} : { "mime-detected": mimeDetected }),
+    ...(truncated === undefined ? {} : { truncated }),
+  };
+}
+
+function failureOf(err: unknown): FetchOutcome {
+  const detail = err instanceof Error ? err.message : String(err);
+  if (err instanceof SourceError) {
+    if (!err.deferred) throw new SourceHalt(detail, { cause: err });
+    return { kind: "interrupted", reason: "source_unavailable", detail };
+  }
+  if (err instanceof HttpError) {
+    return { kind: "failed", reason: reasonForHttpStatus(err.status), detail };
+  }
+  return { kind: "failed", reason: failureReasonOf(detail, false), detail };
+}
+
+function outcomeOf(fetched: FetchedRecord): FetchOutcome {
+  const disposition =
+    fetched.contentDisposition === undefined
+      ? {}
+      : { contentDisposition: fetched.contentDisposition };
+  if (fetched.kind === "docx") {
+    return {
+      kind: "docx",
+      sha256: fetched.sha256,
+      sizeBytes: fetched.sizeBytes,
+      ...disposition,
+      save: () => fetched.save(),
+      discard: () => fetched.discard(),
+    };
+  }
+  return {
+    kind: "invalid",
+    reason: failureReasonOf(fetched.error, false),
+    detail: fetched.error,
+    sizeBytes: fetched.sizeBytes,
+    ...disposition,
+  };
+}
+
+export interface CommonCrawlOptions {
+  deps?: CommonCrawlDeps;
+  concurrency?: number;
+  rps?: { initial: number; min: number; max: number };
+}
+
+export function commonCrawlAdapter({
+  deps = COMMON_CRAWL_DEPS,
+  concurrency = 1,
+  rps = { initial: 2, min: 1, max: 5 },
+}: CommonCrawlOptions = {}): SourceAdapter<CcLocator> {
+  return {
+    id: "commoncrawl",
+    name: "Common Crawl",
+    enumeratorVersion: 1,
+    urlSkip: "source",
+    limits: { timeoutMs: 45_000 },
+    publishable: () => true,
+    parseLocator: (value) => (isCcLocator(value) ? value : null),
+    collections: () => deps.crawlIds(),
+    async prepare(crawlId, ctx) {
+      const { status, expected, missing } = await deps.completeness(requireR2(ctx), crawlId);
+      if (status === "complete") return { ready: true };
+      return {
+        ready: false,
+        reason:
+          status === "unfiltered"
+            ? `${crawlId} has not been filtered. Run \`corpus cdx-filter --crawl ${crawlId}\` first.`
+            : `${crawlId} is missing ${missing.length} of ${expected.length} filtered CDX shards.`,
+      };
+    },
+    async *enumerate(crawlId, cursor, ctx) {
+      const r2 = requireR2(ctx);
+      const shards = (await deps.listShards(r2, crawlId)).sort();
+      const start = cursor === null ? 0 : shards.indexOf(cursor);
+      if (start === -1) throw new Error(`${crawlId} has no filtered shard ${cursor ?? ""}`);
+      for (let at = start; at < shards.length; at++) {
+        const key = shards[at];
+        if (key === undefined) break;
+        const seen = new Set<string>();
+        const candidates: Candidate<CcLocator>[] = [];
+        for (const line of (await deps.readShard(r2, key)).split("\n")) {
+          const record = line.trim() === "" ? null : parseCdxLine(line);
+          if (record === null) continue;
+          const candidate = candidateOf(crawlId, record);
+          if (seen.has(candidate.itemKey)) continue;
+          seen.add(candidate.itemKey);
+          candidates.push(candidate);
+        }
+        yield { candidates, cursor: shards[at + 1] ?? null };
+      }
+    },
+    open(ctx) {
+      const rateLimiter = createRateLimiter({
+        initialRps: rps.initial,
+        minRps: rps.min,
+        maxRps: rps.max,
+      });
+      const source = httpsSource(ctx.storage, concurrency, (record, options) =>
+        fetchWarcRecord(record, { ...options, fetch: ctx.http, userAgent: ctx.userAgent }),
+      );
+      return {
+        concurrency: source.concurrency,
+        async fetch(candidate) {
+          try {
+            return outcomeOf(
+              await source.fetch(recordOf(candidate), {
+                crawlId: candidate.collection,
+                timeoutMs: ctx.limits.timeoutMs,
+                rateLimiter,
+              }),
+            );
+          } catch (err) {
+            if (ctx.signal.aborted) throw err;
+            return failureOf(err);
+          }
+        },
+      };
+    },
+  };
+}
+
+export const commonCrawl = defineSource(commonCrawlAdapter());

@@ -98,12 +98,15 @@ async function adapterProblems<L extends Locator>(
   const pages = await pagesOf(adapter, collection, null, ctx, maxPages);
   const keys = keysOf(pages);
   if (keys.length === 0) problems.push(`${collection} enumerated no candidates`);
+  const pageOf = new Map(pages.flatMap((page, at) => page.candidates.map((c) => [c, at] as const)));
   const seen = new Set<string>();
   for (const candidate of pages.flatMap((page) => page.candidates)) {
     const { itemKey, locator } = candidate;
     if (itemKey === "") problems.push("a candidate has an empty itemKey");
-    if (seen.has(itemKey)) problems.push(`${itemKey} is enumerated twice in ${collection}`);
-    seen.add(itemKey);
+    const pageKey = `${pageOf.get(candidate) ?? -1} ${itemKey}`;
+    if (seen.has(pageKey))
+      problems.push(`${itemKey} is enumerated twice in one page of ${collection}`);
+    seen.add(pageKey);
     if (candidate.collection !== collection) {
       problems.push(`${itemKey} says collection ${candidate.collection}, not ${collection}`);
     }

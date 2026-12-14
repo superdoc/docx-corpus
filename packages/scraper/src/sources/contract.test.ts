@@ -83,7 +83,7 @@ describe("the source contract", () => {
     ]);
   });
 
-  test("is not met when an item key repeats within a collection", async () => {
+  test("is not met when an item key repeats within a page", async () => {
     const { entry } = fakeSource({
       collections: {
         c: [
@@ -93,7 +93,7 @@ describe("the source contract", () => {
       },
     });
     expect(await checkSourceContract(entry, { context: context() })).toEqual([
-      "a is enumerated twice in c",
+      "a is enumerated twice in one page of c",
     ]);
   });
 

@@ -672,6 +672,38 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
     }
   });
 
+  test("a private document is listed nowhere and leaves every public response as it was", async () => {
+    const paths = [
+      "/documents",
+      "/documents?type=legal",
+      "/documents?lang=fr",
+      "/stats",
+      "/manifest",
+      "/manifest?type=legal",
+    ];
+    const responses = async () =>
+      Promise.all(paths.map(async (path) => [path, await (await get(path)).text()]));
+    const before = await responses();
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, document_topic,
+                             language, classification_confidence, served_sha256, visibility) VALUES
+        (${"a".repeat(64)}, 'https://pmc.example/1', 'pmc/c1', 'uploaded', 'legal', 'healthcare',
+         'fr', 0.99, ${"a".repeat(64)}, 'private'),
+        (${"b".repeat(64)}, 'https://pmc.example/2', 'pmc/c1', 'uploaded', NULL, NULL,
+         'fr', NULL, ${"b".repeat(64)}, 'private')
+    `;
+    try {
+      const after = await responses();
+      expect(after).toEqual(before);
+      for (const [, body] of after) {
+        expect(body).not.toContain("a".repeat(64));
+        expect(body).not.toContain("b".repeat(64));
+      }
+    } finally {
+      await sql`DELETE FROM documents WHERE crawl_id = 'pmc/c1'`;
+    }
+  });
+
   test("/manifest lists only uploaded documents", async () => {
     expect(await (await get("/manifest")).text()).toBe(
       "https://docxcorp.us/documents/other.docx\nhttps://docxcorp.us/documents/raw.docx\n",

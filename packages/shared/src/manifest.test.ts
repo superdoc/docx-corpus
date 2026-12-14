@@ -44,12 +44,16 @@ describe.skipIf(!url)("publishManifest", () => {
     await sql?.close();
   });
 
-  test("lists uploaded documents only, in id order", async () => {
+  test("lists public uploaded documents only, in id order", async () => {
     await sql`
       INSERT INTO documents (id, source_url, crawl_id, status) VALUES
         ('b', 'https://example.com/b.docx', 'C', 'uploaded'),
         ('a', 'https://example.com/a.docx', 'C', 'uploaded'),
         ('c', 'https://example.com/c.docx', 'C', 'failed')
+    `;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, visibility)
+      VALUES ('d', 'https://example.com/d.docx', 'pmc/c1', 'uploaded', 'private')
     `;
     expect(await publishManifest(url, r2())).toBe(2);
     expect(puts).toEqual(['bucket/manifest.txt "a\\nb\\n"']);

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { boolean, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { isTransientDbError } from "@docx-corpus/shared";
+import { isTransientDbError, manifestIds } from "@docx-corpus/shared";
 import type { CaptureWrite } from "./capture-store";
 import { describeCaptureStore } from "./capture-store-contract";
 import { candidateOf } from "./commoncrawl";
@@ -349,6 +349,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       expect(await visibility(id)).toBe("private");
       await legacyDocument(hex("d"), "uploaded");
       expect(await visibility(hex("d"))).toBe("public");
+      expect(await manifestIds(scratchUrl())).toEqual([hex("d")]);
       await store.recordCaptures([
         write({
           source: "pmc",
@@ -361,6 +362,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         }),
       ]);
       expect(await visibility(id)).toBe("public");
+      expect(await manifestIds(scratchUrl())).toEqual([id, hex("d")].sort());
       await db`UPDATE documents SET status = 'removed', removed_at = NOW(), removal_reason = 'x' WHERE id = ${id}`;
       expect(await store.promoteDocument(id)).toBe("gone");
     });

@@ -1,7 +1,7 @@
 """
 stdlib unittest tests that sample.py and evaluate.py read only published
-documents. They run only when TEST_DATABASE_URL is set, each in a scratch
-schema built from db/schema.sql.
+documents: not removed, duplicate, failed or private ones. They run only when
+TEST_DATABASE_URL is set, each in a scratch schema built from db/schema.sql.
 
 Run with:
   uv run --project ml --locked python -I ml/test_status_filters.py
@@ -27,10 +27,12 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 SCHEMA = f"test_status_filters_{os.getpid()}"
 
 PUBLISHED = "a" * 64
+PRIVATE = "e" * 64
 UNPUBLISHED = {
     "removed": "b" * 64,
     "duplicate": "c" * 64,
     "failed": "d" * 64,
+    "uploaded": PRIVATE,
 }
 
 
@@ -53,30 +55,32 @@ class StatusFilterTests(unittest.TestCase):
             cur.execute(f"SET search_path TO {SCHEMA}")
             cur.execute((HERE.parent / "db" / "schema.sql").read_text())
             for status, doc_id in [("uploaded", PUBLISHED), *UNPUBLISHED.items()]:
+                visibility = "private" if doc_id == PRIVATE else "public"
                 cur.execute(
                     """
                     INSERT INTO documents (
                         id, served_sha256, source_url, crawl_id, status, error_message,
                         removed_at, removal_reason, extracted_at, word_count, language,
                         document_type, document_topic, classification_confidence,
-                        classification_model
+                        classification_model, visibility
                     ) VALUES (
                         %s, %s, %s, 'CC-MAIN-TEST', %s,
                         CASE %s WHEN 'failed'
                           THEN 'stored file is truncated: no end of central directory' END,
                         CASE %s WHEN 'removed' THEN NOW() END,
                         CASE %s WHEN 'removed' THEN 'test' END,
-                        NOW(), 120, 'en', 'legal', 'general', 0.9, 'test-model'
+                        NOW(), 120, 'en', 'legal', 'general', 0.9, 'test-model', %s
                     )
                     """,
                     (
                         doc_id,
                         doc_id,
-                        f"https://example.com/{status}.docx",
+                        f"https://example.com/{doc_id[0]}.docx",
                         status,
                         status,
                         status,
                         status,
+                        visibility,
                     ),
                 )
         patched = mock.patch.dict(
@@ -120,7 +124,10 @@ class StatusFilterTests(unittest.TestCase):
 
     def test_evaluate_reports_languages_without_published_classifications(self):
         with self.conn.cursor() as cur:
-            cur.execute(f"UPDATE {SCHEMA}.documents SET language = 'ru' WHERE status <> 'uploaded'")
+            cur.execute(
+                f"UPDATE {SCHEMA}.documents SET language = 'ru'"
+                " WHERE status <> 'uploaded' OR visibility = 'private'"
+            )
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             evaluate.evaluate_corpus(["ru"])

@@ -103,6 +103,11 @@ describe("End of Term licenses", () => {
       expect([url, isFederalWork(url)]).toEqual([url, true]);
     }
     expect(thirdPartyArea("not a url")).toBeUndefined();
+    const bookshelfCopy = ["https://www.ncbi.nlm.nih.gov/books/NBK1/a.docx"];
+    expect(licenseFor("https://www.epa.gov/a.docx", "2026-12-13", bookshelfCopy).id).toBeNull();
+    expect(
+      licenseFor("https://www.epa.gov/a.docx", "2026-12-13", ["https://www.maine.gov/a.docx"]).id,
+    ).toBe(US_GOV_PUBLIC_DOMAIN);
     expect(THIRD_PARTY_AREAS.every((area) => isFederalHost(area.host) && area.holds !== "")).toBe(
       true,
     );

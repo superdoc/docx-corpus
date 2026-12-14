@@ -353,7 +353,7 @@ describe("the End of Term adapter", () => {
     expect(again?.status).toBe("done-before");
   });
 
-  test("stores federally hosted third-party works unpublished, unless a federal copy leads", async () => {
+  test("stores federally hosted third-party works unpublished, even where a federal page has a copy", async () => {
     const shards = {
       "shard-00000.jsonl": [
         capture("https://www.ncbi.nlm.nih.gov/books/NBK1/bin/a.docx", "bookshelf.warc.gz"),
@@ -372,7 +372,7 @@ describe("the End of Term adapter", () => {
     });
     expect([...store.captures.values()].map((c) => [c.sourceUrl, c.publishable])).toEqual([
       ["https://www.ncbi.nlm.nih.gov/books/NBK1/bin/a.docx", false],
-      ["https://www.epa.gov/b.docx", true],
+      ["https://www.epa.gov/b.docx", false],
       ["https://downloads.regulations.gov/X-1/attachment_1.docx", false],
     ]);
   });

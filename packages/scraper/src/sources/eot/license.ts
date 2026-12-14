@@ -117,9 +117,10 @@ export function thirdPartyArea(url: string): ThirdPartyArea | undefined {
 export const isFederalWork = (url: string): boolean =>
   isFederalHost(hostOf(url)) && thirdPartyArea(url) === undefined;
 
-export function licenseFor(url: string, accessed: string): License {
+export function licenseFor(url: string, accessed: string, copies: readonly string[] = []): License {
   const attribution = citation(accessed);
-  return isFederalWork(url)
+  const thirdParty = copies.some((copy) => thirdPartyArea(copy) !== undefined);
+  return isFederalWork(url) && !thirdParty
     ? { id: US_GOV_PUBLIC_DOMAIN, url: US_GOV_PUBLIC_DOMAIN_URL, attribution }
     : { id: null, attribution };
 }

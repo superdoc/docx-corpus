@@ -216,6 +216,7 @@ export function candidateOf(
   preparedAt: string,
   record: CdxRecord,
   others: readonly CdxRecord[] = [],
+  copies: readonly string[] = [],
 ): Candidate<EotLocator> {
   const at = capturedAt(record.timestamp);
   return {
@@ -223,7 +224,7 @@ export function candidateOf(
     itemKey: `${record.filename}:${record.offset}`,
     sourceUrl: record.url,
     provenanceUrl: record.url,
-    license: licenseFor(record.url, preparedAt),
+    license: licenseFor(record.url, preparedAt, copies),
     ...(at === undefined ? {} : { capturedAt: at }),
     locator: {
       v: 1,
@@ -257,7 +258,15 @@ export function candidatesOf(
     const [first, ...others] = [...records].sort((a, b) => federal(a) - federal(b));
     return first === undefined
       ? []
-      : [candidateOf(crawl, preparedAt, first, others.slice(0, MAX_ALTERNATES))];
+      : [
+          candidateOf(
+            crawl,
+            preparedAt,
+            first,
+            others.slice(0, MAX_ALTERNATES),
+            others.map((record) => record.url),
+          ),
+        ];
   });
 }
 

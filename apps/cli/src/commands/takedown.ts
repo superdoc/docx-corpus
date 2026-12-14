@@ -45,8 +45,9 @@ running scrapes before passing --delete: a scrape already past its removal
 check can store the file again after it is deleted.
 
 --sweep deletes those three files for every document already marked removed,
-in case a run that was interrupted before cleaning up stored one again after
-its takedown. It changes no rows and is safe to rerun.
+and for its corrected bytes unless an uploaded document still serves them, in
+case a run that was interrupted before cleaning up stored one again after its
+takedown. It changes no rows and is safe to rerun.
 
 Options
   --id <id>           Document to remove (repeatable)
@@ -71,7 +72,7 @@ const MAX_REASON_LENGTH = 200;
 
 export interface TakedownDeps {
   openDb: () => Promise<
-    Pick<DbClient, "getTakedownPlan" | "markRemoved" | "getRemovedIds" | "close">
+    Pick<DbClient, "getTakedownPlan" | "markRemoved" | "getRemovedFileIds" | "close">
   >;
   openStorage: () => Pick<Storage, "delete">;
   publishManifest: () => Promise<number>;
@@ -178,7 +179,7 @@ async function sweep(apply: boolean, deps: TakedownDeps) {
   const storage = apply ? deps.openStorage() : null;
   const db = await deps.openDb();
   try {
-    const keys = (await db.getRemovedIds()).flatMap(publishedKeys);
+    const keys = (await db.getRemovedFileIds()).flatMap(publishedKeys);
     const { log } = deps;
     log(storage ? "Sweep" : "Sweep (dry run; pass --delete to apply)");
     log(`Files of removed documents to delete if present (${keys.length}):`);

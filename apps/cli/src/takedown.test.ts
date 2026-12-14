@@ -25,7 +25,7 @@ function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
         calls.push(`mark ${ids.join(",")} (${reason})`);
         return ids.length;
       },
-      getRemovedIds: async () => ["gone"],
+      getRemovedFileIds: async () => ["gone"],
       close: async () => {
         calls.push("close");
       },
@@ -329,13 +329,26 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(await db.getTakedownPlan({ ids: [CLEAN], urls: [] })).toEqual(byUrl);
   });
 
-  test("getRemovedIds lists every removed document", async () => {
-    expect(await db.getRemovedIds()).toEqual([]);
+  test("getRemovedFileIds lists every removed document", async () => {
+    expect(await db.getRemovedFileIds()).toEqual([]);
     await db.markRemoved(
       ids(await db.getTakedownPlan({ ids: ["raw"], urls: [] })),
       "Owner request",
     );
-    expect(await db.getRemovedIds()).toEqual(sameFile);
+    expect(await db.getRemovedFileIds()).toEqual(sameFile);
+  });
+
+  test("getRemovedFileIds includes the corrected bytes of a removed document", async () => {
+    await sql`DELETE FROM documents WHERE id = ${CLEAN}`;
+    const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
+    expect(p.fileIds).toContain(CLEAN);
+    await db.markRemoved(ids(p), "Owner request");
+    expect(await db.getRemovedFileIds()).toContain(CLEAN);
+  });
+
+  test("getRemovedFileIds leaves out bytes an uploaded document still serves", async () => {
+    await db.markRemoved(["raw"], "Owner request");
+    expect(await db.getRemovedFileIds()).toEqual(["raw"]);
   });
 
   test("names nothing for an unknown id or URL", async () => {

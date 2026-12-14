@@ -166,7 +166,7 @@ export interface DbClient {
 
   getTakedownPlan(target: { ids: string[]; urls: string[] }): Promise<TakedownPlan>;
   markRemoved(ids: string[], reason: string): Promise<number>;
-  getRemovedIds(): Promise<string[]>;
+  getRemovedFileIds(): Promise<string[]>;
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
   hasExtraction(
@@ -473,11 +473,22 @@ export async function createDb(databaseUrl: string): Promise<DbClient> {
       });
     },
 
-    async getRemovedIds() {
+    async getRemovedFileIds() {
       const removed = rows(
-        "getRemovedIds",
+        "getRemovedFileIds",
         { id: text },
-        await sql`SELECT id FROM documents WHERE status = 'removed' ORDER BY id`,
+        await sql`
+          SELECT id FROM (
+            SELECT id FROM documents WHERE status = 'removed'
+            UNION
+            SELECT served_sha256 FROM documents WHERE status = 'removed' AND served_sha256 IS NOT NULL
+          ) removed
+          WHERE NOT EXISTS (
+            SELECT 1 FROM documents d
+            WHERE d.status = 'uploaded' AND (d.id = removed.id OR d.served_sha256 = removed.id)
+          )
+          ORDER BY id
+        `,
       );
       return removed.map((r) => r.id);
     },

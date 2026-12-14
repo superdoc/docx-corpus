@@ -1,5 +1,6 @@
 import { isLostConnection, NEVER_STORED } from "@docx-corpus/shared";
 import { STORED } from "@docx-corpus/shared/document-sets";
+import { crawlIdOf } from "@docx-corpus/shared/document-source";
 import { isFailureReason } from "@docx-corpus/shared/failure-reasons";
 import { type Column, integer, nullable, oneOf, rows, text } from "@docx-corpus/shared/rows";
 import { VISIBILITIES } from "@docx-corpus/shared/storage/keys";
@@ -152,10 +153,6 @@ UPDATE captures c SET
 FROM ${RECORDSET}
 WHERE c.id = w.id
 `;
-
-function crawlIdOf(source: string, collection: string): string {
-  return source === "commoncrawl" ? collection : `${source}/${collection}`;
-}
 
 export function postgresCaptureStore(
   databaseUrl: string,

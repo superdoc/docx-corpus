@@ -1,3 +1,5 @@
+import type { SQL } from "bun";
+
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export function testDatabaseUrl(): string | undefined {
@@ -85,4 +87,23 @@ export function cuttableProxy(databaseUrl: string): CuttableProxy {
       refuse();
     },
   };
+}
+
+export async function applyWorkerRoles(
+  admin: SQL,
+  roles: { files: string; api: string },
+): Promise<void> {
+  const grants = await Bun.file(new URL("../../../db/worker-roles.sql", import.meta.url)).text();
+  try {
+    await admin.unsafe(
+      grants
+        .replaceAll(':"files_role"', roles.files)
+        .replaceAll(":'files_role'", `'${roles.files}'`)
+        .replaceAll(':"api_role"', roles.api)
+        .replaceAll(":'api_role'", `'${roles.api}'`),
+    );
+  } catch (error) {
+    await admin.unsafe("ROLLBACK");
+    throw error;
+  }
 }

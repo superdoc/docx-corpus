@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./api-contract": "./src/api-contract.ts",
     "./document-sets": "./src/document-sets.ts",
+    "./document-source": "./src/document-source.ts",
     "./download-keys": "./src/download-keys.ts",
     "./failure-reasons": "./src/failure-reasons.ts",
     "./is-record": "./src/is-record.ts",

@@ -30,15 +30,16 @@ export interface Filters {
   minConf: number;
 }
 
-export type Facets = DocumentFacets;
+export type Facets = Omit<DocumentFacets, "sources">;
 
 export type BrowseDocument = Pick<
   DocumentSummary,
   "id" | "filename" | "type" | "topic" | "language" | "confidence"
 >;
 
-export interface DocumentsPage extends Pick<DocumentsResponse, "total" | "page" | "facets"> {
+export interface DocumentsPage extends Pick<DocumentsResponse, "total" | "page"> {
   documents: BrowseDocument[];
+  facets: Facets;
 }
 
 export interface BrowseApi {

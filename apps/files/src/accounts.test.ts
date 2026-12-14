@@ -10,7 +10,7 @@ import {
   type TransactionFn,
   writeKeyUsage,
 } from "./accounts";
-import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { applyWorkerRoles, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const url = testDatabaseUrl();
 const FILES_ROLE = `files_test_${process.pid}`;
@@ -44,20 +44,8 @@ describe.skipIf(!url)("download key tables", () => {
     return sql;
   }
 
-  async function runGrants(filesRole: string, apiRole: string): Promise<void> {
-    const grants = await Bun.file(new URL("../../../db/worker-roles.sql", import.meta.url)).text();
-    try {
-      await admin.unsafe(
-        grants
-          .replaceAll(':"files_role"', filesRole)
-          .replaceAll(":'files_role'", `'${filesRole}'`)
-          .replaceAll(':"api_role"', apiRole)
-          .replaceAll(":'api_role'", `'${apiRole}'`),
-      );
-    } catch (error) {
-      await admin.unsafe("ROLLBACK");
-      throw error;
-    }
+  function runGrants(filesRole: string, apiRole: string): Promise<void> {
+    return applyWorkerRoles(admin, { files: filesRole, api: apiRole });
   }
 
   beforeAll(async () => {
@@ -276,6 +264,15 @@ describe.skipIf(!url)("download key tables", () => {
     await expect(api`SELECT 1 FROM download_key_usage`).rejects.toThrow(/permission denied/);
   });
 
+  test("the API role reads no capture failure details or removal reasons", async () => {
+    await api`SELECT license, provenance_url FROM captures LIMIT 1`;
+    await expect(api`SELECT error_detail FROM captures`).rejects.toThrow(/permission denied/);
+    await expect(api`SELECT locator FROM captures`).rejects.toThrow(/permission denied/);
+    await expect(api`SELECT reason FROM removals`).rejects.toThrow(/permission denied/);
+    await expect(files`SELECT 1 FROM captures LIMIT 1`).rejects.toThrow(/permission denied/);
+    await expect(files`SELECT 1 FROM removals LIMIT 1`).rejects.toThrow(/permission denied/);
+  });
+
   test("the grants fail when a group belongs to pg_read_all_data without inheriting it", async () => {
     const reader = `reader_test_${process.pid}`;
     await admin.unsafe(`CREATE ROLE ${reader} NOINHERIT IN ROLE pg_read_all_data`);
@@ -311,6 +308,8 @@ describe.skipIf(!url)("download key tables", () => {
     [API_ROLE, "SELECT (email) ON download_accounts", "SELECT download_accounts.email"],
     [API_ROLE, "SELECT (clerk_user_id) ON download_keys", "SELECT download_keys.clerk_user_id"],
     [API_ROLE, "SELECT ON download_key_usage", "SELECT download_key_usage.key_prefix"],
+    [API_ROLE, "SELECT (error_detail) ON captures", "SELECT captures.error_detail"],
+    [API_ROLE, "SELECT (reason) ON removals", "SELECT removals.reason"],
     [FILES_ROLE, "SELECT (id) ON documents", "SELECT documents.id"],
     [FILES_ROLE, "DELETE ON download_keys", "DELETE download_keys"],
     [FILES_ROLE, "UPDATE (key_hash) ON download_keys", "UPDATE download_keys.key_hash"],

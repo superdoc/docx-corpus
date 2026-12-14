@@ -147,13 +147,14 @@ async function collectionRun<L extends Locator>(
       (url === "" && outcome.contentDisposition === undefined
         ? undefined
         : originalFilename(url, outcome.contentDisposition));
-    await store.insertDocument({
+    const inserted = await store.insertDocument({
       id: sha256,
       sizeBytes,
       ...(candidate.sourceUrl === undefined ? {} : { sourceUrl: candidate.sourceUrl }),
       ...(filename === undefined ? {} : { filename }),
       ...outcome.digests,
     });
+    if (!inserted) return { ...found, outcome: "duplicate", documentId: sha256 };
     return {
       ...found,
       outcome: "stored",

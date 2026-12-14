@@ -15,7 +15,11 @@ const r2Internal = () =>
 
 function setup(
   collections: Record<string, FakeItem[]>,
-  { urlSkip = "collection", failStores = 0 }: { urlSkip?: UrlSkip; failStores?: number } = {},
+  {
+    urlSkip = "collection",
+    failStores = 0,
+    concurrency = 2,
+  }: { urlSkip?: UrlSkip; failStores?: number; concurrency?: number } = {},
 ) {
   const written: string[] = [];
   let failures = failStores;
@@ -27,7 +31,7 @@ function setup(
     },
   };
   const store = memoryCaptureStore();
-  const fake = fakeSource({ collections, urlSkip });
+  const fake = fakeSource({ collections, urlSkip, concurrency });
   const controller = new AbortController();
   const context = createSourceContext({ storage, env: {}, signal: controller.signal });
   const storeGuard = createStoreGuard({ sleep: async () => {}, attempts: 2 });
@@ -47,19 +51,22 @@ const outcomes = (store: ReturnType<typeof memoryCaptureStore>) =>
 describe("running a source", () => {
   test("records each candidate's outcome, stores new documents once, and completes", async () => {
     const same = docxBytes("same");
-    const { store, run, written } = setup({
-      c1: [
-        {
-          itemKey: "a",
-          bytes: same,
-          url: "https://x.example/files/a.docx",
-          license: "CC-BY-4.0",
-        },
-        { itemKey: "b", bytes: same },
-        { itemKey: "c", bytes: new Uint8Array(300) },
-        { itemKey: "d", fails: "warc_not_found" },
-      ],
-    });
+    const { store, run, written } = setup(
+      {
+        c1: [
+          {
+            itemKey: "a",
+            bytes: same,
+            url: "https://x.example/files/a.docx",
+            license: "CC-BY-4.0",
+          },
+          { itemKey: "b", bytes: same },
+          { itemKey: "c", bytes: new Uint8Array(300) },
+          { itemKey: "d", fails: "warc_not_found" },
+        ],
+      },
+      { concurrency: 1 },
+    );
     const [result] = await run();
     expect(result).toMatchObject({
       status: "complete",
@@ -214,5 +221,18 @@ describe("running a source", () => {
 
     const halting = setup({ c1: [{ itemKey: "a", halts: "the archive is down" }] });
     await expect(halting.run()).rejects.toBeInstanceOf(SourceHalt);
+  });
+
+  test("records the second of two identical files fetched at once as a duplicate", async () => {
+    const same = docxBytes("same");
+    const { store, run } = setup({
+      c1: [
+        { itemKey: "a", bytes: same },
+        { itemKey: "b", bytes: same },
+      ],
+    });
+    await run();
+    expect(Object.values(outcomes(store)).sort()).toEqual(["duplicate", "stored"]);
+    expect(store.documents.size).toBe(1);
   });
 });

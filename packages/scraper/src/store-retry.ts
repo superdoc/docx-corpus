@@ -6,7 +6,6 @@ const TRANSIENT_NAMES = new Set([
   "ServiceUnavailable",
   "SlowDown",
   "RequestTimeout",
-  "RequestTimeTooSkewed",
   "TimeoutError",
   "NetworkingError",
   "AbortError",

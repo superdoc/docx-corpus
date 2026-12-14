@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { createStoreGuard, isTransientStoreError } from "./store-retry";
+import {
+  createStoreGuard,
+  isTransientStoreError,
+  STORE_ATTEMPTS,
+  STORE_BREAKER_MAX_PAUSE_MS,
+  STORE_BREAKER_PAUSE_MS,
+  STORE_BREAKER_THRESHOLD,
+} from "./store-retry";
 
 const s3Error = (name: string, status: number, message = name) =>
   Object.assign(new Error(message), { name, $metadata: { httpStatusCode: status } });
@@ -22,6 +29,7 @@ describe("a transient store error", () => {
       ["forbidden", s3Error("Unknown", 403, "UnknownError")],
       ["bad key", s3Error("InvalidAccessKeyId", 403)],
       ["not found", s3Error("NoSuchBucket", 404)],
+      ["clock skew", Object.assign(new Error("skewed"), { name: "RequestTimeTooSkewed" })],
       ["plain", new Error("write unavailable")],
       ["string", "InternalError"],
     ];
@@ -37,6 +45,7 @@ describe("a transient store error", () => {
       forbidden: false,
       "bad key": false,
       "not found": false,
+      "clock skew": false,
       plain: false,
       string: false,
     });
@@ -49,6 +58,15 @@ function recorder() {
 }
 
 describe("the store guard", () => {
+  test("defaults to what 'corpus scrape --help' says", () => {
+    expect({
+      retries: STORE_ATTEMPTS - 1,
+      threshold: STORE_BREAKER_THRESHOLD,
+      pauseMs: STORE_BREAKER_PAUSE_MS,
+      maxPauseMs: STORE_BREAKER_MAX_PAUSE_MS,
+    }).toEqual({ retries: 3, threshold: 5, pauseMs: 30_000, maxPauseMs: 300_000 });
+  });
+
   test("retries a transient failure with backoff and returns the save's result", async () => {
     const { slept, sleep } = recorder();
     const guard = createStoreGuard({ sleep, baseMs: 100, maxMs: 1000 });

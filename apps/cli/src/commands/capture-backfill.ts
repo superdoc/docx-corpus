@@ -196,7 +196,8 @@ const COMMON_CRAWL = "source = 'commoncrawl'";
 
 const CAPTURE_COLUMNS = `id, source, collection, item_key, outcome, failure_reason, error_detail,
   document_id, sha256, source_url, provenance_url, original_filename, file_size_bytes, expected,
-  license, publishable, locator, captured_at, first_attempted_at, last_attempted_at, attempts`;
+  license, publishable, locator, captured_at, first_attempted_at, last_attempted_at, attempts,
+  repair, repair_bytes, fetched_sha256`;
 const REMOVAL_COLUMNS = "id, match, source, value, reason, removed_at";
 
 const writeCaptures = ({ captures }: Tables) => `
@@ -209,7 +210,8 @@ candidates AS (
   SELECT d.id AS legacy_id, 'commoncrawl' AS source, d.crawl_id AS collection,
          md5(d.source_url) AS item_key, d.source_url,
          p.outcome, p.failure_reason, p.error_detail, p.document_id, p.sha256,
-         d.original_filename, d.file_size_bytes,
+         d.original_filename, d.file_size_bytes, d.repair, d.repair_bytes,
+         d.fetched_sha256,
          CASE WHEN p.outcome <> 'skipped' THEN d.discovered_at END AS first_attempted_at,
          CASE WHEN p.outcome <> 'skipped'
               THEN GREATEST(d.discovered_at, d.downloaded_at, d.uploaded_at) END AS last_attempted_at,
@@ -233,17 +235,19 @@ yielded AS (
 written AS (
   INSERT INTO ${captures} AS existing (
     source, collection, item_key, source_url, outcome, failure_reason, error_detail,
-    document_id, sha256, original_filename, file_size_bytes, publishable,
-    first_attempted_at, last_attempted_at, attempts
+    document_id, sha256, original_filename, file_size_bytes, repair, repair_bytes,
+    fetched_sha256, publishable, first_attempted_at, last_attempted_at, attempts
   )
   SELECT source, collection, item_key, source_url, outcome, failure_reason, error_detail,
-         document_id, sha256, original_filename, file_size_bytes, true,
-         first_attempted_at, last_attempted_at, attempts
+         document_id, sha256, original_filename, file_size_bytes, repair, repair_bytes,
+         fetched_sha256, true, first_attempted_at, last_attempted_at, attempts
   FROM winners
   ON CONFLICT (source, collection, item_key, document_id) DO UPDATE SET
     outcome = EXCLUDED.outcome, failure_reason = EXCLUDED.failure_reason,
     error_detail = EXCLUDED.error_detail, sha256 = EXCLUDED.sha256,
     original_filename = EXCLUDED.original_filename, file_size_bytes = EXCLUDED.file_size_bytes,
+    repair = EXCLUDED.repair, repair_bytes = EXCLUDED.repair_bytes,
+    fetched_sha256 = EXCLUDED.fetched_sha256,
     first_attempted_at = EXCLUDED.first_attempted_at,
     last_attempted_at = EXCLUDED.last_attempted_at, attempts = EXCLUDED.attempts
   WHERE existing.locator IS NULL

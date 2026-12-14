@@ -25,10 +25,22 @@ const ZIP64_LOCATOR = 0x07064b50;
 const END_LENGTH = 22;
 const ZIP64_LOCATOR_LENGTH = 20;
 const MAX_COMMENT_LENGTH = 0xffff;
+const MAX_END_RECORDS_TRIED = 16;
 const ZIP64_EXTRA = 0x0001;
 
+const MAX_PADDED_BYTES = 2;
+
+export const REPAIR_KINDS = ["trimmed_appended_bytes", "padded_end_record"] as const;
+
+export type RepairKind = (typeof REPAIR_KINDS)[number];
+
+export interface Repair {
+  kind: RepairKind;
+  bytes: number;
+}
+
 export type ValidationResult =
-  | { isValid: true }
+  | { isValid: true; repair?: Repair }
   | { isValid: false; code: InvalidDocx; error: string };
 
 interface ZipEntry {
@@ -49,18 +61,77 @@ const invalid = (code: InvalidDocx, detail = ""): ValidationResult => ({
   error: INVALID_DOCX[code] + detail,
 });
 
+const viewOf = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, data.byteLength);
+
 export async function validateDocx(
   data: Uint8Array,
   { archive = GENERIC_ARCHIVE }: { archive?: ArchiveProfile } = {},
 ): Promise<ValidationResult> {
   if (data.length < 100) return invalid("invalid_too_small");
-
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const view = viewOf(data);
   if (view.getUint32(0, true) !== LOCAL_HEADER) return invalid("invalid_not_zip");
 
-  const end = findEndOfCentralDirectory(view);
+  const nearest = findEndOfCentralDirectory(view);
+  const asServed = await checkArchive(data, nearest, archive);
+  if (asServed.isValid) return asServed;
+  const missing = await bytesMissingFromEndRecord(data, archive);
+  if (missing !== null)
+    return { isValid: true, repair: { kind: "padded_end_record", bytes: missing } };
+  const located = locateArchive(data);
+  if (located === null || (located.end === nearest && located.length === data.length)) {
+    return asServed;
+  }
+  const kept = await checkArchive(data.subarray(0, located.length), located.end, archive);
+  if (!kept.isValid) return nearest === -1 ? invalid("invalid_excess_bytes") : asServed;
+  const appendedBytes = data.length - located.length;
+  if (appendedBytes === 0) return kept;
+  return { isValid: true, repair: { kind: "trimmed_appended_bytes", bytes: appendedBytes } };
+}
+
+async function bytesMissingFromEndRecord(
+  data: Uint8Array,
+  archive: ArchiveProfile,
+): Promise<number | null> {
+  for (let missing = 1; missing <= MAX_PADDED_BYTES; missing++) {
+    const end = data.length - END_LENGTH + missing;
+    if (viewOf(data).getUint32(end, true) !== END_OF_CENTRAL_DIRECTORY) continue;
+    const whole = padded(data, missing);
+    if (!endRecordDescribesTheFile(whole, end)) continue;
+    if ((await checkArchive(whole, end, archive)).isValid) return missing;
+  }
+  return null;
+}
+
+function padded(data: Uint8Array, bytes: number): Uint8Array {
+  const whole = new Uint8Array(data.length + bytes);
+  whole.set(data);
+  return whole;
+}
+
+function endRecordDescribesTheFile(data: Uint8Array, end: number): boolean {
+  const view = viewOf(data);
+  const disk = view.getUint16(end + 4, true);
+  const directoryDisk = view.getUint16(end + 6, true);
+  const onDisk = view.getUint16(end + 8, true);
+  const total = view.getUint16(end + 10, true);
+  const commentLength = view.getUint16(end + 20, true);
+  if (disk !== 0 || directoryDisk !== 0 || onDisk !== total || commentLength !== 0) return false;
+  try {
+    const { entries, shift } = readCentralDirectory(data, view, end);
+    return shift === 0 && entries.length > 0 && (total === 0xffff || entries.length === total);
+  } catch (err) {
+    if (err instanceof ZipError) return false;
+    throw err;
+  }
+}
+
+async function checkArchive(
+  data: Uint8Array,
+  end: number,
+  archive: ArchiveProfile,
+): Promise<ValidationResult> {
+  const view = viewOf(data);
   if (end === -1) {
-    if (archiveEndsEarly(view)) return invalid("invalid_excess_bytes");
     return invalid(
       data.length === archive.truncationCapBytes ? "invalid_truncated_at_cap" : "invalid_truncated",
     );
@@ -96,13 +167,42 @@ export async function validateDocx(
   return { isValid: true };
 }
 
+function locateArchive(data: Uint8Array): { end: number; length: number } | null {
+  const view = viewOf(data);
+  let tried = 0;
+  for (let at = data.length - END_LENGTH; at >= 0 && tried < MAX_END_RECORDS_TRIED; at--) {
+    if (view.getUint32(at, true) !== END_OF_CENTRAL_DIRECTORY) continue;
+    const length = at + END_LENGTH + view.getUint16(at + 20, true);
+    if (length > data.length) continue;
+    tried++;
+    if (directoryStartsTheFile(data.subarray(0, length), at)) return { end: at, length };
+  }
+  return null;
+}
+
+function directoryStartsTheFile(archive: Uint8Array, end: number): boolean {
+  try {
+    const { entries, shift } = readCentralDirectory(archive, viewOf(archive), end);
+    return shift === 0 && entries.length > 0;
+  } catch (err) {
+    if (err instanceof ZipError) return false;
+    throw err;
+  }
+}
+
 export function declaredInflatedBytes(data: Uint8Array): number | null {
   if (data.length < END_LENGTH) return null;
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const end = findEndOfCentralDirectory(view);
+  const served = declaredIn(data, findEndOfCentralDirectory(viewOf(data)));
+  const located = locateArchive(data);
+  const kept = located === null ? null : declaredIn(data.subarray(0, located.length), located.end);
+  if (served === null) return kept;
+  return kept === null ? served : Math.max(served, kept);
+}
+
+function declaredIn(archive: Uint8Array, end: number): number | null {
   if (end === -1) return null;
   try {
-    return readCentralDirectory(data, view, end).entries.reduce(
+    return readCentralDirectory(archive, viewOf(archive), end).entries.reduce(
       (sum, entry) => sum + entry.uncompressedSize,
       0,
     );
@@ -117,18 +217,6 @@ function findEndOfCentralDirectory(view: DataView): number {
     if (view.getUint32(at, true) === END_OF_CENTRAL_DIRECTORY) return at;
   }
   return -1;
-}
-
-function archiveEndsEarly(view: DataView): boolean {
-  for (let at = view.byteLength - END_LENGTH - MAX_COMMENT_LENGTH - 1; at >= 0; at--) {
-    if (view.getUint32(at, true) !== END_OF_CENTRAL_DIRECTORY) continue;
-    const size = view.getUint32(at + 12, true);
-    const offset = view.getUint32(at + 16, true);
-    if (offset + size === at && view.getUint32(offset, true) === CENTRAL_HEADER) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function readUint64(view: DataView, at: number): number {
@@ -270,8 +358,12 @@ function inflatedChecksum(
   });
 }
 
+export interface DocxRepair extends Repair {
+  fetchedSha256: string;
+}
+
 export type DocxCheck =
-  | { valid: true; sha256: string; sizeBytes: number }
+  | { valid: true; sha256: string; sizeBytes: number; content: Uint8Array; repair?: DocxRepair }
   | {
       valid: false;
       sizeBytes: number;
@@ -299,7 +391,21 @@ export async function inspectDocx(
     const { code, error } = validation;
     return { valid: false, sizeBytes: content.length, code, error };
   }
-  return { valid: true, sha256: await computeHash(content), sizeBytes: content.length };
+  const { repair } = validation;
+  if (repair === undefined) {
+    return { valid: true, sha256: await computeHash(content), sizeBytes: content.length, content };
+  }
+  const kept =
+    repair.kind === "trimmed_appended_bytes"
+      ? content.slice(0, content.length - repair.bytes)
+      : padded(content, repair.bytes);
+  return {
+    valid: true,
+    sha256: await computeHash(kept),
+    sizeBytes: kept.length,
+    content: kept,
+    repair: { ...repair, fetchedSha256: await computeHash(content) },
+  };
 }
 
 export async function computeHash(data: Uint8Array): Promise<string> {

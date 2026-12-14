@@ -95,6 +95,255 @@ function withShortZip64ExtraOnLastEntry(zip: Uint8Array): Uint8Array {
   return out;
 }
 
+const REPAIRS_RECORDING = new URL("expect/repairs.txt", import.meta.url);
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) =>
+  a.length === b.length && a.every((byte, i) => byte === b[i]);
+
+function fakeEndRecord(trailing: string): Uint8Array {
+  const record = new DataView(new ArrayBuffer(22));
+  record.setUint32(0, 0x06054b50, true);
+  record.setUint16(8, 3, true);
+  record.setUint16(10, 3, true);
+  record.setUint32(12, 0x1234, true);
+  record.setUint32(16, 0x40, true);
+  record.setUint16(20, encoder.encode(trailing).length, true);
+  return concat(new Uint8Array(record.buffer), encoder.encode(trailing));
+}
+
+function withCorruptDocument(zip: Uint8Array): Uint8Array {
+  const out = zip.slice();
+  out.set(encoder.encode("Jello"), indexOf(out, "Hello"));
+  return out;
+}
+
+function withZeroCrc(zip: Uint8Array, name: string): Uint8Array {
+  const out = zip.slice();
+  const view = new DataView(out.buffer);
+  const local = indexOf(out, name);
+  view.setUint32(local - 30 + 14, 0, true);
+  view.setUint32(indexOf(out, name, local + 1) - 46 + 16, 0, true);
+  return out;
+}
+
+function withCommentLengthByte(short: Uint8Array, value: number): Uint8Array {
+  const out = short.slice();
+  out[out.length - 1] = value;
+  return out;
+}
+
+function withEntryCount(zip: Uint8Array, count: number): Uint8Array {
+  const out = zip.slice();
+  const view = new DataView(out.buffer);
+  view.setUint16(out.length - 22 + 8, count, true);
+  view.setUint16(out.length - 22 + 10, count, true);
+  return out;
+}
+
+const storedDocx = () =>
+  buildZip(docxEntries("Hello").map((entry) => ({ ...entry, method: 0 as const })));
+
+const text = (value: string) => encoder.encode(value);
+
+const LEADING_ENTRY = buildZip([{ name: "pad.bin", data: "x", method: 0 }]).subarray(0, 38);
+
+const REPAIR_CASES: {
+  name: string;
+  archive: Uint8Array;
+  tail: Uint8Array;
+  served?: Uint8Array;
+  warcTruncated?: string;
+}[] = [
+  { name: "a complete docx", archive: docxBytes(), tail: text("") },
+  { name: "a newline", archive: docxBytes(), tail: text("\n") },
+  { name: "CRLF CRLF", archive: docxBytes(), tail: text("\r\n\r\n") },
+  { name: "NUL bytes", archive: docxBytes(), tail: new Uint8Array(512) },
+  {
+    name: "a PHP warning",
+    archive: docxBytes(),
+    tail: text(
+      "<br />\n<b>Warning</b>:  Cannot modify header information in <b>/var/www/download.php</b> on line <b>42</b><br />\n",
+    ),
+  },
+  {
+    name: "an HTML footer with scripts",
+    archive: docxBytes(),
+    tail: text(
+      `<!-- page generated in 0.042s -->\n<script src="/analytics.js"></script>\n<script>${"x".repeat(70_000)}</script>\n`,
+    ),
+  },
+  {
+    name: "a tail holding an end record signature",
+    archive: docxBytes(),
+    tail: text("<p>PK\x05\x06 and more text that is not a zip</p>"),
+  },
+  {
+    name: "a tail holding a whole end record",
+    archive: docxBytes(),
+    tail: fakeEndRecord("<!-- footer -->"),
+  },
+  {
+    name: "an archive comment, then a newline",
+    archive: buildZip(docxEntries(), "made by a test"),
+    tail: text("\n"),
+  },
+  {
+    name: "an archive comment holding an end record signature, then a newline",
+    archive: buildZip(docxEntries(), "PK\x05\x06 is the end record's signature"),
+    tail: text("\n"),
+  },
+  {
+    name: "a zip64 archive, then CRLF",
+    archive: withZip64Records(docxBytes()),
+    tail: text("\r\n"),
+  },
+  {
+    name: "zip64 entries, then a newline",
+    archive: buildZip(docxEntries().map((entry) => ({ ...entry, zip64: true }))),
+    tail: text("\n"),
+  },
+  {
+    name: "a CRC error, then a newline",
+    archive: withCorruptDocument(storedDocx()),
+    tail: text("\n"),
+  },
+  {
+    name: "a stored part whose CRC was written as zero, then a newline",
+    archive: withZeroCrc(storedDocx(), "word/document.xml"),
+    tail: text("\n"),
+  },
+  {
+    name: "a CRC error and no tail",
+    archive: withCorruptDocument(storedDocx()),
+    tail: text(""),
+  },
+  {
+    name: "a truncated file",
+    archive: docxBytes("x".repeat(500)),
+    tail: text(""),
+    served: docxBytes("x".repeat(500)).subarray(0, -30),
+  },
+  {
+    name: "a newline on a record Common Crawl marked truncated",
+    archive: docxBytes(),
+    tail: text("\n"),
+    warcTruncated: "length",
+  },
+  {
+    name: "a truncated file, then a newline",
+    archive: docxBytes("x".repeat(500)),
+    tail: text("\n"),
+    served: concat(docxBytes("x".repeat(500)).subarray(0, -30), text("\n")),
+  },
+  {
+    name: "a zip entry before the archive",
+    archive: docxBytes(),
+    tail: text(""),
+    served: concat(LEADING_ENTRY, docxBytes()),
+  },
+  {
+    name: "a zip entry before the archive and a newline after it",
+    archive: docxBytes(),
+    tail: text("\n"),
+    served: concat(LEADING_ENTRY, docxBytes(), text("\n")),
+  },
+  {
+    name: "a 200 KB HTML page after the archive",
+    archive: docxBytes(),
+    tail: text(`<!DOCTYPE html>\n${"<p>page</p>\n".repeat(17_000)}`),
+  },
+  {
+    name: "2 MiB of leftover bytes after the archive",
+    archive: docxBytes(),
+    tail: Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, i) => (i * 2654435761) >>> 24),
+  },
+  {
+    name: "a zip64 archive, then a 200 KB HTML page",
+    archive: withZip64Records(docxBytes()),
+    tail: text(`<!DOCTYPE html>\n${"<p>page</p>\n".repeat(17_000)}`),
+  },
+  {
+    name: "a CRC error, then a 200 KB HTML page",
+    archive: withCorruptDocument(storedDocx()),
+    tail: text(`<!DOCTYPE html>\n${"<p>page</p>\n".repeat(17_000)}`),
+  },
+  {
+    name: "1 byte short of its end record",
+    archive: docxBytes(),
+    tail: text(""),
+    served: docxBytes().subarray(0, -1),
+  },
+  {
+    name: "2 bytes short of its end record",
+    archive: docxBytes(),
+    tail: text(""),
+    served: docxBytes().subarray(0, -2),
+  },
+  {
+    name: "3 bytes short of its end record",
+    archive: docxBytes(),
+    tail: text(""),
+    served: docxBytes().subarray(0, -3),
+  },
+  {
+    name: "1 byte short of an end record whose comment length is not 0",
+    archive: docxBytes(),
+    tail: text(""),
+    served: withCommentLengthByte(docxBytes().subarray(0, -1), 1),
+  },
+  {
+    name: "1 byte short of an end record with a comment",
+    archive: buildZip(docxEntries(), "made by a test"),
+    tail: text(""),
+    served: buildZip(docxEntries(), "made by a test").subarray(0, -1),
+  },
+  {
+    name: "1 byte short, with a CRC error",
+    archive: withCorruptDocument(storedDocx()),
+    tail: text(""),
+    served: withCorruptDocument(storedDocx()).subarray(0, -1),
+  },
+  {
+    name: "1 byte short of an end record that counts another number of entries",
+    archive: docxBytes(),
+    tail: text(""),
+    served: withEntryCount(docxBytes(), 2).subarray(0, -1),
+  },
+  {
+    name: "1 byte short on a record Common Crawl marked truncated",
+    archive: docxBytes(),
+    tail: text(""),
+    served: docxBytes().subarray(0, -1),
+    warcTruncated: "length",
+  },
+  {
+    name: "a zip64 archive 1 byte short of its end record",
+    archive: withZip64Records(docxBytes()),
+    tail: text(""),
+    served: withZip64Records(docxBytes()).subarray(0, -1),
+  },
+  {
+    name: "15 end records in the tail",
+    archive: docxBytes(),
+    tail: concat(...Array.from({ length: 15 }, () => fakeEndRecord(""))),
+  },
+  {
+    name: "16 end records in the tail, more than are tried",
+    archive: docxBytes(),
+    tail: concat(...Array.from({ length: 16 }, () => fakeEndRecord(""))),
+  },
+];
+
 describe("validateDocx", () => {
   test("accepts a complete docx", async () => {
     expect(await validateDocx(docxBytes())).toEqual({ isValid: true });
@@ -181,17 +430,33 @@ describe("validateDocx", () => {
     expect(await validateDocx(data)).toEqual(rejected("invalid_truncated"));
   });
 
-  test("rejects bytes after the end of the archive", async () => {
+  test("accepts bytes after the end of the archive, counting them to be trimmed", async () => {
     const zip = docxBytes();
     const padded = new Uint8Array([...zip, 13, 10, 13, 10]);
-    expect(await validateDocx(padded)).toEqual(rejected("invalid_excess_bytes"));
+    expect(await validateDocx(padded)).toEqual({
+      isValid: true,
+      repair: { kind: "trimmed_appended_bytes", bytes: 4 },
+    });
   });
 
-  test("rejects a whole archive followed by more than 64 KiB of other bytes as excess, not truncated", async () => {
+  test("accepts an archive comment that holds an end of central directory signature", async () => {
+    const zip = buildZip(docxEntries(), "PK\x05\x06 is the end record's signature");
+    expect(await validateDocx(zip)).toEqual({ isValid: true });
+  });
+
+  test("accepts a whole archive followed by more than 64 KiB of other bytes, counting them to be trimmed", async () => {
     const zip = docxBytes();
     const page = encoder.encode("<!DOCTYPE html>\n" + "<p>page</p>\n".repeat(7000));
     expect(page.length).toBeGreaterThan(0xffff + 22);
-    expect(await validateDocx(new Uint8Array([...zip, ...page]))).toEqual(
+    expect(await validateDocx(new Uint8Array([...zip, ...page]))).toEqual({
+      isValid: true,
+      repair: { kind: "trimmed_appended_bytes", bytes: page.length },
+    });
+  });
+
+  test("rejects a corrupt archive followed by more than 64 KiB of other bytes as excess, not truncated", async () => {
+    const page = encoder.encode("<!DOCTYPE html>\n" + "<p>page</p>\n".repeat(7000));
+    expect(await validateDocx(concat(withCorruptDocument(storedDocx()), page))).toEqual(
       rejected("invalid_excess_bytes"),
     );
   });
@@ -327,7 +592,57 @@ describe("inspectDocx", () => {
       valid: true,
       sha256: await computeHash(data),
       sizeBytes: data.length,
+      content: data,
     });
+  });
+
+  test("trims bytes after the archive and hashes the trimmed file", async () => {
+    const zip = docxBytes();
+    const served = new Uint8Array([...zip, ...encoder.encode("\n<!-- page generated -->\n")]);
+    expect(await inspectDocx(served)).toEqual({
+      valid: true,
+      sha256: await computeHash(zip),
+      sizeBytes: zip.length,
+      content: zip,
+      repair: {
+        kind: "trimmed_appended_bytes",
+        bytes: served.length - zip.length,
+        fetchedSha256: await computeHash(served),
+      },
+    });
+  });
+
+  test("records what each served file comes to, and how it was repaired", async () => {
+    const lines: string[] = [];
+    for (const {
+      name,
+      archive,
+      tail,
+      served = concat(archive, tail),
+      warcTruncated,
+    } of REPAIR_CASES) {
+      const check = await inspectDocx(served, {
+        archive: COMMON_CRAWL,
+        ...(warcTruncated === undefined ? {} : { warcTruncated }),
+      });
+      const kept = (content: Uint8Array) =>
+        sameBytes(content, served)
+          ? "as served"
+          : sameBytes(content, archive)
+            ? "the archive"
+            : "other bytes";
+      const outcome = !check.valid
+        ? `rejected ${check.code}`
+        : `stored ${check.sizeBytes} bytes, ${kept(check.content)}, ${
+            check.repair === undefined
+              ? "not repaired"
+              : `${check.repair.kind} ${check.repair.bytes}, fetched sha256 ${check.repair.fetchedSha256 === (await computeHash(served)) ? "of the served bytes" : "wrong"}`
+          }`;
+      lines.push(`${name}: ${outcome}`);
+    }
+    const recorded = `${lines.join("\n")}\n`;
+    if (process.env.UPDATE_EXPECT === "1") await Bun.write(REPAIRS_RECORDING, recorded);
+    else expect(recorded).toBe(await Bun.file(REPAIRS_RECORDING).text());
   });
 });
 
@@ -367,6 +682,28 @@ describe("declaredInflatedBytes", () => {
       { name: "word/document.xml", data: body, zip64: true },
     ]);
     expect(declaredInflatedBytes(zip)).toBe(encoder.encode(CONTENT_TYPES).length + body.length);
+  });
+
+  test("reads the archive before bytes appended after it", () => {
+    const body = "z".repeat(4000);
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "word/document.xml", data: body },
+    ]);
+    const served = concat(zip, text(`<p>PK\x05\x06</p>${"x".repeat(70_000)}`));
+    expect(declaredInflatedBytes(served)).toBe(encoder.encode(CONTENT_TYPES).length + body.length);
+  });
+
+  test("counts the larger of the archive as served and the one before appended bytes", () => {
+    const small = docxBytes();
+    const body = "z".repeat(40_000);
+    const large = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "word/document.xml", data: body },
+    ]);
+    expect(declaredInflatedBytes(concat(small, large))).toBe(
+      encoder.encode(CONTENT_TYPES).length + body.length,
+    );
   });
 
   test("is null for bytes with no readable central directory", () => {

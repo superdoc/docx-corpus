@@ -239,6 +239,10 @@ interface DocumentRecord {
 
   removed_at: string | null;
   removal_reason: string | null;
+
+  repair: string | null;
+  repair_bytes: number | null;
+  fetched_sha256: string | null;
 }
 
 const TAKEDOWN_ROW = { id: text, source_url: text, status: nullable(oneOf(DOCUMENT_STATUSES)) };

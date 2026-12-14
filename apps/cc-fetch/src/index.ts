@@ -229,14 +229,15 @@ async function stageRecord(
     };
   }
   const { sha256, sizeBytes } = check;
+  const repaired = check.repair === undefined ? {} : { repair: check.repair };
   const staged = stagingKey(sha256, crypto.randomUUID());
   const storageMs = () =>
     Math.max(1, Math.min(STORAGE_TIMEOUT_MS, deadline + RESERVE_MS - FINISH_MS - deps.now()));
   try {
     if (await deps.exists(documentKey(sha256), storageMs())) {
-      return { url, status: "exists", sha256, sizeBytes, contentDisposition };
+      return { url, status: "exists", sha256, sizeBytes, ...repaired, contentDisposition };
     }
-    await deps.put(staged, content, storageMs());
+    await deps.put(staged, check.content, storageMs());
   } catch (err) {
     return {
       url,
@@ -246,7 +247,15 @@ async function stageRecord(
       ...withStatus(awsError(err).httpStatusCode),
     };
   }
-  return { url, status: "staged", sha256, sizeBytes, stagingKey: staged, contentDisposition };
+  return {
+    url,
+    status: "staged",
+    sha256,
+    sizeBytes,
+    ...repaired,
+    stagingKey: staged,
+    contentDisposition,
+  };
 }
 
 export function createHandler(deps: Deps) {

@@ -179,6 +179,11 @@ async function recordDocx(
   filename: string,
 ): Promise<boolean> {
   const hash = fetched.sha256;
+  const repair = {
+    repair: fetched.repair?.kind ?? null,
+    repair_bytes: fetched.repair?.bytes ?? null,
+    fetched_sha256: fetched.repair?.fetchedSha256 ?? null,
+  };
   const interrupt = (failure: string, err: unknown) =>
     db.recordOutcome({
       id: `${INTERRUPTED_PREFIX}${scopedId}`,
@@ -231,8 +236,10 @@ async function recordDocx(
       source_url: record.url,
       crawl_id: crawlId,
       original_filename: filename,
+      file_size_bytes: fetched.sizeBytes,
       status: "duplicate",
       error_message: `duplicate content of ${existing.id}`,
+      ...repair,
     });
     stats.skipped++;
     return true;
@@ -252,6 +259,7 @@ async function recordDocx(
       status: "uploaded",
       error_message: null,
       is_valid_docx: true,
+      ...repair,
       downloaded_at: new Date().toISOString(),
       uploaded_at: new Date().toISOString(),
     });

@@ -1,10 +1,11 @@
 import { createMemoryStorage } from "@docx-corpus/shared";
-import { keptExtractionKeys } from "@docx-corpus/shared/storage/keys";
+import { documentKeys, keptExtractionKeys } from "@docx-corpus/shared/storage/keys";
 import { describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 import { createDbGuard } from "../db-retry";
 import { createStoreGuard } from "../store-retry";
 import { docxBytes } from "../test-zip";
+import { computeHash } from "../validation";
 import { type CaptureStore, type DocumentPromotions, memoryCaptureStore } from "./capture-store";
 import { createSourceContext } from "./context";
 import { type FakeItem, fakeSource } from "./fake-source";
@@ -43,7 +44,7 @@ function setup(
   const storeGuard = createStoreGuard({ sleep: async () => {}, attempts: 2 });
   const run = (options: { retryFailed?: boolean; collections?: string[] } = {}) =>
     runSource(fake.entry, { store, context, storeGuard, ...options });
-  return { store, fake, run, written, controller, context };
+  return { store, fake, run, written, controller, context, files };
 }
 
 const outcomes = (store: ReturnType<typeof memoryCaptureStore>) =>
@@ -97,6 +98,37 @@ describe("running a source", () => {
     });
     expect(store.captures.get(JSON.stringify(["pmc", "c1", "b"]))?.publishable).toBe(false);
     expect((await run())[0]?.status).toBe("done-before");
+  });
+
+  test("stores a file sent with bytes after it as the trimmed file, which a clean copy duplicates", async () => {
+    const clean = docxBytes("same");
+    const served = new Uint8Array([...clean, ...new TextEncoder().encode("\r\n<footer/>")]);
+    const { store, run, files } = setup(
+      {
+        c1: [
+          { itemKey: "a", bytes: served },
+          { itemKey: "b", bytes: clean },
+        ],
+      },
+      { concurrency: 1 },
+    );
+    await run();
+    const sha256 = await computeHash(clean);
+    const capture = (itemKey: string) => store.captures.get(JSON.stringify(["pmc", "c1", itemKey]));
+    expect(capture("a")).toMatchObject({
+      outcome: "stored",
+      documentId: sha256,
+      sha256,
+      sizeBytes: clean.length,
+      repair: {
+        kind: "trimmed_appended_bytes",
+        bytes: served.length - clean.length,
+        fetchedSha256: await computeHash(served),
+      },
+    });
+    expect(capture("b")).toMatchObject({ outcome: "duplicate", documentId: sha256 });
+    expect(capture("b")?.repair).toBeUndefined();
+    expect(await files.read(documentKeys(sha256, "private").document)).toEqual(clean);
   });
 
   test("leaves a collection incomplete while an item is interrupted, and refetches failures only when asked", async () => {

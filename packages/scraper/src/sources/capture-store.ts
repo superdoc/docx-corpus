@@ -1,5 +1,6 @@
 import { FAILURE_REASONS } from "@docx-corpus/shared/failure-reasons";
 import type { ExtractionHashes, Visibility } from "@docx-corpus/shared/storage/keys";
+import type { DocxRepair } from "../validation";
 import type { CaptureFailure, Candidate, License, Locator, SourceId } from "./types";
 
 export const CAPTURE_OUTCOMES = [
@@ -49,6 +50,7 @@ export interface CaptureWrite {
   provenanceUrl?: string;
   filename?: string;
   sizeBytes?: number;
+  repair?: DocxRepair;
   expected?: Candidate<Locator>["expected"];
   license?: License;
   publishable: boolean;

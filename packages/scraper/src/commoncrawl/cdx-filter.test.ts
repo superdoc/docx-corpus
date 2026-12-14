@@ -14,9 +14,9 @@ const shardPath = (n: number) =>
   `cc-index/collections/C/indexes/cdx-${String(n).padStart(5, "0")}.gz`;
 
 const response = (cdxPath: string, records = 1): CdxFilterResponse => ({
-  filterVersion: 2,
+  filterVersion: 3,
   cdxPath,
-  outputKey: `cdx-filtered/v2/C/${cdxPath.slice(-12, -3)}.jsonl`,
+  outputKey: `cdx-filtered/v3/C/${cdxPath.slice(-12, -3)}.jsonl`,
   records,
   docx: records,
   ooxml: 0,

@@ -12,6 +12,7 @@ import {
   loadConfig,
   processStopSignals,
   r2CrawlDeps,
+  READABLE_CDX_FILTER_VERSIONS,
   type ScrapeDeps,
   ScrapeInterrupted,
   type ScrapeOptions,
@@ -367,7 +368,7 @@ export async function runBackfillLoop(
     }
 
     const pending = crawls.filter(
-      (id) => state.completed[id]?.filterVersion !== CDX_FILTER_VERSION,
+      (id) => !READABLE_CDX_FILTER_VERSIONS.includes(state.completed[id]?.filterVersion ?? 0),
     );
     log(
       `pass ${pass}: ${pending.length} of ${crawls.length} crawls to filter and scrape, newest first`,

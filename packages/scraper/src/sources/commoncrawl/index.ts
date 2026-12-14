@@ -1,14 +1,11 @@
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { ConfigError, createR2Client, type R2Config } from "@docx-corpus/shared";
 import { failureReasonOf, reasonForHttpStatus } from "@docx-corpus/shared/failure-reasons";
-import {
-  CDX_FILTERED_PREFIX,
-  type CdxRecord,
-  parseCdxLine,
-} from "../../commoncrawl/cdx-filter-protocol";
+import { type CdxRecord, cdxCandidate, parseCdxLine } from "../../commoncrawl/cdx-filter-protocol";
 import {
   type CrawlCompleteness,
   getCrawlCompleteness,
+  listFilteredShards,
   r2CrawlDeps,
 } from "../../commoncrawl/crawls";
 import { getAllCrawlIds } from "../../commoncrawl/index";
@@ -51,8 +48,7 @@ export const COMMON_CRAWL_DEPS: CommonCrawlDeps = {
   crawlIds: getAllCrawlIds,
   completeness: (r2, crawlId) => getCrawlCompleteness(crawlId, r2CrawlDeps(r2)),
   async listShards(r2, crawlId) {
-    const objects = await r2CrawlDeps(r2).listObjects(`${CDX_FILTERED_PREFIX}${crawlId}/`);
-    return objects.map((o) => o.key).filter((key) => key.endsWith(".jsonl"));
+    return (await listFilteredShards(crawlId, r2CrawlDeps(r2))).map((o) => o.key);
   },
   async readShard(r2, key) {
     const response = await createR2Client(r2).send(
@@ -252,7 +248,7 @@ export function commonCrawlAdapter({
         const byUrl = new Map<string, { first: CdxRecord; others: CdxRecord[] }>();
         for (const line of (await deps.readShard(r2, key)).split("\n")) {
           const record = line.trim() === "" ? null : parseCdxLine(line);
-          if (record === null) continue;
+          if (record === null || cdxCandidate(record) === null) continue;
           const group = byUrl.get(record.url);
           if (group === undefined) byUrl.set(record.url, { first: record, others: [] });
           else if (![group.first, ...group.others].some((r) => sameLocation(r, record))) {

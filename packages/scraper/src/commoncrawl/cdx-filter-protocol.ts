@@ -1,26 +1,45 @@
 export const CDX_FILTER_FUNCTION = "cdx-filter";
-export const CDX_FILTER_VERSION = 2;
-export const CDX_FILTERED_PREFIX = `cdx-filtered/v${CDX_FILTER_VERSION}/`;
+export const CDX_FILTER_VERSION = 3;
+export const READABLE_CDX_FILTER_VERSIONS: readonly number[] = [CDX_FILTER_VERSION, 2];
+const filteredPrefix = (version: number) => `cdx-filtered/v${version}/`;
+export const CDX_FILTERED_PREFIX = filteredPrefix(CDX_FILTER_VERSION);
+export const READABLE_CDX_FILTERED_PREFIXES = READABLE_CDX_FILTER_VERSIONS.map(filteredPrefix);
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const TIKA_OOXML_MIME = "application/x-tika-ooxml";
 export const NOT_WORD_MIME = /excel|xls|spreadsheet|powerpoint|ppt|presentation/i;
+export const NOT_ZIP_DETECTED_MIMES: ReadonlySet<string> = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "application/pdf",
+  "text/plain",
+  "application/json",
+  "application/x-tika-msoffice",
+  "application/msword",
+]);
+export const NOT_WORD_OOXML_PATH = /\.(?:nupkg|3mf|xlsx|xlsm|pptx|ppsx|vsdx)$/i;
 
 export type CdxCandidate = "docx" | "ooxml";
 
 export interface CdxMimeFields {
   status?: unknown;
+  url?: unknown;
   mime?: unknown;
   "mime-detected"?: unknown;
 }
+
+const urlPath = (url: unknown) => (typeof url === "string" ? (url.split(/[?#]/, 1)[0] ?? "") : "");
 
 export function cdxCandidate(fields: CdxMimeFields): CdxCandidate | null {
   if (fields.status !== "200") return null;
   const mime = fields.mime;
   const detected = fields["mime-detected"];
-  if (mime === DOCX_MIME || detected === DOCX_MIME) return "docx";
+  if (detected === DOCX_MIME) return "docx";
+  if (typeof detected === "string" && NOT_ZIP_DETECTED_MIMES.has(detected)) return null;
+  if (mime === DOCX_MIME) return "docx";
   if (detected !== TIKA_OOXML_MIME) return null;
-  return typeof mime === "string" && NOT_WORD_MIME.test(mime) ? null : "ooxml";
+  if (typeof mime === "string" && NOT_WORD_MIME.test(mime)) return null;
+  return NOT_WORD_OOXML_PATH.test(urlPath(fields.url)) ? null : "ooxml";
 }
 
 const CRAWL_ID = /^(?!\.+$)[\w.-]+$/;

@@ -63,6 +63,136 @@ describe("cdxCandidate", () => {
     expect(kindOf(cdxLine(mime, detected))).toBe(expected);
   });
 
+  test.each<[string, string, string, string, CdxCandidate | null]>([
+    ["docx label, detected as HTML", "https://example.at/a.docx", DOCX, "text/html", null],
+    [
+      "docx label, detected as XHTML",
+      "https://example.at/a.docx",
+      DOCX,
+      "application/xhtml+xml",
+      null,
+    ],
+    ["docx label, detected as PDF", "https://example.at/a.docx", DOCX, "application/pdf", null],
+    ["docx label, detected as text", "https://example.at/a.docx", DOCX, "text/plain", null],
+    ["docx label, detected as JSON", "https://example.at/a.docx", DOCX, "application/json", null],
+    [
+      "docx label, detected as OLE2",
+      "https://example.at/a.doc",
+      DOCX,
+      "application/x-tika-msoffice",
+      null,
+    ],
+    [
+      "docx label, detected as Word 97",
+      "https://example.at/a.doc",
+      DOCX,
+      "application/msword",
+      null,
+    ],
+    [
+      "docx label, detected as a plain zip",
+      "https://example.at/a.docx",
+      DOCX,
+      "application/zip",
+      "docx",
+    ],
+    ["docx label, nothing detected", "https://example.at/a.docx", DOCX, "", "docx"],
+    [
+      "OOXML at a NuGet package",
+      "https://example.at/Lib.1.0.0.nupkg",
+      "application/octet-stream",
+      OOXML,
+      null,
+    ],
+    ["OOXML at a 3D model", "https://example.at/part.3mf", "model/3mf", OOXML, null],
+    ["OOXML at an xlsx", "https://example.at/book.xlsx", "application/octet-stream", OOXML, null],
+    ["OOXML at an xlsm", "https://example.at/book.XLSM", "application/octet-stream", OOXML, null],
+    ["OOXML at a pptx", "https://example.at/deck.pptx", "application/octet-stream", OOXML, null],
+    ["OOXML at a ppsx", "https://example.at/show.ppsx", "application/octet-stream", OOXML, null],
+    ["OOXML at a vsdx", "https://example.at/plan.Vsdx", "application/octet-stream", OOXML, null],
+    [
+      "OOXML at an xlsx with a query",
+      "https://example.at/book.xlsx?v=2",
+      "application/octet-stream",
+      OOXML,
+      null,
+    ],
+    [
+      "OOXML at an xlsx with a fragment",
+      "https://example.at/book.xlsx#s",
+      "application/octet-stream",
+      OOXML,
+      null,
+    ],
+    [
+      "OOXML at a docx",
+      "https://example.at/report.docx",
+      "application/octet-stream",
+      OOXML,
+      "ooxml",
+    ],
+    [
+      "OOXML at a script",
+      "https://example.at/get.php?file=7",
+      "application/octet-stream",
+      OOXML,
+      "ooxml",
+    ],
+    [
+      "OOXML whose query names an xlsx",
+      "https://example.at/report.docx?from=book.xlsx",
+      "application/octet-stream",
+      OOXML,
+      "ooxml",
+    ],
+    [
+      "OOXML at an xlsx inside the path",
+      "https://example.at/book.xlsx/report",
+      "application/octet-stream",
+      OOXML,
+      "ooxml",
+    ],
+    [
+      "docx detected at an xlsx",
+      "https://example.at/book.xlsx",
+      "application/vnd.ms-excel",
+      DOCX,
+      "docx",
+    ],
+    [
+      "docx detected at a NuGet package",
+      "https://example.at/Lib.nupkg",
+      "application/octet-stream",
+      DOCX,
+      "docx",
+    ],
+    ["docx label at an xlsx", "https://example.at/book.xlsx", DOCX, DOCX, "docx"],
+    ["docx label, generic OOXML at an xlsx", "https://example.at/book.xlsx", DOCX, OOXML, "docx"],
+    [
+      "backslash docx Tika calls generic OOXML",
+      "https://example.at/report.docx",
+      "application/msword",
+      OOXML,
+      "ooxml",
+    ],
+    [
+      "backslash docx Tika reads as a zip",
+      "https://example.at/report.docx",
+      DOCX,
+      "application/zip",
+      "docx",
+    ],
+  ])("%s", (_, url, mime, detected, expected) => {
+    const fields = {
+      status: "200",
+      url,
+      mime,
+      ...(detected === "" ? {} : { "mime-detected": detected }),
+    };
+    expect(cdxCandidate(fields)).toBe(expected);
+    expect(kindOf(cdxLine(mime, detected === "" ? undefined : detected, { url }))).toBe(expected);
+  });
+
   test("only successful captures are candidates", () => {
     for (const status of ["301", "404", "500", 200]) {
       expect(cdxCandidate({ status, mime: DOCX, "mime-detected": DOCX })).toBeNull();
@@ -244,7 +374,7 @@ describe("filteredShardKey", () => {
         "CC-MAIN-2026-17",
         "cc-index/collections/CC-MAIN-2026-17/indexes/cdx-00004.gz",
       ),
-    ).toBe("cdx-filtered/v2/CC-MAIN-2026-17/cdx-00004.jsonl");
+    ).toBe("cdx-filtered/v3/CC-MAIN-2026-17/cdx-00004.jsonl");
   });
 
   test("rejects paths that are not CDX shards and crawl IDs that would escape the prefix", () => {

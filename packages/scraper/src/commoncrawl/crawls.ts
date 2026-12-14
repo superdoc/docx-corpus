@@ -6,7 +6,7 @@ import { createR2Client, type R2Config } from "@docx-corpus/shared";
 import { isAuthError, r2ListingAuthError } from "../fatal-errors";
 import { isSlowDown } from "../rate-limiter";
 import { backoffDelay, sleep } from "../retry";
-import { CDX_FILTERED_PREFIX, cdxShardName, isCrawlId } from "./cdx-filter-protocol";
+import { cdxShardName, isCrawlId, READABLE_CDX_FILTERED_PREFIXES } from "./cdx-filter-protocol";
 
 export interface R2Object {
   key: string;
@@ -96,12 +96,33 @@ const cdxPathsUrl = (crawlId: string) =>
 const FILTERED_SHARD_KEY = /^([^/]+)\/(cdx-\d+)\.jsonl$/;
 
 function filteredShard(key: string): { crawlId: string; shard: string } | null {
-  if (!key.startsWith(CDX_FILTERED_PREFIX)) return null;
-  const match = FILTERED_SHARD_KEY.exec(key.slice(CDX_FILTERED_PREFIX.length));
+  const prefix = READABLE_CDX_FILTERED_PREFIXES.find((p) => key.startsWith(p));
+  if (prefix === undefined) return null;
+  const match = FILTERED_SHARD_KEY.exec(key.slice(prefix.length));
   const crawlId = match?.[1];
   const shard = match?.[2];
   return crawlId === undefined || shard === undefined ? null : { crawlId, shard };
 }
+
+const byKey = (a: R2Object, b: R2Object) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
+function newestShards(listings: R2Object[][]): R2Object[] {
+  const chosen = new Map<string, R2Object>();
+  for (const object of listings.flat()) {
+    const found = filteredShard(object.key);
+    const id = found === null ? undefined : `${found.crawlId}/${found.shard}`;
+    if (id !== undefined && !chosen.has(id)) chosen.set(id, object);
+  }
+  return [...chosen.values()].sort(byKey);
+}
+
+const listReadable = async (deps: Pick<CrawlDeps, "listObjects">, path: string) =>
+  newestShards(
+    await Promise.all(READABLE_CDX_FILTERED_PREFIXES.map((p) => deps.listObjects(`${p}${path}`))),
+  );
+
+export const listFilteredShards = (crawlId: string, deps: Pick<CrawlDeps, "listObjects">) =>
+  listReadable(deps, `${crawlId}/`);
 
 const PATHS_MAX_RETRIES = 8;
 const PATHS_MAX_BACKOFF_MS = 60_000;
@@ -188,7 +209,7 @@ export interface CdxFilterPlan {
 export async function planCdxFilter(crawlId: string, deps: CrawlDeps): Promise<CdxFilterPlan> {
   const [shardPaths, objects] = await Promise.all([
     fetchCdxShardPaths(crawlId, deps),
-    deps.listObjects(`${CDX_FILTERED_PREFIX}${crawlId}/`),
+    listFilteredShards(crawlId, deps),
   ]);
   const completeness = computeCompleteness(
     crawlId,
@@ -215,7 +236,7 @@ export interface FilteredCrawl {
 
 export async function listFilteredCrawls(deps: CrawlDeps): Promise<FilteredCrawl[]> {
   const byCrawl = new Map<string, R2Object[]>();
-  for (const obj of await deps.listObjects(CDX_FILTERED_PREFIX)) {
+  for (const obj of await listReadable(deps, "")) {
     const crawlId = filteredShard(obj.key)?.crawlId;
     if (crawlId === undefined) continue;
     const objects = byCrawl.get(crawlId) ?? [];

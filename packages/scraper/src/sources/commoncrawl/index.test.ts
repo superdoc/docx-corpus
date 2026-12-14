@@ -138,6 +138,31 @@ describe("the Common Crawl adapter", () => {
     );
   });
 
+  test("skips records the previous filter version kept that the current one drops", async () => {
+    const sheet = {
+      ...cdx("https://a.example/book.xlsx", "other.warc.gz"),
+      mime: "application/octet-stream",
+      "mime-detected": "application/x-tika-ooxml",
+    };
+    const pdf = {
+      ...cdx("https://a.example/paper.docx", "docx.warc.gz"),
+      "mime-detected": "application/pdf",
+    };
+    const adapter = commonCrawlAdapter({
+      deps: {
+        ...deps,
+        listShards: async () => ["cdx-filtered/v2/C/cdx-00000.jsonl"],
+        readShard: async () =>
+          [sheet, pdf, cdx("https://a.example/1.docx", "docx.warc.gz")].map(line).join("\n"),
+      },
+    });
+    const urls = [];
+    for await (const page of adapter.enumerate(CRAWL, null, context())) {
+      urls.push(...page.candidates.map((c) => c.sourceUrl));
+    }
+    expect(urls).toEqual(["https://a.example/1.docx"]);
+  });
+
   test("tries a URL's other captures in its shard until one is a docx", async () => {
     const url = "https://a.example/9.docx";
     const shard = [

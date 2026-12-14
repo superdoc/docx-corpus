@@ -69,6 +69,9 @@ describe("cdx-filter handler", () => {
       cdxLine(5, DOCX, DOCX, "404"),
       `at,example)/broken 20260419000000 {"mime": "${DOCX}"`,
       cdxLine(6, "application/octet-stream", OOXML),
+      cdxLine(7, DOCX, "application/pdf"),
+      cdxLine(8, "application/octet-stream", OOXML).replaceAll("files/8", "files/8.xlsx"),
+      cdxLine(9, "application/vnd.ms-excel", DOCX).replaceAll("files/9", "files/9.xlsx"),
     ];
     const uploads: { key: string; body: string }[] = [];
     const handle = createHandler({
@@ -82,16 +85,16 @@ describe("cdx-filter handler", () => {
     });
 
     expect(await handle(EVENT)).toEqual({
-      filterVersion: 2,
+      filterVersion: 3,
       cdxPath: SHARD,
-      outputKey: "cdx-filtered/v2/CC-MAIN-2026-17/cdx-00004.jsonl",
-      records: 3,
-      docx: 1,
+      outputKey: "cdx-filtered/v3/CC-MAIN-2026-17/cdx-00004.jsonl",
+      records: 4,
+      docx: 2,
       ooxml: 2,
       invalid: 1,
     });
     const [upload] = uploads;
-    expect(upload?.key).toBe("cdx-filtered/v2/CC-MAIN-2026-17/cdx-00004.jsonl");
+    expect(upload?.key).toBe("cdx-filtered/v3/CC-MAIN-2026-17/cdx-00004.jsonl");
     const records = (upload?.body ?? "")
       .trimEnd()
       .split("\n")
@@ -105,6 +108,7 @@ describe("cdx-filter handler", () => {
       ["20260419000001", "https://example.at/files/1", DOCX],
       ["20260419000003", "https://example.at/files/3", OOXML],
       ["20260419000006", "https://example.at/files/6", OOXML],
+      ["20260419000009", "https://example.at/files/9.xlsx", DOCX],
     ]);
   });
 

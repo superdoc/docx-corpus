@@ -184,6 +184,8 @@ async function collectionRun<L extends Locator>(
     try {
       inserted = await store.insertDocument({
         id: sha256,
+        source: adapter.id,
+        collection,
         sizeBytes,
         ...(candidate.sourceUrl === undefined ? {} : { sourceUrl: candidate.sourceUrl }),
         ...(filename === undefined ? {} : { filename }),

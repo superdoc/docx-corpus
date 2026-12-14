@@ -6,6 +6,7 @@ import {
   memoryCaptureStore,
   replaces,
 } from "./capture-store";
+import { describeCaptureStore } from "./capture-store-contract";
 
 const write = (outcome: CaptureOutcome, fields: Partial<CaptureWrite> = {}): CaptureWrite => ({
   source: "pmc",
@@ -85,50 +86,15 @@ describe("the in-memory capture store", () => {
     });
     expect((await store.priorCaptures("zenodo", "2026-01", ["k"])).here.size).toBe(0);
   });
+});
 
-  test("finds removals by item, by URL and by content", async () => {
-    const store = memoryCaptureStore();
-    store.removeItem("pmc", "a", "Owner request");
-    store.remove({ kind: "url", value: "https://x.example/b.docx", reason: "Author request" });
-    store.remove({ kind: "content", value: "f".repeat(64), reason: "Owner request" });
-    const found = await store.removedItems("pmc", [
-      { itemKey: "a", urls: [] },
-      { itemKey: "b", urls: ["https://x.example/b.docx"] },
-      { itemKey: "c", urls: ["https://x.example/c.docx"] },
-    ]);
-    expect(Object.fromEntries(found)).toEqual({
-      a: { match: "item", reason: "Owner request" },
-      b: { match: "url", reason: "Author request" },
-    });
-    expect((await store.removedItems("zenodo", [{ itemKey: "a", urls: [] }])).size).toBe(0);
-    expect(await store.removedContent("f".repeat(64))).toEqual({
-      match: "content",
-      reason: "Owner request",
-    });
-  });
-
-  test("inserts a document once and resumes a collection from its cursor until it completes, and reopens it on the next cursor", async () => {
-    const store = memoryCaptureStore();
-    expect(await store.insertDocument({ id: "a".repeat(64), sizeBytes: 1 })).toBe(true);
-    expect(await store.insertDocument({ id: "a".repeat(64), sizeBytes: 1 })).toBe(false);
-    expect(await store.findDocument("a".repeat(64))).toEqual({ id: "a".repeat(64) });
-    expect(await store.collectionState("pmc", "2026-01")).toBeNull();
-    await store.saveCursor("pmc", "2026-01", 1, "40");
-    expect(await store.collectionState("pmc", "2026-01")).toEqual({
-      version: 1,
-      cursor: "40",
-      completedAt: null,
-    });
-    await store.completeCollection("pmc", "2026-01", 1);
-    const completed = await store.collectionState("pmc", "2026-01");
-    expect(completed?.cursor).toBeNull();
-    expect(completed?.version).toBe(1);
-    expect(typeof completed?.completedAt).toBe("string");
-    await store.saveCursor("pmc", "2026-01", 1, null);
-    expect(await store.collectionState("pmc", "2026-01")).toEqual({
-      version: 1,
-      cursor: null,
-      completedAt: null,
-    });
-  });
+describeCaptureStore("the in-memory capture store", async () => {
+  const store = memoryCaptureStore();
+  return {
+    store,
+    removeContent: async (value, reason) => store.remove({ kind: "content", value, reason }),
+    removeUrl: async (value, reason) => store.remove({ kind: "url", value, reason }),
+    removeItem: async (source, itemKey, reason) => store.removeItem(source, itemKey, reason),
+    close: async () => {},
+  };
 });

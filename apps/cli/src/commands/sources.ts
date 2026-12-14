@@ -4,6 +4,7 @@ import {
   findSource,
   listSources,
   processStopSignals,
+  postgresCaptureStore,
   type ReadySource,
   type RegisteredSource,
   runSource,
@@ -11,6 +12,7 @@ import {
 import {
   ConfigError,
   createR2Storage,
+  loadDatabaseUrl,
   loadR2Config,
   positiveInt,
   type R2Config,
@@ -63,7 +65,13 @@ and a page it cannot record stops the run, which resumes from that page.
 Ctrl-C finishes the page in flight, records it and stops; press it again to
 quit at once.
 
-For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
+Captures, removals and each collection's cursor are recorded in the tables
+migration 025 adds. For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
+
+Environment Variables
+  DATABASE_URL        PostgreSQL connection string (required)
+  CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
+                      R2 bucket the documents are stored in (required)
 `;
 
 export function runSources(
@@ -148,9 +156,14 @@ export async function runEnumerate(
   });
 }
 
+export interface OpenStore {
+  store: CaptureStore;
+  close: () => Promise<void>;
+}
+
 export interface RunDeps {
   find?: FindSource;
-  openStore?: () => Promise<CaptureStore>;
+  openStore?: () => Promise<OpenStore>;
   r2?: () => R2Config | null;
   storage?: (r2: R2Config) => Pick<Storage, "writeIfNotExists">;
   onStopSignal?: (stop: () => void) => () => void;
@@ -167,18 +180,28 @@ function collectionList(value: string): string[] {
   return collections;
 }
 
-const NO_CAPTURE_TABLES = async (): Promise<CaptureStore> => {
-  throw new ConfigError(
-    "corpus run records captures, and the database has no captures tables yet. " +
-      "Common Crawl still runs through 'corpus scrape' and 'corpus backfill'.",
-  );
-};
+export async function openPostgresStore(databaseUrl = loadDatabaseUrl()): Promise<OpenStore> {
+  const store = postgresCaptureStore(databaseUrl);
+  try {
+    const missing = await store.missingTables();
+    if (missing.length > 0) {
+      throw new ConfigError(
+        `corpus run records captures in the tables of migration 025, and the database has no ` +
+          `${missing.join(", ")}. Run 'corpus db migrate'.`,
+      );
+    }
+  } catch (err) {
+    await store.close();
+    throw err;
+  }
+  return { store, close: () => store.close() };
+}
 
 export async function runSourceCommand(
   args: string[],
   {
     find = findSource,
-    openStore = NO_CAPTURE_TABLES,
+    openStore = openPostgresStore,
     r2 = loadR2Config,
     storage = createR2Storage,
     onStopSignal = processStopSignals,
@@ -193,9 +216,9 @@ export async function runSourceCommand(
   });
   const collections = flags.collection === undefined ? undefined : collectionList(flags.collection);
   const source = readySource(id, RUN_HELP, find);
-  const store = await openStore();
   const config = r2();
   if (!config) throw new ConfigError("corpus run needs R2 credentials to store documents.");
+  const { store, close } = await openStore();
   const controller = new AbortController();
   const unsubscribe = onStopSignal(() => {
     if (controller.signal.aborted) return;
@@ -225,5 +248,6 @@ export async function runSourceCommand(
     }
   } finally {
     unsubscribe();
+    await close();
   }
 }

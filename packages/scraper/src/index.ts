@@ -48,6 +48,7 @@ export {
   memoryCaptureStore,
 } from "./sources/capture-store";
 export { createSourceContext, contextFor } from "./sources/context";
+export { type PostgresCaptureStore, postgresCaptureStore } from "./sources/postgres-capture-store";
 export { findSource, listSources, SOURCES } from "./sources/registry";
 export { type CollectionRun, runSource } from "./sources/runner";
 export {

@@ -62,16 +62,19 @@ export async function downloadPreview(
   access: PreviewAccess,
   fetch: Fetch,
 ): Promise<PreviewDownload> {
+  const noKey = access.kind !== "anonymous";
   if (access.kind === "key") {
     const response = await fetch(access.url).catch(() => null);
-    if (response?.ok) return { kind: "file", blob: await response.blob(), url: access.url };
-    if (response && response.status !== 401) throw new Error(`HTTP ${response.status}`);
+    if (response && response.status !== 401) return received(response, access.url, noKey);
   }
   const url = documentUrl(id);
-  const response = await fetch(url);
+  return received(await fetch(url), url, noKey);
+}
+
+async function received(response: Response, url: string, noKey: boolean): Promise<PreviewDownload> {
   if (response.status === 429) {
     const text = await response.text().catch(() => "");
-    return { kind: "limit", limit: limitFromMessage(text), noKey: access.kind === "no-key" };
+    return { kind: "limit", limit: limitFromMessage(text), noKey };
   }
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return { kind: "file", blob: await response.blob(), url };

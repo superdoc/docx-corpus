@@ -159,6 +159,31 @@ describe("downloadPreview", () => {
     });
   });
 
+  test("reports the limit when the signed link is served without its key", async () => {
+    const { fetch, calls } = fakeFetch({
+      [SIGNED]: () => new Response(LIMIT_TEXT, { status: 429 }),
+      [PLAIN]: docx,
+    });
+    expect(await downloadPreview(ID, KEY, fetch)).toEqual({
+      kind: "limit",
+      limit: 250,
+      noKey: true,
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("tells a visitor whose key was refused to create one when the plain URL hits the limit", async () => {
+    const { fetch } = fakeFetch({
+      [SIGNED]: () => new Response("revoked", { status: 401 }),
+      [PLAIN]: () => new Response(LIMIT_TEXT, { status: 429 }),
+    });
+    expect(await downloadPreview(ID, KEY, fetch)).toEqual({
+      kind: "limit",
+      limit: 250,
+      noKey: true,
+    });
+  });
+
   test("other failures throw", async () => {
     const { fetch } = fakeFetch({ [PLAIN]: () => new Response("", { status: 500 }) });
     await expect(downloadPreview(ID, { kind: "anonymous" }, fetch)).rejects.toThrow("HTTP 500");

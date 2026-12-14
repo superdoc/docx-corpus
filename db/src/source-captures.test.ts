@@ -145,11 +145,13 @@ describe.skipIf(!url)("025", () => {
     `;
     const whole = { v: 1, filename: "f.warc.gz", offset: 10, length: 20, digest: DIGEST };
     await capture(whole);
+    await capture({ ...whole, offset: Number.MAX_SAFE_INTEGER });
     await expect(capture({ ...whole, digest: "sha1:abc" })).rejects.toThrow("valid_cdx_digest");
     for (const broken of [
       { v: 1, filename: "f.warc.gz", digest: DIGEST },
       { ...whole, offset: -1 },
       { ...whole, length: 2.5 },
+      { ...whole, offset: Number.MAX_SAFE_INTEGER + 1 },
       { ...whole, offset: "10" },
       { ...whole, filename: 3 },
     ]) {

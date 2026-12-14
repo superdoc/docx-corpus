@@ -152,8 +152,10 @@ CREATE TABLE IF NOT EXISTS captures (
       source <> 'commoncrawl' OR locator IS NULL OR COALESCE(
         cdx_digest IS NOT NULL AND jsonb_path_exists(locator, '$ ? (
           @.filename.type() == "string"
-          && @.offset.type() == "number" && @.offset >= 0 && @.offset == @.offset.floor()
-          && @.length.type() == "number" && @.length >= 0 && @.length == @.length.floor()
+          && @.offset.type() == "number" && @.offset == @.offset.floor()
+          && @.offset >= 0 && @.offset <= 9007199254740991
+          && @.length.type() == "number" && @.length == @.length.floor()
+          && @.length >= 0 && @.length <= 9007199254740991
         )'), false
       )
     ),

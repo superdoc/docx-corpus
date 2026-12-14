@@ -4,6 +4,9 @@ import { join } from "node:path";
 import {
   ConfigError,
   type DbClient,
+  publish as publishPublicKeys,
+  PublicationLeak,
+  type PublicationRetry,
   type ExtractionFacets,
   type ExtractionTarget,
   formatProgress,
@@ -16,10 +19,10 @@ import {
 import { UNKNOWN_LANGUAGE } from "@docx-corpus/shared/language";
 import { SQL } from "bun";
 import {
-  type DocumentKeys,
   documentKeys,
   extractedJsonKey,
   extractedTextKey,
+  promotionCopies,
 } from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
@@ -44,6 +47,7 @@ export type ExtractDb = Pick<
   | "recordExtraction"
   | "checkExtraction"
   | "recordExtractionError"
+  | "isPublic"
 >;
 
 export interface Timeouts {
@@ -55,6 +59,8 @@ export interface Timeouts {
   checkRetryMs: number;
 }
 
+const CHECK_RETRY_CAP_MS = 30_000;
+
 const DEFAULT_TIMEOUTS: Timeouts = {
   documentMs: 30_000,
   settleMs: 10_000,
@@ -63,8 +69,6 @@ const DEFAULT_TIMEOUTS: Timeouts = {
   checkMs: 180_000,
   checkRetryMs: 1_000,
 };
-
-const CHECK_RETRY_CAP_MS = 30_000;
 
 export const RETRYABLE_ERRORS = {
   worker: [WORKER_CRASHED, WORKER_NOT_INITIALIZED, MALFORMED_RESPONSE],
@@ -230,20 +234,25 @@ export async function processDirectory(
     await rm(tempDir, { recursive: true, force: true });
   }
 
-  const { extracted, failed, selected, exhausted, fatal, unconfirmed } = result;
+  const { extracted, failed, selected, exhausted, fatal, unconfirmed, withheld } = result;
   writeLine(`Processed: ${extracted} success, ${failed} errors`);
 
   const total = exhausted ? selected : Math.max(source.total, selected);
   const unprocessed = total - extracted - failed;
   const kept =
     unconfirmed > 0
-      ? `the database could not confirm ${unconfirmed} document(s), whose extracted files may remain; if any was removed meanwhile, \`corpus takedown --sweep --delete\` deletes its files`
+      ? `the database could not confirm ${unconfirmed} document(s), whose private extracted files may remain; if any was removed meanwhile, \`corpus takedown --sweep --delete\` deletes its files`
+      : undefined;
+  const unshared =
+    withheld > 0
+      ? `${withheld} document(s) may lack their text under extracted/, because the extractor could not confirm its publication; \`corpus publish --repair --apply\` publishes it`
       : undefined;
   if (unprocessed > 0 || fatal) {
-    const reason = [fatal, kept].filter(Boolean).join("; ");
+    const reason = [fatal, kept, unshared].filter(Boolean).join("; ");
     throw new IncompleteExtractionError(unprocessed, total, reason || undefined);
   }
   if (kept) writeErrorLine(`Warning: ${kept}`);
+  if (unshared) writeErrorLine(`Warning: ${unshared}`);
 
   writeLine("\nExtraction complete!");
   writeLine(`  Output: ${extractedTextKey("{hash}")}, ${extractedJsonKey("{hash}")}`);
@@ -256,6 +265,7 @@ interface BatchResult {
   exhausted: boolean;
   fatal?: string;
   unconfirmed: number;
+  withheld: number;
 }
 
 type Attempt =
@@ -274,22 +284,19 @@ class AttemptAbandoned extends Error {
 
 class PublicationFailed extends Error {}
 
-async function readStored(
-  storage: Storage,
-  id: string,
-): Promise<{ keys: DocumentKeys; content: Uint8Array }> {
+async function readStored(storage: Storage, id: string): Promise<Uint8Array> {
   const published = documentKeys(id, "public");
   const content = await storage.read(published.document);
-  if (content) return { keys: published, content };
-  const kept = documentKeys(id, "private");
-  const keptContent = await storage.read(kept.document);
-  if (keptContent) return { keys: kept, content: keptContent };
+  if (content) return content;
+  const keptContent = await storage.read(documentKeys(id, "private").document);
+  if (keptContent) return keptContent;
   throw new Error(`File not found: ${published.document}`);
 }
 
 interface Publication {
   started: boolean;
   unconfirmed: boolean;
+  withheld: boolean;
 }
 
 const isDataError = (err: unknown) =>
@@ -383,7 +390,10 @@ async function processBatch(
   let extracted = 0;
   let failed = 0;
   let unconfirmed = 0;
+  let withheld = 0;
   let fatal: string | undefined;
+  const leaks: string[] = [];
+  const stopped = () => fatal !== undefined || leaks.length > 0;
   let selected = 0;
   let queue: { id: string }[] = [];
   let head = 0;
@@ -391,7 +401,7 @@ async function processBatch(
   let fetching: Promise<void> | undefined;
 
   const take = async (): Promise<{ id: string } | undefined> => {
-    while (head === queue.length && !exhausted && !fatal) {
+    while (head === queue.length && !exhausted && !stopped()) {
       fetching ??= source
         .next()
         .then(
@@ -410,7 +420,7 @@ async function processBatch(
         });
       await fetching;
     }
-    if (fatal || head === queue.length) return undefined;
+    if (stopped() || head === queue.length) return undefined;
     const next = queue[head];
     head += 1;
     return next;
@@ -507,7 +517,7 @@ async function processBatch(
     const guard = () => {
       if (signal.aborted) throw new AttemptAbandoned();
     };
-    const { keys, content } = await readStored(storage, doc.id);
+    const content = await readStored(storage, doc.id);
 
     const tempFile = join(tempDir, `${doc.id}.docx`);
     try {
@@ -537,36 +547,66 @@ async function processBatch(
         facets: facetColumns(result),
         doc_props: result.docProps,
       };
-      const textKey = keys.text;
-      const jsonKey = keys.json;
+      const kept = documentKeys(doc.id, "private");
       const unpublish = async () => {
         const deleted = await Promise.allSettled([
-          storage.delete(textKey),
-          storage.delete(jsonKey),
+          storage.delete(kept.text),
+          storage.delete(kept.json),
         ]);
         for (const outcome of deleted) {
           if (outcome.status === "rejected") throw outcome.reason;
         }
       };
-      const published = documentKeys(doc.id, "public");
+      const retry: PublicationRetry = {
+        giveUpMs: timeouts.checkMs,
+        firstDelayMs: timeouts.checkRetryMs,
+        maxDelayMs: CHECK_RETRY_CAP_MS,
+      };
       const followPublication = async () => {
-        if (keys.document === published.document) return;
-        if (!(await storage.exists(published.document))) return;
-        await storage.write(published.text, result.text);
-        await storage.write(published.json, JSON.stringify(result.extraction));
+        publication.withheld = true;
+        if (signal.aborted) return;
+        clock.pause();
+        try {
+          const shared = await publishPublicKeys(
+            doc.id,
+            promotionCopies(doc.id).filter(({ from }) => from !== kept.document),
+            {
+              db,
+              storage,
+              retry,
+              onCheckError: (err) => {
+                if (verbose) {
+                  writeErrorLine(`  Could not check ${doc.id}: ${errorMessage(err)}`);
+                }
+              },
+            },
+          );
+          publication.withheld = shared.state === "unconfirmed";
+        } catch (err) {
+          if (err instanceof PublicationLeak) {
+            publication.withheld = false;
+            leaks.push(`${doc.id}: ${err.message}`);
+          }
+          throw err;
+        } finally {
+          clock.resume();
+        }
       };
       const publish = async (): Promise<boolean> => {
         publication.started = true;
+        let recording = false;
         try {
-          await storage.write(textKey, result.text);
+          await storage.write(kept.text, result.text);
           guard();
-          await storage.write(jsonKey, JSON.stringify(result.extraction));
+          await storage.write(kept.json, JSON.stringify(result.extraction));
           guard();
+          recording = true;
           if (await db.recordExtraction(extraction)) {
             await followPublication();
             return true;
           }
         } catch (err) {
+          if (err instanceof PublicationLeak) throw err;
           const state = await check(extraction, signal, clock);
           if (state === "recorded") {
             await followPublication();
@@ -576,6 +616,7 @@ async function processBatch(
           if (state === undefined) {
             publication.unconfirmed = true;
             if (!isDataError(err)) {
+              if (recording) publication.withheld = true;
               throw new PublicationFailed(
                 `${errorMessage(err)}; the database could not be checked, so the extracted files were kept`,
               );
@@ -601,11 +642,12 @@ async function processBatch(
   };
 
   const attempt = async (doc: { id: string }, worker: ExtractionWorker): Promise<Attempt> => {
-    const publication: Publication = { started: false, unconfirmed: false };
+    const publication: Publication = { started: false, unconfirmed: false, withheld: false };
     const outcome = await attemptWith(doc, worker, publication);
     if (outcome.kind === "abandoned" ? publication.started : publication.unconfirmed) {
       unconfirmed++;
     }
+    if (publication.withheld || (outcome.kind === "abandoned" && publication.started)) withheld++;
     return outcome;
   };
 
@@ -695,7 +737,7 @@ async function processBatch(
       return replace(current);
     };
     try {
-      while (worker && !fatal) {
+      while (worker && !stopped()) {
         const doc = await take();
         if (!doc) break;
         if (served >= documentsPerWorker) {
@@ -745,6 +787,7 @@ async function processBatch(
       selected,
       exhausted,
       unconfirmed,
+      withheld,
       fatal: `Could not start the Python extractor: ${errorMessage(err)}`,
     };
   }
@@ -761,5 +804,17 @@ async function processBatch(
     }
   }
 
-  return { extracted, failed, selected, exhausted, fatal, unconfirmed };
+  const leaked =
+    leaks.length > 0
+      ? `${leaks.join("; ")}; \`corpus publish --repair --apply\` withdraws what is left`
+      : undefined;
+  return {
+    extracted,
+    failed,
+    selected,
+    exhausted,
+    fatal: [fatal, leaked].filter(Boolean).join("; ") || undefined,
+    unconfirmed,
+    withheld,
+  };
 }

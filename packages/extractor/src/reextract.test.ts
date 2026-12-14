@@ -10,6 +10,7 @@ import {
   type Storage,
 } from "@docx-corpus/shared";
 import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
+import { everyDocumentKey } from "@docx-corpus/shared/storage/keys";
 import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import {
@@ -198,10 +199,54 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
   const takeDown = async (id: string) => {
     await db.markRemoved([id], "Owner request");
-    for (const key of [`documents/${id}.docx`, `extracted/${id}.txt`, `extracted/${id}.json`]) {
-      await storage.delete(key);
-    }
+    for (const key of everyDocumentKey(id)) await storage.delete(key);
   };
+
+  const leftKeys = async (id: string) => {
+    const left: string[] = [];
+    for (const key of everyDocumentKey(id)) if (await storage.exists(key)) left.push(key);
+    return left;
+  };
+
+  test("a takedown after a private document is promoted and its extraction recorded leaves no public file", async () => {
+    await insert("a", "new");
+    await sql`UPDATE documents SET visibility = 'private' WHERE id = 'a'`;
+    await storage.copy("documents/a.docx", "private/documents/a.docx");
+    await storage.delete("documents/a.docx");
+    const promoting: ExtractDb = {
+      ...db,
+      recordExtraction: async (extraction) => {
+        await sql`UPDATE documents SET visibility = 'public' WHERE id = 'a'`;
+        await storage.copy("private/documents/a.docx", "documents/a.docx");
+        return db.recordExtraction(extraction);
+      },
+    };
+    let takedown: Promise<void> | undefined;
+    const racing: Storage = {
+      ...storage,
+      write: async (key, content) => {
+        if (key === "extracted/a.txt") takedown ??= takeDown("a");
+        await takedown;
+        await storage.write(key, content);
+      },
+      copy: async (from, to) => {
+        if (to === "extracted/a.txt") takedown ??= takeDown("a");
+        await takedown;
+        return storage.copy(from, to);
+      },
+    };
+
+    await run({ db: promoting, storage: racing, workers: 1 });
+
+    expect(takedown).toBeDefined();
+    expect(await leftKeys("a")).toEqual([]);
+    const [row] = rows(
+      "document",
+      { status: text, visibility: text },
+      await sql`SELECT status, visibility FROM documents WHERE id = 'a'`,
+    );
+    expect(row).toEqual({ status: "removed", visibility: "public" });
+  });
 
   test("a takedown while the document is extracted leaves no files, and the run does not count it extracted", async () => {
     await insert("a", "new");
@@ -232,7 +277,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const racing: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "extracted/a.txt" && !takedown) {
+        if (key === "private/extracted/a.txt" && !takedown) {
           takedown = takeDown("a");
           await Bun.sleep(200);
         }
@@ -243,8 +288,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     await run({ storage: racing, workers: 1 });
     await takedown;
 
-    expect(await read("extracted/a.txt")).toBeNull();
-    expect(await read("extracted/a.json")).toBeNull();
+    expect(await leftKeys("a")).toEqual([]);
     expect(await history()).toEqual([]);
     expect(printed).toContain("Processed: 0 success, 1 errors");
   });
@@ -256,16 +300,14 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const dropping: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "extracted/a.txt" && !takedown) {
+        if (key === "private/extracted/a.txt" && !takedown) {
           await sql`
             SELECT pg_terminate_backend(pid) FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()
           `;
           takedown = (async () => {
             await admin.markRemoved(["a"], "Owner request");
-            for (const k of ["documents/a.docx", "extracted/a.txt", "extracted/a.json"]) {
-              await storage.delete(k);
-            }
+            for (const k of everyDocumentKey("a")) await storage.delete(k);
           })();
           await takedown;
         }
@@ -279,8 +321,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
       await admin.close();
     }
 
-    expect(await read("extracted/a.txt")).toBeNull();
-    expect(await read("extracted/a.json")).toBeNull();
+    expect(await leftKeys("a")).toEqual([]);
     expect(await history()).toEqual([]);
   });
 
@@ -336,6 +377,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
     expect(await read("extracted/a.txt")).toBeNull();
     expect(await read("extracted/a.json")).toBeNull();
+    expect(await read("private/extracted/a.txt")).toBeNull();
     expect(printed).toContain("Processed: 0 success, 0 errors");
   });
 
@@ -346,14 +388,15 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const failing: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "extracted/a.json") throw new Error("storage unavailable");
+        if (key === "private/extracted/a.json") throw new Error("storage unavailable");
         await storage.write(key, content);
       },
     };
 
     const result = await run({ storage: failing }).catch((err: unknown) => err);
 
-    expect(await read("extracted/a.txt")).toEndWith("/a.docx");
+    expect(await read("private/extracted/a.txt")).toEndWith("/a.docx");
+    expect(await read("extracted/a.txt")).toBe("docling text");
     expect(await read("extracted/a.json")).toBe("docling json");
     expect(await db.countExtractionTargets({ extractor: "fake/1" })).toBe(1);
     expect(result).toBeInstanceOf(IncompleteExtractionError);
@@ -373,7 +416,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const failing: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "extracted/a.json") throw new Error("storage unavailable");
+        if (key === "private/extracted/a.json") throw new Error("storage unavailable");
         await takeDown("a");
         await storage.write(key, content);
       },
@@ -381,7 +424,6 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
     await run({ storage: failing, workers: 1 }).catch(() => {});
 
-    expect(await read("extracted/a.txt")).toBeNull();
-    expect(await read("extracted/a.json")).toBeNull();
+    expect(await leftKeys("a")).toEqual([]);
   });
 });

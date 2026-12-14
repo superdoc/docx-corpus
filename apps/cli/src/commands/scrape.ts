@@ -64,9 +64,10 @@ Common Crawl throttling does (see below).
 A database call that fails with a transient error, such as a dropped,
 refused or timed-out connection, a server shutdown, too many connections,
 a serialization failure or a deadlock, is retried the same way, on a new
-connection. If it still fails, the record is left interrupted, or not
-recorded, for the rerun, and the run goes on; database calls pause after 5
-such failures in a row. Any other database error stops the run.
+connection if the old one was lost. If it still fails, the record is left
+interrupted, or not recorded, for the rerun, and the run goes on; database
+calls pause after 5 such failures in a row. Any other database error stops
+the run.
 With --fetch lambda it invokes the Lambda once with no records before
 scanning, so if AWS refuses the credentials or cannot find the function, the
 run stops before fetching any record. If R2 refuses its keys, the run stops

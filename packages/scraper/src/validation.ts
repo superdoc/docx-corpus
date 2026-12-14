@@ -123,6 +123,12 @@ function partName(uri: string): string {
   return segments.join("/").toLowerCase();
 }
 
+function xmlEncoding(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  return "utf-8";
+}
+
 function readPart({ data, view, shift }: Package, entry: ZipEntry | undefined): string | null {
   if (entry === undefined || entry.compressedSize > PACKAGE_PART_LIMIT) return null;
   const header = entry.localOffset + shift;
@@ -137,7 +143,7 @@ function readPart({ data, view, shift }: Package, entry: ZipEntry | undefined): 
         : entry.method === 8
           ? inflateRawSync(stored, { maxOutputLength: PACKAGE_PART_LIMIT })
           : null;
-    return bytes === null ? null : new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    return bytes === null ? null : new TextDecoder(xmlEncoding(bytes)).decode(bytes);
   } catch {
     return null;
   }

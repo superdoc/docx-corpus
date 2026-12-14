@@ -416,6 +416,29 @@ describe("validateDocx", () => {
     expect(await validateDocx(kept)).toEqual({ isValid: true });
   });
 
+  test("reads package relationships and content types encoded as UTF-16 with a byte order mark", async () => {
+    const utf16 = (xml: string, littleEndian: boolean) => {
+      const text = xml.replace('encoding="UTF-8"', 'encoding="UTF-16"');
+      const out = new Uint8Array(2 + text.length * 2);
+      const view = new DataView(out.buffer);
+      view.setUint16(0, 0xfeff, littleEndian);
+      for (let i = 0; i < text.length; i++)
+        view.setUint16(2 + i * 2, text.charCodeAt(i), littleEndian);
+      return out;
+    };
+    for (const littleEndian of [true, false]) {
+      const zip = buildZip([
+        {
+          name: "[Content_Types].xml",
+          data: utf16(contentTypesFor("/document.xml", WORD_MAIN), littleEndian),
+        },
+        { name: "_rels/.rels", data: utf16(relationshipTo("document.xml"), littleEndian) },
+        { name: "document.xml", data: documentXml() },
+      ]);
+      expect(await validateDocx(zip)).toEqual({ isValid: true });
+    }
+  });
+
   test("accepts a Strict officeDocument relationship and a Word type from a Default", async () => {
     const strict = relationshipTo(
       "document.xml",

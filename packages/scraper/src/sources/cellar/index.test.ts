@@ -1,5 +1,5 @@
 import { createMemoryStorage } from "@docx-corpus/shared";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { memoryCaptureStore } from "../capture-store";
 import { contextFor } from "../context";
 import { describeSourceContract } from "../contract";
@@ -93,8 +93,34 @@ describe("the Cellar source", () => {
     expect(cellarAdapter().limits?.maxDownloadBytes).toBe(100 * 1024 * 1024);
   });
 
-  test("gives a catalogue query the minutes the endpoint takes to scan a partition", () => {
+  test("gives a catalogue query the minutes the endpoint takes, and a stop ends the wait at once", async () => {
     expect(SPARQL_TIMEOUT_MS).toBeGreaterThanOrEqual(5 * 60_000);
+    const timeouts = spyOn(AbortSignal, "timeout").mockImplementation(
+      () => new AbortController().signal,
+    );
+    try {
+      const controller = new AbortController();
+      const { promise: asked, resolve } = Promise.withResolvers<AbortSignal | null | undefined>();
+      const adapter = cellarAdapter({ now: () => NOW });
+      const ctx = contextFor(adapter, {
+        http: (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+            resolve(init.signal);
+          }),
+        env: {},
+        storage: { writeIfNotExists: async () => true },
+        signal: controller.signal,
+      });
+      const listing = enumerateAll({ adapter, ctx });
+      const request = await asked;
+      expect(timeouts.mock.calls).toEqual([[SPARQL_TIMEOUT_MS]]);
+      controller.abort();
+      expect(request?.aborted).toBe(true);
+      await expect(listing).rejects.toThrow("aborted");
+    } finally {
+      timeouts.mockRestore();
+    }
   });
 
   test("pages through every partition in item order, with a cursor after each page", async () => {

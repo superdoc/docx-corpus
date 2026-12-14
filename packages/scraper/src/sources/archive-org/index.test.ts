@@ -5,6 +5,7 @@ import { describeSourceContract } from "../contract";
 import { findSource } from "../registry";
 import { runSource } from "../runner";
 import { defineSource, type FetchOutcome } from "../types";
+import { scrapePageOf } from "./api";
 import { belongsTo, candidatesOf, type Collection, parseCursor, scrapeItemOf } from "./catalog";
 import {
   DATA_NODE,
@@ -243,6 +244,20 @@ describe("the archive.org source", () => {
     await expect(enumerateAll(gone)).rejects.toThrow("answered HTTP 403");
   });
 
+  test("reads a scrape page, ending on a missing, empty or null cursor", () => {
+    const rows = [{ identifier: "a" }, { identifier: "../b" }];
+    for (const cursor of [{}, { cursor: "" }, { cursor: null }]) {
+      expect(scrapePageOf({ items: rows, ...cursor })).toEqual({
+        items: [{ identifier: "a", licenseurl: null, publicdate: null }],
+        cursor: null,
+      });
+    }
+    expect(scrapePageOf({ items: [], cursor: "W10=" })).toEqual({ items: [], cursor: "W10=" });
+    for (const bad of [null, {}, { items: "x" }, { items: [], cursor: 1 }]) {
+      expect(scrapePageOf(bad)).toBeNull();
+    }
+  });
+
   test("ends on a scrape page that hands back the cursor it was given", async () => {
     const pages = await enumerateAll(setup({}, { scrapeCount: 5 }));
     const stuck = setup(
@@ -463,6 +478,30 @@ describe("fetching an archive.org file", () => {
     });
     expect(outcome).toMatchObject({ kind: "failed", reason: "warc_http_error" });
     expect(run.fake.gets).toEqual([`download/${GRIMOIRE_FILE}`]);
+    const plain = await fetchOne(GRIMOIRE_FILE, {
+      onDownload: (path) =>
+        new Response(null, {
+          status: 302,
+          headers: { Location: `http://${DATA_NODE}/3/items/${path}` },
+        }),
+    });
+    expect(plain.outcome).toMatchObject({ kind: "failed", reason: "warc_http_error" });
+    expect(plain.run.fake.gets).toEqual([`download/${GRIMOIRE_FILE}`]);
+  });
+
+  test("gives up on a redirect loop after five hops", async () => {
+    const { outcome, run } = await fetchOne(GRIMOIRE_FILE, {
+      onDataNode: (path) =>
+        new Response(null, {
+          status: 302,
+          headers: { Location: `https://${DATA_NODE}/3/items/${path}` },
+        }),
+    });
+    expect(outcome).toMatchObject({ kind: "failed", reason: "warc_http_error" });
+    expect(run.fake.gets).toEqual([
+      `download/${GRIMOIRE_FILE}`,
+      ...Array.from({ length: 5 }, () => `node/${GRIMOIRE_FILE}`),
+    ]);
   });
 
   test("reports a file cut off by a stop as interrupted", async () => {

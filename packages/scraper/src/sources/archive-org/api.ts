@@ -27,7 +27,6 @@ export interface ScrapeQuery {
 export interface ScrapePage {
   items: ScrapeItem[];
   cursor: string | null;
-  total: number | null;
 }
 
 export const isArchiveHost = (host: string): boolean => {
@@ -79,12 +78,11 @@ export function scrapeUrl({ query, count, cursor }: ScrapeQuery): string {
 
 export function scrapePageOf(body: unknown): ScrapePage | null {
   if (!isRecord(body) || !Array.isArray(body["items"])) return null;
-  const { cursor, total } = body;
-  if (cursor !== undefined && typeof cursor !== "string") return null;
+  const { cursor = null } = body;
+  if (cursor !== null && typeof cursor !== "string") return null;
   return {
     items: body["items"].flatMap((item) => scrapeItemOf(item) ?? []),
-    cursor: cursor === undefined || cursor === "" ? null : cursor,
-    total: typeof total === "number" && Number.isSafeInteger(total) ? total : null,
+    cursor: cursor === "" ? null : cursor,
   };
 }
 

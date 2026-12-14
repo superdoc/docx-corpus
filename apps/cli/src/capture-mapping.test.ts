@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { REFUSED_AGAIN } from "@docx-corpus/shared/failure-reasons";
 import { type LegacyRow, mapLegacyRow } from "./commands/capture-mapping";
 
 const FILE = "a".repeat(64);
@@ -49,5 +50,22 @@ describe("mapLegacyRow", () => {
 
   test("a row naming itself is not linked to itself", () => {
     expect(map(row("dup-1", "duplicate", "duplicate content of dup-1")).document).toBeNull();
+  });
+
+  test("a record refused twice in its crawl keeps its own code, which is not retried", () => {
+    const read = "WARC fetch via Lambda failed: S3 GetObject failed after 1 attempts: AccessDenied";
+    const recorded = (message: string, is_valid_docx: boolean | null): string | null | undefined =>
+      mapLegacyRow(
+        { id: "failed-1", status: "failed", error_message: message, is_valid_docx },
+        () => "missing",
+      ).capture?.failure_reason;
+    for (const [code, prefix] of Object.entries(REFUSED_AGAIN)) {
+      expect(recorded(`${prefix}: ${read}`, null)).toBe(code);
+      expect(recorded(`${prefix}: ${read}`, false)).toBe(code);
+      expect(recorded(`${prefix}: ${read}`, true)).toBe("legacy_unclassified_valid");
+    }
+    expect(recorded(read, null)).toBe("warc_forbidden");
+    expect(recorded("File too small to be valid docx", null)).toBe("legacy_unclassified_valid");
+    expect(recorded("WARC fetch HTTP 403", false)).toBe("legacy_unclassified_invalid");
   });
 });

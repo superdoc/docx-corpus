@@ -40,6 +40,7 @@ export {
   ScrapeInterrupted,
   type ScrapeOptions,
   type ScrapeResult,
+  refusedTwiceIn,
   scrape,
 } from "./scraper";
 export {
@@ -52,7 +53,7 @@ export {
 export { createSourceContext, contextFor } from "./sources/context";
 export { type PostgresCaptureStore, postgresCaptureStore } from "./sources/postgres-capture-store";
 export { findSource, listSources, SOURCES } from "./sources/registry";
-export { type CollectionRun, runSource } from "./sources/runner";
+export { type CollectionRun, type NextStep, nextStep, runSource } from "./sources/runner";
 export {
   type Candidate,
   defineSource,

@@ -401,7 +401,7 @@ export const defaultScrapeDeps: ScrapeDeps = {
   generateManifest,
 };
 
-function refusedTwiceIn(failures: ReadonlyMap<string, readonly string[]>): Set<string> {
+export function refusedTwiceIn(failures: ReadonlyMap<string, readonly string[]>): Set<string> {
   const urls = new Set<string>();
   for (const [url, messages] of failures) if (messages.some(isRefusedAgain)) urls.add(url);
   return urls;

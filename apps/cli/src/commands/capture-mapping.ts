@@ -5,6 +5,7 @@ import {
   type FailureReason,
   failureReasonOf,
   isFailureReason,
+  isRefusedAgain,
   QUARANTINE_MESSAGES,
 } from "@docx-corpus/shared/failure-reasons";
 
@@ -54,8 +55,10 @@ export function namedDocumentOf(message: string | null): string | null {
 }
 
 function failureOf(row: LegacyRow): { code: FailureReason; recorded: FailureReason } {
-  const code = failureReasonOf(row.error_message ?? "", row.is_valid_docx);
-  const retryable = row.is_valid_docx !== false;
+  const message = row.error_message ?? "";
+  const code = failureReasonOf(message, row.is_valid_docx);
+  const settledInItsCrawl = row.is_valid_docx === null && isRefusedAgain(message);
+  const retryable = row.is_valid_docx !== false && !settledInItsCrawl;
   if (FAILURE_REASONS[code].retryable === retryable) return { code, recorded: code };
   return {
     code,

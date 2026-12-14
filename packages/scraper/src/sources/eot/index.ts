@@ -15,7 +15,7 @@ import {
   type SourceContext,
   SourceHalt,
 } from "../types";
-import { licenseFor, US_GOV_PUBLIC_DOMAIN } from "./license";
+import { hostOf, isFederalHost, licenseFor, US_GOV_PUBLIC_DOMAIN } from "./license";
 
 export const EOT_BUCKET = "eotarchive";
 export const EOT_HOST = `${EOT_BUCKET}.s3.amazonaws.com`;
@@ -234,18 +234,22 @@ export function candidatesOf(
   preparedAt: string,
   shard: string,
 ): Candidate<EotLocator>[] {
-  const groups = new Map<string, { first: CdxRecord; others: CdxRecord[] }>();
+  const groups = new Map<string, CdxRecord[]>();
   for (const line of shard.split("\n")) {
     const record = line.trim() === "" ? null : parseCdxLine(line);
     if (record === null || cdxCandidate(record) === null || isExcluded(record.url)) continue;
     const key = digestKey(record.digest);
     const group = groups.get(key);
-    if (group === undefined) groups.set(key, { first: record, others: [] });
-    else if (group.others.length < MAX_ALTERNATES) group.others.push(record);
+    if (group === undefined) groups.set(key, [record]);
+    else group.push(record);
   }
-  return [...groups.values()].map(({ first, others }) =>
-    candidateOf(crawl, preparedAt, first, others),
-  );
+  const federal = (record: CdxRecord) => (isFederalHost(hostOf(record.url)) ? 0 : 1);
+  return [...groups.values()].flatMap((records) => {
+    const [first, ...others] = [...records].sort((a, b) => federal(a) - federal(b));
+    return first === undefined
+      ? []
+      : [candidateOf(crawl, preparedAt, first, others.slice(0, MAX_ALTERNATES))];
+  });
 }
 
 const isCollection = (name: string) => EOT_COLLECTIONS.some((c) => c === name);

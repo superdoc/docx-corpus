@@ -270,6 +270,29 @@ describe("the End of Term adapter", () => {
     expect(digestKey("sha256:abc")).toBe("sha256:abc");
   });
 
+  test("keeps a federal capture of a payload first even when other hosts captured it earlier", () => {
+    const same = { digest: "sha1:shared" };
+    const shard = [
+      capture("https://www.maine.gov/1.docx", "one.warc.gz", same),
+      capture("https://cityofmacomb.com/2.docx", "two.warc.gz", same),
+      capture("https://www.mass.gov/3.docx", "three.warc.gz", same),
+      capture("https://www.ilga.gov/4.docx", "four.warc.gz", same),
+      capture("https://www.usaid.gov/5.docx", "five.warc.gz", same),
+    ]
+      .map(line)
+      .join("\n");
+    const [candidate, ...rest] = candidatesOf(CRAWL, PREPARED, shard);
+    expect(rest).toEqual([]);
+    expect(candidate?.sourceUrl).toBe("https://www.usaid.gov/5.docx");
+    expect(candidate?.itemKey).toBe(`${segment("five.warc.gz")}:0`);
+    expect(candidate?.license?.id).toBe(US_GOV_PUBLIC_DOMAIN);
+    expect(candidate?.locator["alternates"]).toMatchObject([
+      { url: "https://www.maine.gov/1.docx" },
+      { url: "https://cityofmacomb.com/2.docx" },
+      { url: "https://www.mass.gov/3.docx" },
+    ]);
+  });
+
   test("leaves out PubMed Central, non-200 captures and rows that are not docx", () => {
     const shard = [
       capture("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/bin/a.docx", "pmc.warc.gz"),

@@ -143,7 +143,7 @@ describe.skipIf(!url)("corpus publish --repair", () => {
       `  withdraw extracted/${KEPT}.txt (private)`,
     ]);
     expect(dryRun).toContain(
-      "Left alone 1 extracted files of public documents extracted before the database recorded their hashes; extract them again to publish them.",
+      "Left alone 1 extracted files of public documents extracted before the database recorded their hashes.",
     );
 
     await repair(files, ["--apply"]);

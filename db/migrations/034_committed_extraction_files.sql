@@ -18,8 +18,11 @@
 --
 -- Rows extracted before this have both NULL: no stored file can be checked
 -- against them, so the repair leaves their public files as they are and
--- publishes nothing from their private copies. Extracting the document again
--- records its hashes.
+-- publishes nothing from their private copies, and a promotion publishes only
+-- the DOCX. Extracting the document again records its hashes:
+-- `corpus extract --unrecorded` does so for every private one, and
+-- `corpus publish --repair` prints a `corpus extract --ids` command for each
+-- public one left with no text or JSON.
 --
 -- Locks: the columns have no default, so adding them rewrites nothing. The
 -- check is added NOT VALID and validated after, which reads the table without

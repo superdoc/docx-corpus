@@ -1214,7 +1214,9 @@ describe("--reextract", () => {
     const pages: string[] = [];
     const getTargets = c.db.getExtractionTargets;
     c.db.getExtractionTargets = async (target, after, limit) => {
-      pages.push(`${target.extractor} after "${after}" limit ${limit}`);
+      pages.push(
+        `${"extractor" in target ? target.extractor : "?"} after "${after}" limit ${limit}`,
+      );
       return getTargets(target, after, limit);
     };
 

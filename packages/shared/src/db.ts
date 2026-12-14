@@ -293,10 +293,13 @@ export interface FailedExtraction {
   error: string;
 }
 
-export interface ExtractionTarget {
-  extractor: string;
-  errorPatterns?: readonly string[];
-}
+export type ExtractionTarget =
+  | { extractor: string; errorPatterns?: readonly string[] }
+  | { unrecorded: true }
+  | { ids: readonly string[] };
+
+const UNRECORDED_PRIVATE = `${STORED} AND visibility = 'private'
+  AND extracted_at IS NOT NULL AND extracted_text_sha256 IS NULL`;
 
 export interface SourceItem {
   source: string;
@@ -1026,7 +1029,22 @@ export async function createDb(
       });
     },
 
-    async countExtractionTargets({ extractor, errorPatterns }) {
+    async countExtractionTargets(target) {
+      if ("ids" in target || "unrecorded" in target) {
+        const [found] = rows(
+          "countExtractionTargets",
+          { count: integer },
+          "ids" in target
+            ? await sql`
+                SELECT COUNT(*)::int AS count FROM documents
+                WHERE ${sql.unsafe(STORED)} AND id = ANY(${sql.array([...target.ids], "TEXT")})
+              `
+            : await sql`SELECT COUNT(*)::int AS count FROM documents WHERE ${sql.unsafe(UNRECORDED_PRIVATE)}`,
+        );
+        if (!found) throw new Error("Extraction target count returned no row");
+        return found.count;
+      }
+      const { extractor, errorPatterns } = target;
       const [row] = rows(
         "countExtractionTargets",
         { count: integer },
@@ -1047,7 +1065,28 @@ export async function createDb(
       return row.count;
     },
 
-    async getExtractionTargets({ extractor, errorPatterns }, after, limit) {
+    async getExtractionTargets(target, after, limit) {
+      if ("ids" in target || "unrecorded" in target) {
+        return rows(
+          "getExtractionTargets",
+          { id: text },
+          "ids" in target
+            ? await sql`
+                SELECT id FROM documents
+                WHERE ${sql.unsafe(STORED)} AND id = ANY(${sql.array([...target.ids], "TEXT")})
+                  AND id > ${after}
+                ORDER BY id
+                LIMIT ${limit}
+              `
+            : await sql`
+                SELECT id FROM documents
+                WHERE ${sql.unsafe(UNRECORDED_PRIVATE)} AND id > ${after}
+                ORDER BY id
+                LIMIT ${limit}
+              `,
+        );
+      }
+      const { extractor, errorPatterns } = target;
       return rows(
         "getExtractionTargets",
         { id: text },

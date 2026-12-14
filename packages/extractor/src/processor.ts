@@ -93,6 +93,8 @@ export interface ExtractConfig {
   workers: number;
   retryErrors?: RetryKind;
   reextract?: string;
+  ids?: readonly string[];
+  unrecorded?: boolean;
   pageSize?: number;
   pageRetryMs?: number;
   startWorker?: WorkerFactory;
@@ -168,20 +170,16 @@ function keysetSource(
   };
 }
 
-async function reextractionSource(
+async function targetSource(
   config: ExtractConfig,
-  extractor: string,
+  target: ExtractionTarget,
 ): Promise<DocumentSource> {
-  const { db, limit, retryErrors } = config;
-  const target: ExtractionTarget = retryErrors
-    ? { extractor, errorPatterns: RETRYABLE_ERRORS[retryErrors] }
-    : { extractor };
-  writeLine(
-    retryErrors
-      ? `Counting documents whose ${extractor} extraction hit ${retryErrors} errors...`
-      : `Counting documents with no ${extractor} extraction...`,
-  );
+  const { db, limit } = config;
   const count = await db.countExtractionTargets(target);
+  if ("ids" in target) {
+    const absent = new Set(target.ids).size - count;
+    if (absent > 0) writeErrorLine(`Skipping ${absent} of the given ids: no uploaded document`);
+  }
   return keysetSource(
     db,
     target,
@@ -190,6 +188,34 @@ async function reextractionSource(
     limit,
     config.pageRetryMs ?? PAGE_RETRY_MS,
   );
+}
+
+async function reextractionSource(
+  config: ExtractConfig,
+  extractor: string,
+): Promise<DocumentSource> {
+  const { retryErrors } = config;
+  writeLine(
+    retryErrors
+      ? `Counting documents whose ${extractor} extraction hit ${retryErrors} errors...`
+      : `Counting documents with no ${extractor} extraction...`,
+  );
+  return targetSource(
+    config,
+    retryErrors ? { extractor, errorPatterns: RETRYABLE_ERRORS[retryErrors] } : { extractor },
+  );
+}
+
+async function selectedSource(config: ExtractConfig): Promise<DocumentSource | undefined> {
+  if (config.ids) {
+    writeLine(`Selecting the given documents...`);
+    return targetSource(config, { ids: config.ids });
+  }
+  if (config.unrecorded) {
+    writeLine(`Counting private documents whose extraction recorded no files...`);
+    return targetSource(config, { unrecorded: true });
+  }
+  return config.reextract ? reextractionSource(config, config.reextract) : undefined;
 }
 
 async function pendingSource(config: ExtractConfig): Promise<DocumentSource> {
@@ -218,9 +244,7 @@ export async function processDirectory(
     writeLine(`Previous errors: ${stats.errors} documents`);
   }
 
-  const source = config.reextract
-    ? await reextractionSource(config, config.reextract)
-    : await pendingSource(config);
+  const source = (await selectedSource(config)) ?? (await pendingSource(config));
 
   if (source.total === 0) {
     writeLine(`No documents to extract`);

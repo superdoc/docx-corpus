@@ -60,7 +60,13 @@ each document's files with the database:
   so it serves no text or JSON of another extraction;
   a public document with no recorded hashes, extracted before they were
   recorded, keeps its public text and JSON, and nothing is published from its
-  private copies, which nothing can check. Extract it again to publish them.
+  private copies, which nothing can check;
+  a public document that has no recorded hashes and no public text or JSON,
+  such as one extracted while private before the hashes were recorded and
+  promoted since, or whose recorded text or JSON is missing from
+  private/extracted/, is left as it is and named in a \`corpus extract --ids\`
+  command, which extracts it again with the installed extractor and publishes
+  its text and JSON.
 
 A file named by the SHA-256 a public document serves, the corrected bytes of
 a legacy Common Crawl document, stays public.
@@ -129,6 +135,7 @@ export interface RepairTally {
   replaced: number;
   missing: number;
   unverified: number;
+  unextracted: string[];
   unconfirmed: number;
   hidden: number;
   skipped: number;
@@ -199,6 +206,7 @@ export async function repairPublication(
     replaced: 0,
     missing: 0,
     unverified: 0,
+    unextracted: [],
     unconfirmed: 0,
     hidden: 0,
     skipped: 0,
@@ -268,6 +276,11 @@ export async function repairPublication(
     if (state !== "public") return;
     const { text, json } = documentKeys(group.id, "public");
     if (!recorded) {
+      if (!published.has(text) && !published.has(json)) {
+        log(`  unextracted ${group.id}: no recorded extraction to publish its text and JSON from`);
+        tally.unextracted.push(group.id);
+        return;
+      }
       for (const to of [text, json]) {
         const legacy = kept.get(`${PRIVATE_PREFIX}${to}`);
         if (legacy && legacy.etag !== published.get(to)?.etag) {
@@ -282,6 +295,7 @@ export async function repairPublication(
         log(`  missing ${key}: the recorded extraction, so ${group.id} is left as it is`);
         tally.missing++;
       }
+      tally.unextracted.push(group.id);
       return;
     }
     const copies = [
@@ -356,13 +370,19 @@ export async function runPublish(args: string[], deps: PublishDeps = defaultDeps
     );
     if (tally.missing > 0) {
       log(
-        `${tally.missing} recorded extracted files are missing from private/extracted/, so their documents were left as they are; extract them again.`,
+        `${tally.missing} recorded extracted files are missing from private/extracted/, so their documents were left as they are.`,
       );
     }
     if (tally.unverified > 0) {
       log(
-        `Left alone ${tally.unverified} extracted files of public documents extracted before the database recorded their hashes; extract them again to publish them.`,
+        `Left alone ${tally.unverified} extracted files of public documents extracted before the database recorded their hashes.`,
       );
+    }
+    if (tally.unextracted.length > 0) {
+      log(
+        `${tally.unextracted.length} public documents have no recorded text and JSON to publish. This extracts them again with the installed extractor and publishes them:`,
+      );
+      log(`corpus extract --ids ${tally.unextracted.join(",")}`);
     }
     if (tally.hidden > 0) log(`${tally.hidden} documents stopped being public meanwhile.`);
     if (tally.unconfirmed > 0) {

@@ -17,6 +17,7 @@ import {
 import { rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
+import { documentIds } from "./commands/extract";
 import { runPublish } from "./commands/publish";
 
 const url = testDatabaseUrl() ?? "";
@@ -123,7 +124,10 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
   const extract = (
     version: number,
     storage: Storage,
-    { recordExtraction }: Partial<Pick<DbClient, "recordExtraction">> = {},
+    {
+      recordExtraction,
+      ...target
+    }: Partial<Pick<DbClient, "recordExtraction"> & Pick<ExtractConfig, "ids" | "unrecorded">> = {},
   ) =>
     processDirectory({
       db: recordExtraction ? { ...db, recordExtraction } : db,
@@ -131,6 +135,7 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
       workers: 1,
       startWorker: extractor(version),
       ...(version > 1 ? { reextract: `fake/${version}` } : {}),
+      ...target,
       timeouts: { checkMs: 2_000 },
     }).catch(() => {});
 
@@ -138,14 +143,40 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
     throw new Error("connection reset before the commit");
   };
 
-  const repair = async (files: MemoryStorage, ...args: string[]) => {
+  const repairOutput = async (files: MemoryStorage, ...args: string[]) => {
     const output: string[] = [];
     await runPublish(["--repair", ...args], {
       openDb: () => createDb(url),
       openStorage: () => files,
       log: (line) => output.push(line),
     });
-    return output.filter((line) => line.startsWith("  "));
+    return output;
+  };
+
+  const repair = async (files: MemoryStorage, ...args: string[]) =>
+    (await repairOutput(files, ...args)).filter((line) => line.startsWith("  "));
+
+  const recoveryCommand = async (files: MemoryStorage) =>
+    (await repairOutput(files)).filter((line) => line.startsWith("corpus extract"));
+
+  const runRecovery = async (command: string | undefined, files: Storage) => {
+    const [, , flag, value] = command?.split(" ") ?? [];
+    expect(flag).toBe("--ids");
+    await extract(1, files, { ids: documentIds(value) });
+  };
+
+  const committed = async () => (await db.committedExtractions([ID])).get(ID);
+
+  const makeLegacy = async (files: MemoryStorage) => {
+    await sql`
+      UPDATE documents SET extracted_text_sha256 = NULL, extracted_json_sha256 = NULL
+      WHERE id = ${ID}
+    `;
+    for (const key of files.objects.keys()) {
+      if (key.startsWith(`private/extracted/${ID}/`)) await files.delete(key);
+    }
+    await files.write(`private/extracted/${ID}.txt`, extraction(1).txt);
+    await files.write(`private/extracted/${ID}.json`, extraction(1).json);
   };
 
   const recordedExtractor = async () =>
@@ -208,6 +239,25 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
       `  missing ${recordedJson}: the recorded extraction, so ${ID} is left as it is`,
     ]);
     expect(publicPair(files)).toEqual({ txt: undefined, json: extraction(1).json });
+  });
+
+  test("the command the repair prints for a missing recorded file extracts the document again with the installed extractor, after which a repair is clean", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    const recordedJson = [...files.objects.keys()].find(
+      (key) => key.startsWith(`private/extracted/${ID}/`) && key.endsWith(".json"),
+    );
+    await files.delete(recordedJson ?? "");
+    await files.delete(`extracted/${ID}.txt`);
+
+    const command = await recoveryCommand(files);
+    expect(command).toEqual([`corpus extract --ids ${ID}`]);
+    await runRecovery(command[0], files);
+
+    expect(files.objects.has(recordedJson ?? "")).toBe(true);
+    expect(publicPair(files)).toEqual(extraction(1));
+    expect(await repair(files)).toEqual([]);
+    expect(await recoveryCommand(files)).toEqual([]);
   });
 
   test("the repair withdraws the public text and JSON of a document made private, whose recorded pair stays kept", async () => {
@@ -323,6 +373,52 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
       expect(await db.isPublic(ID)).toBe(true);
       expect(publicPair(files)).toEqual(extraction(1));
       expect(await repair(files)).toEqual([]);
+    });
+
+    test("of a private document extracted before its hashes were recorded publishes only the DOCX, and the command the repair prints publishes its text and JSON", async () => {
+      const files = createMemoryStorage();
+      await collect(files, "kept");
+      await extract(1, files);
+      await makeLegacy(files);
+
+      await collect(files, "licensed");
+
+      expect(await db.isPublic(ID)).toBe(true);
+      expect(files.objects.has(`documents/${ID}.docx`)).toBe(true);
+      expect(publicPair(files)).toEqual({ txt: undefined, json: undefined });
+      await extract(1, files);
+      expect(await committed()).toBeUndefined();
+
+      expect(await repair(files)).toEqual([
+        `  unextracted ${ID}: no recorded extraction to publish its text and JSON from`,
+      ]);
+      const command = await recoveryCommand(files);
+      expect(command).toEqual([`corpus extract --ids ${ID}`]);
+      await runRecovery(command[0], files);
+
+      expect(await recordedExtractor()).toBe("fake/1");
+      expect(await committed()).toBeDefined();
+      expect(publicPair(files)).toEqual(extraction(1));
+      expect(await repair(files)).toEqual([]);
+      expect(await recoveryCommand(files)).toEqual([]);
+    });
+
+    test("publishes the text and JSON of a private document extracted before its hashes were recorded once --unrecorded extracts it again", async () => {
+      const files = createMemoryStorage();
+      await collect(files, "kept");
+      await extract(1, files);
+      await makeLegacy(files);
+
+      await extract(1, files, { unrecorded: true });
+      expect(await committed()).toBeDefined();
+      expect(publicPair(files)).toEqual({ txt: undefined, json: undefined });
+
+      await collect(files, "licensed");
+
+      expect(await db.isPublic(ID)).toBe(true);
+      expect(publicPair(files)).toEqual(extraction(1));
+      expect(await repair(files)).toEqual([]);
+      expect(await recoveryCommand(files)).toEqual([]);
     });
 
     test("publishes no text or JSON of an extraction the database never recorded", async () => {

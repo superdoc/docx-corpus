@@ -207,10 +207,6 @@ export function postgresCaptureStore(
     });
 
   const recordRound = async (db: SQL, writes: readonly CaptureWrite[]) => {
-    const scopes = [...new Set(writes.map((w) => JSON.stringify([w.source, w.collection])))].sort();
-    for (const scope of scopes) {
-      await db`SELECT pg_advisory_xact_lock(hashtext(${scope}))`;
-    }
     const existing = rows(
       "captures of the items written",
       {
@@ -299,6 +295,7 @@ export function postgresCaptureStore(
           (db) => db`
             SELECT collection, item_key, outcome, failure_reason FROM captures
             WHERE source = ${source} AND item_key = ANY(${db.array([...itemKeys], "TEXT")})
+            ORDER BY id
           `,
         ),
       );
@@ -317,6 +314,7 @@ export function postgresCaptureStore(
     },
 
     async removedItems(source, probes) {
+      if (probes.length === 0) return new Map();
       const keys = probes.map((p) => p.itemKey);
       const urls = [...new Set(probes.flatMap((p) => p.urls))];
       const found = rows(
@@ -412,6 +410,10 @@ export function postgresCaptureStore(
     },
 
     async recordCaptures(writes) {
+      if (writes.length === 0) return;
+      const scopes = [
+        ...new Set(writes.map((w) => JSON.stringify([w.source, w.collection]))),
+      ].sort();
       const rounds: CaptureWrite[][] = [];
       for (const write of writes) {
         const key = itemKeyOf(write);
@@ -421,6 +423,9 @@ export function postgresCaptureStore(
       }
       await onPool((db) =>
         db.begin(async (tx) => {
+          for (const scope of scopes) {
+            await tx`SELECT pg_advisory_xact_lock(hashtext(${scope}))`;
+          }
           for (const round of rounds) await recordRound(tx, round);
         }),
       );

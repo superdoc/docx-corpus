@@ -148,6 +148,41 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       ]);
     });
 
+    test("lets two runs record the same items at once, keeping one row per item and every attempt", async () => {
+      const other = postgresCaptureStore(scratchUrl(), { max: 2 });
+      try {
+        await legacyDocument(hex("a"), "uploaded");
+        const keys = Array.from({ length: 10 }, (_, i) => `k${i}`);
+        await Promise.all([
+          ...keys.flatMap((itemKey) => [
+            store.recordCaptures([write({ itemKey })]),
+            other.recordCaptures([write({ itemKey, outcome: "interrupted" })]),
+          ]),
+          store.recordCaptures([{ ...stored(hex("a")), itemKey: "s" }]),
+          other.recordCaptures([write({ itemKey: "s" })]),
+        ]);
+        const found = rows(
+          "captures",
+          { item_key: text, n: integer, attempts: integer, settled: integer },
+          await db`
+            SELECT item_key, count(*)::int AS n, sum(attempts)::int AS attempts,
+                   count(*) FILTER (WHERE outcome = 'stored')::int AS settled
+            FROM captures GROUP BY item_key ORDER BY item_key
+          `,
+        );
+        expect(found).toEqual(
+          [...keys, "s"].sort().map((item_key) => ({
+            item_key,
+            n: 1,
+            attempts: 2,
+            settled: item_key === "s" ? 1 : 0,
+          })),
+        );
+      } finally {
+        await other.close();
+      }
+    });
+
     test("finds a backfilled Common Crawl capture under the key the adapter enumerates", async () => {
       const record = {
         url: "https://a.example/1.docx",

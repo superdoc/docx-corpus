@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createSourceContext } from "../sources/context";
+import { type ContextOptions, createSourceContext } from "../sources/context";
 import { type Http, SourceHalt } from "../sources/types";
 import { docxBytes } from "../test-zip";
 import { warcRecord } from "../warc/test-record";
@@ -8,14 +8,22 @@ import { fetchDocxFromWarc } from "./warc";
 const location = { url: "https://archive.example/a.warc.gz", offset: 10, length: 500 };
 const fast = { maxBackoffMs: 1, sleep: async () => {} };
 
-function context(reply: () => Response) {
+function context(
+  reply: (init: RequestInit) => Response | Promise<Response>,
+  options: Omit<ContextOptions, "http" | "env" | "storage"> = {},
+) {
   const seen: Headers[] = [];
   const http: Http = async (_url, init) => {
     seen.push(new Headers(init.headers));
-    return reply();
+    return reply(init);
   };
   return {
-    ctx: createSourceContext({ http, env: {}, storage: { writeIfNotExists: async () => true } }),
+    ctx: createSourceContext({
+      http,
+      env: {},
+      storage: { writeIfNotExists: async () => true },
+      ...options,
+    }),
     seen,
   };
 }
@@ -66,5 +74,56 @@ describe("fetching a docx from a WARC range", () => {
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SourceHalt);
     expect(String(err)).toContain("The archive kept refusing WARC requests (last HTTP 503)");
+  });
+
+  test("refuses a record over the download cap, or one that inflates past the inflate cap, without retrying", async () => {
+    let requests = 0;
+    const oversized = context(
+      () => {
+        requests++;
+        return new Response(new Uint8Array(5000), { status: 200 });
+      },
+      { limits: { maxDownloadBytes: 1000 } },
+    );
+    expect(await fetchDocxFromWarc(location, {}, oversized.ctx, fast)).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_too_large",
+      sizeBytes: 5000,
+      detail: `WARC record from ${location.url} is over the 1000 byte download limit`,
+    });
+    expect(requests).toBe(1);
+
+    const bomb = new Uint8Array(Bun.gzipSync(new Uint8Array(200_000)));
+    const inflating = context(() => new Response(bomb, { status: 206 }), {
+      limits: { maxInflatedBytes: 50_000 },
+    });
+    expect(await fetchDocxFromWarc(location, {}, inflating.ctx, fast)).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_too_large",
+      sizeBytes: bomb.length,
+      detail: `WARC record from ${location.url} inflates past the 50000 byte limit`,
+    });
+    expect(inflating.seen).toHaveLength(1);
+  });
+
+  test("stops retrying and cancels the request in flight when the caller aborts", async () => {
+    const controller = new AbortController();
+    const { ctx, seen } = context(
+      (init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          controller.abort(new Error("run stopped"));
+        }),
+      { signal: controller.signal },
+    );
+    const err = await fetchDocxFromWarc(location, {}, ctx, fast).catch((e: unknown) => e);
+    expect(String(err)).toBe("Error: run stopped");
+    expect(seen).toHaveLength(1);
+  });
+
+  test("paces requests through the context's per-host limiter", async () => {
+    const { ctx } = context(() => archived(docxBytes()));
+    await fetchDocxFromWarc(location, {}, ctx, fast);
+    expect(ctx.pacer.hosts()).toEqual(["archive.example"]);
   });
 });

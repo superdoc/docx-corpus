@@ -1,4 +1,6 @@
+import { gunzipSync } from "node:zlib";
 import { createRateLimiter, isSlowDown, type RateLimiter } from "../rate-limiter";
+import { readResponseCapped } from "../read-capped";
 import { backoffDelay, sleep as realSleep } from "../retry";
 import { decodeWarcBytes, parseWarcRecord, type WarcResult, warcRange } from "./record";
 
@@ -18,6 +20,9 @@ export interface FetchOptions {
   userAgent?: string;
   refusing?: (status: number, budgetMs: number) => Error;
   sleep?: (ms: number) => Promise<void>;
+  signal?: AbortSignal;
+  maxBytes?: number;
+  maxInflatedBytes?: number;
 }
 
 export class HttpError extends Error {
@@ -45,6 +50,16 @@ export class WarcRefusing extends Error {
   }
 }
 
+export class WarcTooLarge extends Error {
+  constructor(
+    public sizeBytes: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "WarcTooLarge";
+  }
+}
+
 const STATUS_TEXT: Record<number, string> = {
   403: "Forbidden",
   429: "Too Many Requests",
@@ -53,33 +68,68 @@ const STATUS_TEXT: Record<number, string> = {
 
 type Attempt =
   | { kind: "ok"; bytes: Uint8Array }
+  | { kind: "too_large"; sizeBytes: number }
   | { kind: "status"; status: number; statusText: string }
   | { kind: "error"; error: unknown };
+
+interface AttemptOptions {
+  timeoutMs: number;
+  fetchFn: Fetch;
+  userAgent: string;
+  signal: AbortSignal | undefined;
+  maxBytes: number | undefined;
+}
+
+async function readOk(response: Response, maxBytes: number | undefined): Promise<Attempt> {
+  if (maxBytes === undefined) {
+    return { kind: "ok", bytes: new Uint8Array(await response.arrayBuffer()) };
+  }
+  const read = await readResponseCapped(response, maxBytes);
+  return "tooLarge" in read
+    ? { kind: "too_large", sizeBytes: read.tooLarge }
+    : { kind: "ok", bytes: read.bytes };
+}
 
 async function attemptFetch(
   url: string,
   range: string,
-  timeoutMs: number,
-  fetchFn: Fetch,
-  userAgent: string,
+  { timeoutMs, fetchFn, userAgent, signal, maxBytes }: AttemptOptions,
 ): Promise<Attempt> {
   const controller = new AbortController();
   const timeoutId = setTimeout(
     () => controller.abort(new Error(`WARC fetch timed out after ${timeoutMs} ms`)),
     timeoutMs,
   );
+  const stop = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", stop, { once: true });
   try {
     const response = await fetchFn(url, {
       headers: { Range: range, "User-Agent": userAgent },
       signal: controller.signal,
     });
-    if (response.ok) return { kind: "ok", bytes: new Uint8Array(await response.arrayBuffer()) };
+    if (response.ok) return await readOk(response, maxBytes);
     await response.body?.cancel().catch(() => {});
     return { kind: "status", status: response.status, statusText: response.statusText };
   } catch (error) {
     return { kind: "error", error: controller.signal.aborted ? controller.signal.reason : error };
   } finally {
     clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+function decode(bytes: Uint8Array, url: string, maxInflatedBytes: number | undefined) {
+  if (maxInflatedBytes === undefined) return decodeWarcBytes(bytes);
+  try {
+    return new Uint8Array(gunzipSync(bytes, { maxOutputLength: maxInflatedBytes }));
+  } catch (error) {
+    if (error instanceof RangeError && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE") {
+      throw new WarcTooLarge(
+        bytes.length,
+        `WARC record from ${url} inflates past the ${maxInflatedBytes} byte limit`,
+      );
+    }
+    return bytes;
   }
 }
 
@@ -110,6 +160,9 @@ export async function fetchWarcRange(
     sleep = realSleep,
     userAgent = USER_AGENT,
     refusing = (status: number, budgetMs: number) => new WarcRefusing(status, budgetMs),
+    signal,
+    maxBytes,
+    maxInflatedBytes,
   } = options;
   const limiter = options.rateLimiter ?? unsharedLimiter(sleep);
 
@@ -129,14 +182,32 @@ export async function fetchWarcRange(
   };
 
   for (;;) {
+    signal?.throwIfAborted();
     await limiter.acquire(slowDownBudgetMs);
+    signal?.throwIfAborted();
     stopIfRefused();
-    const attempt = await attemptFetch(url, range, timeoutMs, fetchFn, userAgent);
+    const attempt = await attemptFetch(url, range, {
+      timeoutMs,
+      fetchFn,
+      userAgent,
+      signal,
+      maxBytes,
+    });
+    signal?.throwIfAborted();
+
+    if (attempt.kind === "too_large") {
+      limiter.reportSuccess();
+      throw new WarcTooLarge(
+        attempt.sizeBytes,
+        `WARC record from ${url} is over the ${maxBytes} byte download limit`,
+      );
+    }
 
     if (attempt.kind === "ok") {
       limiter.reportSuccess();
+      const decoded = decode(attempt.bytes, url, maxInflatedBytes);
       try {
-        return parseWarcRecord(decodeWarcBytes(attempt.bytes));
+        return parseWarcRecord(decoded);
       } catch (error) {
         if (failures === maxRetries) throw error;
         await sleep(backoffDelay(failures++, maxBackoffMs));

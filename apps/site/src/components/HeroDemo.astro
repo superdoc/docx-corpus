@@ -44,9 +44,9 @@ const superdocUrl = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=ref
       <span class="demo-editor-meta"></span>
     </div>
     <div class="demo-editor-modes" role="group" aria-label="Editing mode">
-      <button type="button" data-mode="editing" aria-pressed="true">Editing</button>
-      <button type="button" data-mode="suggesting" aria-pressed="false">Suggesting</button>
-      <button type="button" data-mode="viewing" aria-pressed="false">Viewing</button>
+      <button type="button" data-mode="editing" aria-pressed="true" disabled>Editing</button>
+      <button type="button" data-mode="suggesting" aria-pressed="false" disabled>Suggesting</button>
+      <button type="button" data-mode="viewing" aria-pressed="false" disabled>Viewing</button>
     </div>
     <div class="demo-editor-downloads">
       <a class="demo-editor-original">Original</a>
@@ -279,6 +279,10 @@ const superdocUrl = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=ref
     border: 0;
     border-radius: 5px;
     cursor: pointer;
+  }
+  .demo-editor-modes button:disabled {
+    opacity: 0.6;
+    cursor: progress;
   }
   .demo-editor-modes button[aria-pressed='true'] {
     color: var(--ink);

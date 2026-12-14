@@ -196,12 +196,15 @@ export function setupHeroDemo(root: HTMLElement): void {
     viewer.style.zoom = String(Math.min(1, (viewer.clientWidth - 14) / width));
   }
 
-  function setMode(mode: DemoMode): void {
+  function showMode(mode: DemoMode): void {
     for (const button of modes) {
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
     }
     overlay.dataset.mode = mode;
-    editor?.setDocumentMode(mode);
+  }
+
+  function enableModes(enabled: boolean): void {
+    for (const button of modes) button.disabled = !enabled;
   }
 
   async function openEditor(): Promise<void> {
@@ -221,7 +224,8 @@ export function setupHeroDemo(root: HTMLElement): void {
     editor = null;
     find(overlay, "#demo-editor-document", HTMLElement).replaceChildren();
     find(overlay, "#demo-editor-toolbar", HTMLElement).replaceChildren();
-    setMode("editing");
+    showMode("editing");
+    enableModes(false);
     overlay.hidden = false;
     for (const element of page) element.inert = true;
     document.body.style.overflow = "hidden";
@@ -236,8 +240,12 @@ export function setupHeroDemo(root: HTMLElement): void {
         documentMode: "editing",
         role: "editor",
         user: { name: "You", email: "you@example.com" },
-        onReady: () => {
+        onReady: ({ superdoc }) => {
           if (mine !== session) return;
+          superdoc.ui.document.observe(({ mode }) => {
+            if (mine === session && mode) showMode(mode);
+          });
+          enableModes(true);
           editorStatus.hidden = true;
           save.disabled = false;
         },
@@ -288,7 +296,7 @@ export function setupHeroDemo(root: HTMLElement): void {
   for (const button of modes) {
     button.addEventListener("click", () => {
       const mode = button.dataset.mode;
-      if (isDemoMode(mode)) setMode(mode);
+      if (isDemoMode(mode)) editor?.setDocumentMode(mode);
     });
   }
   document.addEventListener("keydown", (event) => {

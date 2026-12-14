@@ -24,7 +24,7 @@ import {
   readArticle,
 } from "./articles";
 import { HOST, InventoryError, metadataKey, objectUrl, readSmallObject } from "./bucket";
-import { licenseUrlIn, needsLicenseUrl } from "./license";
+import { accessDateOf, licenseUrlIn, needsLicenseUrl } from "./license";
 
 export type { PmcLocator } from "./articles";
 
@@ -180,7 +180,11 @@ export function pmcAdapter({
           return;
         }
         const next = shard + 1 < snapshot.shards ? formatCursor({ date, shard: shard + 1 }) : null;
-        yield { candidates: found.flat().map(candidateFor), cursor: next };
+        const accessed = accessDateOf(now());
+        yield {
+          candidates: found.flat().map((locator) => candidateFor(locator, accessed)),
+          cursor: next,
+        };
       }
     },
     open(ctx) {

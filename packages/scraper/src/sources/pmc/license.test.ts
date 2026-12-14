@@ -6,14 +6,16 @@ const article = {
   pmcid: "PMC9445499",
   doi: "10.3389/fpls.2022.966596",
   citation: "Front Plant Sci. 2022 Aug 23;13:966596. doi: 10.3389/fpls.2022.966596",
-  inventory_date: "2026-12-13T01-00Z",
 };
+const ACCESSED = "2026-12-14";
 
 const BY_4 = "https://creativecommons.org/licenses/by/4.0/";
 
 const idOf = (code: string | null, urls: readonly string[]) =>
-  licenseOf({ ...article, license_code: code, license_url: licenseUrlIn(code, articleXml(urls)) })
-    .id;
+  licenseOf(
+    { ...article, license_code: code, license_url: licenseUrlIn(code, articleXml(urls)) },
+    ACCESSED,
+  ).id;
 
 describe("PMC licenses", () => {
   test("publishes CC BY only under the exact version the article XML names", () => {
@@ -32,7 +34,9 @@ describe("PMC licenses", () => {
 
   test("maps CC0 to CC0-1.0 without reading the XML", () => {
     expect(needsLicenseUrl("CC0")).toBe(false);
-    expect(licenseOf({ ...article, license_code: "CC0", license_url: null })).toMatchObject({
+    expect(
+      licenseOf({ ...article, license_code: "CC0", license_url: null }, ACCESSED),
+    ).toMatchObject({
       id: "CC0-1.0",
       url: "https://creativecommons.org/publicdomain/zero/1.0/",
     });
@@ -62,7 +66,9 @@ describe("PMC licenses", () => {
     ]) {
       expect(needsLicenseUrl(code)).toBe(false);
       expect(idOf(code, [BY_4])).toBeNull();
-      expect(licenseOf({ ...article, license_code: code, license_url: BY_4 }).id).toBeNull();
+      expect(
+        licenseOf({ ...article, license_code: code, license_url: BY_4 }, ACCESSED).id,
+      ).toBeNull();
     }
   });
 
@@ -101,21 +107,21 @@ describe("PMC licenses", () => {
   });
 
   test("acknowledges NLM and names the article in the attribution", () => {
-    expect(licenseOf({ ...article, license_code: "CC BY", license_url: BY_4 })).toEqual({
+    expect(licenseOf({ ...article, license_code: "CC BY", license_url: BY_4 }, ACCESSED)).toEqual({
       id: "CC-BY-4.0",
       url: BY_4,
       attribution:
         "Supplementary material of PMC9445499, Front Plant Sci. 2022 Aug 23;13:966596. " +
         "doi: 10.3389/fpls.2022.966596. Source: National Library of Medicine (NLM), " +
-        "PMC Article Datasets on AWS, accessed on 2026-12-13 from https://registry.opendata.aws/ncbi-pmc.",
+        "PMC Article Datasets on AWS, accessed on 2026-12-14 from https://registry.opendata.aws/ncbi-pmc.",
     });
     expect(
-      licenseOf({ ...article, citation: null, license_code: "TDM", license_url: null }),
+      licenseOf({ ...article, citation: null, license_code: "TDM", license_url: null }, ACCESSED),
     ).toEqual({
       id: null,
       attribution:
         "Supplementary material of PMC9445499 doi:10.3389/fpls.2022.966596. Source: National " +
-        "Library of Medicine (NLM), PMC Article Datasets on AWS, accessed on 2026-12-13 from " +
+        "Library of Medicine (NLM), PMC Article Datasets on AWS, accessed on 2026-12-14 from " +
         "https://registry.opendata.aws/ncbi-pmc.",
     });
   });

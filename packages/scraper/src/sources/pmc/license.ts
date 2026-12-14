@@ -89,11 +89,11 @@ export interface Attributed {
   pmcid: string;
   doi: string | null;
   citation: string | null;
-  inventory_date: string;
 }
 
-export function attributionOf({ pmcid, doi, citation, inventory_date }: Attributed): string {
-  const accessed = inventory_date.slice(0, 10);
+export const accessDateOf = (time: number): string => new Date(time).toISOString().slice(0, 10);
+
+export function attributionOf({ pmcid, doi, citation }: Attributed, accessed: string): string {
   const article = citation === null ? pmcid : `${pmcid}, ${citation}`;
   const withDoi =
     doi === null || citation?.includes(doi) === true ? article : `${article} doi:${doi}`;
@@ -108,8 +108,8 @@ export interface Licensed extends Attributed {
   license_url: string | null;
 }
 
-export function licenseOf(article: Licensed): License {
-  const attribution = attributionOf(article);
+export function licenseOf(article: Licensed, accessed: string): License {
+  const attribution = attributionOf(article, accessed);
   if (article.license_code === "CC0") return { id: "CC0-1.0", url: CC0_URL, attribution };
   const type = article.license_code === null ? undefined : VERSIONED_CODES[article.license_code];
   const url = article.license_url;

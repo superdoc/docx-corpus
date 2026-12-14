@@ -136,7 +136,7 @@ export function locatorsOf(
   }));
 }
 
-export function candidateFor(locator: PmcLocator): Candidate<PmcLocator> {
+export function candidateFor(locator: PmcLocator, accessed: string): Candidate<PmcLocator> {
   return {
     collection: COLLECTION,
     itemKey: locator.key,
@@ -145,7 +145,7 @@ export function candidateFor(locator: PmcLocator): Candidate<PmcLocator> {
     provenanceUrl: `${ARTICLE_PAGE}${locator.pmcid}/`,
     filename: locator.key.slice(locator.key.indexOf("/") + 1),
     expected: { checksum: { algorithm: "md5", hex: locator.md5 } },
-    license: licenseOf(locator),
+    license: licenseOf(locator, accessed),
   };
 }
 

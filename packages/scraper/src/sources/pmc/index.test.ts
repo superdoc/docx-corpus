@@ -453,7 +453,7 @@ describe("the PMC source", () => {
     expect(new Set(xml.map((r) => r.range))).toEqual(new Set([`bytes=0-${XML_HEAD_BYTES - 1}`]));
   });
 
-  test("builds locators with the article ids, license code, flags and inventory date", async () => {
+  test("builds locators with the inventory date, and attributes them to the day of access", async () => {
     const run = await prepared();
     const candidate = await candidateOf(run, "PMC102.2/new.docx");
     expect(candidate).toMatchObject({
@@ -483,7 +483,7 @@ describe("the PMC source", () => {
     expect(candidate.license?.attribution).toBe(
       "Supplementary material of PMC102, Fake J. 2024;102:e2. doi: 10.1234/fake.102. " +
         "Source: National Library of Medicine (NLM), PMC Article Datasets on AWS, accessed on " +
-        "2026-12-13 from https://registry.opendata.aws/ncbi-pmc.",
+        "2026-12-14 from https://registry.opendata.aws/ncbi-pmc.",
     );
   });
 
@@ -545,6 +545,52 @@ describe("the PMC source", () => {
     expect(store.captures.size).toBe(ORDER.length);
     const fetched = run.fake.requests.filter((r) => r.url.endsWith("/s001.docx"));
     expect(fetched).toHaveLength(1);
+  });
+
+  test("attributes files fetched by a run resumed on a later day to that day", async () => {
+    const controller = new AbortController();
+    const index = memoryIndex();
+    const first = await prepared(
+      await setup({
+        index,
+        server: {
+          onRequest: (key) => {
+            if (key !== "PMC104.1/nc.docx" || controller.signal.aborted) return undefined;
+            controller.abort();
+            throw new DOMException("aborted", "AbortError");
+          },
+        },
+      }),
+    );
+    const store = memoryCaptureStore();
+    const [stopped] = await runSource(defineSource(first.adapter), {
+      store,
+      context: { ...first.ctx, signal: controller.signal },
+    });
+    expect(stopped?.status).toBe("stopped");
+    const later = await setup({ index, now: NOW + 2 * DAY });
+    const [resumed] = await runSource(defineSource(later.adapter), { store, context: later.ctx });
+    expect(resumed?.status).toBe("complete");
+    const accessed = new Map(
+      [...store.captures.values()].map((c) => [
+        c.itemKey,
+        /accessed on (\S+) from/.exec(c.license?.attribution ?? "")?.[1],
+      ]),
+    );
+    expect(Object.fromEntries(accessed)).toEqual({
+      "PMC101.1/s001.docx": "2026-12-14",
+      "PMC101.1/s002.DOCX": "2026-12-14",
+      "PMC102.2/new.docx": "2026-12-14",
+      "PMC103.1/cc0.docx": "2026-12-14",
+      "PMC104.1/nc.docx": "2026-12-16",
+      "PMC105.1/tdm.docx": "2026-12-16",
+      "PMC107.1/nourl.docx": "2026-12-16",
+      "PMC109.1/missing.docx": "2026-12-16",
+      "PMC111.1/none.docx": "2026-12-16",
+    });
+    const dates = new Set([...store.captures.values()].map((c) => c.locator["inventory_date"]));
+    expect(dates).toEqual(new Set([DATE]));
+    expect(later.fake.requests.some((r) => r.url.includes(INVENTORY_PREFIX))).toBe(false);
   });
 
   test("stops, rather than failing, when stopped while reading article metadata", async () => {
@@ -624,7 +670,7 @@ describe("fetching a PMC file", () => {
     const ctx = { ...run.ctx, limits: { ...run.ctx.limits, ...limits } };
     const outcome = await run.adapter
       .open(ctx)
-      .fetch(candidateFor(change(found.locator)), new AbortController().signal);
+      .fetch(candidateFor(change(found.locator), "2026-12-14"), new AbortController().signal);
     run.fake.requests.splice(0, before);
     return { outcome, run };
   };

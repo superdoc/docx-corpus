@@ -86,7 +86,7 @@ describe("PMC article metadata", () => {
     );
     if (locator === undefined) throw new Error("no locator");
     expect(parseLocator(JSON.parse(JSON.stringify(locator)))).toEqual(locator);
-    expect(candidateFor(locator)).toMatchObject({
+    expect(candidateFor(locator, "2026-12-14")).toMatchObject({
       itemKey: "PMC10079032.1/pone.0283859.s001.docx",
       filename: "pone.0283859.s001.docx",
       expected: { checksum: { algorithm: "md5", hex: locator.md5 } },

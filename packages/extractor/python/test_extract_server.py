@@ -310,21 +310,31 @@ class ExtractServerTests(unittest.TestCase):
                 worker.close()
             server.close()
 
-    def test_the_server_exits_when_its_stdin_closes_and_its_workers_when_their_socket_does(self):
+    def test_a_worker_exits_when_its_socket_closes(self):
+        server = Server()
+        try:
+            worker = Worker(server)
+            pid = worker.hello["pid"]
+            worker.close()
+            for _ in range(100):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail(f"worker {pid} still runs after its socket closed")
+        finally:
+            server.close()
+
+    def test_the_server_exits_when_its_stdin_closes_while_a_worker_is_connected(self):
         server = Server()
         worker = Worker(server)
-        pid = worker.hello["pid"]
-        server.close()
-        self.assertIsNotNone(server.proc.returncode)
-        worker.close()
-        for _ in range(100):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.05)
-        else:
-            self.fail(f"worker {pid} still runs after its socket closed")
+        try:
+            server.close()
+            self.assertIsNotNone(server.proc.returncode)
+        finally:
+            worker.close()
 
     def test_extracted_json_keeps_the_docling_document_shape(self):
         for name in self.documents:

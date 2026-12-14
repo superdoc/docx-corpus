@@ -128,9 +128,8 @@ describe("asking for a page", () => {
     expect(requests[0]?.get("accept")).toBe("application/sparql-results+json");
   });
 
-  test("halves the page on a timeout, a gateway error or partial results", async () => {
+  test("halves the page on a server error, a gateway error or partial results", async () => {
     const replies: (() => Reply)[] = [
-      () => "timeout",
       () => new Response("timed out", { status: 500 }),
       () => new Response("bad gateway", { status: 504 }),
       () => Response.json({ results: { bindings: [] } }, { headers: { "X-SQL-State": "S1TAT" } }),
@@ -146,12 +145,29 @@ describe("asking for a page", () => {
     }
   });
 
-  test("gives up once the smallest page still times out", async () => {
-    const { fake, ctx, options } = setup({ onSparql: () => "timeout" });
+  test("gives up once the smallest page still gets gateway errors", async () => {
+    const { fake, ctx, options } = setup({
+      onSparql: () => new Response("bad gateway", { status: 504 }),
+    });
     await expect(selectPage(MAY, "", 4, ctx, options)).rejects.toThrow(
       "Cellar SPARQL failed 3 times for 2023-05",
     );
     expect(fake.sparql.map((call) => call.limit)).toEqual([4, 2, 2, 2]);
+  });
+
+  test("asks again at the same size when the query outlasts the timeout, and counts each as a failure", async () => {
+    const { fake, ctx, options } = setup({
+      onSparql: (_call, at) => (at < 2 ? "timeout" : undefined),
+    });
+    const page = await selectPage(MAY, "", 4, ctx, options);
+    expect(page).toMatchObject({ limit: 4, rows: { length: 4 } });
+    expect(fake.sparql.map((call) => call.limit)).toEqual([4, 4, 4]);
+
+    const stuck = setup({ onSparql: () => "timeout" });
+    await expect(selectPage(MAY, "", 4, stuck.ctx, stuck.options)).rejects.toThrow(
+      'Cellar SPARQL failed 3 times for 2023-05 after "" (the query took over 1000 ms)',
+    );
+    expect(stuck.fake.sparql.map((call) => call.limit)).toEqual([4, 4, 4]);
   });
 
   test("waits out Retry-After on a 429 and asks again at the same size", async () => {

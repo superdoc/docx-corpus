@@ -111,7 +111,7 @@ async function ask(query: string, ctx: SourceContext, timeoutMs: number): Promis
   } catch (err) {
     if (ctx.signal.aborted) throw err;
     if (err instanceof Error && err.name === "TimeoutError") {
-      return { kind: "slow", detail: `the query took over ${timeoutMs} ms` };
+      return { kind: "retry", detail: `the query took over ${timeoutMs} ms` };
     }
     return { kind: "retry", detail: err instanceof Error ? err.message : String(err) };
   }
@@ -145,7 +145,7 @@ async function ask(query: string, ctx: SourceContext, timeoutMs: number): Promis
   } catch (err) {
     if (ctx.signal.aborted) throw err;
     if (err instanceof Error && err.name === "TimeoutError") {
-      return { kind: "slow", detail: `the query took over ${timeoutMs} ms` };
+      return { kind: "retry", detail: `the query took over ${timeoutMs} ms` };
     }
     return { kind: "retry", detail: err instanceof Error ? err.message : String(err) };
   }

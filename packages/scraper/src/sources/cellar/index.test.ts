@@ -185,8 +185,11 @@ describe("the Cellar source", () => {
     );
   });
 
-  test("keeps the smaller page after the endpoint times out, and still lists everything", async () => {
-    const run = setup({ onSparql: (call) => (call.limit > 100 ? "timeout" : undefined) });
+  test("keeps the smaller page after a gateway timeout, and still lists everything", async () => {
+    const run = setup({
+      onSparql: (call) =>
+        call.limit > 100 ? new Response("gateway timeout", { status: 504 }) : undefined,
+    });
     const pages = await enumerateAll(run);
     expect(pages.flatMap((page) => page.keys)).toEqual(ordered);
     expect(run.fake.sparql.slice(0, 7).map((call) => call.limit)).toEqual([

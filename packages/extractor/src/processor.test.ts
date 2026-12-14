@@ -669,6 +669,38 @@ describe("publication", () => {
     expect(c.rows.get("b")).toEqual({ extracted: false, error: null });
   });
 
+  test("public texts two workers cannot delete again at once are all named, and no further document is started", async () => {
+    const c = corpus({ a: "ok", b: "ok", c: "ok" });
+    const asked = new Map<string, number>();
+    c.db.isPublic = async (id) => {
+      const count = asked.get(id) ?? 0;
+      asked.set(id, count + 1);
+      return count === 0;
+    };
+    let arrivals = 0;
+    let bothArrived = () => {};
+    const together = new Promise<void>((resolve) => {
+      bothArrived = resolve;
+    });
+    const remove = c.storage.delete;
+    c.storage.delete = async (key) => {
+      if (key === "extracted/a.json" || key === "extracted/b.json") {
+        arrivals++;
+        if (arrivals === 2) bothArrived();
+        await together;
+        throw new Error("R2 is down");
+      }
+      return remove(key);
+    };
+
+    const result = run(c, { startWorker: instant, workers: 2 });
+
+    await expect(result).rejects.toThrow(`a: could not delete extracted/a.json`);
+    await expect(result).rejects.toThrow(`b: could not delete extracted/b.json`);
+    await expect(result).rejects.toThrow("corpus publish --repair --apply");
+    expect(c.rows.get("c")).toEqual({ extracted: false, error: null });
+  });
+
   test("a copy to extracted/ that keeps failing leaves the document unprocessed and points at the repair", async () => {
     const c = corpus({ a: "ok" });
     const copy = c.storage.copy;

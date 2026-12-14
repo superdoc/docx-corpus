@@ -392,6 +392,8 @@ async function processBatch(
   let unconfirmed = 0;
   let withheld = 0;
   let fatal: string | undefined;
+  const leaks: string[] = [];
+  const stopped = () => fatal !== undefined || leaks.length > 0;
   let selected = 0;
   let queue: { id: string }[] = [];
   let head = 0;
@@ -399,7 +401,7 @@ async function processBatch(
   let fetching: Promise<void> | undefined;
 
   const take = async (): Promise<{ id: string } | undefined> => {
-    while (head === queue.length && !exhausted && !fatal) {
+    while (head === queue.length && !exhausted && !stopped()) {
       fetching ??= source
         .next()
         .then(
@@ -418,7 +420,7 @@ async function processBatch(
         });
       await fetching;
     }
-    if (fatal || head === queue.length) return undefined;
+    if (stopped() || head === queue.length) return undefined;
     const next = queue[head];
     head += 1;
     return next;
@@ -583,7 +585,7 @@ async function processBatch(
         } catch (err) {
           if (err instanceof PublicationLeak) {
             publication.withheld = false;
-            fatal ??= `${doc.id}: ${err.message}; \`corpus publish --repair --apply\` withdraws what is left`;
+            leaks.push(`${doc.id}: ${err.message}`);
           }
           throw err;
         } finally {
@@ -735,7 +737,7 @@ async function processBatch(
       return replace(current);
     };
     try {
-      while (worker && !fatal) {
+      while (worker && !stopped()) {
         const doc = await take();
         if (!doc) break;
         if (served >= documentsPerWorker) {
@@ -802,5 +804,17 @@ async function processBatch(
     }
   }
 
-  return { extracted, failed, selected, exhausted, fatal, unconfirmed, withheld };
+  const leaked =
+    leaks.length > 0
+      ? `${leaks.join("; ")}; \`corpus publish --repair --apply\` withdraws what is left`
+      : undefined;
+  return {
+    extracted,
+    failed,
+    selected,
+    exhausted,
+    fatal: [fatal, leaked].filter(Boolean).join("; ") || undefined,
+    unconfirmed,
+    withheld,
+  };
 }

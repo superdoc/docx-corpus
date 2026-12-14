@@ -106,3 +106,36 @@ test("apps/cli/Dockerfile runs a script that exists and that the image copies", 
     expect(copied.some((dir) => script.startsWith(`${dir}/`))).toBe(true);
   }
 });
+
+test("apps/cli/Dockerfile syncs the extractor's Python project from all its local sources", () => {
+  const project = "packages/extractor/python";
+  const pyproject: unknown = Bun.TOML.parse(
+    readFileSync(join(ROOT, project, "pyproject.toml"), "utf8"),
+  );
+  const tool = isRecord(pyproject) ? pyproject.tool : undefined;
+  const uv = isRecord(tool) ? tool.uv : undefined;
+  const sources = isRecord(uv) && isRecord(uv.sources) ? Object.values(uv.sources) : [];
+  const paths = sources.flatMap((source) =>
+    isRecord(source) && typeof source.path === "string" ? [join(project, source.path)] : [],
+  );
+  expect(paths).not.toHaveLength(0);
+
+  const dockerfile = readFileSync(join(ROOT, "apps/cli/Dockerfile"), "utf8");
+  const sync = dockerfile.search(new RegExp(`^RUN cd ${project} && uv sync --frozen `, "m"));
+  expect(sync).toBeGreaterThan(0);
+  const copied = [...dockerfile.slice(0, sync).matchAll(/^COPY ((?:\S+ )+)\S+$/gm)].flatMap(
+    (match) => (match[1] ?? "").trim().split(" "),
+  );
+  const needed = [
+    ...paths.map((path) => `${path}/`),
+    `${project}/pyproject.toml`,
+    `${project}/uv.lock`,
+  ];
+  expect(needed.filter((path) => !copied.includes(path))).toEqual([]);
+  expect(dockerfile).toContain(
+    `\nCOPY --from=extractor-python /app/${project}/.venv/ ./${project}/.venv/\n`,
+  );
+  const pythons = dockerfile.match(/^ENV UV_PYTHON_INSTALL_DIR=(\S+)/m)?.[1];
+  expect(pythons).toBeDefined();
+  expect(dockerfile).toContain(`\nCOPY --from=extractor-python ${pythons}/ ${pythons}/\n`);
+});

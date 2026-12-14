@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { docxBytes } from "../test-zip";
-import type { CaptureOutcome, CaptureStore, CaptureWrite } from "./capture-store";
+import type {
+  CaptureOutcome,
+  CaptureStore,
+  CaptureWrite,
+  DocumentPromotions,
+} from "./capture-store";
 import { createSourceContext } from "./context";
 import { fakeSource } from "./fake-source";
 import { runSource } from "./runner";
 import type { SourceId } from "./types";
 
 export interface StoreHarness {
-  store: CaptureStore;
+  store: CaptureStore & DocumentPromotions;
   removeContent(sha256: string, reason: string): Promise<void>;
   removeUrl(url: string, reason: string): Promise<void>;
   removeItem(source: SourceId, itemKey: string, reason: string): Promise<void>;
@@ -43,7 +48,7 @@ const stored = (id: string, fields: Partial<CaptureWrite> = {}) =>
 export function describeCaptureStore(name: string, open: () => Promise<StoreHarness>): void {
   describe(`${name} meets the capture store contract`, () => {
     let harness: StoreHarness;
-    let store: CaptureStore;
+    let store: CaptureStore & DocumentPromotions;
 
     beforeEach(async () => {
       harness = await open();
@@ -155,6 +160,51 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
         cursor: null,
         completedAt: null,
       });
+    });
+
+    test("keeps a stored document private until a publishable capture is recorded and it is promoted", async () => {
+      const id = hex("a");
+      await store.insertDocument(document(id));
+      expect(await store.pendingPromotions(10)).toEqual([]);
+      expect(await store.promoteDocument(id)).toBe("unpublishable");
+      await store.recordCaptures([stored(id, { publishable: false })]);
+      expect(await store.pendingPromotions(10)).toEqual([]);
+      expect(await store.promoteDocument(id)).toBe("unpublishable");
+      await store.recordCaptures([
+        write("duplicate", { itemKey: "copy", documentId: id, publishable: true }),
+      ]);
+      expect(await store.pendingPromotions(10)).toEqual([id]);
+      expect(await store.promoteDocument(id)).toBe("promoted");
+      expect(await store.pendingPromotions(10)).toEqual([]);
+      expect(await store.promoteDocument(id)).toBe("public");
+      expect(await store.promoteDocument(hex("b"))).toBe("gone");
+    });
+
+    test("makes a public document private once no capture may publish it", async () => {
+      const [a, b] = [hex("a"), hex("b")];
+      const url = (key: string) => `https://x.example/${key}.docx`;
+      await store.insertDocument(document(a));
+      await store.insertDocument(document(b));
+      await store.recordCaptures([
+        stored(a, { itemKey: "a", publishable: true, sourceUrl: url("a") }),
+        stored(b, { itemKey: "b", publishable: true, sourceUrl: url("b") }),
+        write("duplicate", {
+          itemKey: "b2",
+          documentId: b,
+          publishable: true,
+          sourceUrl: url("b2"),
+        }),
+      ]);
+      expect(await store.pendingPromotions(1)).toEqual([a]);
+      expect(await store.promoteDocument(a)).toBe("promoted");
+      expect(await store.promoteDocument(b)).toBe("promoted");
+      await harness.removeItem("pmc", "a", "Owner request");
+      expect(await store.promoteDocument(a)).toBe("unpublishable");
+      await harness.removeUrl(url("b"), "Author request");
+      expect(await store.promoteDocument(b)).toBe("public");
+      await harness.removeContent(b, "Owner request");
+      expect(await store.promoteDocument(b)).toBe("unpublishable");
+      expect(await store.pendingPromotions(10)).toEqual([]);
     });
 
     test("runs a source through to completion, skipping what is removed and what it settled", async () => {

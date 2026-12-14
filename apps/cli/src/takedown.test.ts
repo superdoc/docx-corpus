@@ -74,14 +74,16 @@ const plan: TakedownPlan = {
   },
   unmatched: [],
 };
-const keys = [
-  "documents/clean.docx",
-  "extracted/clean.txt",
-  "extracted/clean.json",
-  "documents/raw.docx",
-  "extracted/raw.txt",
-  "extracted/raw.json",
+const filesOf = (id: string) => [
+  `documents/${id}.docx`,
+  `extracted/${id}.txt`,
+  `extracted/${id}.json`,
+  `private/documents/${id}.docx`,
+  `private/extracted/${id}.txt`,
+  `private/extracted/${id}.json`,
 ];
+const keys = [...filesOf("clean"), ...filesOf("raw")];
+const servedKeys = keys.filter((key) => !key.startsWith("private/"));
 
 describe("corpus takedown", () => {
   test("by default prints the rows and files it would remove and changes nothing", async () => {
@@ -111,7 +113,10 @@ describe("corpus takedown", () => {
     ]);
     expect(output).toContain("Marked 2 rows removed, recorded 3 new removals and deleted 6 files.");
     expect(output).toContain("Rewrote manifest.txt with 41 documents.");
-    expect(output).toContain("  https://docxcorp.us/documents/raw.docx");
+    expect(output.slice(output.indexOf("Purge these URLs from the CDN cache:") + 1, -1)).toEqual([
+      ...servedKeys.map((key) => `  ${publicUrl(key)}`),
+      "  https://docxcorp.us/manifest.txt",
+    ]);
   });
 
   test("still rewrites the manifest when a file fails to delete, then reports the failure", async () => {
@@ -178,20 +183,13 @@ describe("corpus takedown", () => {
     const { deps, calls, output } = fakeDeps(plan, { r2: false });
     await runTakedown(["--sweep"], deps);
     expect(calls).toEqual(["close"]);
-    for (const key of ["documents/gone.docx", "extracted/gone.txt", "extracted/gone.json"]) {
-      expect(output).toContain(`  ${key}`);
-    }
+    for (const key of filesOf("gone")) expect(output).toContain(`  ${key}`);
   });
 
   test("--sweep --delete deletes the files of removed documents and changes no rows", async () => {
     const { deps, calls, output } = fakeDeps(plan);
     await runTakedown(["--sweep", "--delete"], deps);
-    expect(calls).toEqual([
-      "delete documents/gone.docx",
-      "delete extracted/gone.txt",
-      "delete extracted/gone.json",
-      "close",
-    ]);
+    expect(calls).toEqual([...filesOf("gone").map((key) => `delete ${key}`), "close"]);
     expect(output.slice(output.indexOf("Purge these URLs from the CDN cache:") + 1)).toEqual(
       ["documents/gone.docx", "extracted/gone.txt", "extracted/gone.json"].map(
         (key) => `  ${publicUrl(key)}`,

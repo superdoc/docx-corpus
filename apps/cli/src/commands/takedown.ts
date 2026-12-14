@@ -12,12 +12,7 @@ import {
   type Storage,
   writeLine,
 } from "@docx-corpus/shared";
-import {
-  documentKey,
-  extractedJsonKey,
-  extractedTextKey,
-  publicUrl,
-} from "@docx-corpus/shared/storage/keys";
+import { everyDocumentKey, PRIVATE_PREFIX, publicUrl } from "@docx-corpus/shared/storage/keys";
 import { parseFlags } from "../flags";
 
 const HELP = `
@@ -29,11 +24,12 @@ Usage
   corpus takedown --item <source>:<item key> --reason <text> [--delete]
   corpus takedown --sweep [--delete]
 
-Marks the named documents removed and deletes their published files from R2:
-documents/{id}.docx, extracted/{id}.txt, and extracted/{id}.json, for the
-document's id and for the corrected bytes served in its place, then rewrites
-manifest.txt so it no longer lists them. Without --delete it only prints what
-it would change.
+Marks the named documents removed and deletes their files from R2:
+documents/{id}.docx, extracted/{id}.txt, and extracted/{id}.json, and the same
+three under private/, where a document no source lets us publish is kept, for
+the document's id and for the corrected bytes served in its place, then
+rewrites manifest.txt so it no longer lists them. Without --delete it only
+prints what it would change.
 
 An --id is the document's id (or the SHA-256 the API lists for it). A --url
 removes every capture and row from that URL, in any source. An --item removes
@@ -56,7 +52,7 @@ anything from a removed URL or item. Rerunning a takedown is safe. Stop
 running scrapes before passing --delete: a scrape already past its removal
 check can store the file again after it is deleted.
 
---sweep deletes those three files for every document already marked removed,
+--sweep deletes those six files for every document already marked removed,
 and for its corrected bytes unless an uploaded document still serves them, in
 case a run that was interrupted before cleaning up stored one again after its
 takedown. It changes no rows and is safe to rerun.
@@ -111,9 +107,7 @@ const defaultDeps: TakedownDeps = {
   log: (line) => writeLine(line),
 };
 
-function publishedKeys(fileId: string): string[] {
-  return [documentKey(fileId), extractedTextKey(fileId), extractedJsonKey(fileId)];
-}
+const served = (keys: string[]) => keys.filter((key) => !key.startsWith(PRIVATE_PREFIX));
 
 const SOURCE_ITEM = /^([a-z][a-z0-9-]{0,39}):(.+)$/s;
 
@@ -159,7 +153,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     if (plan.unmatched.length > 0) {
       throw new ConfigError(`no document matches ${plan.unmatched.join(", ")}`);
     }
-    const keys = plan.fileIds.flatMap(publishedKeys);
+    const keys = plan.fileIds.flatMap(everyDocumentKey);
 
     const { log } = deps;
     log(storage ? "Takedown" : "Takedown (dry run; pass --delete to apply)");
@@ -205,7 +199,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     );
     log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
-    for (const key of [...keys, MANIFEST_KEY]) log(`  ${publicUrl(key)}`);
+    for (const key of [...served(keys), MANIFEST_KEY]) log(`  ${publicUrl(key)}`);
     log("The next `corpus export --push` drops them from Hugging Face.");
   } finally {
     await db.close();
@@ -216,7 +210,7 @@ async function sweep(apply: boolean, deps: TakedownDeps) {
   const storage = apply ? deps.openStorage() : null;
   const db = await deps.openDb();
   try {
-    const keys = (await db.getRemovedFileIds()).flatMap(publishedKeys);
+    const keys = (await db.getRemovedFileIds()).flatMap(everyDocumentKey);
     const { log } = deps;
     log(storage ? "Sweep" : "Sweep (dry run; pass --delete to apply)");
     log(`Files of removed documents to delete if present (${keys.length}):`);
@@ -227,7 +221,7 @@ async function sweep(apply: boolean, deps: TakedownDeps) {
     for (const key of keys) await storage.delete(key);
     log(`Deleted ${keys.length} files.`);
     log("Purge these URLs from the CDN cache:");
-    for (const key of keys) log(`  ${publicUrl(key)}`);
+    for (const key of served(keys)) log(`  ${publicUrl(key)}`);
   } finally {
     await db.close();
   }

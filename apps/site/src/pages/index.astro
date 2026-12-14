@@ -1,6 +1,6 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
-import HeroFigure from '../components/HeroFigure.astro';
+import HeroDemo from '../components/HeroDemo.astro';
 import { absoluteUrl, routes } from '../lib/routes';
 import { builtOnProjects, featuredProjects } from '../lib/corpus-users';
 import {
@@ -84,12 +84,6 @@ const bibtex = [
   <section class="hero-band" aria-label="Dataset overview">
     <div class="hero-row">
       <div class="hero-copy">
-        <div class="eyebrow">
-          <span class="mark" aria-hidden="true"></span>
-          <span>Open research dataset</span>
-          <span class="slash" aria-hidden="true">/</span>
-          <a href={superdoc('hero')} data-growth-placement="hero">By SuperDoc ↗</a>
-        </div>
         <h1>
           <span class="count" data-stat="total">{total.toLocaleString('en-US')}</span>
           <span class="noun">Word documents</span>
@@ -105,11 +99,11 @@ const bibtex = [
             <svg class="icon" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3V17M4 11L10 17L16 11"></path></svg>
           </a>
         </div>
+        <p class="why">We built this collection to test <a href={superdoc('hero')} data-growth-placement="hero">SuperDoc</a>, our DOCX editor, against the documents people actually write. Then we shared it with everyone. <a href={routes.story()}>Read the story →</a></p>
       </div>
-      <figure class="hero-figure-wrap">
-        <HeroFigure />
-        <figcaption><span class="caption-rule" aria-hidden="true"></span>The document collection</figcaption>
-      </figure>
+      <div class="hero-figure-wrap">
+        <HeroDemo />
+      </div>
     </div>
     <dl class="stats">
       <div><dt>Languages</dt><dd>{languages}</dd></div>
@@ -360,25 +354,11 @@ const bibtex = [
     gap: 30px;
     max-width: 660px;
   }
-  .eyebrow {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 500;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
   .mark {
     display: inline-block;
     width: 9px;
     height: 9px;
     background: var(--vermilion);
-  }
-  .eyebrow .slash {
-    color: #9da4b0;
   }
   h1 {
     display: flex;
@@ -442,6 +422,19 @@ const bibtex = [
     font-size: 17px;
     font-weight: 500;
   }
+  .why {
+    max-width: 568px;
+    margin: 0;
+    padding-top: 22px;
+    border-top: 1px solid var(--border);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .why a {
+    font-weight: 500;
+    white-space: nowrap;
+  }
   .hero-figure-wrap {
     display: flex;
     flex-direction: column;
@@ -450,25 +443,6 @@ const bibtex = [
     flex: 0 1 568px;
     min-width: 0;
     margin: 0;
-  }
-  :global(.hero-figure) {
-    max-width: 100%;
-    height: auto;
-  }
-  figcaption {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-  .caption-rule {
-    width: 26px;
-    height: 1px;
-    background: #a8b5d2;
   }
   .stats {
     display: flex;
@@ -1091,7 +1065,7 @@ const bibtex = [
     }
     .hero-figure-wrap {
       flex-basis: auto;
-      align-self: center;
+      align-self: stretch;
     }
     .stats div {
       padding: 0 24px;

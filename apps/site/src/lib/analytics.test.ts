@@ -10,6 +10,7 @@ import {
   createAnalytics,
   linkEvent,
   loadPostHog,
+  placementOf,
   POSTHOG_API_HOST,
   POSTHOG_TOKEN,
   sanitizeUrl,
@@ -273,4 +274,16 @@ test("PostHog starts cookieless, without person profiles, autocapture or recordi
       },
     ],
   ]);
+});
+
+test("an explicit placement counts only when it is a known one", () => {
+  const anchor = (placement: string): AnalyticsElement => ({
+    closest: (selectors) =>
+      selectors === "[data-growth-placement]"
+        ? { closest: () => null, getAttribute: () => placement }
+        : null,
+    getAttribute: () => null,
+  });
+  expect(placementOf(anchor("hero-demo"))).toBe("hero-demo");
+  expect(placementOf(anchor("sidebar"))).toBe("content");
 });

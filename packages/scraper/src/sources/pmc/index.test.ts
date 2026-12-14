@@ -489,6 +489,33 @@ describe("the PMC source", () => {
     expect(fetched).toHaveLength(1);
   });
 
+  test("stops, rather than failing, when stopped while reading article metadata", async () => {
+    const controller = new AbortController();
+    const run = await prepared(
+      await setup({
+        server: {
+          onRequest: (key) => {
+            if (key !== "metadata/PMC104.1.json" || controller.signal.aborted) return undefined;
+            controller.abort();
+            throw new DOMException("aborted", "AbortError");
+          },
+        },
+      }),
+    );
+    const store = memoryCaptureStore();
+    const [stopped] = await runSource(defineSource(run.adapter), {
+      store,
+      context: { ...run.ctx, signal: controller.signal },
+    });
+    expect(stopped?.status).toBe("stopped");
+    expect((await store.collectionState("pmc", "oa"))?.cursor).toBe(
+      formatCursor({ date: DATE, shard: 1 }),
+    );
+    const [resumed] = await runSource(defineSource(run.adapter), { store, context: run.ctx });
+    expect(resumed?.status).toBe("complete");
+    expect(store.captures.size).toBe(ORDER.length);
+  });
+
   test("rejects a cursor it did not write or for an inventory it has not prepared", async () => {
     const run = await prepared();
     for (const cursor of ["7", '{"date":"yesterday","shard":0}', `{"date":"${DATE}","shard":-1}`]) {

@@ -169,9 +169,16 @@ export function pmcAdapter({
         const name = shardName(date, shard);
         const bytes = await index.read(name);
         if (bytes === null) throw new Error(`${name} is missing`);
-        const found = await inOrder(decodeShard(bytes, name), metadataConcurrency, (article) =>
-          locatorsFor(article, date, ctx, options),
-        );
+        let found: PmcLocator[][];
+        try {
+          found = await inOrder(decodeShard(bytes, name), metadataConcurrency, (article) =>
+            locatorsFor(article, date, ctx, options),
+          );
+        } catch (err) {
+          if (!ctx.signal.aborted) throw err;
+          yield { candidates: [], cursor: formatCursor({ date, shard }) };
+          return;
+        }
         const next = shard + 1 < snapshot.shards ? formatCursor({ date, shard: shard + 1 }) : null;
         yield { candidates: found.flat().map(candidateFor), cursor: next };
       }

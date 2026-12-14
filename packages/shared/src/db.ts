@@ -33,14 +33,18 @@ const SETTLED_CAPTURE = `(
 const SYNTHETIC_ID = "'^(dup|failed|removed)-'";
 const DUPLICATE_OF = "duplicate content of ";
 
+const LEGACY_LINK_OUTCOMES = "('duplicate', 'removed')";
+
+const legacyLink = (d: string, c: string) => `(
+  ${c}.source = 'commoncrawl' AND ${c}.item_key = md5(${d}.source_url)
+  AND ${c}.collection = ${d}.crawl_id AND ${c}.outcome IN ${LEGACY_LINK_OUTCOMES}
+  AND ${c}.document_id IS NOT NULL
+)`;
+
 const linkedOnlyByMessageUntilContract = (d: string) => `(
   ${d}.error_message LIKE '${DUPLICATE_OF}%'
   AND ${d}.canonical_id IS NULL
-  AND NOT EXISTS (
-    SELECT FROM captures lc
-    WHERE lc.source = 'commoncrawl' AND lc.item_key = md5(${d}.source_url)
-      AND lc.collection = ${d}.crawl_id AND lc.document_id IS NOT NULL
-  )
+  AND NOT EXISTS (SELECT FROM captures lc WHERE ${legacyLink(d, "lc")})
 )`;
 
 const messageTarget = (d: string) =>
@@ -58,15 +62,15 @@ const TAKEDOWN_FILES = `
 WITH RECURSIVE
 named AS (
   SELECT id, crawl_id, source_url, error_message, canonical_id FROM documents
-  WHERE id = ANY($1::text[]) OR source_url = ANY($2::text[]) OR served_sha256 = ANY($1::text[])
+  WHERE id = ANY($1::text[]) OR source_url = ANY($5::text[]) OR served_sha256 = ANY($1::text[])
 ),
 seeds(id) AS (
   SELECT id FROM named
   UNION ALL
   SELECT ${messageTarget("d")} FROM named d WHERE ${linkedOnlyByMessageUntilContract("d")}
   UNION ALL
-  SELECT lc.document_id FROM named d JOIN captures lc
-    ON lc.source = 'commoncrawl' AND lc.item_key = md5(d.source_url) AND lc.collection = d.crawl_id
+  SELECT lc.document_id FROM named d JOIN captures lc ON ${legacyLink("d", "lc")}
+  WHERE d.id ~ ${SYNTHETIC_ID}
   UNION ALL
   SELECT unnest(ARRAY[c.document_id, c.sha256]) FROM captures c WHERE ${NAMED_CAPTURE}
   UNION ALL
@@ -102,12 +106,22 @@ WHERE id = ANY($1::text[]) OR source_url = ANY($2::text[]) OR id = ANY($3::text[
 UNION
 SELECT d.id, d.source_url, d.status FROM captures c
 JOIN documents d ON d.crawl_id = c.collection AND d.source_url = c.source_url
-WHERE c.source = 'commoncrawl' AND d.id ~ '^(dup|removed)-'
-  AND (c.document_id = ANY($3::text[]) OR c.sha256 = ANY($3::text[]))
+WHERE ${legacyLink("d", "c")} AND d.id ~ ${SYNTHETIC_ID} AND c.document_id = ANY($3::text[])
 UNION
 SELECT d.id, d.source_url, d.status FROM documents d
 WHERE d.error_message = ANY($4::text[]) AND ${linkedOnlyByMessageUntilContract("d")}
 ORDER BY id
+`;
+
+const STORED_COPIES_LINKED_BY_MESSAGE = `
+SELECT d.id FROM documents d
+WHERE d.error_message = ANY($1::text[]) AND d.id !~ ${SYNTHETIC_ID}
+  AND ${linkedOnlyByMessageUntilContract("d")}
+`;
+
+const LEGACY_COMMON_CRAWL_ITEMS = `
+SELECT DISTINCT md5(source_url) AS item_key, source_url FROM documents
+WHERE md5(source_url) = ANY($1::text[])
 `;
 
 const TAKEDOWN_CAPTURES = `
@@ -601,17 +615,41 @@ export async function createDb(
       const urlList = [...urls];
       const sources = items.map((i) => i.source);
       const keys = items.map((i) => i.itemKey);
-      const fileIds = rows(
-        "getTakedownPlan files",
-        { id: text },
-        await sql.unsafe(TAKEDOWN_FILES, [idList, urlList, sources, keys]),
-      ).map((f) => f.id);
+      const commonCrawlKeys = items.flatMap((i) => (i.source === "commoncrawl" ? [i.itemKey] : []));
+      const legacyItems =
+        commonCrawlKeys.length === 0
+          ? []
+          : rows(
+              "getTakedownPlan legacy Common Crawl items",
+              { item_key: text, source_url: text },
+              await sql.unsafe(LEGACY_COMMON_CRAWL_ITEMS, [commonCrawlKeys]),
+            );
+      const documentUrls = [...urlList, ...legacyItems.map((r) => r.source_url)];
+      let seedIds = idList;
+      let fileIds: string[] = [];
+      for (;;) {
+        fileIds = rows(
+          "getTakedownPlan files",
+          { id: text },
+          await sql.unsafe(TAKEDOWN_FILES, [seedIds, urlList, sources, keys, documentUrls]),
+        ).map((f) => f.id);
+        const found = new Set(fileIds);
+        const copies = rows(
+          "getTakedownPlan stored copies",
+          { id: text },
+          await sql.unsafe(STORED_COPIES_LINKED_BY_MESSAGE, [
+            fileIds.map((id) => `${DUPLICATE_OF}${id}`),
+          ]),
+        ).flatMap((c) => (found.has(c.id) ? [] : [c.id]));
+        if (copies.length === 0) break;
+        seedIds = [...seedIds, ...copies];
+      }
       const named = rows(
         "getTakedownPlan rows",
         TAKEDOWN_ROW,
         await sql.unsafe(TAKEDOWN_ROWS, [
           idList,
-          urlList,
+          documentUrls,
           fileIds,
           fileIds.map((id) => `${DUPLICATE_OF}${id}`),
         ]),
@@ -652,6 +690,7 @@ export async function createDb(
       ]);
       const foundItems = new Set([
         ...captures.map((c) => itemKey(c.source, c.item_key)),
+        ...legacyItems.map((r) => itemKey("commoncrawl", r.item_key)),
         ...recorded.flatMap((r) =>
           r.match === "item" && r.source !== null ? [itemKey(r.source, r.value)] : [],
         ),

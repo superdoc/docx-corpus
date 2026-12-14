@@ -330,5 +330,70 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
       const byStale = await db.getTakedownPlan({ ids: [STALE], urls: [] });
       expect(byStale.rows.map((r) => r.id)).toEqual([STALE]);
     });
+
+    test("that is a stored copy is found, with its file, from the document it names", async () => {
+      const COPY = "3".repeat(64);
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, error_message, served_sha256)
+        VALUES (${COPY}, ${URL_B}, 'C3', 'duplicate', ${`duplicate content of ${STORED}`}, ${COPY})
+      `;
+      const byDocument = await db.getTakedownPlan({ ids: [STORED], urls: [] });
+      expect(byDocument.fileIds).toEqual([STORED, COPY]);
+      expect(await db.getTakedownPlan({ ids: [COPY], urls: [] })).toEqual(byDocument);
+    });
+  });
+
+  describe("two files stored from one Common Crawl URL in one crawl", () => {
+    const FIRST = "4".repeat(64);
+    const SECOND = "5".repeat(64);
+    const LATER = "6".repeat(64);
+
+    beforeEach(async () => {
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+        VALUES (${FIRST}, ${URL_A}, 'C1', 'uploaded', ${FIRST}),
+               (${SECOND}, ${URL_A}, 'C1', 'uploaded', ${SECOND}),
+               (${LATER}, ${URL_A}, 'C2', 'uploaded', ${LATER})
+      `;
+      await sql`
+        INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256,
+                              source_url, publishable)
+        SELECT 'commoncrawl', 'C1', md5(${URL_A}), 'stored', id, id, ${URL_A}, true
+        FROM documents WHERE id IN (${FIRST}, ${SECOND})
+      `;
+    });
+
+    test("a takedown by one file's id leaves the other", async () => {
+      expect((await db.getTakedownPlan({ ids: [FIRST], urls: [] })).fileIds).toEqual([FIRST]);
+      expect((await db.getTakedownPlan({ ids: [SECOND], urls: [] })).fileIds).toEqual([SECOND]);
+    });
+
+    test("a takedown by the URL, or by its Common Crawl item, takes every file from it", async () => {
+      const byUrl = await db.getTakedownPlan({ ids: [], urls: [URL_A] });
+      expect(byUrl.fileIds).toEqual([FIRST, SECOND, LATER]);
+      const byItem = await db.getTakedownPlan({
+        ids: [],
+        urls: [],
+        items: [
+          {
+            source: "commoncrawl",
+            itemKey: new Bun.CryptoHasher("md5").update(URL_A).digest("hex"),
+          },
+        ],
+      });
+      expect(byItem.fileIds).toEqual(byUrl.fileIds);
+      expect(byItem.unmatched).toEqual([]);
+    });
+
+    test("another source's item with the same key matches no legacy row", async () => {
+      const key = new Bun.CryptoHasher("md5").update(URL_A).digest("hex");
+      const plan = await db.getTakedownPlan({
+        ids: [],
+        urls: [],
+        items: [{ source: "pmc", itemKey: key }],
+      });
+      expect(plan.fileIds).toEqual([]);
+      expect(plan.unmatched).toEqual([`pmc:${key}`]);
+    });
   });
 });

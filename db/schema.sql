@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS documents (
     canonical_id TEXT                                  -- a retired copy's kept document (migration 024)
       CONSTRAINT documents_canonical_id_fkey REFERENCES documents(id),
     visibility TEXT NOT NULL DEFAULT 'public',         -- private: kept only under R2's private/ prefix, listed and served nowhere (migration 026)
-    publishing_sources TEXT[],                         -- sources of the publishing captures, plus crawl_id's source until the stored capture is recorded; NULL until a capture is (migration 033)
+    publishing_sources TEXT[],                         -- sources of the publishing captures, plus commoncrawl for a legacy Common Crawl row until its stored capture is recorded; NULL until a capture is (migration 033)
 
     -- retired: a copy of the bytes canonical_id serves, out of the catalog (migrations 024, 032); quarantined replaces failed once the scraper writes it
     CONSTRAINT valid_status CHECK (
@@ -378,11 +378,11 @@ BEGIN
     SELECT doc.id, ARRAY(
       SELECT c.source FROM publishing_captures c WHERE c.document_id = doc.id
       UNION
-      SELECT CASE WHEN position('/' in doc.crawl_id) > 0 THEN split_part(doc.crawl_id, '/', 1)
-                  ELSE 'commoncrawl' END
-      WHERE NOT EXISTS (
-        SELECT FROM captures s WHERE s.document_id = doc.id AND s.outcome = 'stored'
-      )
+      SELECT 'commoncrawl'
+      WHERE position('/' in doc.crawl_id) = 0
+        AND NOT EXISTS (
+          SELECT FROM captures s WHERE s.document_id = doc.id AND s.outcome = 'stored'
+        )
       ORDER BY 1
     ) AS sources
     FROM documents doc JOIN (SELECT DISTINCT unnest(ids) AS id) t ON t.id = doc.id

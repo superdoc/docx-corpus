@@ -16,18 +16,22 @@
 --                                the rule publishable_documents (025) applied
 --                                inline; that view now reads it from here.
 --   documents.publishing_sources the sorted sources of the document's
---                                publishing captures. While the document has no
---                                stored capture, which is every row the capture
---                                backfill has not reached yet, it also holds
---                                the source documents.crawl_id names: that
---                                row's own capture exists, it is only not
---                                recorded. NULL until a capture or removal of
---                                the document is written; readers then take
---                                the crawl_id source alone, which is the same
---                                answer. Drop both crawl_id fallbacks, here and
---                                in packages/shared/src/document-source.ts,
---                                once every stored document has its stored
---                                capture.
+--                                publishing captures. A legacy Common Crawl
+--                                row, whose crawl_id has no source prefix,
+--                                also gets commoncrawl while it has no stored
+--                                capture: the capture backfill has not reached
+--                                it, and the capture it will record may be
+--                                published. A row corpus run wrote never falls
+--                                back to its crawl_id source: if a run stops
+--                                after inserting the document and before
+--                                recording its capture, a rerun records only a
+--                                duplicate, and a private source such as pmc
+--                                must not appear to publish the document. NULL
+--                                until a capture or removal of the document is
+--                                written; readers then use the same rule.
+--                                Drop both fallbacks, here and in
+--                                packages/shared/src/document-source.ts, once
+--                                every stored document has its stored capture.
 --
 -- Triggers keep the column true for every writer: inserting, updating or
 -- deleting captures refreshes their documents, and inserting or deleting a URL
@@ -101,11 +105,11 @@ BEGIN
     SELECT doc.id, ARRAY(
       SELECT c.source FROM publishing_captures c WHERE c.document_id = doc.id
       UNION
-      SELECT CASE WHEN position('/' in doc.crawl_id) > 0 THEN split_part(doc.crawl_id, '/', 1)
-                  ELSE 'commoncrawl' END
-      WHERE NOT EXISTS (
-        SELECT FROM captures s WHERE s.document_id = doc.id AND s.outcome = 'stored'
-      )
+      SELECT 'commoncrawl'
+      WHERE position('/' in doc.crawl_id) = 0
+        AND NOT EXISTS (
+          SELECT FROM captures s WHERE s.document_id = doc.id AND s.outcome = 'stored'
+        )
       ORDER BY 1
     ) AS sources
     FROM documents doc JOIN (SELECT DISTINCT unnest(ids) AS id) t ON t.id = doc.id

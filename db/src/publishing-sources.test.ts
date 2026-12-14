@@ -6,7 +6,7 @@ import { runMigration } from "./run-migration";
 const url = testDatabaseUrl();
 const hex = (c: string) => c.repeat(64);
 const MIGRATION = "033_publishing_sources.sql";
-const AT_030 = `
+const BEFORE_033 = `
   DROP TRIGGER IF EXISTS refresh_inserted_capture_sources ON captures;
   DROP TRIGGER IF EXISTS refresh_updated_capture_sources ON captures;
   DROP TRIGGER IF EXISTS refresh_deleted_capture_sources ON captures;
@@ -79,7 +79,7 @@ describe.skipIf(!url)("033", () => {
     await sql`DELETE FROM removals`;
     await sql`DELETE FROM captures`;
     await sql`DELETE FROM documents`;
-    await sql.unsafe(AT_030);
+    await sql.unsafe(BEFORE_033);
   });
 
   afterAll(async () => {
@@ -94,8 +94,16 @@ describe.skipIf(!url)("033", () => {
     await capture("pmc", "a", "stored", hex("2"), false);
     await capture("zenodo", "b", "duplicate", hex("2"), true);
     await capture("zenodo", "c", "stored", hex("3"), true);
+    await document(hex("4"), "pmc/c1");
+    await capture("pmc", "d", "duplicate", hex("4"), false);
+    await capture("zenodo", "e", "duplicate", hex("4"), true);
     await migrate();
-    const expected = { [hex("1")]: null, [hex("2")]: ["zenodo"], [hex("3")]: ["zenodo"] };
+    const expected = {
+      [hex("1")]: null,
+      [hex("2")]: ["zenodo"],
+      [hex("3")]: ["zenodo"],
+      [hex("4")]: ["zenodo"],
+    };
     expect(await sources()).toEqual(expected);
     await migrate();
     expect(await sources()).toEqual(expected);
@@ -118,6 +126,14 @@ describe.skipIf(!url)("033", () => {
       expect(await sources()).toEqual({ [hex("1")]: ["commoncrawl", "zenodo"] });
       await capture("commoncrawl", "u", "stored", hex("1"), true);
       expect(await sources()).toEqual({ [hex("1")]: ["commoncrawl", "zenodo"] });
+    });
+
+    test("a source-run row whose stored capture is not recorded never falls back to its source", async () => {
+      await document(hex("4"), "pmc/c1");
+      await capture("pmc", "d", "duplicate", hex("4"), false);
+      expect(await sources()).toEqual({ [hex("4")]: [] });
+      await capture("zenodo", "e", "duplicate", hex("4"), true);
+      expect(await sources()).toEqual({ [hex("4")]: ["zenodo"] });
     });
 
     test("a URL or item removal drops its source until the removal is deleted", async () => {
@@ -153,7 +169,7 @@ describe.skipIf(!url)("033", () => {
       await sql`DELETE FROM captures WHERE item_key = 'b'`;
       expect(await sources()).toEqual({ [hex("2")]: [], [hex("3")]: ["zenodo"] });
       await sql`DELETE FROM captures WHERE item_key = 'x'`;
-      expect(await sources()).toEqual({ [hex("2")]: [], [hex("3")]: ["zenodo"] });
+      expect(await sources()).toEqual({ [hex("2")]: [], [hex("3")]: [] });
     });
   });
 });

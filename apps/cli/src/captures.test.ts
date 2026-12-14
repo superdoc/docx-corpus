@@ -242,7 +242,8 @@ const SCHEMA_SNAPSHOT = `
 `;
 
 const BACK_TO_021 = `
-  DROP TABLE captures, removed_urls;
+  DROP VIEW publishable_documents;
+  DROP TABLE captures, removals, source_collections;
   DROP INDEX idx_documents_canonical_id;
   ALTER TABLE documents DROP COLUMN quarantine_reason, DROP COLUMN canonical_id;
   ALTER TABLE documents DROP CONSTRAINT valid_status, DROP CONSTRAINT extracted_or_failed,
@@ -251,14 +252,14 @@ const BACK_TO_021 = `
 `;
 
 const DUMP = `
-  SELECT 'capture ' || array_to_string(ARRAY[crawl_id, source_url, outcome, failure_reason,
-         document_id, sha256, error_detail, attempts::text, (first_attempted_at IS NOT NULL)::text],
-         ' | ', '-') COLLATE "C" AS line
+  SELECT 'capture ' || array_to_string(ARRAY[source, collection, source_url, outcome,
+         failure_reason, document_id, sha256, error_detail, attempts::text,
+         (first_attempted_at IS NOT NULL)::text, publishable::text], ' | ', '-') COLLATE "C" AS line
   FROM captures
   UNION ALL
-  SELECT 'removed_url ' || array_to_string(ARRAY[source_url, reason,
+  SELECT 'removal ' || array_to_string(ARRAY[match, source, value, reason,
          to_char(removed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')], ' | ', '-')
-  FROM removed_urls
+  FROM removals
   UNION ALL
   SELECT 'document ' || array_to_string(ARRAY[id, status, quarantine_reason, canonical_id], ' | ', '-')
   FROM documents WHERE quarantine_reason IS NOT NULL OR canonical_id IS NOT NULL
@@ -324,6 +325,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       "022_extraction_outcome_check.sql",
       "023_failure_reasons.sql",
       "024_captures.sql",
+      "025_source_captures.sql",
     ]) {
       await runWithPsql(legacyUrl, join(repoDb, "migrations", file));
     }
@@ -381,16 +383,44 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     expect(byUrl.map((r) => r.document_id)).toEqual([FILE_B, FILE_B2]);
     const byCrawl = await db<{ document_id: string }[]>`
       SELECT document_id FROM captures
-      WHERE crawl_id = 'C1' AND url_hash = decode(md5(${u(2)}), 'hex') ORDER BY document_id
+      WHERE source = 'commoncrawl' AND collection = 'C1' AND item_key = md5(${u(2)})
+      ORDER BY document_id
     `;
     expect(byCrawl.map((r) => r.document_id)).toEqual([FILE_B, FILE_B2]);
+    expect(
+      await db`SELECT FROM captures WHERE source <> 'commoncrawl' OR item_key <> md5(source_url)`,
+    ).toHaveLength(0);
     expect(output).toContain("  1 crawl and URL pairs stored more than one file");
 
     await db`DELETE FROM captures`;
-    await db`DELETE FROM removed_urls`;
+    await db`DELETE FROM removals`;
     output = [];
     await backfill(["--apply"]);
     expect(await dump()).toBe(recorded);
+  });
+
+  test("records a removed file by its id and by the bytes served in its place", async () => {
+    const before = await dump();
+    await db`UPDATE documents SET served_sha256 = ${h(9)} WHERE id = ${REMOVED}`;
+    try {
+      await db`DELETE FROM removals`;
+      const result = await backfillCaptures(db, { apply: true, batchSize: 100, log: () => {} });
+      expect(result.comparisons.find((c) => c.name === "removed content")).toMatchObject({
+        old: 2,
+        new: 2,
+        onlyOld: 0,
+        onlyNew: 0,
+      });
+      const content = await db<{ value: string }[]>`
+        SELECT value FROM removals WHERE match = 'content' ORDER BY value
+      `;
+      expect(content.map((r) => r.value)).toEqual([REMOVED, h(9)]);
+    } finally {
+      await db`UPDATE documents SET served_sha256 = ${REMOVED} WHERE id = ${REMOVED}`;
+      await db`DELETE FROM removals`;
+      await backfill(["--apply"]);
+    }
+    expect(await dump()).toBe(before);
   });
 
   test("a second --apply writes nothing", async () => {
@@ -417,7 +447,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
   test("an --apply stopped partway and resumed with --after writes what one run writes", async () => {
     const recorded = await dump();
     await db`DELETE FROM captures`;
-    await db`DELETE FROM removed_urls`;
+    await db`DELETE FROM removals`;
     const stop = new Error("stopped");
     let cursor = "";
     await expect(

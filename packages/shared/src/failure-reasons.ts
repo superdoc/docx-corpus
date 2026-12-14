@@ -31,6 +31,9 @@ export const FAILURE_REASONS = {
   legacy_not_uploaded: reason("legacy", true),
   legacy_unclassified_valid: reason("legacy", true),
   legacy_unclassified_invalid: reason("legacy", false),
+  invalid_too_large: reason("invalid", false),
+  invalid_inflate_limit: reason("invalid", false),
+  checksum_mismatch: reason("fetch", true),
 } as const;
 
 export type FailureReason = keyof typeof FAILURE_REASONS;

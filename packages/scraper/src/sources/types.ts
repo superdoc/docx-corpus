@@ -18,13 +18,7 @@ export type SourceId = (typeof SOURCE_IDS)[number];
 export const isSourceId = (value: string): value is SourceId =>
   SOURCE_IDS.some((id) => id === value);
 
-export const CODES_AWAITING_MIGRATION = [
-  "invalid_too_large",
-  "invalid_inflate_limit",
-  "checksum_mismatch",
-] as const;
-
-export type CaptureFailure = FailureReason | (typeof CODES_AWAITING_MIGRATION)[number];
+export type CaptureFailure = FailureReason;
 
 export type ChecksumAlgorithm = "md5" | "sha1" | "sha256";
 

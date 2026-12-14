@@ -1,3 +1,4 @@
+import type { CaptureOutcome } from "@docx-corpus/scraper";
 import { INTERRUPTED_PREFIX } from "@docx-corpus/shared";
 import {
   FAILURE_REASONS,
@@ -6,14 +7,6 @@ import {
   isFailureReason,
   QUARANTINE_MESSAGES,
 } from "@docx-corpus/shared/failure-reasons";
-
-export type CaptureOutcome =
-  | "seen_url"
-  | "failed"
-  | "interrupted"
-  | "stored"
-  | "duplicate"
-  | "removed";
 
 export interface LegacyRow {
   id: string;
@@ -135,7 +128,7 @@ export function mapLegacyRow(
           return {
             ...empty,
             rowClass: "sha256 duplicate, cross-crawl",
-            capture: capture("seen_url"),
+            capture: capture("skipped"),
           };
         }
         return {
@@ -159,7 +152,7 @@ export function mapLegacyRow(
       return { ...empty, rowClass: `${prefix} removed`, capture: capture("removed", target) };
     case "duplicate":
       if (message === CROSS_CRAWL) {
-        return { ...empty, rowClass: `${prefix} cross-crawl`, capture: capture("seen_url") };
+        return { ...empty, rowClass: `${prefix} cross-crawl`, capture: capture("skipped") };
       }
       return {
         ...empty,

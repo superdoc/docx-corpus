@@ -11,9 +11,13 @@ import { type CcFetchResult, MalformedCcFetchResult } from "./commoncrawl/cc-fet
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, HttpError } from "./commoncrawl/warc";
 import type { Config } from "./config";
+import { docxOutcome, fetchDocxObject } from "./fetchers/object";
 import { createRateLimiter } from "./rate-limiter";
 import { type ProcessContext, processRecord } from "./scraper";
 import { type FetchedRecord, SourceError, type WarcSource } from "./source";
+import { createSourceContext } from "./sources/context";
+import type { DownloadLimits, FetchOutcome } from "./sources/types";
+import { buildZip, CONTENT_TYPES, docxBytes } from "./test-zip";
 
 type Outcome = Parameters<ProcessContext["db"]["recordOutcome"]>[0];
 
@@ -158,7 +162,45 @@ test.each(LEGACY)(
   },
 );
 
+const runnerContext = (limits: Partial<DownloadLimits>, body = new Uint8Array()) =>
+  createSourceContext({
+    http: async () => new Response(body),
+    env: {},
+    storage: { writeIfNotExists: async () => true },
+    limits,
+  });
+
+const INFLATING = buildZip([
+  { name: "[Content_Types].xml", data: CONTENT_TYPES },
+  { name: "word/document.xml", data: "x".repeat(100_000) },
+]);
+
+const RUNNER_PATHS: [FailureReason, () => Promise<FetchOutcome>][] = [
+  [
+    "invalid_too_large",
+    () =>
+      fetchDocxObject(RECORD.url, {}, runnerContext({ maxDownloadBytes: 10 }, new Uint8Array(50))),
+  ],
+  [
+    "invalid_inflate_limit",
+    () => docxOutcome(INFLATING, runnerContext({ maxInflatedBytes: 50_000 }), {}),
+  ],
+  [
+    "checksum_mismatch",
+    () => docxOutcome(docxBytes(), runnerContext({}), { expected: { sizeBytes: 1 } }),
+  ],
+];
+
+test.each(RUNNER_PATHS)(
+  "the source runner's fetchers report %s, retryable unless the file is invalid",
+  async (code, fetch) => {
+    const outcome = await fetch();
+    expect(outcome.kind === "docx" ? null : outcome.reason).toBe(code);
+    expect(FAILURE_REASONS[code].retryable).toBe(outcome.kind !== "invalid");
+  },
+);
+
 test("every code is tied to the path that writes it or to its old rows", () => {
-  const tied = new Set([...SCRAPER_PATHS, ...LEGACY].map(([code]) => code));
+  const tied = new Set([...SCRAPER_PATHS, ...LEGACY, ...RUNNER_PATHS].map(([code]) => code));
   expect<string[]>([...tied].sort()).toEqual(Object.keys(FAILURE_REASONS).sort());
 });

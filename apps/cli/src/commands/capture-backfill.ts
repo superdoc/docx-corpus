@@ -74,18 +74,19 @@ const NON_RETRYABLE = quoted(
 );
 
 const precedence = (row: string) => `CASE ${row}.outcome
-  WHEN 'removed' THEN 6 WHEN 'stored' THEN 5 WHEN 'duplicate' THEN 4 WHEN 'digest_match' THEN 4
+  WHEN 'removed' THEN 6 WHEN 'stored' THEN 5 WHEN 'duplicate' THEN 4
   WHEN 'interrupted' THEN 3
   WHEN 'failed' THEN CASE WHEN ${row}.failure_reason IN (${NON_RETRYABLE}) THEN 1 ELSE 2 END
   ELSE 0 END`;
 
 interface Tables {
   captures: string;
-  removedUrls: string;
+  removals: string;
 }
 
-const REAL: Tables = { captures: "captures", removedUrls: "removed_urls" };
-const SHADOW: Tables = { captures: "pg_temp.captures", removedUrls: "pg_temp.removed_urls" };
+const REAL: Tables = { captures: "captures", removals: "removals" };
+const SHADOW: Tables = { captures: "pg_temp.captures", removals: "pg_temp.removals" };
+const COMMON_CRAWL = "source = 'commoncrawl'";
 
 const writeCaptures = ({ captures }: Tables) => `
 WITH planned AS (
@@ -94,30 +95,33 @@ WITH planned AS (
   )
 ),
 candidates AS (
-  SELECT d.id AS legacy_id, d.crawl_id, d.source_url, decode(md5(d.source_url), 'hex') AS url_hash,
+  SELECT d.id AS legacy_id, 'commoncrawl' AS source, d.crawl_id AS collection,
+         md5(d.source_url) AS item_key, d.source_url,
          p.outcome, p.failure_reason, p.error_detail, p.document_id, p.sha256,
          d.original_filename, d.file_size_bytes,
-         CASE WHEN p.outcome <> 'seen_url' THEN d.discovered_at END AS first_attempted_at,
-         CASE WHEN p.outcome <> 'seen_url'
+         CASE WHEN p.outcome <> 'skipped' THEN d.discovered_at END AS first_attempted_at,
+         CASE WHEN p.outcome <> 'skipped'
               THEN GREATEST(d.discovered_at, d.downloaded_at, d.uploaded_at) END AS last_attempted_at,
-         CASE WHEN p.outcome = 'seen_url' THEN 0 ELSE 1 END AS attempts,
+         CASE WHEN p.outcome = 'skipped' THEN 0 ELSE 1 END AS attempts,
          ${precedence("p")} AS precedence
   FROM planned p JOIN documents d ON d.id = p.legacy_id
 ),
 winners AS (
-  SELECT DISTINCT ON (crawl_id, url_hash, document_id) *
+  SELECT DISTINCT ON (collection, item_key, document_id) *
   FROM candidates
-  ORDER BY crawl_id, url_hash, document_id, precedence DESC, first_attempted_at NULLS LAST, legacy_id
+  ORDER BY collection, item_key, document_id, precedence DESC, first_attempted_at NULLS LAST, legacy_id
 ),
 written AS (
   INSERT INTO ${captures} AS existing (
-    crawl_id, source_url, outcome, failure_reason, error_detail, document_id, sha256,
-    original_filename, file_size_bytes, first_attempted_at, last_attempted_at, attempts
+    source, collection, item_key, source_url, outcome, failure_reason, error_detail,
+    document_id, sha256, original_filename, file_size_bytes, publishable,
+    first_attempted_at, last_attempted_at, attempts
   )
-  SELECT crawl_id, source_url, outcome, failure_reason, error_detail, document_id, sha256,
-         original_filename, file_size_bytes, first_attempted_at, last_attempted_at, attempts
+  SELECT source, collection, item_key, source_url, outcome, failure_reason, error_detail,
+         document_id, sha256, original_filename, file_size_bytes, true,
+         first_attempted_at, last_attempted_at, attempts
   FROM winners
-  ON CONFLICT (crawl_id, url_hash, document_id) DO UPDATE SET
+  ON CONFLICT (source, collection, item_key, document_id) DO UPDATE SET
     outcome = EXCLUDED.outcome, failure_reason = EXCLUDED.failure_reason,
     error_detail = EXCLUDED.error_detail, sha256 = EXCLUDED.sha256,
     original_filename = EXCLUDED.original_filename, file_size_bytes = EXCLUDED.file_size_bytes,
@@ -127,11 +131,11 @@ written AS (
      OR (${precedence("EXCLUDED")} = ${precedence("existing")}
          AND COALESCE(EXCLUDED.first_attempted_at, 'infinity')
              < COALESCE(existing.first_attempted_at, 'infinity'))
-  RETURNING crawl_id, url_hash, document_id, xmax = 0 AS inserted
+  RETURNING collection, item_key, document_id, xmax = 0 AS inserted
 ),
 kept AS (
   SELECT w.legacy_id FROM winners w
-  JOIN written x ON x.crawl_id = w.crawl_id AND x.url_hash = w.url_hash
+  JOIN written x ON x.collection = w.collection AND x.item_key = w.item_key
                 AND x.document_id IS NOT DISTINCT FROM w.document_id
 )
 SELECT (SELECT count(*) FROM written WHERE inserted)::int AS inserted,
@@ -143,13 +147,24 @@ SELECT (SELECT count(*) FROM written WHERE inserted)::int AS inserted,
         ) m) AS merged
 `;
 
-const writeRemovedUrls = ({ removedUrls }: Tables) => `
-INSERT INTO ${removedUrls} AS existing (source_url, reason, removed_at)
-SELECT DISTINCT ON (source_url) source_url, removal_reason, removed_at
-FROM documents
-WHERE id > $1 AND id <= $2 AND status = 'removed'
-ORDER BY source_url, removed_at, id
-ON CONFLICT (source_url) DO UPDATE SET reason = EXCLUDED.reason, removed_at = EXCLUDED.removed_at
+const writeRemovals = ({ removals }: Tables) => `
+WITH removed AS (
+  SELECT id, source_url, served_sha256, removal_reason, removed_at FROM documents
+  WHERE id > $1 AND id <= $2 AND status = 'removed'
+)
+INSERT INTO ${removals} AS existing (match, value, reason, removed_at)
+SELECT DISTINCT ON (match, value) match, value, removal_reason, removed_at
+FROM (
+  SELECT 'url' AS match, source_url AS value, removal_reason, removed_at, id FROM removed
+  UNION ALL
+  SELECT 'content', id, removal_reason, removed_at, id FROM removed WHERE id ~ '^[0-9a-f]{64}$'
+  UNION ALL
+  SELECT 'content', served_sha256, removal_reason, removed_at, id FROM removed
+  WHERE served_sha256 IS NOT NULL
+) named
+ORDER BY match, value, removed_at, id
+ON CONFLICT (match, source, value) DO UPDATE SET
+  reason = EXCLUDED.reason, removed_at = EXCLUDED.removed_at
 WHERE EXCLUDED.removed_at < existing.removed_at
 `;
 
@@ -165,7 +180,7 @@ FROM jsonb_to_recordset($1::text::jsonb) AS v(id text, value text)
 WHERE d.id = v.id AND d.canonical_id IS DISTINCT FROM v.value
 `;
 
-const SETTLED_OUTCOMES = "('stored', 'duplicate', 'digest_match', 'removed')";
+const SETTLED_OUTCOMES = "('stored', 'duplicate', 'removed')";
 
 const LEGACY_SETTLED = `(
   status IN ('uploaded', 'removed')
@@ -182,6 +197,7 @@ export const SET_COMPARISONS = [
       ))`,
     captures: ({ captures }: Tables) => `SELECT encode(url_hash, 'hex') AS k, min(source_url) AS url
       FROM ${captures}
+      WHERE ${COMMON_CRAWL}
       GROUP BY url_hash
       HAVING bool_or(outcome IN ${SETTLED_OUTCOMES})
           OR (bool_or(outcome = 'failed') AND NOT bool_or(outcome = 'interrupted'))`,
@@ -191,6 +207,7 @@ export const SET_COMPARISONS = [
     legacy: `SELECT md5(source_url) AS k, source_url AS url FROM documents WHERE ${LEGACY_SETTLED}`,
     captures: ({ captures }: Tables) => `SELECT encode(url_hash, 'hex') AS k, min(source_url) AS url
       FROM ${captures}
+      WHERE ${COMMON_CRAWL}
       GROUP BY url_hash
       HAVING bool_or(outcome IN ${SETTLED_OUTCOMES})`,
   },
@@ -206,6 +223,7 @@ export const SET_COMPARISONS = [
       captures,
     }: Tables) => `SELECT encode(c.url_hash, 'hex') AS k, min(c.source_url) AS url
       FROM ${captures} c LEFT JOIN failure_reasons r ON r.code = c.failure_reason
+      WHERE c.${COMMON_CRAWL}
       GROUP BY c.url_hash
       HAVING NOT bool_or(c.outcome IN ${SETTLED_OUTCOMES})
          AND bool_or(c.outcome IN ('failed', 'interrupted'))
@@ -214,16 +232,27 @@ export const SET_COMPARISONS = [
   {
     name: "removed URLs",
     legacy: `SELECT source_url AS k, source_url AS url FROM documents WHERE status = 'removed'`,
-    captures: ({ removedUrls }: Tables) =>
-      `SELECT source_url AS k, source_url AS url FROM ${removedUrls}`,
+    captures: ({ removals }: Tables) =>
+      `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'url'`,
+  },
+  {
+    name: "removed content",
+    legacy: `SELECT id AS k, id AS url FROM documents
+      WHERE status = 'removed' AND id ~ '^[0-9a-f]{64}$'
+      UNION ALL
+      SELECT served_sha256, served_sha256 FROM documents
+      WHERE status = 'removed' AND served_sha256 IS NOT NULL`,
+    captures: ({ removals }: Tables) =>
+      `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'content'`,
   },
   {
     name: "crawl and URL pairs",
     legacy: `SELECT crawl_id || ' ' || source_url AS k, crawl_id || ' ' || source_url AS url
       FROM documents`,
-    captures: ({ captures }: Tables) => `SELECT crawl_id || ' ' || source_url AS k,
-      crawl_id || ' ' || source_url AS url
-      FROM ${captures}`,
+    captures: ({ captures }: Tables) => `SELECT collection || ' ' || source_url AS k,
+      collection || ' ' || source_url AS url
+      FROM ${captures}
+      WHERE ${COMMON_CRAWL}`,
   },
 ];
 
@@ -272,8 +301,9 @@ SELECT (SELECT count(*) FROM unlinked)::int AS count,
 
 const sharedKeys = ({ captures }: Tables) => `
 WITH shared AS (
-  SELECT crawl_id || ' ' || min(source_url) AS key FROM ${captures}
-  GROUP BY crawl_id, url_hash
+  SELECT collection || ' ' || min(source_url) AS key FROM ${captures}
+  WHERE ${COMMON_CRAWL}
+  GROUP BY collection, item_key
   HAVING count(*) FILTER (WHERE outcome = 'stored') > 1
 )
 SELECT (SELECT count(*) FROM shared)::int AS count,
@@ -323,11 +353,7 @@ function tally(result: BackfillResult, row: LegacyRow, mapping: LegacyMapping) {
     result.unexpected.count++;
     if (result.unexpected.sample.length < SAMPLE) result.unexpected.sample.push(row.id);
   }
-  if (
-    mapping.named &&
-    mapping.named.state !== "stored" &&
-    mapping.capture?.outcome !== "seen_url"
-  ) {
+  if (mapping.named && mapping.named.state !== "stored" && mapping.capture?.outcome !== "skipped") {
     const named = result.named[mapping.named.state];
     named.count++;
     if (named.sample.length < SAMPLE) named.sample.push(`${row.id} -> ${mapping.named.id}`);
@@ -383,7 +409,7 @@ async function writeBatch(
     result.inserted += written.inserted;
     result.replaced += written.replaced;
     for (const [outcome, n] of countsOf(written.merged)) bump(result.merged, outcome, n);
-    await tx.unsafe(writeRemovedUrls(tables), [range.after, range.last]);
+    await tx.unsafe(writeRemovals(tables), [range.after, range.last]);
     if (!apply) return;
     if (quarantine.length > 0) {
       await tx.unsafe(WRITE_QUARANTINE_REASONS, [JSON.stringify(quarantine)]);
@@ -443,7 +469,7 @@ function emptyResult(): BackfillResult {
 
 async function shadowTables(sql: SQL) {
   await sql.unsafe(`CREATE TEMP TABLE captures (LIKE ${REAL.captures} INCLUDING ALL)`);
-  await sql.unsafe(`CREATE TEMP TABLE removed_urls (LIKE ${REAL.removedUrls} INCLUDING ALL)`);
+  await sql.unsafe(`CREATE TEMP TABLE removals (LIKE ${REAL.removals} INCLUDING ALL)`);
 }
 
 export async function backfillCaptures(

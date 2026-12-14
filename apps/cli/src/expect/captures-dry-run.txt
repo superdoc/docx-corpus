@@ -48,5 +48,6 @@ Before and after
   processed URLs with --retry-failed             11        11        equal
   permanently failed URLs with --retry-failed    2         2         equal
   removed URLs                                   3         3         equal
+  removed content                                1         1         equal
   crawl and URL pairs                            22        22        equal
   documents with a file but no capture: 0

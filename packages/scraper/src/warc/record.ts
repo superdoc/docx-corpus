@@ -129,35 +129,55 @@ function decodeHttpBody(
 }
 
 const MAX_CHUNK_LINE = 1024;
+const MAX_CHUNK_SIZE_DIGITS = 13;
 
 function dechunk(body: Uint8Array): Uint8Array | null {
-  const chunks: Uint8Array[] = [];
+  const out = new Uint8Array(body.length);
+  let written = 0;
   let at = 0;
+  const arrived = () => out.slice(0, written);
   for (;;) {
-    const lineEnd = findPattern(body.subarray(at), [13, 10]);
-    if (lineEnd === -1 || lineEnd > MAX_CHUNK_LINE) return null;
-    const sizeField = String.fromCharCode(...body.subarray(at, at + lineEnd))
-      .split(";")[0]
-      ?.trim();
-    if (!sizeField || !/^[0-9a-f]+$/i.test(sizeField)) return null;
-    const size = parseInt(sizeField, 16);
-    const start = at + lineEnd + 2;
-    if (size === 0) break;
-    if (start + size > body.length) return null;
-    chunks.push(body.subarray(start, start + size));
-    at = start + size + 2;
+    const lineEnd = findCrlf(body, at, at + MAX_CHUNK_LINE);
+    if (lineEnd === -1) return at > 0 && body.length - at < MAX_CHUNK_LINE ? arrived() : null;
+    const size = chunkSize(body, at, lineEnd);
+    if (size === null) return null;
+    const start = lineEnd + 2;
+    if (size === 0) return arrived();
+    const end = Math.min(start + size, body.length);
+    out.set(body.subarray(start, end), written);
+    written += end - start;
+    if (end + 2 > body.length) return arrived();
+    if (body[end] !== 13 || body[end + 1] !== 10) return null;
+    at = end + 2;
   }
-  return bytes(chunks);
 }
 
-function bytes(parts: Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
+function findCrlf(data: Uint8Array, from: number, to: number): number {
+  const last = Math.min(to, data.length - 1);
+  for (let i = from; i < last; i++) {
+    if (data[i] === 13 && data[i + 1] === 10) return i;
   }
-  return joined;
+  return -1;
+}
+
+function chunkSize(line: Uint8Array, from: number, to: number): number | null {
+  let at = from;
+  let size = 0;
+  for (; at < to; at++) {
+    const digit = hexDigit(line[at]);
+    if (digit === -1) break;
+    size = size * 16 + digit;
+  }
+  if (at === from || at - from > MAX_CHUNK_SIZE_DIGITS) return null;
+  while (at < to && (line[at] === 32 || line[at] === 9)) at++;
+  return at === to || line[at] === 59 ? size : null;
+}
+
+function hexDigit(byte: number | undefined): number {
+  if (byte === undefined) return -1;
+  if (byte >= 48 && byte <= 57) return byte - 48;
+  const lower = byte | 32;
+  return lower >= 97 && lower <= 102 ? lower - 87 : -1;
 }
 
 function decodeHttpHeaders(data: Uint8Array): string {

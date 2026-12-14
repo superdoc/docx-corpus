@@ -215,6 +215,24 @@ describe("parseWarcRecord HTTP body encodings", () => {
     expect(parseWarcRecord(record).content).toEqual(docx);
   });
 
+  test("joins many small chunks and returns the chunks that arrived when the body ends early", () => {
+    const tiny = bytes(
+      ...Array.from(docx, (byte) => bytes("1\r\n", new Uint8Array([byte]), "\r\n")),
+    );
+    const header = "HTTP/1.1 200 OK\r\ntransfer-encoding: Chunked\r\n\r\n";
+    expect(parseWarcRecord(warcRecord(header, bytes(tiny, "0\r\n\r\n"))).content).toEqual(docx);
+    expect(parseWarcRecord(warcRecord(header, tiny)).content).toEqual(docx);
+    expect(parseWarcRecord(warcRecord(header, chunked(docx).subarray(0, 23))).content).toEqual(
+      docx.subarray(0, 8),
+    );
+  });
+
+  test("keeps a chunked body whose framing is broken", () => {
+    const body = bytes("5\r\nPK\x03\x04 XX", "the rest\r\n0\r\n\r\n");
+    const record = warcRecord("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", body);
+    expect(parseWarcRecord(record).content).toEqual(body);
+  });
+
   test("keeps a gzip body that inflates past the limit", () => {
     const zipped = new Uint8Array(gzipSync(new Uint8Array(1000)));
     const record = warcRecord("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n", zipped);

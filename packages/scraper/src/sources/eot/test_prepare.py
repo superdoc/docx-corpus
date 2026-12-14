@@ -53,6 +53,34 @@ class CandidateRuleTests(unittest.TestCase):
         self.assertFalse(prepare.is_docx_capture(200, "text/html", "text/html"))
 
 
+try:
+    import pyarrow as pa
+except ImportError:
+    pa = None
+
+
+@unittest.skipIf(pa is None, "needs pyarrow: uv run --with pyarrow python -I <this file>")
+class CandidateMaskTests(unittest.TestCase):
+    def test_keeps_a_match_in_either_column_when_the_other_is_missing(self):
+        assert pa is not None
+        rows = [
+            (200, DOCX, None, True),
+            (200, None, DOCX, True),
+            (200, None, prepare.TIKA_OOXML, True),
+            (200, "text/html", None, False),
+            (None, DOCX, DOCX, False),
+            (404, DOCX, None, False),
+            (200, None, None, False),
+        ]
+        status, mime, detected, wanted = zip(*rows, strict=True)
+        mask = prepare.candidate_mask(
+            pa.array(status, pa.int16()),
+            pa.array(mime, pa.string()),
+            pa.array(detected, pa.string()),
+        )
+        self.assertEqual(mask.to_pylist(), list(wanted))
+
+
 class RecordTests(unittest.TestCase):
     def test_writes_a_common_crawl_cdx_record(self):
         record = prepare.cdx_record(row())

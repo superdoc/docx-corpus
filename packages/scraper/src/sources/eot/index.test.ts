@@ -323,11 +323,13 @@ describe("the End of Term adapter", () => {
     expect(isExcluded("https://ftp.ncbi.nlm.nih.gov/pub/pmc/a.docx")).toBe(true);
     expect(isExcluded("https://ftp.ncbi.nlm.nih.gov/pub/other/a.docx")).toBe(false);
     expect(isExcluded("https://www.ncbi.nlm.nih.gov/pmcid/a.docx")).toBe(false);
+    expect(isExcluded("https://pmc.ncbi.nlm.nih.gov./articles/PMC1/bin/a.docx")).toBe(true);
+    expect(isExcluded("https://www.ncbi.nlm.nih.gov./pmc/articles/PMC1/bin/a.docx")).toBe(true);
     expect(isExcluded("not a url")).toBe(false);
   });
 
   test("publishes federal captures and stores the rest unpublished", async () => {
-    const adapter = adapterOver(shardFiles(SHARDS));
+    const adapter = adapterOver(shardFiles(SHARDS), { concurrency: 1 });
     const store = memoryCaptureStore();
     const [run] = await runSource(defineSource(adapter), {
       store,

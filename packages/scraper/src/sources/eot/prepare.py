@@ -139,6 +139,16 @@ def index_files(s3: Any, crawl: str) -> list[str]:
     return sorted(i.path for i in infos if i.path.endswith(".parquet"))
 
 
+def candidate_mask(status: Any, mime: Any, detected: Any) -> Any:
+    import pyarrow.compute as pc
+
+    docx_like = pc.or_kleene(
+        pc.or_kleene(pc.equal(mime, DOCX), pc.equal(detected, DOCX)),
+        pc.equal(detected, TIKA_OOXML),
+    )
+    return pc.fill_null(pc.and_kleene(pc.equal(status, 200), docx_like), False)
+
+
 def stage_file(s3: Any, path: str, staging: Path, row_groups: int | None) -> dict[str, int]:
     import pyarrow as pa
     import pyarrow.compute as pc
@@ -159,12 +169,9 @@ def stage_file(s3: Any, path: str, staging: Path, row_groups: int | None) -> dic
             stats["row_groups"] += 1
             masks = parquet.read_row_group(group, columns=MASK_COLUMNS)
             stats["scanned_rows"] += masks.num_rows
-            mime, detected = masks["content_mime_type"], masks["content_mime_detected"]
-            docx_like = pc.or_(
-                pc.or_(pc.equal(mime, DOCX), pc.equal(detected, DOCX)),
-                pc.equal(detected, TIKA_OOXML),
+            maybe = candidate_mask(
+                masks["fetch_status"], masks["content_mime_type"], masks["content_mime_detected"]
             )
-            maybe = pc.fill_null(pc.and_(pc.equal(masks["fetch_status"], 200), docx_like), False)
             if not pc.any(maybe).as_py():
                 continue
             stats["read_row_groups"] += 1
@@ -261,6 +268,7 @@ def r2_client() -> tuple[Any, str]:
 def upload(shards: Path, crawl: str, names: list[str]) -> None:
     client, bucket = r2_client()
     prefix = f"{SHARD_PREFIX}{crawl}/"
+    client.delete_object(Bucket=bucket, Key=prefix + MANIFEST)
     for name in [*names, MANIFEST]:
         client.put_object(Bucket=bucket, Key=prefix + name, Body=(shards / name).read_bytes())
         log(f"uploaded {prefix}{name}")
@@ -302,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         staged = list(pool.map(stage, files))
 
+    (shards / MANIFEST).unlink(missing_ok=True)
     names = write_shards(staging, shards, args.shard_rows)
     manifest = {
         "crawl": args.crawl,

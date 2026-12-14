@@ -10,6 +10,7 @@ import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { publicUrl } from "@docx-corpus/shared/storage/keys";
 
 const URL_A = "https://a.example/1.docx";
 const URL_B = "https://b.example/1.docx";
@@ -24,6 +25,7 @@ function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
         calls.push(`mark ${ids.join(",")} (${reason})`);
         return ids.length;
       },
+      getRemovedFileIds: async () => ["gone"],
       close: async () => {
         calls.push("close");
       },
@@ -145,6 +147,39 @@ describe("corpus takedown", () => {
       ),
     ).rejects.toThrow("no document matches https://typo.example/");
     expect(calls).toEqual(["close"]);
+  });
+
+  test("--sweep by default lists the files of removed documents and deletes nothing", async () => {
+    const { deps, calls, output } = fakeDeps(plan, { r2: false });
+    await runTakedown(["--sweep"], deps);
+    expect(calls).toEqual(["close"]);
+    for (const key of ["documents/gone.docx", "extracted/gone.txt", "extracted/gone.json"]) {
+      expect(output).toContain(`  ${key}`);
+    }
+  });
+
+  test("--sweep --delete deletes the files of removed documents and changes no rows", async () => {
+    const { deps, calls, output } = fakeDeps(plan);
+    await runTakedown(["--sweep", "--delete"], deps);
+    expect(calls).toEqual([
+      "delete documents/gone.docx",
+      "delete extracted/gone.txt",
+      "delete extracted/gone.json",
+      "close",
+    ]);
+    expect(output.slice(output.indexOf("Purge these URLs from the CDN cache:") + 1)).toEqual(
+      ["documents/gone.docx", "extracted/gone.txt", "extracted/gone.json"].map(
+        (key) => `  ${publicUrl(key)}`,
+      ),
+    );
+  });
+
+  test("--sweep takes no target", async () => {
+    const { deps, calls } = fakeDeps(plan);
+    await expect(runTakedown(["--sweep", "--id", "raw", "--delete"], deps)).rejects.toThrow(
+      "--sweep takes no --id",
+    );
+    expect(calls).toEqual([]);
   });
 
   test("needs a target and a short reason", async () => {
@@ -292,6 +327,28 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(ids(byUrl)).toEqual([CLEAN, "dup-copy", "raw"]);
     expect(byUrl.fileIds).toEqual([CLEAN, "raw"]);
     expect(await db.getTakedownPlan({ ids: [CLEAN], urls: [] })).toEqual(byUrl);
+  });
+
+  test("getRemovedFileIds lists every removed document", async () => {
+    expect(await db.getRemovedFileIds()).toEqual([]);
+    await db.markRemoved(
+      ids(await db.getTakedownPlan({ ids: ["raw"], urls: [] })),
+      "Owner request",
+    );
+    expect(await db.getRemovedFileIds()).toEqual(sameFile);
+  });
+
+  test("getRemovedFileIds includes the corrected bytes of a removed document", async () => {
+    await sql`DELETE FROM documents WHERE id = ${CLEAN}`;
+    const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
+    expect(p.fileIds).toContain(CLEAN);
+    await db.markRemoved(ids(p), "Owner request");
+    expect(await db.getRemovedFileIds()).toContain(CLEAN);
+  });
+
+  test("getRemovedFileIds leaves out bytes an uploaded document still serves", async () => {
+    await db.markRemoved(["raw"], "Owner request");
+    expect(await db.getRemovedFileIds()).toEqual(["raw"]);
   });
 
   test("names nothing for an unknown id or URL", async () => {

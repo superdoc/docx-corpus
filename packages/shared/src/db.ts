@@ -167,8 +167,12 @@ export interface DbClient {
 
   getTakedownPlan(target: { ids: string[]; urls: string[] }): Promise<TakedownPlan>;
   markRemoved(ids: string[], reason: string): Promise<number>;
+  getRemovedFileIds(): Promise<string[]>;
 
-  recordExtraction(extraction: SuccessfulExtraction): Promise<void>;
+  recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
+  checkExtraction(
+    extraction: Pick<SuccessfulExtraction, "document_id" | "extractor" | "extracted_at">,
+  ): Promise<"recorded" | "uploaded" | "gone">;
   recordExtractionError(failure: FailedExtraction): Promise<void>;
   countExtractionTargets(target: ExtractionTarget): Promise<number>;
   getExtractionTargets(
@@ -496,10 +500,30 @@ export async function createDb(
       });
     },
 
+    async getRemovedFileIds() {
+      const removed = rows(
+        "getRemovedFileIds",
+        { id: text },
+        await sql`
+          SELECT id FROM (
+            SELECT id FROM documents WHERE status = 'removed'
+            UNION
+            SELECT served_sha256 FROM documents WHERE status = 'removed' AND served_sha256 IS NOT NULL
+          ) removed
+          WHERE NOT EXISTS (
+            SELECT 1 FROM documents d
+            WHERE d.status = 'uploaded' AND (d.id = removed.id OR d.served_sha256 = removed.id)
+          )
+          ORDER BY id
+        `,
+      );
+      return removed.map((r) => r.id);
+    },
+
     async recordExtraction(e) {
       const f = e.facets;
-      await sql.begin(async (tx) => {
-        if (!(await lockUploadedDocument(tx, e.document_id))) return;
+      return sql.begin(async (tx) => {
+        if (!(await lockUploadedDocument(tx, e.document_id))) return false;
         await tx`
           INSERT INTO extractions (
             document_id, extractor, status, error, extracted_at,
@@ -546,6 +570,29 @@ export async function createDb(
             extraction_error = NULL
           WHERE id = ${e.document_id}
         `;
+        return true;
+      });
+    },
+
+    async checkExtraction(e) {
+      return sql.begin(async (tx) => {
+        await tx`SET LOCAL lock_timeout = '10s'`;
+        const [doc] = rows(
+          "checkExtraction document",
+          { status: nullable(oneOf(DOCUMENT_STATUSES)) },
+          await tx`SELECT status FROM documents WHERE id = ${e.document_id} FOR SHARE`,
+        );
+        if (doc?.status !== "uploaded") return "gone";
+        const found = rows(
+          "checkExtraction extraction",
+          {},
+          await tx`
+            SELECT 1 FROM extractions
+            WHERE document_id = ${e.document_id} AND status = 'ok'
+              AND extractor = ${e.extractor} AND extracted_at = ${e.extracted_at}
+          `,
+        );
+        return found.length > 0 ? "recorded" : "uploaded";
       });
     },
 

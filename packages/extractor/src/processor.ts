@@ -8,6 +8,7 @@ import {
   type ExtractionTarget,
   formatProgress,
   type Storage,
+  type SuccessfulExtraction,
   writeErrorLine,
   writeLine,
   writeMultiLineProgress,
@@ -35,6 +36,7 @@ export type ExtractDb = Pick<
   | "countExtractionTargets"
   | "getExtractionTargets"
   | "recordExtraction"
+  | "checkExtraction"
   | "recordExtractionError"
 >;
 
@@ -399,13 +401,8 @@ async function processBatch(
         throw new Error(`${result.extractor} answered for ${worker.extractor}`);
       }
 
-      guard();
-      await storage.write(extractedTextKey(doc.id), result.text);
-      guard();
-      await storage.write(extractedJsonKey(doc.id), JSON.stringify(result.extraction));
-      guard();
       const detected = result.language && result.language !== UNKNOWN_LANGUAGE;
-      await db.recordExtraction({
+      const extraction: SuccessfulExtraction = {
         document_id: doc.id,
         extractor: worker.extractor,
         extracted_at: new Date().toISOString(),
@@ -419,7 +416,37 @@ async function processBatch(
         language_confidence: detected ? result.languageConfidence : null,
         facets: facetColumns(result),
         doc_props: result.docProps,
-      });
+      };
+      const textKey = extractedTextKey(doc.id);
+      const jsonKey = extractedJsonKey(doc.id);
+      const unpublish = async () => {
+        const deleted = await Promise.allSettled([
+          storage.delete(textKey),
+          storage.delete(jsonKey),
+        ]);
+        for (const outcome of deleted) {
+          if (outcome.status === "rejected") throw outcome.reason;
+        }
+      };
+      const publish = async (): Promise<boolean> => {
+        try {
+          await storage.write(textKey, result.text);
+          guard();
+          await storage.write(jsonKey, JSON.stringify(result.extraction));
+          guard();
+          if (await db.recordExtraction(extraction)) return true;
+        } catch (err) {
+          const state = await db.checkExtraction(extraction).catch(() => "gone");
+          if (state === "recorded") return true;
+          if (state === "gone") await unpublish();
+          throw err;
+        }
+        await unpublish();
+        return false;
+      };
+
+      guard();
+      if (!(await publish())) throw new Error("Document is no longer uploaded");
       return result.wordCount;
     } finally {
       await rm(tempFile, { force: true });

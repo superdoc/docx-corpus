@@ -105,7 +105,7 @@ describe.skipIf(!url)("extractions", () => {
   };
 
   test("a successful extraction is recorded and copied to documents", async () => {
-    await db.recordExtraction(success("docxir/1.0.0", 3));
+    expect(await db.recordExtraction(success("docxir/1.0.0", 3))).toBe(true);
 
     expect(await extraction()).toEqual([
       {
@@ -271,7 +271,7 @@ describe.skipIf(!url)("extractions", () => {
   test("a document no longer uploaded, such as one taken down mid-run, is not written", async () => {
     await sql`UPDATE documents SET status = 'removed', removed_at = now(), removal_reason = 'Owner request' WHERE id = 'doc'`;
 
-    await db.recordExtraction(success("docxir/1.0.0", 3));
+    expect(await db.recordExtraction(success("docxir/1.0.0", 3))).toBe(false);
     await db.recordExtractionError(failure("docxir/1.0.0", "boom"));
 
     expect(await extraction()).toEqual([]);
@@ -281,6 +281,53 @@ describe.skipIf(!url)("extractions", () => {
       language: null,
       extraction_error: null,
     });
+  });
+
+  test("checkExtraction finds this attempt's record, or says whether the document is still uploaded", async () => {
+    const attempt = success("docxir/1.1.0", 4);
+    expect(await db.checkExtraction(attempt)).toBe("uploaded");
+
+    await db.recordExtraction(attempt);
+    expect(await db.checkExtraction(attempt)).toBe("recorded");
+    expect(await db.checkExtraction({ ...attempt, extractor: "docxir/1.0.0" })).toBe("uploaded");
+    expect(await db.checkExtraction({ ...attempt, extracted_at: "2026-12-03T00:00:00Z" })).toBe(
+      "uploaded",
+    );
+
+    await db.recordExtractionError(failure("docxir/1.1.0", "boom"));
+    expect(await db.checkExtraction(attempt)).toBe("uploaded");
+
+    await db.recordExtraction(attempt);
+    await db.markRemoved(["doc"], "Owner request");
+    expect(await db.checkExtraction(attempt)).toBe("gone");
+    expect(await db.checkExtraction({ ...attempt, document_id: "missing" })).toBe("gone");
+  });
+
+  test("checkExtraction waits for a record still committing and finds it", async () => {
+    await db.recordExtraction(success("docxir/1.1.0", 4));
+    const attempt = { ...success("docxir/1.1.0", 4), extracted_at: "2026-12-03T00:00:00Z" };
+    let locked = () => {};
+    const lockTaken = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    let commit = () => {};
+    const committing = new Promise<void>((resolve) => {
+      commit = resolve;
+    });
+    const recording = sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM documents WHERE id = 'doc' FOR NO KEY UPDATE`;
+      await tx`UPDATE extractions SET extracted_at = ${attempt.extracted_at} WHERE document_id = 'doc'`;
+      locked();
+      await committing;
+    });
+    await lockTaken;
+
+    const check = db.checkExtraction(attempt);
+    await Bun.sleep(100);
+    commit();
+    await recording;
+
+    expect(await check).toBe("recorded");
   });
 
   test("deleting a document deletes its extraction", async () => {

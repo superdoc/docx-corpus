@@ -57,7 +57,12 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
     recordExtraction: async (data) => {
       extractions.push(data);
       rows.set(data.document_id, { extracted: true, error: null });
+      return true;
     },
+    checkExtraction: async ({ document_id, extracted_at }) =>
+      extractions.some((e) => e.document_id === document_id && e.extracted_at === extracted_at)
+        ? "recorded"
+        : "uploaded",
     recordExtractionError: async (failure) => {
       failures.push(failure);
       rows.set(failure.document_id, { extracted: false, error: failure.error });
@@ -73,7 +78,9 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
       files.set(key, content);
     },
     writeIfNotExists: async () => true,
-    delete: async () => {},
+    delete: async (key) => {
+      files.delete(key);
+    },
   };
   const outputs = (id: string) =>
     [`extracted/${id}.txt`, `extracted/${id}.json`].filter((key) => files.has(key));
@@ -242,6 +249,109 @@ describe("extraction", () => {
       { extractor: "fake/1", error: "fake/2 answered for fake/1" },
     ]);
     expect(c.extractions).toEqual([]);
+    expect(c.outputs("a")).toEqual([]);
+  });
+});
+
+describe("publication", () => {
+  const instant: WorkerFactory = async () => ({
+    extractor: "fake/1",
+    extract: async () => ok,
+    stop: async () => {},
+  });
+
+  test("a document no longer uploaded when it is recorded has its files deleted and is not counted extracted", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.recordExtraction = async () => false;
+
+    await run(c, { startWorker: instant });
+
+    expect(c.outputs("a")).toEqual([]);
+    expect(c.failures.map((f) => f.error)).toEqual(["Document is no longer uploaded"]);
+  });
+
+  test("a text delete that fails still deletes the JSON and fails the document", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.recordExtraction = async () => false;
+    const remove = c.storage.delete;
+    c.storage.delete = async (key) => {
+      if (key.endsWith(".txt")) throw new Error("delete failed");
+      return remove(key);
+    };
+
+    await run(c, { startWorker: instant });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt"]);
+    expect(c.failures.map((f) => f.error)).toEqual(["delete failed"]);
+  });
+
+  const failingJson = (c: ReturnType<typeof corpus>) => {
+    const write = c.storage.write;
+    c.storage.write = async (key, content) => {
+      if (key.endsWith(".json")) throw new Error("upload failed");
+      return write(key, content);
+    };
+  };
+
+  test("a JSON write that fails for a document still uploaded keeps the text", async () => {
+    const c = corpus({ a: "ok" });
+    failingJson(c);
+
+    await run(c, { startWorker: instant });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt"]);
+    expect(c.extractions).toEqual([]);
+  });
+
+  test("a JSON write that fails for a document taken down meanwhile deletes the text", async () => {
+    const c = corpus({ a: "ok" });
+    failingJson(c);
+    c.db.checkExtraction = async () => "gone";
+
+    await run(c, { startWorker: instant });
+
+    expect(c.outputs("a")).toEqual([]);
+  });
+
+  test("a record that fails for a document still uploaded keeps the files", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.recordExtraction = async () => {
+      throw new Error("connection lost");
+    };
+
+    await run(c, { startWorker: instant });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+  });
+
+  test("a record that committed but lost its reply keeps the files and counts as extracted", async () => {
+    const c = corpus({ a: "ok" });
+    const recordExtraction = c.db.recordExtraction;
+    c.db.recordExtraction = async (data) => {
+      await recordExtraction(data);
+      throw new Error("connection lost");
+    };
+
+    await run(c, { startWorker: instant });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+    expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
+    expect(c.failures).toEqual([]);
+  });
+
+  test("a failed record whose check also fails deletes the files", async () => {
+    const c = corpus({ a: "ok" });
+    const recordExtraction = c.db.recordExtraction;
+    c.db.recordExtraction = async (data) => {
+      await recordExtraction(data);
+      throw new Error("connection lost");
+    };
+    c.db.checkExtraction = async () => {
+      throw new Error("connection lost");
+    };
+
+    await run(c, { startWorker: instant });
+
     expect(c.outputs("a")).toEqual([]);
   });
 });

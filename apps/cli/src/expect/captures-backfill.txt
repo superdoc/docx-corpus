@@ -1,7 +1,7 @@
 capture commoncrawl | C1 | https://u1.example/file.docx | stored | - | 0000000000000000000000000000000000000000000000000000000000000001 | 0000000000000000000000000000000000000000000000000000000000000001 | - | 1 | true | true
 capture commoncrawl | C1 | https://u11.example/file.docx | failed | warc_forbidden | - | - | WARC fetch HTTP 403 | 1 | true | true
 capture commoncrawl | C1 | https://u12.example/file.docx | failed | invalid_too_small | - | - | File too small to be valid docx | 1 | true | true
-capture commoncrawl | C1 | https://u13.example/file.docx | interrupted | store_failed | - | - | R2 upload failed: socket hang up | 1 | true | true
+capture commoncrawl | C1 | https://u13.example/file.docx | failed | warc_forbidden | - | - | - | 1 | true | true
 capture commoncrawl | C1 | https://u14.example/file.docx | failed | warc_forbidden | - | - | WARC fetch HTTP 403 | 1 | true | true
 capture commoncrawl | C1 | https://u16.example/file.docx | removed | - | - | - | WARC fetch HTTP 403 | 1 | true | true
 capture commoncrawl | C1 | https://u18.example/file.docx | failed | legacy_unclassified_valid | - | - | File too small to be valid docx | 1 | true | true

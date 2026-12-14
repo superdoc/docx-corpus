@@ -453,6 +453,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
         documentId: FILE_A,
       });
       await write("commoncrawl", "C1", md5(u(61)), u(61), { outcome: "failed" });
+      await write("commoncrawl", "C1", md5(u(13)), u(13), { outcome: "failed" });
       await store.saveCursor("zenodo", "records", 1, "page-2");
       await store.completeCollection("dataverse", "dv", 1);
       await client.markRemoved([DATAVERSE_REMOVED], "Runner takedown", {
@@ -518,7 +519,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
                WHERE locator IS NULL AND (source <> 'commoncrawl' OR item_key <> md5(source_url))`,
     ).toHaveLength(0);
     expect(output).toContain("  1 crawl and URL pairs stored more than one file");
-    expect(output).toContain("  1 left to corpus run's capture of the same item and document");
+    expect(output).toContain("  2 left to corpus run's capture of the same item and document");
     expect(await runnerState()).toBe(runner);
 
     await deleteBackfilled();

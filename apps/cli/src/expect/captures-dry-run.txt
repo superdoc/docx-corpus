@@ -40,11 +40,10 @@ Rows naming a document that has no capture of its own
       dup-3 -> 0000000000000000000000000000000000000000000000000000000000000063
 
 Collapsed into another row's capture
-  1         duplicate
   1         failed
-  1 left to corpus run's capture of the same item and document
+  2 left to corpus run's capture of the same item and document
   1 captures replaced by a later row of higher rank
-  22 captures planned
+  21 captures planned
   3 removals planned
   1 crawl and URL pairs stored more than one file
       C1 https://u2.example/file.docx
@@ -53,7 +52,7 @@ documents columns to set
   quarantine_reason on 1, canonical_id on 1
 
 Before and after
-  processed URLs                                 20        20        equal
+  processed URLs                                 21        21        equal
   processed URLs with --retry-failed             12        12        equal
   permanently failed URLs with --retry-failed    2         2         equal
   crawl and URL pairs                            24        24        equal
@@ -64,6 +63,6 @@ Before and after
   public documents of other statuses             22        21        made private by removals
       removed 0000000000000000000000000000000000000000000000000000000000000008
   corpus run's documents                         4         4         equal
-  corpus run's captures                          7         7         equal
+  corpus run's captures                          8         8         equal
   corpus run's collections                       2         2         equal
   removals already recorded                      4         4         equal

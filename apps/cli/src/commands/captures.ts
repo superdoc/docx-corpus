@@ -45,8 +45,9 @@ without a file, collapsed rows, and whether the scraper's Common Crawl sets
 are the same before and after: processed URLs, with and without
 --retry-failed, permanent failures, each crawl's URLs, and removed URLs and
 files. Before means the legacy rows together with corpus run's Common Crawl
-captures and the removals already recorded; after means every Common Crawl
-capture and removal. It also counts the public documents before and after,
+captures and the removals already recorded, leaving out a legacy row without
+a file whose crawl and URL corpus run recorded without one; after means every
+Common Crawl capture and removal. It also counts the public documents before and after,
 and checks that corpus run's rows, captures, collections and the removals
 already recorded are unchanged. It exits with an error if any differ.
 

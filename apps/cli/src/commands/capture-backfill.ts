@@ -264,6 +264,7 @@ SELECT (SELECT count(*) FROM written WHERE inserted)::int AS inserted,
        (SELECT COALESCE(jsonb_object_agg(outcome, n), '{}') FROM (
           SELECT outcome, count(*)::int AS n FROM candidates
           WHERE legacy_id NOT IN (SELECT legacy_id FROM kept)
+            AND legacy_id NOT IN (SELECT legacy_id FROM yielded)
           GROUP BY outcome
         ) m) AS merged
 `;
@@ -613,7 +614,13 @@ async function compareSets(
   tables: Tables,
   removalsBefore: string,
 ): Promise<SetComparison[]> {
-  const before = `${LEGACY_CAPTURES}\nUNION ALL${commonCrawlCaptures(REAL.captures, true)}`;
+  const before = `SELECT l.* FROM (${LEGACY_CAPTURES}) l
+    WHERE l.outcome = 'stored' OR NOT EXISTS (
+      SELECT FROM ${REAL.captures} r
+      WHERE r.${COMMON_CRAWL} AND r.collection = l.collection AND r.item_key = md5(l.source_url)
+        AND r.document_id IS NULL AND r.locator IS NOT NULL
+    )
+    UNION ALL${commonCrawlCaptures(REAL.captures, true)}`;
   const after = commonCrawlCaptures(tables.captures, false);
   const sets = [
     ...CAPTURE_SETS.map(({ name, of }) => ({ name, old: of(before), new: of(after) })),

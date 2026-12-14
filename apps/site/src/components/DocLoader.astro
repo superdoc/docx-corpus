@@ -1,0 +1,128 @@
+---
+export interface Props {
+  label: string;
+  size?: 'card' | 'full';
+}
+
+const { label, size = 'card' } = Astro.props;
+const lines = ['92%', '100%', '96%', '58%'];
+const after = ['100%', '88%', '94%', '40%'];
+---
+
+<div class:list={['doc-loader', size]} role="status">
+  <span class="doc-loader-label">{label}</span>
+  <div class="doc-loader-page" aria-hidden="true">
+    <span class="bar title"></span>
+    <span class="bar subtitle"></span>
+    {lines.map((width) => <span class="bar" style={`width: ${width}`}></span>)}
+    <span class="grid">
+      {Array.from({ length: 12 }, () => <span class="cell"></span>)}
+    </span>
+    {after.map((width) => <span class="bar" style={`width: ${width}`}></span>)}
+  </div>
+  <p class="doc-loader-error"></p>
+</div>
+
+<style>
+  .doc-loader {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    justify-content: center;
+    overflow: hidden;
+    background: #eeefea;
+  }
+  .doc-loader[hidden] {
+    display: none;
+  }
+  .doc-loader-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .doc-loader-page {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    width: 72%;
+    height: max-content;
+    margin-top: 28px;
+    padding: 40px 36px 120px;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(23, 33, 54, 0.12);
+  }
+  .full .doc-loader-page {
+    width: min(816px, 92%);
+    padding: 88px 96px 400px;
+    gap: 14px;
+  }
+  .bar {
+    display: block;
+    height: 8px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, #eceef3 0%, #e1e6f4 40%, #eceef3 80%);
+    background-size: 300% 100%;
+    animation: shimmer 1.6s ease-in-out infinite;
+  }
+  .bar.title {
+    width: 46%;
+    height: 14px;
+    margin-bottom: 6px;
+    background: linear-gradient(90deg, #d6def6 0%, #c3cff1 40%, #d6def6 80%);
+    background-size: 300% 100%;
+  }
+  .bar.subtitle {
+    width: 28%;
+    margin-bottom: 10px;
+  }
+  .full .bar {
+    height: 10px;
+  }
+  .full .bar.title {
+    height: 18px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr;
+    margin: 10px 0 12px;
+    border-top: 1.5px solid #c3cff1;
+    border-bottom: 1.5px solid #c3cff1;
+  }
+  .cell {
+    height: 20px;
+    border-bottom: 1px solid #eceef3;
+  }
+  .cell:nth-child(3n + 1) {
+    background: linear-gradient(90deg, #eceef3 0%, #e1e6f4 40%, #eceef3 80%) left center / 60% 7px no-repeat;
+  }
+  .doc-loader-error {
+    display: none;
+    align-self: center;
+    margin: 0;
+    font-size: 15px;
+    color: var(--muted);
+  }
+  .doc-loader[data-state='error'] .doc-loader-page {
+    display: none;
+  }
+  .doc-loader[data-state='error'] .doc-loader-error {
+    display: block;
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bar {
+      animation: none;
+    }
+  }
+</style>

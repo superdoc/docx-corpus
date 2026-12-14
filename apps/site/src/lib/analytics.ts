@@ -38,7 +38,7 @@ const DROPPED_PROPERTIES = new Set([
   "irclid",
   "_kx",
 ]);
-const PLACEMENTS = new Set(["header", "footer", "hero", "content"]);
+const PLACEMENTS = new Set(["header", "footer", "hero", "hero-demo", "content"]);
 
 export type AnalyticsEvent =
   | "superdoc_cta_clicked"
@@ -47,6 +47,9 @@ export type AnalyticsEvent =
   | "citation_copied"
   | "browse_filter_changed"
   | "document_preview_opened"
+  | "hero_demo_edit_opened"
+  | "hero_demo_edited_downloaded"
+  | "hero_demo_shuffled"
   | "manifest_downloaded"
   | "sign_in_started"
   | "sign_in_completed"

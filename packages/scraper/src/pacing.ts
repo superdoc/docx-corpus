@@ -1,5 +1,5 @@
+import { setTimeout as timer } from "node:timers/promises";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
-import { sleep as realSleep } from "./retry";
 
 export interface HostRate {
   rps: number;
@@ -40,20 +40,10 @@ function hostOf(url: string): string {
   }
 }
 
-function sleepUnlessStopped(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  if (signal === undefined) return realSleep(ms);
-  return new Promise((resolve) => {
-    if (signal.aborted) return;
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", cancel);
-      resolve();
-    }, ms);
-    function cancel() {
-      clearTimeout(timer);
-    }
-    signal.addEventListener("abort", cancel, { once: true });
-  });
-}
+const never = new Promise<void>(() => {});
+
+const sleepUnlessStopped = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
+  timer(ms, undefined, { signal }).catch(() => never);
 
 async function until(wait: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
   if (signal === undefined) return wait;

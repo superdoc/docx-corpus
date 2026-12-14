@@ -283,6 +283,9 @@ export async function prepareSnapshot(
     unreadable += readRows(await readInventoryFile(file, ctx, fetch), list);
   }
   const keys = list.sorted();
+  if (keys.length === 0) {
+    throw new InventoryError(`the ${date} inventory lists no article versions it could read`);
+  }
   const previous = current !== null && current.inventory_date < date ? current : null;
   if (previous !== null && keys.length < previous.versions * MIN_SHARE) {
     throw new InventoryError(

@@ -329,6 +329,18 @@ describe("the PMC source", () => {
     });
   });
 
+  test("is not ready, and writes nothing, when a first inventory has no readable rows", async () => {
+    const run = await setup({ server: { inventories: { [DATE]: ["PMC0.1", "notes"] } } });
+    const reason = `the ${DATE} inventory lists no article versions it could read`;
+    expect(await run.adapter.prepare?.("oa", run.ctx)).toEqual({ ready: false, reason });
+    expect(run.index.files.size).toBe(0);
+    const [result] = await runSource(defineSource(run.adapter), {
+      store: memoryCaptureStore(),
+      context: run.ctx,
+    });
+    expect(result).toMatchObject({ status: "not-ready", detail: reason });
+  });
+
   test("counts inventory rows it cannot read instead of failing", async () => {
     const run = await prepared(
       await setup({

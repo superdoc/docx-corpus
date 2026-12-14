@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { isRecord } from "@docx-corpus/shared/is-record";
+import { parseRetryAfter } from "../../pacing";
 import { jitteredBackoff } from "../../retry";
 import type { SourceContext } from "../types";
 import { API } from "./records";
@@ -28,6 +29,7 @@ export interface StreamOptions {
 
 export class DumpError extends Error {}
 
+export const VERSION = /^[0-9a-f-]{1,64}$/;
 const MD5 = /^md5:([0-9a-f]{32})$/;
 const BACKOFF = { baseMs: 2000, maxMs: 60_000 };
 const BLOCK = 512;
@@ -37,7 +39,8 @@ function exportOf(name: string, value: unknown): Export | null {
   const { version_id, created, size, checksum, links } = value;
   const md5 = typeof checksum === "string" ? MD5.exec(checksum)?.[1] : undefined;
   const url = isRecord(links) ? links["self"] : undefined;
-  if (typeof version_id !== "string" || typeof created !== "string") return null;
+  if (typeof version_id !== "string" || !VERSION.test(version_id)) return null;
+  if (typeof created !== "string") return null;
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return null;
   if (md5 === undefined || typeof url !== "string" || !url.startsWith(`${EXPORTER}/`)) return null;
   return { name, versionId: version_id, created, size, md5, url };
@@ -61,10 +64,18 @@ async function open(
   offset: number,
   ctx: SourceContext,
 ): Promise<ReadableStreamDefaultReader<Uint8Array>> {
-  await ctx.pacer.limiter(item.url).acquire();
+  const limiter = ctx.pacer.limiter(item.url);
+  await limiter.acquire();
   const headers: Record<string, string> = { "User-Agent": ctx.userAgent };
   if (offset > 0) headers["Range"] = `bytes=${offset}-`;
   const response = await ctx.http(item.url, { headers, redirect: "follow", signal: ctx.signal });
+  if (response.ok) limiter.reportSuccess();
+  else {
+    const wait = parseRetryAfter(response.headers.get("retry-after"));
+    const throttled = response.status === 429 || response.status === 503;
+    if (wait !== undefined && throttled) limiter.retryAfter(wait);
+    limiter.reportError(response.status);
+  }
   const expected = offset > 0 ? 206 : 200;
   const range = response.headers.get("content-range");
   const startsAt = offset > 0 ? /^bytes (\d+)-/.exec(range ?? "")?.[1] : "0";
@@ -130,14 +141,24 @@ export async function* verifiedBytes(
   }
 }
 
+const isZlibError = (err: unknown): err is Error =>
+  err instanceof Error &&
+  "code" in err &&
+  typeof err.code === "string" &&
+  err.code.startsWith("Z_");
+
 export async function* gunzip(source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
   const inflate = createGunzip();
   const piped = pipeline(Readable.from(source), inflate);
   piped.catch(() => {});
-  for await (const chunk of inflate) {
-    if (chunk instanceof Uint8Array) yield chunk;
+  try {
+    for await (const chunk of inflate) {
+      if (chunk instanceof Uint8Array) yield chunk;
+    }
+    await piped;
+  } catch (err) {
+    throw isZlibError(err) ? new DumpError(`the gzip stream is corrupt: ${err.message}`) : err;
   }
-  await piped;
 }
 
 class ByteQueue {

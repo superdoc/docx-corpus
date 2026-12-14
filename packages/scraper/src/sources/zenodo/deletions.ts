@@ -1,6 +1,6 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
 import type { CaptureStore, Removal } from "../capture-store";
-import { csvRows } from "./dump";
+import { csvRows, DumpError } from "./dump";
 import { deletionsName, type ZenodoIndex } from "./shards";
 
 export interface Deletion {
@@ -28,7 +28,7 @@ export async function readDeletions(
   for await (const row of csvRows(source)) {
     if (columns === null) {
       columns = COLUMNS.map((name) => row.indexOf(name));
-      if (columns[0] === -1) throw new Error("the deletions file has no record_id column");
+      if (columns[0] === -1) throw new DumpError("the deletions file has no record_id column");
       continue;
     }
     const [recidAt = -1, parentAt = -1, reasonAt = -1, dateAt = -1] = columns;

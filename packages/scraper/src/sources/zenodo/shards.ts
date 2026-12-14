@@ -6,6 +6,7 @@ import {
 } from "@docx-corpus/shared";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import type { SourceContext } from "../types";
+import { VERSION } from "./dump";
 import type { Skip } from "./records";
 
 export const INDEX_PREFIX = "zenodo-index/v1/";
@@ -88,8 +89,6 @@ const SKIPS: readonly Skip[] = [
 ];
 
 const isSkip = (value: string): value is Skip => SKIPS.some((skip) => skip === value);
-
-const VERSION = /^[0-9a-f-]{1,64}$/;
 
 const count = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;

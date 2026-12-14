@@ -243,6 +243,37 @@ describe("the Zenodo source", () => {
     expect(await run.adapter.prepare?.("records", run.ctx)).toMatchObject({ ready: false });
   });
 
+  test("waits out Retry-After when the dump download is refused with a 429", async () => {
+    let refused = 0;
+    const run = setup({
+      onRequest: (url) =>
+        url === DUMP_URL && refused++ === 0
+          ? new Response("slow down", { status: 429, headers: { "Retry-After": "120" } })
+          : undefined,
+    });
+    const before = run.clock();
+    await prepared(run);
+    expect(run.fake.requests.filter((r) => r.url === DUMP_URL)).toHaveLength(2);
+    expect(run.clock() - before).toBeGreaterThanOrEqual(120_000);
+  });
+
+  test("is not ready, rather than failing, when stopped during the dump download", async () => {
+    const controller = new AbortController();
+    const run = setup({
+      onRequest: (url) => {
+        if (url !== DUMP_URL) return undefined;
+        controller.abort();
+        throw new DOMException("aborted", "AbortError");
+      },
+    });
+    const ctx = { ...run.ctx, signal: controller.signal };
+    expect(await run.adapter.prepare?.("records", ctx)).toEqual({
+      ready: false,
+      reason: "stopped before the Zenodo snapshot was prepared",
+    });
+    expect(run.index.files.has("head.json")).toBe(false);
+  });
+
   test("pages through one shard at a time and resumes from any cursor", async () => {
     const run = await prepared();
     const pages = await enumerateAll(run);

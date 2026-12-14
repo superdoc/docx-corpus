@@ -76,6 +76,20 @@ describe("the exporter listing", () => {
         ],
       }).size,
     ).toBe(0);
+    expect(
+      headExports({
+        "records-json.tar.gz": [
+          {
+            is_head: true,
+            version_id: "../outside",
+            created: "b",
+            size: 1,
+            checksum: `md5:${"0".repeat(32)}`,
+            links: { self: "https://zenodo.org/api/exporter/x" },
+          },
+        ],
+      }).size,
+    ).toBe(0);
   });
 });
 
@@ -147,11 +161,18 @@ describe("downloading an export", () => {
   function setup(onRequest?: (url: string, at: number, range: string | null) => Reply) {
     const fake = fakeZenodo({ dump, ...(onRequest === undefined ? {} : { onRequest }) });
     const slept: number[] = [];
+    let clock = 0;
     const ctx = createSourceContext({
       http: fake.http,
       env: {},
       storage: { writeIfNotExists: async () => true },
-      pacer: { fallback: { rps: 1000 }, now: () => 0, sleep: async () => {} },
+      pacer: {
+        fallback: { rps: 1000 },
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
     });
     const options = {
       attempts: 3,
@@ -202,6 +223,11 @@ describe("downloading an export", () => {
       at === 0 ? droppedAfter(dump, 100) : new Response(new Uint8Array(dump)),
     );
     await expect(collect(verifiedBytes(item(dump), ctx, options))).rejects.toThrow("HTTP 200");
+  });
+
+  test("turns a corrupt gzip stream into a DumpError", async () => {
+    const cut = gzipSync(new TextEncoder().encode("x".repeat(5000))).subarray(0, 20);
+    await expect(collect(gunzip(chunked(cut)))).rejects.toBeInstanceOf(DumpError);
   });
 
   test("passes a DumpError through gunzip", async () => {

@@ -278,6 +278,9 @@ export function zenodoAdapter({
         });
       } catch (err) {
         if (err instanceof DumpError) return { ready: false, reason: err.message };
+        if (ctx.signal.aborted) {
+          return { ready: false, reason: "stopped before the Zenodo snapshot was prepared" };
+        }
         throw err;
       }
     },

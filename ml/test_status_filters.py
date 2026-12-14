@@ -1,7 +1,7 @@
 """
 stdlib unittest tests that sample.py and evaluate.py read only published
-documents: not removed, duplicate, failed or private ones. They run only when TEST_DATABASE_URL is set, each in a scratch
-schema built from db/schema.sql.
+documents: not removed, duplicate, failed or private ones. They run only when
+TEST_DATABASE_URL is set, each in a scratch schema built from db/schema.sql.
 
 Run with:
   uv run --project ml --locked python -I ml/test_status_filters.py

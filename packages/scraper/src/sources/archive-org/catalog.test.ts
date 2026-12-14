@@ -62,15 +62,66 @@ describe("licenses", () => {
     });
   });
 
-  test("leave non-commercial, no-derivatives, ported, unknown and missing licenses without an id", () => {
+  test("map the ported CC BY and CC BY-SA licenses SPDX lists, and the old public domain dedication", () => {
+    const ids = [
+      "https://creativecommons.org/licenses/by/2.5/au/",
+      "http://creativecommons.org/licenses/by/3.0/at/deed.de",
+      "https://creativecommons.org/licenses/by/3.0/au/legalcode",
+      "https://creativecommons.org/licenses/by/3.0/de/",
+      "https://creativecommons.org/licenses/by/3.0/igo/",
+      "https://creativecommons.org/licenses/by/3.0/nl/",
+      "http://creativecommons.org/licenses/by/3.0/us/",
+      "https://creativecommons.org/licenses/by-sa/2.0/uk/",
+      "https://creativecommons.org/licenses/by-sa/2.1/jp/deed.ja",
+      "https://creativecommons.org/licenses/by-sa/3.0/at/",
+      "https://creativecommons.org/licenses/by-sa/3.0/de/legalcode",
+      "https://creativecommons.org/licenses/by-sa/3.0/igo/",
+      "http://creativecommons.org/licenses/publicdomain/",
+      "https://creativecommons.org/licenses/publicdomain/deed.en",
+    ].map((url) => licenseOf(url, null));
+    expect(ids.map((license) => license.id)).toEqual([
+      "CC-BY-2.5-AU",
+      "CC-BY-3.0-AT",
+      "CC-BY-3.0-AU",
+      "CC-BY-3.0-DE",
+      "CC-BY-3.0-IGO",
+      "CC-BY-3.0-NL",
+      "CC-BY-3.0-US",
+      "CC-BY-SA-2.0-UK",
+      "CC-BY-SA-2.1-JP",
+      "CC-BY-SA-3.0-AT",
+      "CC-BY-SA-3.0-DE",
+      "CC-BY-SA-3.0-IGO",
+      "CC-PDDC",
+      "CC-PDDC",
+    ]);
+    expect(ids.every(isPublishable)).toBe(true);
+    expect(licenseOf("http://creativecommons.org/licenses/by/3.0/us/deed.en", "cite me")).toEqual({
+      id: "CC-BY-3.0-US",
+      url: "https://creativecommons.org/licenses/by/3.0/us/",
+      attribution: "cite me",
+    });
+    expect(licenseOf("https://creativecommons.org/licenses/publicdomain/", null)).toEqual({
+      id: "CC-PDDC",
+      url: "https://creativecommons.org/licenses/publicdomain/",
+    });
+  });
+
+  test("leave non-commercial, no-derivatives, unlisted ports, unknown and missing licenses without an id", () => {
     for (const url of [
       "https://creativecommons.org/licenses/by-nc/4.0/",
       "https://creativecommons.org/licenses/by-nc-sa/4.0/",
       "https://creativecommons.org/licenses/by-nc-nd/4.0/",
       "https://creativecommons.org/licenses/by-nd/4.0/",
-      "https://creativecommons.org/licenses/by/3.0/us/",
+      "https://creativecommons.org/licenses/by-sa/3.0/us/",
+      "https://creativecommons.org/licenses/by-sa/2.5/es/",
+      "https://creativecommons.org/licenses/by/2.0/uk/",
+      "https://creativecommons.org/licenses/by-nc/3.0/de/",
+      "https://creativecommons.org/licenses/by-nd/3.0/de/",
+      "https://creativecommons.org/licenses/by-nc-sa/2.0/uk/",
+      "https://creativecommons.org/licenses/by/3.0/us/extra/",
       "https://creativecommons.org/licenses/by/5.0/",
-      "https://creativecommons.org/licenses/publicdomain/",
+      "https://creativecommons.org/licenses/publicdomain/1.0/",
       "https://creativecommons.org/licenses/nc-sampling+/1.0/",
       "https://creativecommons.org/publicdomain/zero/2.0/",
       "https://creativecomops.org/publicdomain/zero/1.0/",
@@ -91,11 +142,18 @@ describe("licenses", () => {
     expect(licenseOf(null, null)).toEqual({ id: null });
   });
 
-  test("let the corpus publish only CC0, the Public Domain Mark, CC BY and CC BY-SA", () => {
-    for (const id of ["CC0-1.0", "CC-PDM-1.0", "CC-BY-4.0", "CC-BY-SA-2.0"]) {
+  test("let the corpus publish only CC0, the public domain tools, CC BY and CC BY-SA", () => {
+    for (const id of [
+      "CC0-1.0",
+      "CC-PDM-1.0",
+      "CC-PDDC",
+      "CC-BY-4.0",
+      "CC-BY-SA-2.0",
+      "CC-BY-3.0-US",
+    ]) {
       expect(isPublishable({ id })).toBe(true);
     }
-    for (const id of ["CC-BY-NC-4.0", "CC-BY-ND-4.0", "CC-PDDC", "MIT", null]) {
+    for (const id of ["CC-BY-NC-4.0", "CC-BY-ND-4.0", "CC-BY-NC-3.0-DE", "MIT", null]) {
       expect(isPublishable({ id })).toBe(false);
     }
     expect(isPublishable(undefined)).toBe(false);

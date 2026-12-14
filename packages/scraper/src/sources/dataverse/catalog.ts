@@ -44,7 +44,7 @@ const FILE_ID = /^\d+$/;
 const MD5 = /^[0-9a-f]{32}$/;
 const VERSION = /, V(\d+(?:\.\d+)?)(?=,|$)/g;
 const CC_BY = /^CC BY(-SA)? (\d+\.\d+)$/;
-const PUBLISHABLE = /^(?:CC0-1\.0|CC-BY-\d+\.\d+|CC-BY-SA-\d+\.\d+)$/;
+const PUBLISHABLE = /^(?:CC0-1\.0|CC-BY-\d+\.\d+|CC-BY-SA-\d+\.\d+|MIT)$/;
 
 export const phrase = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
@@ -97,6 +97,9 @@ export function licenseOf(label: string | null, citation: string | null): Licens
       url: "https://creativecommons.org/publicdomain/zero/1.0/",
       ...attribution,
     };
+  }
+  if (label === "MIT") {
+    return { id: "MIT", url: "https://opensource.org/license/MIT", ...attribution };
   }
   const by = label === null ? null : CC_BY.exec(label);
   if (by === null) return { id: null, ...attribution };

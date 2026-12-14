@@ -80,6 +80,14 @@ describe("licenses", () => {
     expect(licenseOf("CC BY 3.0", null).id).toBe("CC-BY-3.0");
   });
 
+  test("map the MIT label to its SPDX id", () => {
+    expect(licenseOf("MIT", "cite me")).toEqual({
+      id: "MIT",
+      url: "https://opensource.org/license/MIT",
+      attribution: "cite me",
+    });
+  });
+
   test("leave custom terms, non-commercial, no-derivatives and unknown licenses without an id", () => {
     for (const label of [
       "Custom Terms",
@@ -87,7 +95,7 @@ describe("licenses", () => {
       "CC BY-NC-SA 4.0",
       "CC BY-NC-ND 4.0",
       "CC BY-ND 4.0",
-      "MIT",
+      "MIT License",
       "CC BY",
       null,
     ]) {
@@ -95,11 +103,11 @@ describe("licenses", () => {
     }
   });
 
-  test("let the corpus publish only CC0, CC BY and CC BY-SA files", () => {
+  test("let the corpus publish only CC0, CC BY, CC BY-SA and MIT files", () => {
     const publishable = [...LICENSE_LABELS, null].filter((label) =>
       isPublishable(licenseOf(label, null)),
     );
-    expect(publishable).toEqual(["CC0 1.0", "CC BY 4.0", "CC BY-SA 4.0"]);
+    expect(publishable).toEqual(["CC0 1.0", "CC BY 4.0", "CC BY-SA 4.0", "MIT"]);
     expect(isPublishable(undefined)).toBe(false);
     expect(isPublishable({ id: "CC-BY-NC-4.0" })).toBe(false);
   });

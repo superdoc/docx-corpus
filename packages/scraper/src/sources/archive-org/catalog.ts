@@ -46,7 +46,21 @@ const MD5 = /^[0-9a-f]{32}$/;
 const SHA1 = /^[0-9a-f]{40}$/;
 const DIGITS = /^\d+$/;
 const CC_VERSIONS = new Set(["1.0", "2.0", "2.5", "3.0", "4.0"]);
-const PUBLISHABLE = /^(?:CC0-1\.0|CC-PDM-1\.0|CC-BY(?:-SA)?-\d\.\d)$/;
+const CC_PORTS = new Set([
+  "CC-BY-2.5-AU",
+  "CC-BY-3.0-AT",
+  "CC-BY-3.0-AU",
+  "CC-BY-3.0-DE",
+  "CC-BY-3.0-IGO",
+  "CC-BY-3.0-NL",
+  "CC-BY-3.0-US",
+  "CC-BY-SA-2.0-UK",
+  "CC-BY-SA-2.1-JP",
+  "CC-BY-SA-3.0-AT",
+  "CC-BY-SA-3.0-DE",
+  "CC-BY-SA-3.0-IGO",
+]);
+const PUBLISHABLE = /^(?:CC0-1\.0|CC-PDM-1\.0|CC-PDDC|CC-BY(?:-SA)?-\d\.\d(?:-[A-Z]+)?)$/;
 
 export const isIdentifier = (value: string): boolean => IDENTIFIER.test(value);
 
@@ -88,14 +102,22 @@ function canonicalLicense(licenseurl: string): { id: string; url: string } | nul
     .replace(/\/+$/, "")
     .replace(/\/(?:deed|legalcode)(?:\.[a-z_-]+)?$/, "")
     .replace(/\/+$/, "");
-  const by = /^\/licenses\/(by|by-sa)\/(\d\.\d)$/.exec(path);
+  const by = /^\/licenses\/(by|by-sa)\/(\d\.\d)(?:\/([a-z]+))?$/.exec(path);
   if (by !== null) {
-    const [, kind = "", version = ""] = by;
-    if (!CC_VERSIONS.has(version)) return null;
-    return {
-      id: `CC-${kind.toUpperCase()}-${version}`,
-      url: `https://creativecommons.org/licenses/${kind}/${version}/`,
-    };
+    const [, kind = "", version = "", port] = by;
+    if (port === undefined) {
+      if (!CC_VERSIONS.has(version)) return null;
+      return {
+        id: `CC-${kind.toUpperCase()}-${version}`,
+        url: `https://creativecommons.org/licenses/${kind}/${version}/`,
+      };
+    }
+    const id = `CC-${kind.toUpperCase()}-${version}-${port.toUpperCase()}`;
+    if (!CC_PORTS.has(id)) return null;
+    return { id, url: `https://creativecommons.org/licenses/${kind}/${version}/${port}/` };
+  }
+  if (path === "/licenses/publicdomain") {
+    return { id: "CC-PDDC", url: "https://creativecommons.org/licenses/publicdomain/" };
   }
   if (path === "/publicdomain/zero/1.0") {
     return { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/" };

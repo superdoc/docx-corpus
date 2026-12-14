@@ -59,9 +59,10 @@ function uniqueByKey<C extends { itemKey: string }>(candidates: readonly C[]): C
   });
 }
 
-function sha1Checked(outcome: FetchOutcome, locator: ArchiveLocator): FetchOutcome {
+async function sha1Checked(outcome: FetchOutcome, locator: ArchiveLocator): Promise<FetchOutcome> {
   if (outcome.kind !== "docx" || locator.md5 === null || locator.sha1 === null) return outcome;
   if (outcome.digests === undefined || outcome.digests.sha1 === locator.sha1) return outcome;
+  await outcome.discard();
   return {
     kind: "failed",
     reason: "checksum_mismatch",
@@ -150,7 +151,7 @@ export function archiveOrgAdapter({
           const url = downloadUrl(locator.identifier, locator.file);
           try {
             const outcome = await fetchDocxObject(url, candidate, ia, fetchOptions);
-            return sha1Checked(outcome, locator);
+            return await sha1Checked(outcome, locator);
           } catch (err) {
             if (!signal.aborted && !ctx.signal.aborted) throw err;
             const detail = err instanceof Error ? err.message : String(err);

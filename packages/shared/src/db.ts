@@ -1,6 +1,6 @@
 import { SQL, type TransactionSQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
-import { STORED } from "./document-sets";
+import { STORED, UPLOADED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
@@ -302,6 +302,13 @@ export type ExtractionTarget =
 const UNRECORDED_PRIVATE = `${STORED} AND visibility = 'private'
   AND extracted_at IS NOT NULL AND extracted_text_sha256 IS NULL`;
 
+export type OwedFiles = "documents" | "extracted";
+
+const OWING: Record<OwedFiles, string> = {
+  documents: UPLOADED,
+  extracted: `${STORED} AND extracted_at IS NOT NULL`,
+};
+
 export interface SourceItem {
   source: string;
   itemKey: string;
@@ -413,6 +420,7 @@ export interface DbClient {
   committedPublication(id: string): Promise<CommittedPublication>;
   publicationStates(fileIds: readonly string[]): Promise<Map<string, FileState>>;
   committedExtractions(ids: readonly string[]): Promise<Map<string, ExtractionHashes>>;
+  documentsOwingFiles(files: OwedFiles, after: string, limit: number): Promise<string[]>;
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
   checkExtraction(
@@ -936,6 +944,20 @@ export async function createDb(
       return new Map(
         found.map((row) => [row.id, { text: row.text_sha256, json: row.json_sha256 }]),
       );
+    },
+
+    async documentsOwingFiles(files, after, limit) {
+      const found = rows(
+        "documentsOwingFiles",
+        { id: text },
+        await sql`
+          SELECT id FROM documents
+          WHERE ${sql.unsafe(OWING[files])} AND id ~ '^[0-9a-f]{64}$' AND id > ${after}
+          ORDER BY id
+          LIMIT ${limit}
+        `,
+      );
+      return found.map((row) => row.id);
     },
 
     async getRemovedFileIds() {

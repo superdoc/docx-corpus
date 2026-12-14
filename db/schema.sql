@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS documents (
       CONSTRAINT documents_quarantine_reason_fkey REFERENCES failure_reasons(code),
     canonical_id TEXT                                  -- a retired copy's kept document (migration 024)
       CONSTRAINT documents_canonical_id_fkey REFERENCES documents(id),
+    visibility TEXT NOT NULL DEFAULT 'public',         -- private: kept only under R2's private/ prefix, listed and served nowhere (migration 026)
 
     -- quarantined and retired replace failed and duplicate once the scraper and classifier write them (migration 024)
     CONSTRAINT valid_status CHECK (
@@ -99,6 +100,7 @@ CREATE TABLE IF NOT EXISTS documents (
     CONSTRAINT quarantine_recorded CHECK (status <> 'quarantined' OR quarantine_reason IS NOT NULL),
     CONSTRAINT retirement_recorded CHECK (status <> 'retired' OR canonical_id IS NOT NULL),
     CONSTRAINT canonical_is_another_document CHECK (canonical_id <> id),
+    CONSTRAINT valid_visibility CHECK (visibility IN ('public', 'private')),
     CONSTRAINT removal_recorded CHECK (
       status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)
     ),
@@ -135,6 +137,7 @@ CREATE INDEX IF NOT EXISTS idx_documents_topic ON documents(document_topic) WHER
 CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, document_topic) WHERE document_type IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_served_sha256 ON documents(served_sha256) WHERE served_sha256 IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_canonical_id ON documents(canonical_id) WHERE canonical_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_private ON documents(id) WHERE visibility = 'private';
 
 -- What each source's capture of an item came to (migration 025): one row per
 -- source, collection, item and stored document, and at most one row without a
@@ -256,8 +259,9 @@ CREATE TABLE IF NOT EXISTS source_collections (
 
 -- The uploaded documents that may be published (migration 025): at least one
 -- stored or duplicate capture of the file is publishable and none of its
--- content, URL or item was taken down. No reader uses it yet; a document
--- without captures, as every one is until the backfill runs, is not in it.
+-- content, URL or item was taken down. documents.visibility keeps its answer
+-- for the readers (migration 026). A document without captures, as every one
+-- is until the backfill runs, is not in it.
 CREATE OR REPLACE VIEW publishable_documents AS
 SELECT d.id FROM documents d
 WHERE d.status = 'uploaded'
@@ -274,6 +278,37 @@ WHERE d.status = 'uploaded'
            OR (r.match = 'item' AND r.source = c.source AND r.value = c.item_key)
       )
   );
+
+-- Inserting a removal makes every public document it covers private, unless
+-- another capture still lets it be published (migration 026).
+CREATE OR REPLACE FUNCTION unpublish_removed_documents() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE documents d SET visibility = 'private'
+  FROM (
+    SELECT d2.id FROM new_removals r JOIN documents d2 ON d2.id = r.value
+    WHERE r.match = 'content'
+    UNION
+    SELECT d2.id FROM new_removals r JOIN documents d2 ON d2.served_sha256 = r.value
+    WHERE r.match = 'content'
+    UNION
+    SELECT c.document_id FROM new_removals r
+    JOIN captures c ON c.url_hash = r.url_hash AND c.source_url = r.value
+    WHERE r.match = 'url' AND c.document_id IS NOT NULL
+    UNION
+    SELECT c.document_id FROM new_removals r
+    JOIN captures c ON c.source = r.source AND c.item_key = r.value
+    WHERE r.match = 'item' AND c.document_id IS NOT NULL
+  ) covered
+  WHERE d.id = covered.id AND d.visibility = 'public'
+    AND NOT EXISTS (SELECT FROM publishable_documents p WHERE p.id = d.id);
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE TRIGGER unpublish_removed_documents
+  AFTER INSERT ON removals REFERENCING NEW TABLE AS new_removals
+  FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_documents();
 
 -- Each uploaded document's latest extraction, written by `corpus extract`, which
 -- also copies the counts, language and extractor to documents. Facets are NULL
@@ -332,6 +367,11 @@ CREATE INDEX IF NOT EXISTS idx_extractions_extractor_document_id
 CREATE INDEX IF NOT EXISTS idx_documents_confidence_id
   ON documents(classification_confidence DESC NULLS LAST, id)
   WHERE status = 'uploaded' AND document_type IS NOT NULL;
+
+-- The same for the public catalog (migration 026), which replaces it
+CREATE INDEX IF NOT EXISTS idx_documents_public_catalog
+  ON documents(classification_confidence DESC NULLS LAST, id)
+  WHERE status = 'uploaded' AND visibility = 'public' AND document_type IS NOT NULL;
 
 -- Vacuum and analyze after 2% and 1% of rows change, not 20% and 10% (migration 018)
 ALTER TABLE documents SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.01);

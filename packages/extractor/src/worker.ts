@@ -272,7 +272,7 @@ class ForkedWorker implements ExtractionWorker {
     signal?.addEventListener("abort", cancel, { once: true });
     try {
       const hello = parseLine(await nextLine(lines));
-      if (typeof hello.pid !== "number") {
+      if (typeof hello.pid !== "number" || !Number.isSafeInteger(hello.pid) || hello.pid <= 0) {
         throw new WorkerError("Python worker did not send its process ID");
       }
       return new ForkedWorker(socket, lines, ended, hello.pid, extractorName(hello));

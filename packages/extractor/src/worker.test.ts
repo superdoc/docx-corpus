@@ -83,3 +83,12 @@ test("what a library prints to stdout does not reach the answers", async () => {
   expect(await a.extract(await doc("b", "ok"))).toMatchObject({ success: true });
   await a.stop();
 });
+
+test("a worker whose hello carries no usable process ID is not started", async () => {
+  const badPid = pythonWorkerPool(["python3", SERVER, "bad-pid"]);
+  try {
+    await expect(badPid.start()).rejects.toThrow("did not send its process ID");
+  } finally {
+    await badPid.stop();
+  }
+});

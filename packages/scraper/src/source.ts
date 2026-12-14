@@ -1,9 +1,9 @@
 import type { Storage } from "@docx-corpus/shared";
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
-import type { WarcResult } from "./commoncrawl/warc-record";
+import type { WarcResult } from "./warc/record";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
-import { inspectDocx } from "./validation";
+import { COMMON_CRAWL, inspectDocx } from "./validation";
 
 export type FetchWarcRecord = (record: CdxRecord, options: FetchOptions) => Promise<WarcResult>;
 
@@ -53,7 +53,10 @@ export function httpsSource(
         throw err;
       });
       const { contentDisposition } = result;
-      const check = await inspectDocx(result.content, { warcTruncated: result.truncated });
+      const check = await inspectDocx(result.content, {
+        warcTruncated: result.truncated,
+        archive: COMMON_CRAWL,
+      });
       if (!check.valid) {
         return {
           kind: "invalid",

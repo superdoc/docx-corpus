@@ -67,13 +67,13 @@ export function parseWarcRecord(
 
   let httpContentLength: number | null = null;
   let contentDisposition: string | undefined;
-  let transferEncoding = "";
-  let contentEncoding = "";
+  const transferCodings: string[] = [];
+  const contentCodings: string[] = [];
   for (const line of httpLines) {
-    const te = line.match(/^Transfer-Encoding:\s*(.*?)\s*$/i)?.[1];
-    if (te !== undefined) transferEncoding = te.toLowerCase();
-    const ce = line.match(/^Content-Encoding:\s*(.*?)\s*$/i)?.[1];
-    if (ce !== undefined) contentEncoding = ce.toLowerCase();
+    const te = line.match(/^Transfer-Encoding:(.*)$/i)?.[1];
+    if (te !== undefined) transferCodings.push(...codings(te));
+    const ce = line.match(/^Content-Encoding:(.*)$/i)?.[1];
+    if (ce !== undefined) contentCodings.push(...codings(ce));
     const clDigits = line.match(/^Content-Length:\s*(\d+)/i)?.[1];
     if (clDigits !== undefined && httpContentLength === null) {
       httpContentLength = parseInt(clDigits, 10);
@@ -87,14 +87,17 @@ export function parseWarcRecord(
   const bodyStart = httpHeaderEnd + 4;
   const availableInHttp = httpData.length - bodyStart;
   const sliceEnd =
-    httpContentLength !== null && httpContentLength >= 0 && httpContentLength <= availableInHttp
+    transferCodings.length === 0 &&
+    httpContentLength !== null &&
+    httpContentLength >= 0 &&
+    httpContentLength <= availableInHttp
       ? bodyStart + httpContentLength
       : httpData.length;
-  const content = decodeHttpBody(httpData.slice(bodyStart, sliceEnd), {
-    chunked: transferEncoding.split(",").some((coding) => coding.trim() === "chunked"),
-    contentEncoding,
+  const content = decodeHttpBody(
+    httpData.slice(bodyStart, sliceEnd),
+    [...contentCodings, ...transferCodings],
     maxDecodedBytes,
-  });
+  );
 
   return {
     content,
@@ -104,28 +107,46 @@ export function parseWarcRecord(
   };
 }
 
+function codings(value: string): string[] {
+  return value
+    .split(",")
+    .map((coding) => coding.trim().toLowerCase())
+    .filter((coding) => coding !== "" && coding !== "identity");
+}
+
 function decodeHttpBody(
   body: Uint8Array,
-  {
-    chunked,
-    contentEncoding,
-    maxDecodedBytes,
-  }: { chunked: boolean; contentEncoding: string; maxDecodedBytes: number },
+  appliedCodings: string[],
+  maxDecodedBytes: number,
 ): Uint8Array {
-  const unchunked = chunked ? (dechunk(body) ?? body) : body;
   const options = { maxOutputLength: maxDecodedBytes };
+  let decoded = body;
+  for (const coding of appliedCodings.toReversed()) {
+    const next = undoCoding(decoded, coding, options);
+    if (next === null) return decoded;
+    decoded = next;
+  }
+  return decoded;
+}
+
+function undoCoding(
+  body: Uint8Array,
+  coding: string,
+  options: { maxOutputLength: number },
+): Uint8Array | null {
+  if (coding === "chunked") return dechunk(body);
   const decoders =
-    contentEncoding === "gzip" || contentEncoding === "x-gzip"
-      ? [() => gunzipSync(unchunked, options)]
-      : contentEncoding === "deflate"
-        ? [() => inflateSync(unchunked, options), () => inflateRawSync(unchunked, options)]
+    coding === "gzip" || coding === "x-gzip"
+      ? [() => gunzipSync(body, options)]
+      : coding === "deflate"
+        ? [() => inflateSync(body, options), () => inflateRawSync(body, options)]
         : [];
   for (const decoder of decoders) {
     try {
       return new Uint8Array(decoder());
     } catch {}
   }
-  return unchunked;
+  return null;
 }
 
 const MAX_CHUNK_LINE = 1024;

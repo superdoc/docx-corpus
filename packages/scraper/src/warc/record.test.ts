@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gzipSync } from "node:zlib";
+import { deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { originalFilename } from "../filename";
 import { decodeWarcBytes, findPattern, parseWarcRecord, warcRange } from "./record";
 import { bytes, CRLF2, text, warcRecord } from "./test-record";
@@ -231,6 +231,54 @@ describe("parseWarcRecord HTTP body encodings", () => {
     const body = bytes("5\r\nPK\x03\x04 XX", "the rest\r\n0\r\n\r\n");
     const record = warcRecord("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", body);
     expect(parseWarcRecord(record).content).toEqual(body);
+  });
+
+  test("ignores Content-Length on a chunked body", () => {
+    const record = warcRecord(
+      `HTTP/1.1 200 OK\r\nContent-Length: ${docx.length}\r\nTransfer-Encoding: chunked\r\n\r\n`,
+      chunked(docx),
+    );
+    expect(parseWarcRecord(record).content).toEqual(docx);
+  });
+
+  test("undoes every listed or repeated coding in reverse order", () => {
+    const twice = new Uint8Array(gzipSync(gzipSync(docx)));
+    const listed = warcRecord(
+      "HTTP/1.1 200 OK\r\nContent-Encoding: gzip, identity, gzip\r\nTransfer-Encoding: chunked\r\n\r\n",
+      chunked(twice),
+    );
+    const repeated = warcRecord(
+      "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Encoding: gzip\r\n\r\n",
+      twice,
+    );
+    expect(parseWarcRecord(listed).content).toEqual(docx);
+    expect(parseWarcRecord(repeated).content).toEqual(docx);
+  });
+
+  test("inflates a deflate body with or without its zlib wrapper", () => {
+    const header = "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\n\r\n";
+    const wrapped = new Uint8Array(deflateSync(docx));
+    const raw = new Uint8Array(deflateRawSync(docx));
+    expect(parseWarcRecord(warcRecord(header, wrapped)).content).toEqual(docx);
+    expect(parseWarcRecord(warcRecord(header, raw)).content).toEqual(docx);
+  });
+
+  test("leaves a Common Crawl body alone when the crawler already decoded it", () => {
+    const zipped = new Uint8Array(gzipSync(docx));
+    const record = warcRecord(
+      "HTTP/1.1 200 OK\r\nX-Crawler-Transfer-Encoding: chunked\r\n" +
+        `X-Crawler-Content-Encoding: gzip\r\nContent-Length: ${zipped.length}\r\n\r\n`,
+      zipped,
+    );
+    expect(parseWarcRecord(record).content).toEqual(zipped);
+  });
+
+  test("keeps the dechunked body when its content coding is unknown", () => {
+    const record = warcRecord(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Encoding: br\r\n\r\n",
+      chunked(docx),
+    );
+    expect(parseWarcRecord(record).content).toEqual(docx);
   });
 
   test("keeps a gzip body that inflates past the limit", () => {

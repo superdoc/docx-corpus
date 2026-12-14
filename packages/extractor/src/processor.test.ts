@@ -470,7 +470,7 @@ describe("publication", () => {
 
     await expect(
       run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 5_000 } }),
-    ).rejects.toMatchObject({ unprocessed: 1 });
+    ).rejects.toMatchObject({ unprocessed: 1, reason: undefined });
 
     expect(c.outputs("a")).toEqual([]);
     expect(c.failures).toEqual([]);
@@ -494,6 +494,7 @@ describe("publication", () => {
     });
 
     await expect(result).rejects.toMatchObject({ unprocessed: 1 });
+    await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
     expect(checks()).toBe(3);
     expect(Date.now() - started).toBeLessThan(2_000);
   });
@@ -510,9 +511,47 @@ describe("publication", () => {
       throw new Error("connection refused");
     };
 
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+
     await run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 50 } });
 
     expect(c.failures.map((f) => f.error)).toEqual(["violates check constraint"]);
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+    expect(errors).toHaveBeenCalledWith(
+      expect.stringContaining("corpus takedown --sweep --delete"),
+    );
+  });
+
+  test("a record the database rejects as invalid, whose check and error record both fail, ends the run incomplete, pointing at the sweep", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.recordExtraction = async () => {
+      throw new SQL.PostgresError("violates check constraint", {
+        code: "ERR_POSTGRES_SERVER_ERROR",
+        errno: "23514",
+      });
+    };
+    c.db.checkExtraction = async () => {
+      throw new Error("connection refused");
+    };
+    c.db.recordExtractionError = async () => {
+      throw new Error("connection refused");
+    };
+
+    const result = run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 50 } });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
+    await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+  });
+
+  test("an attempt abandoned while its record is in flight keeps the files and ends the run incomplete, pointing at the sweep", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.recordExtraction = () => new Promise(() => {});
+
+    const result = run(c, { startWorker: instant, timeouts: { documentMs: 50, settleMs: 50 } });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
+    await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
     expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
   });
 });
@@ -774,7 +813,7 @@ describe("timeouts", () => {
       timeouts: { documentMs: 50, settleMs: 50 },
     });
 
-    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2 });
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2, reason: undefined });
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
     expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
   });

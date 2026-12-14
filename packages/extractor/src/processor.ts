@@ -230,14 +230,15 @@ export async function processDirectory(
 
   const total = exhausted ? selected : Math.max(source.total, selected);
   const unprocessed = total - extracted - failed;
+  const kept =
+    unconfirmed > 0
+      ? `the database could not confirm ${unconfirmed} document(s), whose extracted files may remain; if any was removed meanwhile, \`corpus takedown --sweep --delete\` deletes its files`
+      : undefined;
   if (unprocessed > 0 || fatal) {
-    const kept =
-      unconfirmed > 0
-        ? `the database could not be checked for ${unconfirmed} document(s), so their extracted files were kept; if any was removed meanwhile, \`corpus takedown --sweep --delete\` deletes its files`
-        : undefined;
     const reason = [fatal, kept].filter(Boolean).join("; ");
     throw new IncompleteExtractionError(unprocessed, total, reason || undefined);
   }
+  if (kept) writeErrorLine(`Warning: ${kept}`);
 
   writeLine("\nExtraction complete!");
   writeLine(`  Output: ${extractedTextKey("{hash}")}, ${extractedJsonKey("{hash}")}`);
@@ -257,7 +258,7 @@ type Attempt =
   | { kind: "failed"; error: string }
   | { kind: "worker-failed"; error: string }
   | { kind: "timed-out"; error: string }
-  | { kind: "unpublished"; error: string; unconfirmed: boolean; workerStopped?: true }
+  | { kind: "unpublished"; error: string; workerStopped?: true }
   | { kind: "abandoned" };
 
 class AttemptAbandoned extends Error {
@@ -268,7 +269,10 @@ class AttemptAbandoned extends Error {
 
 class PublicationFailed extends Error {}
 
-class PublicationUnconfirmed extends PublicationFailed {}
+interface Publication {
+  started: boolean;
+  unconfirmed: boolean;
+}
 
 const isDataError = (err: unknown) =>
   err instanceof SQL.PostgresError && /^2[23]/.test(err.errno ?? "");
@@ -480,6 +484,7 @@ async function processBatch(
     worker: ExtractionWorker,
     signal: AbortSignal,
     clock: Deadline,
+    publication: Publication,
   ): Promise<number> => {
     const guard = () => {
       if (signal.aborted) throw new AttemptAbandoned();
@@ -531,6 +536,7 @@ async function processBatch(
         }
       };
       const publish = async (): Promise<boolean> => {
+        publication.started = true;
         try {
           await storage.write(textKey, result.text);
           guard();
@@ -541,10 +547,13 @@ async function processBatch(
           const state = await check(extraction, signal, clock);
           if (state === "recorded") return true;
           if (state === "gone") await unpublish();
-          if (state === undefined && !isDataError(err)) {
-            throw new PublicationUnconfirmed(
-              `${errorMessage(err)}; the database could not be checked, so the extracted files were kept`,
-            );
+          if (state === undefined) {
+            publication.unconfirmed = true;
+            if (!isDataError(err)) {
+              throw new PublicationFailed(
+                `${errorMessage(err)}; the database could not be checked, so the extracted files were kept`,
+              );
+            }
           }
           throw err;
         }
@@ -566,19 +575,34 @@ async function processBatch(
   };
 
   const attempt = async (doc: { id: string }, worker: ExtractionWorker): Promise<Attempt> => {
+    const publication: Publication = { started: false, unconfirmed: false };
+    const outcome = await attemptWith(doc, worker, publication);
+    if (outcome.kind === "abandoned" ? publication.started : publication.unconfirmed) {
+      unconfirmed++;
+    }
+    return outcome;
+  };
+
+  const attemptWith = async (
+    doc: { id: string },
+    worker: ExtractionWorker,
+    publication: Publication,
+  ): Promise<Attempt> => {
     const controller = new AbortController();
     const clock = deadline(timeouts.documentMs);
-    const work: Promise<Attempt> = processDocument(doc, worker, controller.signal, clock).then(
+    const work: Promise<Attempt> = processDocument(
+      doc,
+      worker,
+      controller.signal,
+      clock,
+      publication,
+    ).then(
       (wordCount) => ({ kind: "extracted", wordCount }),
       (err) =>
         err instanceof WorkerError
           ? { kind: "worker-failed", error: err.message }
           : err instanceof PublicationFailed
-            ? {
-                kind: "unpublished",
-                error: err.message,
-                unconfirmed: err instanceof PublicationUnconfirmed,
-              }
+            ? { kind: "unpublished", error: err.message }
             : { kind: "failed", error: errorMessage(err) },
     );
 
@@ -602,7 +626,6 @@ async function processBatch(
       return;
     }
     if (outcome.kind === "unpublished") {
-      if (outcome.unconfirmed) unconfirmed++;
       if (verbose) writeErrorLine(`  Unpublished: ${doc.id}: ${outcome.error}`);
       return;
     }

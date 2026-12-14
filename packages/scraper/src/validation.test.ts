@@ -113,6 +113,19 @@ describe("validateDocx", () => {
     expect(await validateDocx(zip)).toEqual({ isValid: true });
   });
 
+  test("accepts part names written with backslashes, which Word opens", async () => {
+    const entries = docxEntries().map((entry) => ({
+      ...entry,
+      name: entry.name.replaceAll("/", "\\"),
+    }));
+    expect(entries.map((entry) => entry.name)).toEqual([
+      "[Content_Types].xml",
+      "_rels\\.rels",
+      "word\\document.xml",
+    ]);
+    expect(await validateDocx(buildZip(entries))).toEqual({ isValid: true });
+  });
+
   test("accepts a zip64 end of central directory", async () => {
     expect(await validateDocx(withZip64Records(docxBytes()))).toEqual({ isValid: true });
   });
@@ -248,6 +261,14 @@ describe("validateDocx", () => {
     const zip = buildZip([
       { name: "[Content_Types].xml", data: CONTENT_TYPES },
       { name: "xl/workbook.xml", data: "<workbook/>" },
+    ]);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+  });
+
+  test("rejects a document part nested deeper than word/, even written with backslashes", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "word\\glossary\\document.xml", data: documentXml() },
     ]);
     expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
   });

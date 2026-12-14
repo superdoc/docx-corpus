@@ -76,7 +76,9 @@ export async function validateDocx(
     throw err;
   }
 
-  const names = new Set(entries.entries.map((entry) => entry.name.toLowerCase()));
+  const names = new Set(
+    entries.entries.map((entry) => entry.name.replaceAll("\\", "/").toLowerCase()),
+  );
   if (!names.has("[content_types].xml")) return invalid("invalid_no_content_types");
   if (![...names].some((name) => /^word\/document[^/]*\.xml$/.test(name))) {
     return invalid("invalid_no_document");

@@ -128,6 +128,8 @@ export async function runEnumerate(
     const ctx = contextFor(adapter, { storage: DRY_RUN_STORAGE, r2: r2() });
     const collection = flags.collection ?? (await adapter.collections(ctx))[0];
     if (collection === undefined) throw new ConfigError(`${adapter.name} lists no collections.`);
+    const prepared = (await adapter.prepare?.(collection, ctx)) ?? { ready: true };
+    if (!prepared.ready) throw new ConfigError(`${collection} is not ready: ${prepared.reason}`);
     let printed = 0;
     for await (const page of adapter.enumerate(collection, null, ctx)) {
       for (const candidate of page.candidates) {

@@ -13,7 +13,7 @@ const R2 = { accountId: "a", accessKeyId: "k", secretAccessKey: "s", bucket: "b"
 
 type FakeLocator = { readonly v: 1; readonly n: number };
 
-const ITEMS: Record<string, number> = { a: 3, b: 1, empty: 0 };
+const ITEMS: Record<string, number> = { a: 3, b: 1, empty: 0, closed: 1 };
 
 function fakeRegistry({ halt = false, onFetch = () => {} } = {}) {
   const log: string[] = [];
@@ -32,7 +32,7 @@ function fakeRegistry({ halt = false, onFetch = () => {} } = {}) {
     parseLocator: () => null,
     collections: async () => Object.keys(ITEMS),
     async prepare(collection) {
-      return collection === "empty"
+      return collection === "closed"
         ? { ready: false, reason: "Nothing is there yet." }
         : { ready: true };
     },
@@ -129,6 +129,14 @@ describe("corpus enumerate", () => {
     });
   });
 
+  test("refuses a collection that is not ready without enumerating it", async () => {
+    const registry = fakeRegistry();
+    await expect(enumerate(["fake", "--collection", "closed"], registry)).rejects.toThrow(
+      new ConfigError("closed is not ready: Nothing is there yet."),
+    );
+    expect(registry.log).toEqual([]);
+  });
+
   test("refuses an unknown source, a planned one, a missing name and a bad limit", async () => {
     const real = (args: string[]) => runEnumerate(args, { r2: () => null, write: () => {} });
     await expect(real(["nope"])).rejects.toThrow('Unknown source "nope"');
@@ -179,7 +187,8 @@ describe("corpus run", () => {
     expect(lines).toEqual([
       "  a          complete: 1 stored, 0 duplicate, 0 removed, 0 skipped, 2 failed, 0 interrupted",
       "  b          complete: 1 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted",
-      "  empty      not-ready: 0 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted. Nothing is there yet.",
+      "  empty      complete: 0 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted",
+      "  closed     not-ready: 0 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted. Nothing is there yet.",
     ]);
     expect(stored).toHaveLength(2);
     expect(signals).toMatchObject({ subscribed: 1, unsubscribed: 1 });

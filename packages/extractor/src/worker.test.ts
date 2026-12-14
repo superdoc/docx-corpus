@@ -76,12 +76,17 @@ test("a server that dies is replaced by the next start, and its workers keep ans
   await Promise.all([a.stop(), b.stop()]);
 });
 
-test("what a library prints to stdout does not reach the answers", async () => {
-  const a = await pool.start();
+test("what a library prints to stdout neither reaches the answers nor fills a pipe", async () => {
+  const quiet = pythonWorkerPool(["python3", SERVER, "quiet"]);
+  try {
+    const a = await quiet.start();
 
-  expect(await a.extract(await doc("a", "noisy"))).toMatchObject({ success: true });
-  expect(await a.extract(await doc("b", "ok"))).toMatchObject({ success: true });
-  await a.stop();
+    expect(await a.extract(await doc("a", "noisy"))).toMatchObject({ success: true });
+    expect(await a.extract(await doc("b", "noisy"))).toMatchObject({ success: true });
+    await a.stop();
+  } finally {
+    await quiet.stop();
+  }
 });
 
 test("a worker whose hello carries no usable process ID is not started", async () => {

@@ -5,7 +5,9 @@ Run with:
   python3 -I packages/scraper/src/sources/eot/test_prepare.py
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import unittest
 from datetime import datetime
@@ -105,8 +107,10 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(prepare.shard_name(7), "shard-00007.jsonl")
 
     def test_refuses_to_upload_part_of_an_index(self):
-        with self.assertRaises(SystemExit):
+        errors = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(errors):
             prepare.main(["EOT-2016", "--files", "1", "--upload"])
+        self.assertIn("--upload needs the whole index", errors.getvalue())
 
 
 if __name__ == "__main__":

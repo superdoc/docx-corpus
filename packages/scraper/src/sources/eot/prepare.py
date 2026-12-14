@@ -204,7 +204,7 @@ def stage_file(s3: Any, path: str, staging: Path, row_groups: int | None) -> dic
 def write_shards(staging: Path, shards: Path, shard_rows: int) -> list[str]:
     import duckdb
 
-    glob = str(staging / "*.parquet")
+    glob = str(staging / "*.parquet").replace("'", "''")
     con = duckdb.connect()
     found = con.execute(f"SELECT count(*) FROM read_parquet('{glob}')").fetchone()
     captures = found[0] if found else 0

@@ -13,7 +13,7 @@ import { parseDocumentsPage, parseStats } from "@docx-corpus/site/browse-api";
 import { DOCUMENT_SOURCE_SQL } from "@docx-corpus/shared/document-source";
 import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
-import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { applyWorkerRoles, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 
 const SITE = "https://docxcorp.us";
 
@@ -812,6 +812,62 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
       const ids = [legacy, dataverse, crawled];
       await sql`DELETE FROM captures WHERE document_id IN ${sql(ids)}`;
       await sql`DELETE FROM documents WHERE id IN ${sql(ids)}`;
+    }
+  });
+
+  test("the API Worker's role can serve /stats, /documents and /manifest", async () => {
+    const apiRole = `api_handler_test_${process.pid}`;
+    const filesRole = `files_handler_test_${process.pid}`;
+    const login = `${apiRole}_a`;
+    const id = "4".repeat(64);
+    const url = testDatabaseUrl();
+    if (!url) throw new Error("TEST_DATABASE_URL is not set");
+    const admin = new SQL({ url, max: 1 });
+    await applyWorkerRoles(admin, { files: filesRole, api: apiRole });
+    await admin.unsafe(`CREATE ROLE ${login} LOGIN IN ROLE ${apiRole}`);
+    const api = new SQL({ url, max: 1 });
+    try {
+      await api.unsafe(`SET ROLE ${login}`);
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, document_type, language,
+                               classification_confidence, served_sha256)
+        VALUES (${id}, 'https://g.example/1.docx', 'dataverse/harvard', 'uploaded', 'reports',
+                'en', 0.1, ${id})
+      `;
+      await sql`
+        INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256,
+                              provenance_url, license, publishable) VALUES
+          ('dataverse', 'harvard', 'doi:10.1/role', 'stored', ${id}, ${id},
+           'https://dataverse.example/role', '{"id": "CC0-1.0"}', true)
+      `;
+      await sql`
+        INSERT INTO removals (match, source, value, reason)
+        VALUES ('item', 'dataverse', 'doi:10.1/other', 'test')
+      `;
+      const asApi = deps({ query: (text, params) => api.unsafe(text, params) });
+      const serve = (path: string) => handleRequest(request(path), asApi);
+      expect((await serve("/stats")).status).toBe(200);
+      const res = await serve("/documents?source=dataverse");
+      expect(res.status).toBe(200);
+      const body = await jsonBody(res);
+      expect(records(body.documents).map((d) => [d.id, d.provenance_url, d.license])).toEqual([
+        [id, "https://dataverse.example/role", "CC0-1.0"],
+      ]);
+      const manifest = await serve("/manifest?source=dataverse");
+      expect([manifest.status, await manifest.text()]).toEqual([
+        200,
+        `https://docxcorp.us/documents/${id}.docx\n`,
+      ]);
+    } finally {
+      await api.close();
+      await sql`DELETE FROM removals WHERE source = 'dataverse' AND value = 'doi:10.1/other'`;
+      await sql`DELETE FROM captures WHERE document_id = ${id}`;
+      await sql`DELETE FROM documents WHERE id = ${id}`;
+      for (const role of [login, apiRole, filesRole]) {
+        await admin.unsafe(`DROP OWNED BY ${role}`);
+        await admin.unsafe(`DROP ROLE ${role}`);
+      }
+      await admin.close();
     }
   });
 

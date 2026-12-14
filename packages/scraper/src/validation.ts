@@ -103,9 +103,8 @@ export function declaredInflatedBytes(data: Uint8Array): number | null {
       (sum, entry) => sum + entry.uncompressedSize,
       0,
     );
-  } catch (err) {
-    if (err instanceof ZipError) return null;
-    throw err;
+  } catch {
+    return null;
   }
 }
 

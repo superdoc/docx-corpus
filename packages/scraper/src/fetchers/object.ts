@@ -121,7 +121,7 @@ export async function docxOutcome(
     contentDisposition?: string;
     archive?: ArchiveProfile;
     warcTruncated?: string;
-  } = {},
+  },
 ): Promise<FetchOutcome> {
   const disposition = contentDisposition === undefined ? {} : { contentDisposition };
   if (expected?.sizeBytes !== undefined && expected.sizeBytes !== bytes.length) {

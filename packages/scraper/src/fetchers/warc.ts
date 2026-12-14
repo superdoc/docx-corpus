@@ -71,13 +71,8 @@ export async function fetchDocxFromWarc(
     if (err instanceof HttpError) {
       return { kind: "failed", reason: reasonForHttpStatus(err.status), detail };
     }
-    const reason = failureReasonOf(detail, false);
-    return {
-      kind: "failed",
-      reason:
-        reason === "warc_unparseable" || reason === "deadline_exceeded" ? reason : "warc_network",
-      detail,
-    };
+    const unparseable = failureReasonOf(detail, false) === "warc_unparseable";
+    return { kind: "failed", reason: unparseable ? "warc_unparseable" : "warc_network", detail };
   }
   if (result.content.length > maxDownloadBytes) {
     return {

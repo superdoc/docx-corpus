@@ -31,7 +31,8 @@ LOCK_LABEL_ROWS = """
 
 # Keep the published raw ID and retire a listed clean copy of the same bytes,
 # but only when that leaves a classified document in the catalog if there was
-# one before. The lowest uploaded raw ID serving the copy's bytes is kept.
+# one before. The lowest uploaded public raw ID serving the copy's bytes is
+# kept: a private raw ID is not published, so it never retires a copy.
 RETIRE_SERVED_COPIES = """
     WITH batch AS (SELECT unnest(%s::text[]) AS id),
     copies AS (
@@ -44,7 +45,8 @@ RETIRE_SERVED_COPIES = """
         SELECT DISTINCT ON (raw.served_sha256)
                raw.served_sha256 AS copy_id, raw.id, raw.document_type
         FROM documents raw JOIN copies ON raw.served_sha256 = copies.id
-        WHERE raw.status = 'uploaded' AND raw.id <> raw.served_sha256
+        WHERE raw.status = 'uploaded' AND raw.visibility = 'public'
+          AND raw.id <> raw.served_sha256
         ORDER BY raw.served_sha256, raw.id
     )
     UPDATE documents AS copy

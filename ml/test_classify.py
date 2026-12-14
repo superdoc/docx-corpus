@@ -435,6 +435,23 @@ class SaveLabelsTests(unittest.TestCase):
             (self.COPY, "duplicate", f"duplicate content of {self.IDS[0]}", None),
         )
 
+    def test_a_private_raw_document_does_not_retire_its_public_copy(self):
+        self.add_copy(served_by=(self.IDS[0],))
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE documents SET visibility = 'private' WHERE id = %s", (self.IDS[0],))
+        self.save([self.label(self.IDS[0])])
+        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, None))
+
+    def test_the_lowest_public_raw_document_decides_for_a_shared_clean_copy(self):
+        self.add_copy()
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE documents SET visibility = 'private' WHERE id = %s", (self.IDS[0],))
+        self.save([self.label(self.IDS[1])])
+        self.assertEqual(
+            self.statuses()[0],
+            (self.COPY, "duplicate", f"duplicate content of {self.IDS[1]}", None),
+        )
+
     def test_an_unclassified_shared_copy_goes_even_while_the_kept_raw_is_unclassified(self):
         self.add_copy()
         self.save([self.label(self.IDS[1])])

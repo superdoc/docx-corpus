@@ -545,5 +545,34 @@
       "releaseOrCreateDate": "2026-01-06T00:00:00Z",
       "description": ""
     }
+  },
+  {
+    "license": "ODbL 1.0",
+    "source": "Harvard Dataverse",
+    "access": "Public",
+    "hit": {
+      "name": "odbl.docx",
+      "type": "file",
+      "url": "https://dataverse.harvard.edu/api/access/datafile/9000006",
+      "file_id": "9000006",
+      "published_at": "2026-01-07T00:00:00Z",
+      "file_type": "MS Word",
+      "file_content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "size_in_bytes": 30602,
+      "md5": "0d6c2b8e1f3a4c5d6e7f8091a2b3c4d5",
+      "checksum": {
+        "type": "MD5",
+        "value": "0d6c2b8e1f3a4c5d6e7f8091a2b3c4d5"
+      },
+      "dataset_name": "Synthetic dataset",
+      "dataset_id": "9000000",
+      "dataset_persistent_id": "doi:10.5072/FK2/SYNTH1",
+      "dataset_citation": "Example Author, 2026, \"Synthetic dataset\", https://doi.org/10.5072/FK2/SYNTH1, Harvard Dataverse, V2.1",
+      "restricted": false,
+      "canDownloadFile": false,
+      "publicationStatuses": ["Published"],
+      "releaseOrCreateDate": "2026-01-07T00:00:00Z",
+      "description": ""
+    }
   }
 ]

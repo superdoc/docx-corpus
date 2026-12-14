@@ -14,6 +14,10 @@ export const LICENSE_LABELS = [
   "CC BY-ND 4.0",
   "Custom Terms",
   "MIT",
+  "PDDL-1.0",
+  "ODC-By 1.0",
+  "ODbL 1.0",
+  "OGL UK 3.0",
 ] as const;
 
 export interface DataverseLocator extends Locator {
@@ -44,7 +48,22 @@ const FILE_ID = /^\d+$/;
 const MD5 = /^[0-9a-f]{32}$/;
 const VERSION = /, V(\d+(?:\.\d+)?)(?=,|$)/g;
 const CC_BY = /^CC BY(-SA)? (\d+\.\d+)$/;
-const PUBLISHABLE = /^(?:CC0-1\.0|CC-BY-\d+\.\d+|CC-BY-SA-\d+\.\d+|MIT)$/;
+const OPEN_LICENSES: ReadonlyMap<string, { id: string; url: string }> = new Map([
+  ["CC0 1.0", { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/" }],
+  ["MIT", { id: "MIT", url: "https://opensource.org/license/MIT" }],
+  ["PDDL-1.0", { id: "PDDL-1.0", url: "https://opendatacommons.org/licenses/pddl/1-0/" }],
+  ["ODC-By 1.0", { id: "ODC-By-1.0", url: "https://opendatacommons.org/licenses/by/1-0/" }],
+  ["ODbL 1.0", { id: "ODbL-1.0", url: "https://opendatacommons.org/licenses/odbl/1-0/" }],
+  [
+    "OGL UK 3.0",
+    {
+      id: "OGL-UK-3.0",
+      url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    },
+  ],
+]);
+const OPEN_IDS: ReadonlySet<string> = new Set([...OPEN_LICENSES.values()].map(({ id }) => id));
+const PUBLISHABLE_CC_BY = /^CC-BY(?:-SA)?-\d+\.\d+$/;
 
 export const phrase = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
@@ -91,16 +110,8 @@ export function datasetUrl(host: string, datasetPid: string): string {
 
 export function licenseOf(label: string | null, citation: string | null): License {
   const attribution = citation === null ? {} : { attribution: citation };
-  if (label === "CC0 1.0") {
-    return {
-      id: "CC0-1.0",
-      url: "https://creativecommons.org/publicdomain/zero/1.0/",
-      ...attribution,
-    };
-  }
-  if (label === "MIT") {
-    return { id: "MIT", url: "https://opensource.org/license/MIT", ...attribution };
-  }
+  const open = label === null ? undefined : OPEN_LICENSES.get(label);
+  if (open !== undefined) return { ...open, ...attribution };
   const by = label === null ? null : CC_BY.exec(label);
   if (by === null) return { id: null, ...attribution };
   const [, shareAlike = "", version = ""] = by;
@@ -113,7 +124,7 @@ export function licenseOf(label: string | null, citation: string | null): Licens
 
 export function isPublishable(license: License | undefined): boolean {
   const id = license?.id;
-  return typeof id === "string" && PUBLISHABLE.test(id);
+  return typeof id === "string" && (OPEN_IDS.has(id) || PUBLISHABLE_CC_BY.test(id));
 }
 
 export function versionOf(citation: string): string | null {

@@ -104,3 +104,7 @@ export interface CreatedKeyResponse extends KeyDetails {
 export interface RevokedKeyResponse {
   revoked: string;
 }
+
+export interface PreviewUrlResponse {
+  url: string;
+}

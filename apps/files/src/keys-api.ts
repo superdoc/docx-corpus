@@ -4,6 +4,7 @@ import type {
   CreatedKeyResponse,
   ErrorResponse,
   KeyDetails,
+  PreviewUrlResponse,
   RevokedKeyResponse,
   SavedAccountResponse,
 } from "@docx-corpus/shared/api-contract";
@@ -215,7 +216,7 @@ export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promis
         previewExpiry(deps.now()),
         kid,
       );
-      return json({ url: `${documentUrl(previewId)}?${query}` });
+      return json({ url: `${documentUrl(previewId)}?${query}` } satisfies PreviewUrlResponse);
     }
 
     const prefix = KEY_PATH.exec(pathname)?.[1];

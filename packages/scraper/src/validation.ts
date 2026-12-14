@@ -1,4 +1,4 @@
-import { crc32, createInflateRaw } from "node:zlib";
+import { crc32, createInflateRaw, inflateRawSync } from "node:zlib";
 import { INVALID_DOCX, type InvalidDocx } from "@docx-corpus/shared/failure-reasons";
 
 export { INVALID_DOCX };
@@ -80,7 +80,10 @@ export async function validateDocx(
     entries.entries.map((entry) => entry.name.replaceAll("\\", "/").toLowerCase()),
   );
   if (!names.has("[content_types].xml")) return invalid("invalid_no_content_types");
-  if (![...names].some((name) => /^word\/document[^/]*\.xml$/.test(name))) {
+  if (
+    ![...names].some((name) => /^word\/document[^/]*\.xml$/.test(name)) &&
+    !declaresWordMainPart({ data, view, entries: entries.entries, shift: entries.shift, names })
+  ) {
     return invalid("invalid_no_document");
   }
 
@@ -93,6 +96,92 @@ export async function validateDocx(
     }
   }
   return { isValid: true };
+}
+
+const WORD_MAIN_TYPES = [
+  "wordprocessingml.document.main+xml",
+  "wordprocessingml.template.main+xml",
+  "ms-word.document.macroEnabled.main+xml",
+  "ms-word.template.macroEnabledTemplate.main+xml",
+];
+const PACKAGE_PART_LIMIT = 1024 * 1024;
+
+interface Package {
+  data: Uint8Array;
+  view: DataView;
+  entries: ZipEntry[];
+  shift: number;
+  names: Set<string>;
+}
+
+function partName(uri: string): string {
+  let decoded = uri;
+  try {
+    decoded = decodeURIComponent(uri);
+  } catch {}
+  const segments: string[] = [];
+  for (const segment of decoded.replaceAll("\\", "/").split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") segments.pop();
+    else segments.push(segment);
+  }
+  return segments.join("/").toLowerCase();
+}
+
+function readPart({ data, view, entries, shift }: Package, name: string): string | null {
+  const entry = entries.find((candidate) => partName(candidate.name) === name);
+  if (entry === undefined || entry.compressedSize > PACKAGE_PART_LIMIT) return null;
+  const header = entry.localOffset + shift;
+  if (header + 30 > data.length || view.getUint32(header, true) !== LOCAL_HEADER) return null;
+  const start = header + 30 + view.getUint16(header + 26, true) + view.getUint16(header + 28, true);
+  if (start + entry.compressedSize > data.length) return null;
+  const stored = data.subarray(start, start + entry.compressedSize);
+  try {
+    const bytes =
+      entry.method === 0
+        ? stored
+        : entry.method === 8
+          ? inflateRawSync(stored, { maxOutputLength: PACKAGE_PART_LIMIT })
+          : null;
+    return bytes === null ? null : new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function elements(xml: string, local: string): Map<string, string>[] {
+  const tag = new RegExp(`<(?:[\\w.-]+:)?${local}\\b[^>]*>`, "g");
+  return [...xml.matchAll(tag)].map(
+    ([element]) =>
+      new Map(
+        [...element.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
+          ([, attribute = "", double, single]) => [attribute, double ?? single ?? ""],
+        ),
+      ),
+  );
+}
+
+function declaresWordMainPart(pkg: Package): boolean {
+  const relationships = readPart(pkg, "_rels/.rels");
+  const contentTypes = readPart(pkg, "[content_types].xml");
+  if (relationships === null || contentTypes === null) return false;
+  const overrides = new Map(
+    elements(contentTypes, "Override").map((override) => [
+      partName(override.get("PartName") ?? ""),
+      override.get("ContentType") ?? "",
+    ]),
+  );
+  return elements(relationships, "Relationship").some((relationship) => {
+    if (!relationship.get("Type")?.endsWith("/officeDocument")) return false;
+    if (relationship.get("TargetMode")?.toLowerCase() === "external") return false;
+    const target = partName(relationship.get("Target") ?? "");
+    const type = overrides.get(target);
+    return (
+      pkg.names.has(target) &&
+      type !== undefined &&
+      WORD_MAIN_TYPES.some((main) => type.toLowerCase().endsWith(main.toLowerCase()))
+    );
+  });
 }
 
 export function declaredInflatedBytes(data: Uint8Array): number | null {

@@ -29,13 +29,13 @@
 --       WHEN d.error_message IS NULL OR d.error_message NOT LIKE 'duplicate content of %'
 --         THEN 'sha256 id, other message'
 --       WHEN k.id IS NULL THEN 'copy, named document missing'
---       WHEN k.id = d.id OR k.id !~ '^[0-9a-f]{64}$' OR NOT (
+--       WHEN k.id = d.id OR k.id !~ '^[0-9a-f]{64}$' OR (
 --           k.status IN ('uploaded', 'removed', 'quarantined', 'retired')
 --           OR (k.status = 'duplicate' AND k.error_message IS DISTINCT FROM 'cross-crawl duplicate')
 --           OR (k.status = 'failed' AND k.error_message IN (
 --                 'stored file is truncated: no end of central directory',
 --                 'stored file is corrupt: zip integrity check failed',
---                 'stored file is corrupt: unexpected bytes after the zip archive')))
+--                 'stored file is corrupt: unexpected bytes after the zip archive'))) IS NOT TRUE
 --         THEN 'copy, named document has no stored file'
 --       WHEN d.canonical_id IS DISTINCT FROM k.id AND d.canonical_id IS NOT NULL
 --         THEN 'copy, canonical_id names another document'

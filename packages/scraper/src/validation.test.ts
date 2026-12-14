@@ -322,6 +322,38 @@ describe("validateDocx", () => {
     expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
   });
 
+  test("accepts a named Word part whose name is not valid percent-encoding", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: contentTypesFor("/doc%zz.xml", WORD_MAIN) },
+      { name: "_rels/.rels", data: relationshipTo("doc%zz.xml") },
+      { name: "doc%zz.xml", data: documentXml() },
+    ]);
+    expect(await validateDocx(zip)).toEqual({ isValid: true });
+  });
+
+  test("rejects a named part whose extension has no content type", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "_rels/.rels", data: relationshipTo("main.bin") },
+      { name: "main.bin", data: documentXml() },
+    ]);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+  });
+
+  test("rejects a package whose relationships part uses an unknown compression method", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: contentTypesFor("/document.xml", WORD_MAIN) },
+      { name: "_rels/.rels", data: relationshipTo("document.xml") },
+      { name: "document.xml", data: documentXml() },
+    ]);
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const local = indexOf(zip, "_rels/.rels") - 30;
+    const central = indexOf(zip, "_rels/.rels", local + 31) - 46;
+    view.setUint16(local + 8, 12, true);
+    view.setUint16(central + 10, 12, true);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+  });
+
   test("accepts a named Word part given by a backslashed, percent-encoded or upper-case target", async () => {
     for (const { target, part, name } of [
       { target: "CONTENT\\MAIN.XML", part: "/content/main.xml", name: "content/main.xml" },

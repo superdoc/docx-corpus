@@ -22,7 +22,7 @@ const DOC: BrowseDocument = {
   filename: '<b>"x"</b>.docx',
   type: "legal",
   topic: null,
-  language: null,
+  language: "",
   confidence: 0.65,
 };
 

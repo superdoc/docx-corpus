@@ -1,4 +1,13 @@
+import type {
+  DocumentFacets,
+  DocumentsResponse,
+  DocumentSummary,
+  LanguageFacet,
+  TaxonomyFacet,
+} from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
+
+export type { LanguageFacet, TaxonomyFacet };
 
 export const PAGE_SIZE = 25;
 
@@ -21,39 +30,15 @@ export interface Filters {
   minConf: number;
 }
 
-export interface TaxonomyFacet {
-  id: string;
-  label: string;
-  count: number;
-}
+export type Facets = DocumentFacets;
 
-export interface LanguageFacet {
-  code: string;
-  name: string;
-  count: number;
-  percentage: number;
-}
+export type BrowseDocument = Pick<
+  DocumentSummary,
+  "id" | "filename" | "type" | "topic" | "language" | "confidence"
+>;
 
-export interface Facets {
-  types: TaxonomyFacet[];
-  topics: TaxonomyFacet[];
-  languages: LanguageFacet[];
-}
-
-export interface BrowseDocument {
-  id: string;
-  filename: string | null;
-  type: string;
-  topic: string | null;
-  language: string | null;
-  confidence: number | null;
-}
-
-export interface DocumentsPage {
+export interface DocumentsPage extends Pick<DocumentsResponse, "total" | "page" | "facets"> {
   documents: BrowseDocument[];
-  total: number;
-  page: number;
-  facets: Facets;
 }
 
 export interface BrowseApi {
@@ -139,7 +124,7 @@ function isBrowseDocument(value: unknown): value is BrowseDocument {
     isStringOrNull(value.filename) &&
     typeof value.type === "string" &&
     isStringOrNull(value.topic) &&
-    isStringOrNull(value.language) &&
+    typeof value.language === "string" &&
     isNumberOrNull(value.confidence)
   );
 }

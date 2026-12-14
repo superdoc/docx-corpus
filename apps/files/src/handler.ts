@@ -1,3 +1,4 @@
+import type { ErrorResponse } from "@docx-corpus/shared/api-contract";
 import {
   bearerToken,
   EXPIRED_LINK_MESSAGE,
@@ -80,10 +81,10 @@ async function keysApi(request: Request, deps: HandlerDeps): Promise<Response> {
     return await deps.keysApi(request);
   } catch (error) {
     logWorkerError("Keys API failed:", error instanceof Error ? error.message : error);
-    return Response.json(
-      { error: "Something went wrong. Try again." },
-      { status: 500, headers: { "Cache-Control": "no-store" } },
-    );
+    return Response.json({ error: "Something went wrong. Try again." } satisfies ErrorResponse, {
+      status: 500,
+      headers: { "Cache-Control": "no-store" },
+    });
   }
 }
 

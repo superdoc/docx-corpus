@@ -1,3 +1,8 @@
+import type {
+  DocumentsResponse,
+  ErrorResponse,
+  StatsResponse,
+} from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { CATALOG, UPLOADED } from "@docx-corpus/shared/document-sets";
 import {
@@ -296,7 +301,11 @@ function withHeaders(response: Response, origin: string, isHead: boolean): Respo
   return new Response(isHead ? null : response.body, { status: response.status, headers });
 }
 
-function json(data: unknown, status: number, cacheable = false): Response {
+function json(
+  data: StatsResponse | DocumentsResponse | ErrorResponse | null,
+  status: number,
+  cacheable = false,
+): Response {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (cacheable) headers["Cache-Control"] = CACHE_CONTROL;
   return new Response(JSON.stringify(data), { status, headers });

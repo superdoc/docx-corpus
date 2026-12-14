@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/deploy-site.yml"
       - "apps/site/**"
+      - "packages/shared/src/api-contract.ts"
       - "packages/shared/src/document-sets.ts"
       - "packages/shared/src/language.ts"
       - "packages/shared/src/taxonomy.ts"

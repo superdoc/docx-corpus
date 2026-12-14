@@ -6,6 +6,7 @@ import {
   keyPrefix,
   verifyDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
+import { isAccountResponse, isCreatedKey, isErrorResponse } from "@docx-corpus/site/keys-api";
 import type { Account, AccountAnswers, AccountStore, KeySummary } from "./accounts";
 import { handleKeysApi, type KeysApiDeps, previewExpiry } from "./keys-api";
 
@@ -236,6 +237,25 @@ describe("keys API", () => {
       },
     ]);
     expect(JSON.stringify(listed)).not.toContain(body.key);
+  });
+
+  test("the site reads the account, key and error responses as the handler writes them", async () => {
+    const { call } = setup();
+    const empty: unknown = await (await call("GET", "/keys/api/account")).json();
+    expect(isAccountResponse(empty)).toBe(true);
+    const refused: unknown = await (await call("POST", "/keys/api/keys")).json();
+    expect(isErrorResponse(refused)).toBe(true);
+    await call("PUT", "/keys/api/account", ANSWERS);
+    const created: unknown = await (await call("POST", "/keys/api/keys")).json();
+    expect(isCreatedKey(created)).toBe(true);
+    const { prefix } = await createdKey(await call("POST", "/keys/api/keys"));
+    await call("DELETE", `/keys/api/keys/${prefix}`);
+    const full: unknown = await (await call("GET", "/keys/api/account")).json();
+    expect(isAccountResponse(full)).toBe(true);
+    expect(full).toMatchObject({
+      account: { email: "person@example.com" },
+      keys: [{ revoked_at: null }, { revoked_at: "2026-12-11T13:00:00Z" }],
+    });
   });
 
   test("caps active keys", async () => {

@@ -291,6 +291,7 @@ const bibtex = [
 </WidePageLayout>
 
 <script>
+  import type { StatsResponse } from '@docx-corpus/shared/api-contract';
   import { track } from '../lib/analytics';
 
   const button = document.getElementById('copy-bib');
@@ -313,6 +314,7 @@ const bibtex = [
     });
   }
 
+  const TOTAL = 'total_documents' satisfies keyof StatsResponse['hero'];
   const API = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://api.docxcorp.us';
   fetch(`${API}/stats`)
     .then((response) => (response.ok ? response.json() : null))
@@ -324,7 +326,7 @@ const bibtex = [
         const el = document.querySelector(`[data-stat="${name}"]`);
         if (el && typeof value === 'number' && value > 0) el.textContent = value.toLocaleString('en-US');
       };
-      if ('total_documents' in hero) set('total', hero.total_documents);
+      if (TOTAL in hero) set('total', hero[TOTAL]);
     })
     .catch(() => {});
 </script>

@@ -30,7 +30,7 @@ const DOCUMENTS = {
       filename: null,
       type: "legal",
       topic: null,
-      language: null,
+      language: "unknown",
       word_count: null,
       confidence: null,
     },

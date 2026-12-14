@@ -109,7 +109,7 @@ describe("the Cellar source", () => {
             resolve(init.signal);
           }),
         env: {},
-        storage: { writeIfNotExists: async () => true },
+        storage: createMemoryStorage(),
         signal: controller.signal,
       });
       const listing = enumerateAll({ adapter, ctx });

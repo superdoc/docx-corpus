@@ -614,6 +614,41 @@ describe("scrape", () => {
       expect(seen.manifest).toBe(0);
     });
 
+    test("a valid capture whose lookups and interruption drop keeps a later crawl's invalid capture of its URL unrecorded", async () => {
+      const url = urls[0] ?? "";
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx: async function* () {
+          yield record(url);
+        },
+        dbRetry: { sleep: async () => {} },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async (item, { crawlId }) =>
+            crawlId === "A"
+              ? {
+                  kind: "docx",
+                  sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
+                  sizeBytes: 1024,
+                  save: async () => true,
+                  discard: async () => {},
+                }
+              : { kind: "invalid", sizeBytes: 1, error: "too small" },
+        }),
+        db: {
+          findRemoved: async () => {
+            throw closed();
+          },
+          recordOutcome: async (doc) => {
+            if (doc.is_valid_docx) throw closed();
+            seen.outcomes.push(doc);
+          },
+        },
+      });
+      const { result } = await quietly(() => scrape({ ...options, crawlIds: ["A", "B"] }, deps));
+      expect(result).toMatchObject({ saved: 0, failed: 2, retryable: 1 });
+      expect(seen.outcomes).toEqual([]);
+    });
+
     describe.skipIf(!testDatabaseUrl())("against Postgres", () => {
       const databaseUrl = testDatabaseUrl() ?? "";
       const unique = () => {

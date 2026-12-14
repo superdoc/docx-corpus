@@ -534,6 +534,7 @@ export async function scrape(
       },
     });
 
+    const outcomes = captureOutcomes(db);
     const totalStats = {
       saved: 0,
       skipped: 0,
@@ -620,7 +621,6 @@ export async function scrape(
       section(`Processing ${crawlId}`);
       updateProgress();
 
-      const outcomes = captureOutcomes(db);
       const tasks: Set<Promise<void>> = new Set();
       let processingFailure: Error | undefined;
 

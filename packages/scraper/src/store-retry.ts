@@ -87,7 +87,7 @@ export function createStoreGuard({
   breakerMaxPauseMs = STORE_BREAKER_MAX_PAUSE_MS,
   sleep = realSleep,
   onPause,
-}: StoreRetryOptions = {}): StoreGuard {
+}: StoreRetryOptions): StoreGuard {
   let failures = 0;
   let pauses = 0;
   let paused: Promise<void> | undefined;
@@ -98,7 +98,7 @@ export function createStoreGuard({
     const ms = jitteredBackoff(pauses++, { baseMs: breakerPauseMs, maxMs: breakerMaxPauseMs });
     onPause?.(ms, failures);
     paused = sleep(ms).finally(() => {
-      failures = breakerThreshold - 1;
+      failures = Math.min(failures, breakerThreshold - 1);
       paused = undefined;
     });
     await paused;
@@ -106,8 +106,8 @@ export function createStoreGuard({
 
   return {
     async save(save) {
-      await waitIfOpen();
       for (let attempt = 1; ; attempt++) {
+        await waitIfOpen();
         try {
           const saved = await save();
           failures = 0;

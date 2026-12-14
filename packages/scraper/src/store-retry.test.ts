@@ -85,6 +85,20 @@ function recorder() {
   return { slept, sleep: async (ms: number) => void slept.push(ms) };
 }
 
+function heldSleeps() {
+  const held: { ms: number; wake: () => void }[] = [];
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => void held.push({ ms, wake: resolve }));
+  const wake = (match: (ms: number) => boolean) => {
+    const index = held.findIndex(({ ms }) => match(ms));
+    const [sleeping] = held.splice(index, 1);
+    sleeping?.wake();
+  };
+  return { held, sleep, wake };
+}
+
+const turn = () => Bun.sleep(1);
+
 describe("the store guard", () => {
   test("defaults to what 'corpus scrape --help' says", () => {
     expect({
@@ -164,5 +178,69 @@ describe("the store guard", () => {
     expect(await failing()).toBe("failed");
     await guard.save(async () => true);
     expect(pauses).toHaveLength(2);
+  });
+
+  test("holds a retry that comes due while another store's pause is open", async () => {
+    const { held, sleep, wake } = heldSleeps();
+    const guard = createStoreGuard({
+      sleep,
+      attempts: 2,
+      baseMs: 10,
+      maxMs: 10,
+      breakerThreshold: 1,
+      breakerPauseMs: 1000,
+    });
+    const exhausted = guard
+      .save(async () => {
+        throw R2_INTERNAL;
+      })
+      .catch(() => "failed");
+    let retried = 0;
+    const retrying = guard.save(async () => {
+      if (++retried === 1) throw R2_INTERNAL;
+      return "retried";
+    });
+    await turn();
+    wake((ms) => ms <= 10);
+    expect(await exhausted).toBe("failed");
+    const waiting = guard.save(async () => "waited");
+    await turn();
+    wake((ms) => ms <= 10);
+    await turn();
+    expect(retried).toBe(1);
+    expect(held.map(({ ms }) => ms >= 500)).toEqual([true]);
+    wake((ms) => ms >= 500);
+    expect(await Promise.all([retrying, waiting])).toEqual(["retried", "waited"]);
+    expect(retried).toBe(2);
+  });
+
+  test("keeps a success that lands during a pause when the pause ends", async () => {
+    const { sleep, wake } = heldSleeps();
+    const pauses: number[] = [];
+    const guard = createStoreGuard({
+      sleep,
+      attempts: 1,
+      breakerThreshold: 2,
+      breakerPauseMs: 1000,
+      onPause: (ms) => pauses.push(ms),
+    });
+    const failing = () =>
+      guard
+        .save(async () => {
+          throw R2_INTERNAL;
+        })
+        .catch(() => "failed");
+    expect(await failing()).toBe("failed");
+    const { promise: landed, resolve: land } = Promise.withResolvers<string>();
+    const inFlight = guard.save(() => landed);
+    expect(await failing()).toBe("failed");
+    const waiting = failing();
+    await turn();
+    expect(pauses).toHaveLength(1);
+    land("landed");
+    expect(await inFlight).toBe("landed");
+    wake(() => true);
+    expect(await waiting).toBe("failed");
+    expect(guard.consecutiveFailures()).toBe(1);
   });
 });

@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -67,6 +68,8 @@ export function createR2Storage(config: R2Config): Storage {
       }
     },
 
+    exists,
+
     async write(key: string, content: Uint8Array | string): Promise<void> {
       const body = bytesWithKnownLengthForS3(content);
 
@@ -84,6 +87,22 @@ export function createR2Storage(config: R2Config): Storage {
       if (await exists(key)) return false;
       await storage.write(key, content);
       return true;
+    },
+
+    async copy(from: string, to: string): Promise<boolean> {
+      try {
+        await client.send(
+          new CopyObjectCommand({
+            Bucket: bucket,
+            Key: to,
+            CopySource: `${bucket}/${from.split("/").map(encodeURIComponent).join("/")}`,
+          }),
+        );
+        return true;
+      } catch (err) {
+        if (isMissingObjectError(err, "NoSuchKey")) return false;
+        throw err;
+      }
     },
 
     async delete(key: string): Promise<void> {

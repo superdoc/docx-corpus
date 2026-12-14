@@ -583,6 +583,72 @@ describe("scrape", () => {
       expect(seen.manifest).toBe(0);
     });
 
+    test("recording the interruption keeps a fatal store error that came before it", async () => {
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        dbRetry: { sleep: async () => {} },
+        storeRetry: { sleep: async () => {} },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async (item) => ({
+            kind: "docx",
+            sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
+            sizeBytes: 1024,
+            save: async () => {
+              throw new Error("disk is read-only");
+            },
+            discard: async () => {},
+          }),
+        }),
+        db: {
+          recordOutcome: async () => {
+            throw closed();
+          },
+        },
+      });
+      const { result } = await quietly(() =>
+        scrape(options, deps).catch((err: unknown) => String(err)),
+      );
+      expect(result).toContain("disk is read-only");
+      expect(result).not.toContain("Connection closed");
+      expect(seen.manifest).toBe(0);
+    });
+
+    test("a valid capture whose lookups and interruption drop keeps a later crawl's invalid capture of its URL unrecorded", async () => {
+      const url = urls[0] ?? "";
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx: async function* () {
+          yield record(url);
+        },
+        dbRetry: { sleep: async () => {} },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async (item, { crawlId }) =>
+            crawlId === "A"
+              ? {
+                  kind: "docx",
+                  sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
+                  sizeBytes: 1024,
+                  save: async () => true,
+                  discard: async () => {},
+                }
+              : { kind: "invalid", sizeBytes: 1, error: "too small" },
+        }),
+        db: {
+          findRemoved: async () => {
+            throw closed();
+          },
+          recordOutcome: async (doc) => {
+            if (doc.is_valid_docx) throw closed();
+            seen.outcomes.push(doc);
+          },
+        },
+      });
+      const { result } = await quietly(() => scrape({ ...options, crawlIds: ["A", "B"] }, deps));
+      expect(result).toMatchObject({ saved: 0, failed: 2, retryable: 1 });
+      expect(seen.outcomes).toEqual([]);
+    });
+
     describe.skipIf(!testDatabaseUrl())("against Postgres", () => {
       const databaseUrl = testDatabaseUrl() ?? "";
       const unique = () => {
@@ -604,20 +670,25 @@ describe("scrape", () => {
         const holder = await admin.reserve();
         const errors: unknown[] = [];
         let killed: Promise<void> = Promise.resolve();
+        const [holding] = await selectRows(holder`SELECT pg_backend_pid() AS pid`);
+        const holderPid: unknown = Reflect.get(Object(holding), "pid");
         const killWaitingBackend = async () => {
-          for (;;) {
-            const [waiting] = await selectRows(
-              admin`SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-                    WHERE l.locktype = 'advisory' AND NOT l.granted
-                      AND a.datname = current_database()`,
-            );
-            if (waiting) {
-              await admin`SELECT pg_terminate_backend(${Reflect.get(Object(waiting), "pid")})`;
-              break;
+          try {
+            for (let polls = 0; ; polls++) {
+              if (polls === 100) throw new Error("no backend waited on the held advisory lock");
+              const [waiting] = await selectRows(
+                admin`SELECT pid FROM pg_stat_activity
+                      WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`,
+              );
+              if (waiting) {
+                await admin`SELECT pg_terminate_backend(${Reflect.get(Object(waiting), "pid")})`;
+                return;
+              }
+              await Bun.sleep(20);
             }
-            await Bun.sleep(20);
+          } finally {
+            await holder`SELECT pg_advisory_unlock(hashtext(${target}), hashtext(${"C"}))`;
           }
-          await holder`SELECT pg_advisory_unlock(hashtext(${target}), hashtext(${"C"}))`;
         };
         const { deps } = fakeDeps({
           streamCdx: async function* () {
@@ -674,6 +745,81 @@ describe("scrape", () => {
           await db.close();
         }
       });
+
+      test.each(["lands", "drops too"])(
+        "a valid capture whose lookups drop stays retryable after an invalid capture of its URL, when its interruption %s",
+        async (interruption) => {
+          const url = `https://example.org/${crypto.randomUUID()}.docx`;
+          const db = await createDb(databaseUrl);
+          const admin = new SQL({ url: databaseUrl, max: 1 });
+          let down = true;
+          const { deps } = fakeDeps({
+            streamCdx: async function* () {
+              yield record(url);
+              yield { ...record(url), offset: 1 };
+            },
+            dbRetry: { sleep: async () => {} },
+            createDb: async () => ({
+              ...db,
+              async findRemoved(sha256, sourceUrl) {
+                if (down) throw closed();
+                return db.findRemoved(sha256, sourceUrl);
+              },
+              async recordOutcome(doc) {
+                if (down && interruption === "drops too" && doc.is_valid_docx) throw closed();
+                await db.recordOutcome(doc);
+              },
+            }),
+            createSource: () => ({
+              concurrency: 1,
+              fetch: async (item) =>
+                item.offset === 1
+                  ? { kind: "invalid", sizeBytes: 1, error: "too small" }
+                  : {
+                      kind: "docx",
+                      sha256: new Bun.CryptoHasher("sha256").update(url).digest("hex"),
+                      sizeBytes: 1024,
+                      save: async () => true,
+                      discard: async () => {},
+                    },
+            }),
+          });
+          const md5 = new Bun.CryptoHasher("md5").update(url).digest("hex");
+          try {
+            const { result } = await quietly(() => scrape(options, deps));
+            expect(result).toMatchObject({ saved: 0, retryable: 1 });
+            expect(
+              await selectRows(
+                admin`SELECT status, error_message FROM documents WHERE source_url = ${url}`,
+              ),
+            ).toEqual(
+              interruption === "lands"
+                ? [
+                    {
+                      status: "failed",
+                      error_message: "Recording upload failed: Connection closed",
+                    },
+                  ]
+                : [],
+            );
+            expect((await db.getPermanentlyFailedUrlHashes()).has(md5)).toBe(false);
+            expect((await db.getProcessedUrlHashes({ excludeFailed: true })).has(md5)).toBe(false);
+
+            down = false;
+            const rerun = await quietly(() => scrape({ ...options, retryFailed: true }, deps));
+            expect(rerun.result).toMatchObject({ saved: 1, retryable: 0 });
+            expect(
+              await db.getDocument(new Bun.CryptoHasher("sha256").update(url).digest("hex")),
+            ).toMatchObject({
+              source_url: url,
+            });
+          } finally {
+            await admin`DELETE FROM documents WHERE source_url = ${url}`;
+            await admin.close();
+            await db.close();
+          }
+        },
+      );
 
       test("a dropped connection and a database that stays down pause the crawl, and the rerun lands the record", async () => {
         const crawlUrls = unique();

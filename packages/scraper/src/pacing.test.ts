@@ -29,8 +29,10 @@ describe("the host pacer", () => {
     expect(slow.currentRps()).toBe(1);
     for (let i = 0; i < 12; i++) await fast.acquire();
     expect(time.now()).toBeLessThan(500);
+    const before = time.now();
     await slow.acquire();
     await slow.acquire();
+    expect(time.now() - before).toBeGreaterThanOrEqual(1_000);
     expect(pacer.hosts()).toEqual(["fast.example", "slow.example"]);
   });
 
@@ -48,6 +50,48 @@ describe("the host pacer", () => {
     await host.acquire();
     expect(time.now() - before).toBeGreaterThanOrEqual(60_000);
     expect(time.now() - before).toBeLessThan(61_000);
+  });
+
+  test("holds a request already waiting for its turn when a Retry-After arrives", async () => {
+    const time = clock();
+    let onSleep = () => {};
+    const pacer = createHostPacer({
+      fallback: { rps: 1 },
+      now: time.now,
+      sleep: async (ms) => {
+        await time.sleep(ms);
+        onSleep();
+        onSleep = () => {};
+      },
+    });
+    const host = pacer.limiter("https://a.example/");
+    await host.acquire();
+    onSleep = () => host.retryAfter(30_000);
+    await host.acquire();
+    expect(time.now()).toBeGreaterThanOrEqual(31_000);
+  });
+
+  test("lets a stop end a Retry-After hold and ignores a wait that is not a number", async () => {
+    const controller = new AbortController();
+    let held = 0;
+    const pacer = createHostPacer({
+      fallback: { rps: 1000 },
+      now: () => 0,
+      sleep: () => {
+        held++;
+        controller.abort();
+        return new Promise(() => {});
+      },
+      signal: controller.signal,
+    });
+    const host = pacer.limiter("https://a.example/");
+    host.retryAfter(Number.NaN);
+    host.retryAfter(600_000);
+    host.retryAfter(Number.NaN);
+    await host.acquire();
+    expect(held).toBe(1);
+    await host.acquire();
+    expect(held).toBe(1);
   });
 });
 

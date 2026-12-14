@@ -21,6 +21,7 @@ export interface ContextOptions {
 }
 
 export function createSourceContext(options: ContextOptions): SourceContext {
+  const signal = options.signal ?? new AbortController().signal;
   return {
     r2: options.r2 ?? null,
     http: options.http ?? ((url, init) => fetch(url, init)),
@@ -28,8 +29,8 @@ export function createSourceContext(options: ContextOptions): SourceContext {
     env: options.env ?? process.env,
     userAgent: USER_AGENT,
     limits: { ...DEFAULT_LIMITS, ...options.limits },
-    pacer: createHostPacer(options.pacer),
-    signal: options.signal ?? new AbortController().signal,
+    pacer: createHostPacer({ ...options.pacer, signal }),
+    signal,
   };
 }
 

@@ -26,6 +26,7 @@ export interface HostPacerOptions {
   maxRetryAfterMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  signal?: AbortSignal;
 }
 
 export const DEFAULT_HOST_RATE: HostRate = { rps: 1, minRps: 1, maxRps: 2 };
@@ -39,13 +40,30 @@ function hostOf(url: string): string {
   }
 }
 
+async function until(wait: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) return wait;
+  if (signal.aborted) return;
+  let onAbort = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    onAbort = () => resolve();
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await Promise.race([wait, stopped]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 function hostLimiter(
   rate: HostRate,
   {
     now,
     sleep,
     maxRetryAfterMs,
-  }: Required<Pick<HostPacerOptions, "now" | "sleep" | "maxRetryAfterMs">>,
+    signal,
+  }: Required<Pick<HostPacerOptions, "now" | "sleep" | "maxRetryAfterMs">> &
+    Pick<HostPacerOptions, "signal">,
 ): HostLimiter {
   const limiter: RateLimiter = createRateLimiter({
     initialRps: rate.rps,
@@ -57,12 +75,20 @@ function hostLimiter(
   let resumeAt = 0;
   return {
     async acquire() {
-      for (let wait = resumeAt - now(); wait > 0; wait = resumeAt - now()) await sleep(wait);
-      await limiter.acquire();
+      for (;;) {
+        for (let wait = resumeAt - now(); wait > 0; wait = resumeAt - now()) {
+          if (signal?.aborted) return;
+          await until(sleep(wait), signal);
+        }
+        if (signal?.aborted) return;
+        await until(limiter.acquire(), signal);
+        if (signal?.aborted || resumeAt <= now()) return;
+      }
     },
     reportSuccess: () => limiter.reportSuccess(),
     reportError: (status) => limiter.reportError(status),
     retryAfter(ms) {
+      if (Number.isNaN(ms)) return;
       resumeAt = Math.max(resumeAt, now() + Math.min(Math.max(0, ms), maxRetryAfterMs));
     },
     currentRps: () => limiter.getCurrentRps(),
@@ -75,6 +101,7 @@ export function createHostPacer({
   maxRetryAfterMs = MAX_RETRY_AFTER_MS,
   now = Date.now,
   sleep = realSleep,
+  signal,
 }: HostPacerOptions = {}): HostPacer {
   const limiters = new Map<string, HostLimiter>();
   const configured = new Map(
@@ -89,6 +116,7 @@ export function createHostPacer({
         now,
         sleep,
         maxRetryAfterMs,
+        signal,
       });
       limiters.set(host, created);
       return created;

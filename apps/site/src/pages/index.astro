@@ -291,12 +291,15 @@ const bibtex = [
 </WidePageLayout>
 
 <script>
+  import { track } from '../lib/analytics';
+
   const button = document.getElementById('copy-bib');
   const bib = document.getElementById('bibtex');
   if (button && bib) {
     button.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(bib.textContent ?? '');
+        track('citation_copied');
         button.textContent = 'Copied';
       } catch {
         const range = document.createRange();

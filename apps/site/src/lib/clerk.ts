@@ -209,6 +209,7 @@ export async function sendEmailCode(
 }
 
 export const OAUTH_CALLBACK_PARAM = "oauth";
+export const OAUTH_SIGNED_IN = "signed-in";
 
 export function oauthReturnUrl(page: URL): URL {
   const back = new URL(page.pathname, page.origin);
@@ -248,6 +249,8 @@ function isOAuthStep(value: string): value is OAuthStep {
 export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutcome> {
   const done = oauthReturnUrl(page).href;
   const step = (name: OAuthStep): string => `${done}#oauth-${name}`;
+  const signedIn = new URL(done);
+  signedIn.searchParams.set(OAUTH_CALLBACK_PARAM, OAUTH_SIGNED_IN);
   const stopped: { at: OAuthStep | null } = { at: null };
   await clerk.handleRedirectCallback(
     {
@@ -262,8 +265,8 @@ export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutco
       verifyPhoneNumberUrl: step("more-info"),
       signInProtectCheckUrl: step("check"),
       signUpProtectCheckUrl: step("check"),
-      signInForceRedirectUrl: done,
-      signUpForceRedirectUrl: done,
+      signInForceRedirectUrl: signedIn.href,
+      signUpForceRedirectUrl: signedIn.href,
     },
     async (to) => {
       const name = new URL(to, page.origin).hash.replace("#oauth-", "");

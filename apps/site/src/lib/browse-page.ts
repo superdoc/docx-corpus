@@ -21,6 +21,7 @@ import {
   tableHtml,
   taxonomyGridHtml,
 } from "./browse-render";
+import { track } from "./analytics";
 import { type BrowseActions, type BrowseView, createBrowse } from "./browse";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { documentUrl } from "@docx-corpus/shared/storage/keys";
@@ -121,6 +122,7 @@ async function downloadPreview(url: string): Promise<Blob | "limit"> {
 }
 
 function openPreview(docId: string, filename: string): void {
+  track("document_preview_opened");
   const url = documentUrl(docId);
   const name = filename || "unknown.docx";
   const token = ++previewToken;
@@ -189,6 +191,7 @@ async function downloadManifest(base: string, filters: Filters): Promise<void> {
     const response = await fetch(`${base}/manifest?${filterParams(filters)}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
+    track("manifest_downloaded", { filtered: hasActiveFilters(filters) });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = manifestFilename(response.headers.get("Content-Disposition"));
@@ -292,12 +295,18 @@ function domView(actions: BrowseActions): BrowseView {
 
 async function start(): Promise<void> {
   const base = apiBase(window.location.hostname);
-  const browse = createBrowse(browseApi(base), domView, filtersFromSearch(window.location.search));
+  const browse = createBrowse(
+    browseApi(base),
+    domView,
+    filtersFromSearch(window.location.search),
+    (change) => track("browse_filter_changed", change),
+  );
 
   await browse.start();
 
   const slider = elementOf("conf-slider", HTMLInputElement);
   slider.addEventListener("input", () => browse.setMinConfidence(Number.parseFloat(slider.value)));
+  slider.addEventListener("change", () => browse.settleMinConfidence());
   element("manifest-btn").addEventListener("click", () => {
     void downloadManifest(base, browse.filters());
   });

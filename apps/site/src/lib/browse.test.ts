@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { BrowseApi, DocumentsPage, Facets, Filters } from "./browse-api.ts";
-import { type BrowseView, createBrowse } from "./browse.ts";
+import { type BrowseView, type FilterChange, createBrowse } from "./browse.ts";
 
 const NONE: Filters = { type: "", topic: "", lang: "", minConf: 0 };
 
@@ -225,4 +225,49 @@ test("a replacement request that fails after /stats arrived still replaces the s
   await Bun.sleep(0);
   expect(view.calls).toContain("error");
   expect(view.shownFacets).toEqual([CORPUS]);
+});
+
+test("selecting a filter and clearing it from its pill each report one change", async () => {
+  const { api } = fakeApi(Promise.resolve(null), async () => page(30));
+  const changes: FilterChange[] = [];
+  const browse = createBrowse(api, recordingView().view, NONE, (change) => changes.push(change));
+  await browse.start();
+  browse.toggle("type", "legal");
+  browse.clear("type");
+  browse.clear("type");
+  expect(changes).toEqual([
+    { filter: "type", value: "legal", selected: true },
+    { filter: "type", value: "legal", selected: false },
+  ]);
+});
+
+test("a second click before the first response arrives reports the deselection", async () => {
+  const { promise: pending } = Promise.withResolvers<DocumentsPage>();
+  const { api, requests } = fakeApi(Promise.resolve(null), () => pending);
+  const changes: FilterChange[] = [];
+  const browse = createBrowse(api, recordingView().view, NONE, (change) => changes.push(change));
+  void browse.start();
+  browse.toggle("topic", "finance");
+  browse.toggle("topic", "finance");
+  expect(requests).toHaveLength(3);
+  expect(changes).toEqual([
+    { filter: "topic", value: "finance", selected: true },
+    { filter: "topic", value: "finance", selected: false },
+  ]);
+});
+
+test("confidence is reported once the slider settles, and again when its pill clears it", async () => {
+  const { api } = fakeApi(Promise.resolve(null), async () => page(30));
+  const changes: FilterChange[] = [];
+  const browse = createBrowse(api, recordingView().view, NONE, (change) => changes.push(change));
+  await browse.start();
+  browse.setMinConfidence(0.5);
+  browse.setMinConfidence(0.7);
+  browse.settleMinConfidence();
+  browse.settleMinConfidence();
+  browse.clear("minConf");
+  expect(changes).toEqual([
+    { filter: "min_confidence", value: "0.7", selected: true },
+    { filter: "min_confidence", value: "0.7", selected: false },
+  ]);
 });

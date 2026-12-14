@@ -24,8 +24,15 @@ export interface BrowseActions {
   goTo(page: number): void;
 }
 
+export type FilterChange = {
+  filter: FilterKey | "min_confidence";
+  value: string;
+  selected: boolean;
+};
+
 export interface Browse extends BrowseActions {
   start(): Promise<void>;
+  settleMinConfidence(): void;
   filters(): Filters;
   page(): number;
 }
@@ -34,8 +41,10 @@ export function createBrowse(
   api: BrowseApi,
   makeView: (actions: BrowseActions) => BrowseView,
   initial: Filters,
+  onChange: (change: FilterChange) => void = () => {},
 ): Browse {
   let filters: Filters = { ...initial };
+  let reported: Filters = { ...initial };
   let currentPage = 1;
   let latestRequest = 0;
   let latestFailed = false;
@@ -71,12 +80,26 @@ export function createBrowse(
     void loadDocuments();
   }
 
+  function report(key: ClearKey): void {
+    const before = reported[key];
+    const after = filters[key];
+    if (before === after) return;
+    reported = { ...reported, [key]: after };
+    onChange({
+      filter: key === "minConf" ? "min_confidence" : key,
+      value: String(after || before),
+      selected: Boolean(after),
+    });
+  }
+
   const actions: BrowseActions = {
     toggle(key, value) {
       refilter({ ...filters, [key]: filters[key] === value ? "" : value });
+      report(key);
     },
     clear(key) {
       refilter({ ...filters, [key]: key === "minConf" ? 0 : "" });
+      report(key);
     },
     setMinConfidence(value) {
       refilter({ ...filters, minConf: value });
@@ -93,6 +116,7 @@ export function createBrowse(
     ...actions,
     filters: () => filters,
     page: () => currentPage,
+    settleMinConfidence: () => report("minConf"),
     async start() {
       view.showSkeletons();
       view.showLoading();

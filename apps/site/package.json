@@ -12,7 +12,8 @@
   "dependencies": {
     "@docx-corpus/shared": "workspace:*",
     "@neondatabase/serverless": "^1.0.0",
-    "astro": "^7.4.0"
+    "astro": "^7.4.0",
+    "posthog-js": "1.458.0"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",

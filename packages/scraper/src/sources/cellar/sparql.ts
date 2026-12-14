@@ -138,9 +138,10 @@ async function ask(query: string, ctx: SourceContext, timeoutMs: number): Promis
     if ("tooLarge" in read) return { kind: "slow", detail: `over ${MAX_RESULT_BYTES} bytes` };
     const parsed: unknown = JSON.parse(new TextDecoder().decode(read.bytes));
     const rows = rowsOf(parsed);
-    return rows === null
-      ? { kind: "retry", detail: "the reply is not SPARQL JSON results" }
-      : { kind: "rows", rows };
+    if (rows === null) return { kind: "retry", detail: "the reply is not SPARQL JSON results" };
+    return rows.every((row) => row["item"] !== undefined)
+      ? { kind: "rows", rows }
+      : { kind: "retry", detail: "a row in the reply has no item" };
   } catch (err) {
     if (ctx.signal.aborted) throw err;
     if (err instanceof Error && err.name === "TimeoutError") {

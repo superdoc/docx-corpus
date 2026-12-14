@@ -167,6 +167,29 @@ describe("the Cellar source", () => {
     ]);
   });
 
+  test("asks again for a page in which a row has no item, and still lists everything", async () => {
+    const [may] = await fixtureRows("sparql-2023-05.json");
+    let malformed = 0;
+    const run = setup(
+      {
+        onSparql: (call) =>
+          call.from === "2023-05-01" && call.after === "" && malformed++ === 0
+            ? Response.json({ results: { bindings: [may, {}] } })
+            : undefined,
+      },
+      { pageSize: 2 },
+    );
+    const pages = await enumerateAll(run);
+    expect(pages.flatMap((page) => page.keys)).toEqual(ordered);
+    const mayStarts = run.fake.sparql.filter(
+      (call) => call.from === "2023-05-01" && call.after === "",
+    );
+    expect(mayStarts).toEqual([
+      { from: "2023-05-01", to: "2023-06-01", after: "", limit: 2 },
+      { from: "2023-05-01", to: "2023-06-01", after: "", limit: 2 },
+    ]);
+  });
+
   test("spaces catalogue queries and file downloads a second apart, as one bucket", async () => {
     const run = setup({}, { pageSize: 3, concurrency: 1 });
     const requests: { url: string; at: number }[] = [];

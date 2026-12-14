@@ -26,6 +26,8 @@ const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 const ETAG = '"7fd8c7cd419ffdf57b6703bf4e542f72"';
 const UPLOADED = new Date("2026-06-12T20:01:45.123Z");
 const LAST_MODIFIED = "Fri, 12 Jun 2026 20:01:45 GMT";
+const IMMUTABLE = "public, max-age=31536000, immutable";
+const SHORT = "max-age=14400";
 const BYTES = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
 
 function matchesAny(header: string, etag: string, weak: boolean): boolean {
@@ -138,7 +140,7 @@ describe("GET a document", () => {
     expect(await bytesOf(response)).toEqual(BYTES);
     expect(Object.fromEntries(response.headers)).toEqual({
       "accept-ranges": "bytes",
-      "cache-control": "max-age=14400",
+      "cache-control": IMMUTABLE,
       "content-disposition": `attachment; filename="${ID}.docx"`,
       "content-type": DOCX,
       etag: ETAG,
@@ -163,7 +165,7 @@ describe("GET a document", () => {
     const missing = "0".repeat(64);
     const response = await handleRequest(request(`/documents/${missing}.docx`), deps());
     expect(response.status).toBe(404);
-    expect(response.headers.get("cache-control")).toBe("max-age=14400");
+    expect(response.headers.get("cache-control")).toBe(SHORT);
     expect(response.headers.get("vary")).toBe("Origin");
     expect(response.headers.get("x-robots-tag")).toBe("noindex");
   });
@@ -205,6 +207,7 @@ describe("HEAD a document", () => {
     expect(response.headers.get("etag")).toBe(ETAG);
     expect(response.headers.get("last-modified")).toBe(LAST_MODIFIED);
     expect(response.headers.get("accept-ranges")).toBe("bytes");
+    expect(response.headers.get("cache-control")).toBe(IMMUTABLE);
     expect(cancelled).toEqual([`documents/${ID}.docx`]);
   });
 
@@ -233,6 +236,7 @@ describe("range requests", () => {
     expect(response.headers.get("content-type")).toBe(DOCX);
     expect(response.headers.get("etag")).toBe(ETAG);
     expect(response.headers.get("accept-ranges")).toBeNull();
+    expect(response.headers.get("cache-control")).toBe(IMMUTABLE);
     expect(await bytesOf(response)).toEqual(BYTES.slice(0, 100));
   });
 
@@ -267,6 +271,7 @@ describe("range requests", () => {
     expect(response.status).toBe(416);
     expect(response.headers.get("content-range")).toBe(`bytes */${BYTES.length}`);
     expect(response.headers.get("etag")).toBe(ETAG);
+    expect(response.headers.get("cache-control")).toBe(SHORT);
     expect(response.body).toBeNull();
   });
 
@@ -332,7 +337,7 @@ describe("conditional requests", () => {
       expect(response.status).toBe(304);
       expect(response.body).toBeNull();
       expect(Object.fromEntries(response.headers)).toEqual({
-        "cache-control": "max-age=14400",
+        "cache-control": IMMUTABLE,
         etag: ETAG,
         "last-modified": LAST_MODIFIED,
         vary: "Origin",
@@ -375,6 +380,7 @@ describe("conditional requests", () => {
   test("If-Match with another ETag is 412", async () => {
     const response = await conditional({ "If-Match": '"other"' });
     expect(response.status).toBe(412);
+    expect(response.headers.get("cache-control")).toBe(SHORT);
   });
 
   test("If-Match with the current ETag returns the file", async () => {

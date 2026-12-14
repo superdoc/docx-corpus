@@ -57,6 +57,7 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:3000",
 ]);
 const CACHE_CONTROL = "max-age=14400";
+const IMMUTABLE = "public, max-age=31536000, immutable";
 
 export async function handleRequest(request: Request, deps: HandlerDeps): Promise<Response> {
   const url = new URL(request.url);
@@ -176,6 +177,7 @@ async function serveDocument(
 
   const headers = objectHeaders(request, object);
   object.writeHttpMetadata(headers);
+  headers.set("Cache-Control", IMMUTABLE);
   const filename = key.slice(key.lastIndexOf("/") + 1);
   headers.set("Content-Disposition", `attachment; filename="${filename}"`);
   const span = range ? resolveRange(range, object.size) : null;
@@ -314,7 +316,9 @@ function withoutRange(request: Request): Request {
 
 function notModified(request: Request, object: StoredObject): Response {
   const status = preconditionFailed(request.headers, object) ? 412 : 304;
-  return new Response(null, { status, headers: objectHeaders(request, object) });
+  const headers = objectHeaders(request, object);
+  if (status === 304) headers.set("Cache-Control", IMMUTABLE);
+  return new Response(null, { status, headers });
 }
 
 function preconditionFailed(headers: Headers, object: StoredObject): boolean {

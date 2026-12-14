@@ -96,7 +96,7 @@ test("URLs keep the path, filters and campaign tags, and drop everything else", 
   expect(sanitizeUrl("not a url")).toBe("not a url");
 });
 
-test("every URL property of an event is cleaned before it is sent", () => {
+test("every URL property of an event is cleaned, and click IDs and search terms are dropped", () => {
   const event: CaptureResult = {
     uuid: "1",
     event: "$pageview",
@@ -104,11 +104,22 @@ test("every URL property of an event is cleaned before it is sent", () => {
       $current_url: "https://docxcorp.us/keys?__clerk_ticket=secret",
       $referrer: "https://news.example/item?id=1&token=secret",
       $pathname: "/keys",
+      utm_source: "hn",
+      gclid: "secret-click",
+      fbclid: "secret-click",
+      ph_keyword: "secret search",
       count: 3,
     },
   };
   const sent = withoutPrivateUrlParts(event);
   expect(JSON.stringify(sent)).not.toContain("secret");
+  expect(Object.keys(sent.properties)).toEqual([
+    "$current_url",
+    "$referrer",
+    "$pathname",
+    "utm_source",
+    "count",
+  ]);
   expect(sent.properties.$pathname).toBe("/keys");
   expect(sent.properties.count).toBe(3);
 });

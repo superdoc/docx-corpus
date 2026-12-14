@@ -15,6 +15,28 @@ const KEPT_PARAMS = new Set([
   "lang",
   "min_confidence",
 ]);
+const DROPPED_PROPERTIES = new Set([
+  "ph_keyword",
+  "gclid",
+  "gclsrc",
+  "dclid",
+  "gbraid",
+  "wbraid",
+  "fbclid",
+  "msclkid",
+  "twclid",
+  "li_fat_id",
+  "igshid",
+  "ttclid",
+  "rdt_cid",
+  "epik",
+  "qclid",
+  "sccid",
+  "oppref",
+  "bfcid",
+  "irclid",
+  "_kx",
+]);
 const PLACEMENTS = new Set(["header", "footer", "hero", "content"]);
 
 export type AnalyticsEvent =
@@ -102,7 +124,9 @@ export function sanitizeUrl(value: string): string {
 }
 
 export function withoutPrivateUrlParts(event: CaptureResult): CaptureResult {
-  const properties = { ...event.properties };
+  const properties: CaptureResult["properties"] = Object.fromEntries(
+    Object.entries(event.properties).filter(([name]) => !DROPPED_PROPERTIES.has(name)),
+  );
   for (const [name, value] of Object.entries(properties)) {
     if (typeof value === "string" && /^https?:\/\//i.test(value)) {
       properties[name] = sanitizeUrl(value);
@@ -218,6 +242,7 @@ export const loadPostHog: LoadClient = async ({ token, beforeSend }) => {
     cookieless_mode: "always",
     person_profiles: "never",
     autocapture: false,
+    mask_personal_data_properties: true,
     capture_pageview: false,
     capture_pageleave: true,
     disable_session_recording: true,

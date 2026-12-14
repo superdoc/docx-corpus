@@ -211,7 +211,12 @@ describe("the Zenodo source", () => {
     const dir = await mkdtemp(join(tmpdir(), "zenodo-index-"));
     try {
       const local = { ...ctx, env: { ZENODO_INDEX_DIR: dir } };
+      const deletionsFile = join(dir, "zenodo-index/v1", DUMP_VERSION, "deletions.jsonl");
+      await Bun.write(deletionsFile, "x".repeat(10_000));
       expect(await plain.prepare?.("records", local)).toEqual({ ready: true });
+      expect(await Bun.file(deletionsFile).text()).toBe(
+        `${JSON.stringify({ recid: "2013", parent_id: "2012", reason: "spam", date: "2026-03-04" })}\n`,
+      );
       expect((await readdir(join(dir, "zenodo-index/v1", DUMP_VERSION))).sort()).toEqual([
         "deletions.jsonl",
         "manifest.json",

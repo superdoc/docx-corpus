@@ -45,9 +45,12 @@ export interface EotLocator extends EotCapture {
   readonly mime_detected: string | null;
 }
 
+export type Chunks = AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+
 export interface EotIndex {
   list(crawl: string): Promise<string[]>;
   read(crawl: string, name: string): Promise<string | null>;
+  chunks(crawl: string, name: string): Promise<Chunks | null>;
 }
 
 export interface Manifest {
@@ -58,6 +61,17 @@ export interface Manifest {
 
 export function r2Index(r2: R2Config): EotIndex {
   const client = createR2Client(r2);
+  const get = async (crawl: string, name: string) => {
+    try {
+      const response = await client.send(
+        new GetObjectCommand({ Bucket: r2.bucket, Key: `${INDEX_PREFIX}${crawl}/${name}` }),
+      );
+      return response.Body;
+    } catch (err) {
+      if (err instanceof NoSuchKey) return null;
+      throw err;
+    }
+  };
   return {
     async list(crawl) {
       const prefix = `${INDEX_PREFIX}${crawl}/`;
@@ -75,15 +89,12 @@ export function r2Index(r2: R2Config): EotIndex {
       return names;
     },
     async read(crawl, name) {
-      try {
-        const response = await client.send(
-          new GetObjectCommand({ Bucket: r2.bucket, Key: `${INDEX_PREFIX}${crawl}/${name}` }),
-        );
-        return (await response.Body?.transformToString()) ?? "";
-      } catch (err) {
-        if (err instanceof NoSuchKey) return null;
-        throw err;
-      }
+      const body = await get(crawl, name);
+      return body === null ? null : ((await body?.transformToString()) ?? "");
+    },
+    async chunks(crawl, name) {
+      const body = await get(crawl, name);
+      return body === null ? null : (body?.transformToWebStream() ?? []);
     },
   };
 }
@@ -95,6 +106,10 @@ export function localIndex(root: string): EotIndex {
     async read(crawl, name) {
       const file = Bun.file(join(dirOf(crawl), name));
       return (await file.exists()) ? file.text() : null;
+    },
+    async chunks(crawl, name) {
+      const file = Bun.file(join(dirOf(crawl), name));
+      return (await file.exists()) ? file.stream() : null;
     },
   };
 }
@@ -239,35 +254,66 @@ export function candidateOf(
   };
 }
 
+export async function* linesOf(chunks: Chunks): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let rest = "";
+  for await (const chunk of chunks) {
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+    rest = lines.pop() ?? "";
+    yield* lines;
+  }
+  yield rest + decoder.decode();
+}
+
+class Groups {
+  private readonly groups = new Map<string, CdxRecord[]>();
+
+  add(line: string): void {
+    const record = line.trim() === "" ? null : parseCdxLine(line);
+    if (record === null || cdxCandidate(record) === null || isExcluded(record.url)) return;
+    const key = digestKey(record.digest);
+    const group = this.groups.get(key);
+    if (group === undefined) this.groups.set(key, [record]);
+    else group.push(record);
+  }
+
+  candidates(crawl: string, preparedAt: string): Candidate<EotLocator>[] {
+    const federal = (record: CdxRecord) => (isFederalWork(record.url) ? 0 : 1);
+    return [...this.groups.values()].flatMap((records) => {
+      const [first, ...others] = [...records].sort((a, b) => federal(a) - federal(b));
+      return first === undefined
+        ? []
+        : [
+            candidateOf(
+              crawl,
+              preparedAt,
+              first,
+              others.slice(0, MAX_ALTERNATES),
+              others.map((record) => record.url),
+            ),
+          ];
+    });
+  }
+}
+
 export function candidatesOf(
   crawl: string,
   preparedAt: string,
   shard: string,
 ): Candidate<EotLocator>[] {
-  const groups = new Map<string, CdxRecord[]>();
-  for (const line of shard.split("\n")) {
-    const record = line.trim() === "" ? null : parseCdxLine(line);
-    if (record === null || cdxCandidate(record) === null || isExcluded(record.url)) continue;
-    const key = digestKey(record.digest);
-    const group = groups.get(key);
-    if (group === undefined) groups.set(key, [record]);
-    else group.push(record);
-  }
-  const federal = (record: CdxRecord) => (isFederalWork(record.url) ? 0 : 1);
-  return [...groups.values()].flatMap((records) => {
-    const [first, ...others] = [...records].sort((a, b) => federal(a) - federal(b));
-    return first === undefined
-      ? []
-      : [
-          candidateOf(
-            crawl,
-            preparedAt,
-            first,
-            others.slice(0, MAX_ALTERNATES),
-            others.map((record) => record.url),
-          ),
-        ];
-  });
+  const groups = new Groups();
+  for (const line of shard.split("\n")) groups.add(line);
+  return groups.candidates(crawl, preparedAt);
+}
+
+export async function candidatesIn(
+  crawl: string,
+  preparedAt: string,
+  shard: Chunks,
+): Promise<Candidate<EotLocator>[]> {
+  const groups = new Groups();
+  for await (const line of linesOf(shard)) groups.add(line);
+  return groups.candidates(crawl, preparedAt);
 }
 
 const isCollection = (name: string) => EOT_COLLECTIONS.some((c) => c === name);
@@ -368,9 +414,10 @@ export function endOfTermAdapter({
       for (let at = start === -1 ? shards.length : start; at < shards.length; at++) {
         const name = shards[at];
         if (name === undefined) break;
-        const text = await index.read(crawl, name);
-        if (text === null) throw new ConfigError(`${crawl} lost its index shard ${name}`);
-        yield { candidates: candidatesOf(crawl, preparedAt, text), cursor: shards[at + 1] ?? null };
+        const chunks = await index.chunks(crawl, name);
+        if (chunks === null) throw new ConfigError(`${crawl} lost its index shard ${name}`);
+        const candidates = await candidatesIn(crawl, preparedAt, chunks);
+        yield { candidates, cursor: shards[at + 1] ?? null };
       }
     },
     open(ctx) {

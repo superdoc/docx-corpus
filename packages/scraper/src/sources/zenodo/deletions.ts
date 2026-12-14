@@ -1,7 +1,7 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
 import type { CaptureStore, Removal } from "../capture-store";
 import { csvRows, DumpError } from "./dump";
-import { deletionsName, type ZenodoIndex } from "./shards";
+import { deletionsName, type TextWriter, type ZenodoIndex } from "./shards";
 
 export interface Deletion {
   recid: string;
@@ -20,10 +20,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}/;
 const cell = (value: string | undefined, valid: RegExp): string | null =>
   value !== undefined && valid.test(value) ? value : null;
 
-export async function readDeletions(
-  source: AsyncIterable<Uint8Array>,
-): Promise<Map<string, Deletion>> {
-  const deletions = new Map<string, Deletion>();
+export async function* deletionsIn(source: AsyncIterable<Uint8Array>): AsyncGenerator<Deletion> {
   let columns: number[] | null = null;
   for await (const row of csvRows(source)) {
     if (columns === null) {
@@ -34,18 +31,67 @@ export async function readDeletions(
     const [recidAt = -1, parentAt = -1, reasonAt = -1, dateAt = -1] = columns;
     const recid = cell(row[recidAt], ID);
     if (recid === null) continue;
-    deletions.set(recid, {
+    yield {
       recid,
       parent_id: cell(row[parentAt], ID),
       reason: cell(row[reasonAt], REASON),
       date: cell(row[dateAt], DATE)?.slice(0, 10) ?? null,
-    });
+    };
   }
-  return deletions;
 }
 
-export const formatDeletions = (deletions: Deletions): string =>
-  [...deletions.values()].map((deletion) => `${JSON.stringify(deletion)}\n`).join("");
+export class RecordIds {
+  private readonly numbers = new Set<number>();
+  private readonly others = new Set<string>();
+
+  private static numberOf(recid: string): number | null {
+    const n = Number(recid);
+    return Number.isSafeInteger(n) && String(n) === recid ? n : null;
+  }
+
+  get size(): number {
+    return this.numbers.size + this.others.size;
+  }
+
+  has(recid: string): boolean {
+    const n = RecordIds.numberOf(recid);
+    return n === null ? this.others.has(recid) : this.numbers.has(n);
+  }
+
+  add(recid: string): void {
+    const n = RecordIds.numberOf(recid);
+    if (n === null) this.others.add(recid);
+    else this.numbers.add(n);
+  }
+}
+
+export const formatDeletion = (deletion: Deletion): string => `${JSON.stringify(deletion)}\n`;
+
+export async function writeDeletions(
+  open: () => AsyncIterable<Uint8Array>,
+  writer: () => TextWriter,
+): Promise<RecordIds> {
+  const pass = async (later: Map<string, Deletion> | null) => {
+    const ids = new RecordIds();
+    const repeated = new Map<string, Deletion>();
+    const out = writer();
+    try {
+      for await (const deletion of deletionsIn(open())) {
+        if (ids.has(deletion.recid)) {
+          repeated.set(deletion.recid, deletion);
+          continue;
+        }
+        ids.add(deletion.recid);
+        await out.write(formatDeletion(later?.get(deletion.recid) ?? deletion));
+      }
+    } finally {
+      await out.end();
+    }
+    return { ids, repeated };
+  };
+  const first = await pass(null);
+  return first.repeated.size === 0 ? first.ids : (await pass(first.repeated)).ids;
+}
 
 const textOrNull = (value: unknown): value is string | null =>
   value === null || typeof value === "string";

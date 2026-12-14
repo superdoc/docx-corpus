@@ -10,6 +10,7 @@ import type { ObjectFetchOptions } from "../../fetchers/object";
 import type { SourceContext } from "../types";
 import {
   INVENTORY_DATE,
+  inflated,
   InventoryError,
   type InventoryFile,
   inventoryTime,
@@ -18,6 +19,7 @@ import {
   readInventoryFile,
   readInventoryManifest,
   readRows,
+  VERSION_LIMIT,
   VersionList,
   versionName,
   versionOf,
@@ -199,7 +201,7 @@ export function decodeShard(bytes: Uint8Array, name: string): ArticleVersions[] 
     });
 }
 
-export function* articlesOf(keys: Float64Array): Generator<ArticleVersions> {
+export function* articlesOf(keys: Iterable<number>): Generator<ArticleVersions> {
   let current: ArticleVersions | null = null;
   for (const key of keys) {
     const pmcid = pmcidOf(key);
@@ -213,25 +215,33 @@ export function* articlesOf(keys: Float64Array): Generator<ArticleVersions> {
   if (current !== null) yield current;
 }
 
-export async function versionsOf(index: PmcIndex, snapshot: Snapshot): Promise<Float64Array> {
-  const list = new VersionList();
+export async function* versionsOf(index: PmcIndex, snapshot: Snapshot): AsyncGenerator<number> {
+  let last = -1;
   for (let shard = 0; shard < snapshot.shards; shard++) {
     const name = shardName(snapshot.inventory_date, shard);
     const bytes = await index.read(name);
     if (bytes === null) throw new Error(`${name} is missing`);
     for (const { pmcid, versions } of decodeShard(bytes, name)) {
-      for (const version of versions) list.push(pmcid, version);
+      for (const version of versions) {
+        const key = pmcid * VERSION_LIMIT + version;
+        if (key <= last) throw new Error(`${name} lists PMC${pmcid}.${version} out of order`);
+        last = key;
+        yield key;
+      }
     }
   }
-  return list.sorted();
 }
 
-export function removedVersions(before: Float64Array, after: Float64Array): number[] {
+export async function removedVersions(
+  before: AsyncIterable<number> | Iterable<number>,
+  after: Iterable<number>,
+): Promise<number[]> {
   const removed: number[] = [];
-  let at = 0;
-  for (const key of before) {
-    while (at < after.length && (after[at] ?? 0) < key) at++;
-    if (after[at] !== key) removed.push(key);
+  const later = after[Symbol.iterator]();
+  let next = later.next();
+  for await (const key of before) {
+    while (next.done !== true && next.value < key) next = later.next();
+    if (next.done === true || next.value !== key) removed.push(key);
   }
   return removed;
 }
@@ -280,16 +290,18 @@ export async function prepareSnapshot(
   let unreadable = 0;
   for (const file of manifest.files) {
     ctx.signal.throwIfAborted();
-    unreadable += readRows(await readInventoryFile(file, ctx, fetch), list);
+    const bytes = await readInventoryFile(file, ctx, fetch);
+    unreadable += await readRows(inflated(file, bytes, ctx.limits.maxInflatedBytes), list);
+    Bun.gc(true);
   }
-  const keys = list.sorted();
-  if (keys.length === 0) {
+  const versions = list.count();
+  if (versions === 0) {
     throw new InventoryError(`the ${date} inventory lists no article versions it could read`);
   }
   const previous = current !== null && current.inventory_date < date ? current : null;
-  if (previous !== null && keys.length < previous.versions * MIN_SHARE) {
+  if (previous !== null && versions < previous.versions * MIN_SHARE) {
     throw new InventoryError(
-      `the ${date} inventory lists ${keys.length} article versions, under ${MIN_SHARE * 100}% ` +
+      `the ${date} inventory lists ${versions} article versions, under ${MIN_SHARE * 100}% ` +
         `of the ${previous.versions} in ${previous.inventory_date}, so it looks partial`,
     );
   }
@@ -303,13 +315,14 @@ export async function prepareSnapshot(
     shards++;
     batch = [];
   };
-  for (const article of articlesOf(keys)) {
+  for (const article of articlesOf(list.unique())) {
     batch.push(article);
     articles++;
     if (batch.length >= shardSize) await flush();
   }
   await flush();
-  const removed = previous === null ? [] : removedVersions(await versionsOf(index, previous), keys);
+  const removed =
+    previous === null ? [] : await removedVersions(versionsOf(index, previous), list.unique());
   await index.write(removedName(date), encodeRemoved(removed));
   const snapshot: Snapshot = {
     inventory_date: date,
@@ -318,7 +331,7 @@ export async function prepareSnapshot(
     shard_size: shardSize,
     shards,
     articles,
-    versions: keys.length,
+    versions,
     unreadable,
     previous: previous?.inventory_date ?? null,
     removed: removed.length,

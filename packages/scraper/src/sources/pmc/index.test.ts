@@ -22,7 +22,10 @@ import { type FakeArticle, type FakePmcOptions, fakePmc } from "./fake-pmc";
 import { type PmcOptions, pmcAdapter, XML_HEAD_BYTES } from "./index";
 import { loadRemovals, withRemovals } from "./removals";
 import {
+  articlesOf,
   decodeRemoved,
+  encodeRemoved,
+  encodeShard,
   formatCursor,
   INDEX_HELP,
   memoryIndex,
@@ -30,6 +33,7 @@ import {
   parseCursor,
   parseSnapshot,
   removedName,
+  shardName,
 } from "./snapshot";
 
 const OLD = "2026-12-06T01-00Z";
@@ -246,6 +250,69 @@ describe("the PMC source", () => {
       "PMC100.1",
     ]);
     expect([...(await loadRemovals(index)).entries()]).toEqual([["PMC100.1", DATE]]);
+  });
+
+  test("writes the shards and removals a full sort of both inventories gives", async () => {
+    let seed = 7;
+    const random = (n: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % n;
+    };
+    const inventory = (size: number) =>
+      Array.from({ length: size }, () => `PMC${1 + random(900)}.${1 + random(4)}`);
+    const before = inventory(1500);
+    const after = [...before.filter(() => random(10) > 0), ...inventory(400)];
+    const index = memoryIndex();
+    const server = { chunks: 5, articles: [] };
+    await prepared(
+      await setup({
+        index,
+        now: Date.parse("2026-12-06T12:00:00Z"),
+        server: { ...server, inventories: { [OLD]: before } },
+      }),
+    );
+    await prepared(
+      await setup({ index, server: { ...server, inventories: { [OLD]: before, [DATE]: after } } }),
+    );
+    const keyOf = (name: string) => {
+      const [, pmcid = "", version = ""] = /^PMC(\d+)\.(\d+)$/.exec(name) ?? [];
+      return Number(pmcid) * 65_536 + Number(version);
+    };
+    const sortedKeys = (names: string[]) => [...new Set(names.map(keyOf))].sort((a, b) => a - b);
+    const articles = [...articlesOf(sortedKeys(after))];
+    const shards = Array.from({ length: Math.ceil(articles.length / 3) }, (_, at) =>
+      encodeShard(articles.slice(at * 3, at * 3 + 3)),
+    );
+    expect(shards.map((_, at) => index.files.get(shardName(DATE, at)))).toEqual(shards);
+    expect(index.files.has(shardName(DATE, shards.length))).toBe(false);
+    const kept = new Set(sortedKeys(after));
+    const removed = sortedKeys(before).filter((key) => !kept.has(key));
+    expect(index.files.get(removedName(DATE))).toEqual(encodeRemoved(removed));
+    expect(parseSnapshot(index.files.get(`${DATE}/manifest.json`) ?? null)).toMatchObject({
+      shards: shards.length,
+      articles: articles.length,
+      versions: kept.size,
+      removed: removed.length,
+    });
+  });
+
+  test("refuses to diff against an earlier inventory whose shards are out of order", async () => {
+    const index = memoryIndex();
+    await prepared(
+      await setup({
+        index,
+        now: Date.parse("2026-12-06T12:00:00Z"),
+        server: { inventories: { [OLD]: EARLIER } },
+      }),
+    );
+    index.files.set(shardName(OLD, 1), encodeShard([{ pmcid: 1, versions: [1] }]));
+    const second = await setup({
+      index,
+      server: { inventories: { [OLD]: EARLIER, [DATE]: LATEST } },
+    });
+    await expect(second.adapter.prepare?.("oa", second.ctx)).rejects.toThrow(
+      `${shardName(OLD, 1)} lists PMC1.1 out of order`,
+    );
   });
 
   test("is not ready, and removes nothing, when a new inventory looks partial", async () => {

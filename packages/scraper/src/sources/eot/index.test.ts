@@ -14,6 +14,7 @@ import { runSource } from "../runner";
 import { defineSource, type Http, SourceHalt } from "../types";
 import {
   candidateOf,
+  candidatesIn,
   candidatesOf,
   defaultIndex,
   digestKey,
@@ -22,6 +23,7 @@ import {
   endOfTermAdapter,
   type EndOfTermOptions,
   type EotIndex,
+  linesOf,
   INDEX_PREFIX,
   isExcluded,
   MANIFEST,
@@ -80,6 +82,11 @@ function memoryIndex(files: Record<string, string>): EotIndex & { reads: string[
     async read(crawl, name) {
       reads.push(name);
       return crawl === CRAWL ? (files[name] ?? null) : null;
+    },
+    async chunks(crawl, name) {
+      reads.push(name);
+      const text = crawl === CRAWL ? files[name] : undefined;
+      return text === undefined ? null : [new TextEncoder().encode(text)];
     },
   };
 }
@@ -275,6 +282,27 @@ describe("the End of Term adapter", () => {
     );
     expect(digestKey(" sha1:abc ")).toBe("ABC");
     expect(digestKey("sha256:abc")).toBe("sha256:abc");
+  });
+
+  test("finds the same candidates in a shard read in chunks as in its whole text", async () => {
+    const same = { digest: "sha1:samedigest" };
+    const text = [
+      capture("https://www.usaid.gov/1.docx", "one.warc.gz", same),
+      capture("https://www.maine.gov/caf\u00e9.docx", "two.warc.gz"),
+      capture("https://www.usaid.gov/3.docx", "three.warc.gz", same),
+      capture("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/bin/a.docx", "pmc.warc.gz"),
+    ]
+      .map(line)
+      .join("\r\n");
+    const bytes = new TextEncoder().encode(`${text}\nnot json\n\n`);
+    const whole = candidatesOf(CRAWL, PREPARED, new TextDecoder().decode(bytes));
+    expect(whole).toHaveLength(2);
+    for (const size of [1, 3, 64, bytes.length]) {
+      const chunks = [];
+      for (let at = 0; at < bytes.length; at += size) chunks.push(bytes.subarray(at, at + size));
+      expect(await candidatesIn(CRAWL, PREPARED, chunks)).toEqual(whole);
+    }
+    expect(await Array.fromAsync(linesOf([bytes.subarray(0, 0)]))).toEqual([""]);
   });
 
   test("keeps a federal capture of a payload first even when other hosts captured it earlier", () => {

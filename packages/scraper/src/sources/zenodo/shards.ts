@@ -4,7 +4,10 @@ import {
   createR2Storage,
   type Storage,
 } from "@docx-corpus/shared";
+import { mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { isRecord } from "@docx-corpus/shared/is-record";
+import type { FileSink } from "bun";
 import type { SourceContext } from "../types";
 import { VERSION } from "./dump";
 import type { Skip } from "./records";
@@ -12,9 +15,25 @@ import type { Skip } from "./records";
 export const INDEX_PREFIX = "zenodo-index/v1/";
 export const HEAD = "head.json";
 
+export interface TextWriter {
+  write(text: string): Promise<void>;
+  end(): Promise<void>;
+}
+
 export interface ZenodoIndex {
   read(name: string): Promise<string | null>;
   write(name: string, text: string): Promise<void>;
+  writer(name: string): TextWriter;
+}
+
+function bufferedWriter(write: (text: string) => Promise<void>): TextWriter {
+  const parts: string[] = [];
+  return {
+    write: async (text) => {
+      parts.push(text);
+    },
+    end: () => write(parts.join("")),
+  };
 }
 
 export interface Manifest {
@@ -41,6 +60,43 @@ export function storageIndex(storage: Pick<Storage, "read" | "write">): ZenodoIn
       return bytes === null ? null : new TextDecoder().decode(bytes);
     },
     write: (name, text) => storage.write(`${INDEX_PREFIX}${name}`, text),
+    writer: (name) => bufferedWriter((text) => storage.write(`${INDEX_PREFIX}${name}`, text)),
+  };
+}
+
+const FLUSH_BYTES = 1 << 20;
+
+export function localIndex(dir: string): ZenodoIndex {
+  return {
+    ...storageIndex(createLocalStorage(dir)),
+    writer(name) {
+      const path = join(dir, `${INDEX_PREFIX}${name}`);
+      let sink: FileSink | null = null;
+      let parts: string[] = [];
+      let size = 0;
+      const flush = async () => {
+        if (sink === null) {
+          await mkdir(dirname(path), { recursive: true });
+          await Bun.write(path, "");
+          sink = Bun.file(path).writer();
+        }
+        await sink.write(parts.join(""));
+        await sink.flush();
+        parts = [];
+        size = 0;
+      };
+      return {
+        async write(text) {
+          parts.push(text);
+          size += text.length;
+          if (size >= FLUSH_BYTES) await flush();
+        },
+        async end() {
+          await flush();
+          await sink?.end();
+        },
+      };
+    },
   };
 }
 
@@ -52,6 +108,10 @@ export function memoryIndex(): ZenodoIndex & { files: Map<string, string> } {
     write: async (name, text) => {
       files.set(name, text);
     },
+    writer: (name) =>
+      bufferedWriter(async (text) => {
+        files.set(name, text);
+      }),
   };
 }
 
@@ -61,7 +121,7 @@ export const INDEX_HELP =
 
 export function defaultIndex(ctx: SourceContext): ZenodoIndex | null {
   const dir = ctx.env["ZENODO_INDEX_DIR"];
-  if (dir !== undefined && dir !== "") return storageIndex(createLocalStorage(dir));
+  if (dir !== undefined && dir !== "") return localIndex(dir);
   if (ctx.env["ZENODO_INDEX"] === "r2" && ctx.r2) return storageIndex(createR2Storage(ctx.r2));
   return null;
 }

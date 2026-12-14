@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { createSourceContext } from "../context";
-import { readDeletions } from "./deletions";
+import { type Deletion, deletionsIn, formatDeletion, RecordIds, writeDeletions } from "./deletions";
 import {
   csvRows,
   DumpError,
@@ -254,13 +254,81 @@ describe("the deletions file", () => {
       "202,10.5281/zenodo.202,,,,,2026-02-03,\n",
       "not-a-number,,,,,spam,,\n",
     ]);
-    const deletions = await readDeletions(gunzip(chunked(bytes, 11)));
-    expect([...deletions.values()]).toEqual([
+    const deletions = await collect(deletionsIn(gunzip(chunked(bytes, 11))));
+    expect(deletions).toEqual([
       { recid: "101", parent_id: "100", reason: "spam", date: "2026-01-02" },
       { recid: "202", parent_id: null, reason: null, date: "2026-02-03" },
     ]);
     await expect(
-      readDeletions(chunked(new TextEncoder().encode(DELETIONS_HEADER.replace("record_id", "x")))),
+      collect(
+        deletionsIn(chunked(new TextEncoder().encode(DELETIONS_HEADER.replace("record_id", "x")))),
+      ),
     ).rejects.toThrow("no record_id column");
+  });
+
+  test("writes each record once, where it first appears, with its last row's values", async () => {
+    const rows = [
+      "7,,6,,,spam,2026-01-01,\n",
+      "0012,,,,,test-record,2026-01-02,\n",
+      "9,,8,,,spam,2026-01-03,\n",
+      "7,,6,,,personal-data,2026-01-04,\n",
+      "12,,,,,duplicate,2026-01-05,\n",
+      "7,,6,,,uploader-request,2026-01-06,\n",
+      "99999999999999999999,,,,,spam,,\n",
+    ];
+    const bytes = deletionsOf(rows);
+    const byRecord = new Map<string, Deletion>();
+    for (const deletion of await collect(deletionsIn(gunzip(chunked(bytes, 5))))) {
+      byRecord.set(deletion.recid, deletion);
+    }
+    const written: string[] = [];
+    let opened = 0;
+    const ids = await writeDeletions(
+      () => {
+        opened++;
+        return gunzip(chunked(bytes, 5));
+      },
+      () => {
+        let text = "";
+        return {
+          write: async (part) => {
+            text += part;
+          },
+          end: async () => {
+            written.push(text);
+          },
+        };
+      },
+    );
+    expect(opened).toBe(2);
+    expect(written.at(-1)).toBe([...byRecord.values()].map(formatDeletion).join(""));
+    expect(ids.size).toBe(byRecord.size);
+    for (const recid of ["7", "0012", "9", "12", "99999999999999999999"]) {
+      expect(ids.has(recid)).toBe(true);
+    }
+    for (const recid of ["8", "012", "99999999999999999998", "100000000000000000000"]) {
+      expect(ids.has(recid)).toBe(false);
+    }
+  });
+
+  test("reads the deletions file once when no record repeats", async () => {
+    const bytes = deletionsOf(["1,,,,,spam,,\n", "2,,,,,spam,,\n"]);
+    let opened = 0;
+    let text = "";
+    const ids = await writeDeletions(
+      () => {
+        opened++;
+        return gunzip(chunked(bytes, 3));
+      },
+      () => ({
+        write: async (part) => {
+          text += part;
+        },
+        end: async () => {},
+      }),
+    );
+    expect(opened).toBe(1);
+    expect(text.split("\n")).toHaveLength(3);
+    expect([ids.size, ids.has("2"), new RecordIds().has("2")]).toEqual([2, true, false]);
   });
 });

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { createSourceContext } from "../sources/context";
-import type { DownloadLimits, Http } from "../sources/types";
-import { buildZip, CONTENT_TYPES, docxBytes } from "../test-zip";
+import { DEFAULT_LIMITS, type DownloadLimits, type Http } from "../sources/types";
+import { buildZip, CONTENT_TYPES, docxBytes, docxEntries } from "../test-zip";
+import { COMMON_CRAWL_TRUNCATION_BYTES } from "../validation";
 import { fetchDocxObject, fetchObject } from "./object";
 
 const URL_A = "https://files.example/a.docx";
@@ -275,6 +276,26 @@ describe("fetching a docx object", () => {
     expect(await fetchDocxObject(URL_A, {}, ctx, noSleep)).toMatchObject({
       kind: "invalid",
       reason: "invalid_not_zip",
+    });
+  });
+
+  test("accepts a valid docx larger than Common Crawl's 5 MiB cap under the default caps", async () => {
+    const media = new Uint8Array(COMMON_CRAWL_TRUNCATION_BYTES + 1024 * 1024);
+    for (let at = 0; at < media.length; at += 65_536) {
+      crypto.getRandomValues(media.subarray(at, at + 65_536));
+    }
+    const body = buildZip([
+      ...docxEntries(),
+      { name: "word/media/image1.bin", data: media, method: 0 },
+    ]);
+    expect(body.length).toBeGreaterThan(COMMON_CRAWL_TRUNCATION_BYTES);
+    const { ctx } = context(server([() => respond(body)]).http, {
+      maxDownloadBytes: DEFAULT_LIMITS.maxDownloadBytes,
+      maxInflatedBytes: DEFAULT_LIMITS.maxInflatedBytes,
+    });
+    expect(await fetchDocxObject(URL_A, {}, ctx, noSleep)).toMatchObject({
+      kind: "docx",
+      sizeBytes: body.length,
     });
   });
 });

@@ -72,8 +72,14 @@ describe.skipIf(!url)("a private document", () => {
     }
   });
 
-  test("is queued for classification, which reads its text privately", async () => {
+  test("is queued for classification, and counted once classified", async () => {
     expect(await db.getClassificationStats()).toMatchObject({ classified: 0, pending: 2 });
+    await sql`UPDATE documents SET classification_model = 'test-model' WHERE id = ${PRIVATE_TEXT}`;
+    try {
+      expect(await db.getClassificationStats()).toMatchObject({ classified: 1, pending: 1 });
+    } finally {
+      await sql`UPDATE documents SET classification_model = NULL`;
+    }
   });
 
   test("still counts as stored content for deduplication", async () => {

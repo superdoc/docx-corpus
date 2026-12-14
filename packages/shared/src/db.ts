@@ -941,7 +941,7 @@ export async function createDb(
         { classified: integer, pending: integer, no_text: integer, too_short: integer },
         await sql.unsafe(`
           SELECT
-            COUNT(*) FILTER (WHERE ${UPLOADED} AND classification_model IS NOT NULL)::int as classified,
+            COUNT(*) FILTER (WHERE ${STORED} AND classification_model IS NOT NULL)::int as classified,
             COUNT(*) FILTER (WHERE ${classificationPendingWhere(minWords)})::int as pending,
             COUNT(*) FILTER (WHERE ${CLASSIFICATION_NO_TEXT_WHERE})::int as no_text,
             COUNT(*) FILTER (WHERE ${classificationTooShortWhere(minWords)})::int as too_short

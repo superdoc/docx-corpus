@@ -11,6 +11,7 @@ Only GetObject is called, so a read-only token is enough.
 """
 
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -107,3 +108,29 @@ class PrivateTextStore:
                 else:
                     errors[doc_id] = error
         return texts, errors
+
+
+Texts = tuple[dict[str, str], dict[str, str]]
+
+
+def fetch_by_visibility(
+    docs: list[tuple[str, str]],
+    max_chars: int,
+    fetch_public: Callable[[list[str], int], Texts],
+    private_store: PrivateTextStore | None,
+    max_workers: int = 20,
+) -> Texts:
+    """Texts and errors by document id for (id, visibility) pairs: a private
+    document's from private_store, any other's with fetch_public."""
+    public_ids = [doc_id for doc_id, visibility in docs if visibility != "private"]
+    private_ids = [doc_id for doc_id, visibility in docs if visibility == "private"]
+    texts, errors = fetch_public(public_ids, max_chars) if public_ids else ({}, {})
+    if private_ids:
+        if private_store is None:
+            raise ValueError("private documents need a PrivateTextStore")
+        private_texts, private_errors = private_store.fetch_texts(
+            private_ids, max_chars, max_workers
+        )
+        texts.update(private_texts)
+        errors.update(private_errors)
+    return texts, errors

@@ -40,9 +40,8 @@ from common import (
     get_db_connection,
     save_labels_to_db,
 )
-from document_sets import UPLOADED
 from label_store import COMPAT_TAXONOMY_VERSION, Labeler, sha256_json
-from stored_text import PrivateTextStore
+from stored_text import PrivateTextStore, fetch_by_visibility
 
 DEFAULT_BATCH_SIZE = 128
 DEFAULT_MAX_LENGTH = 512
@@ -199,6 +198,10 @@ def get_unclassified_documents(
         conn.close()
 
 
+# Every stored document, public and private, as classification covers both.
+STORED = "status = 'uploaded'"
+
+
 def get_classification_stats(min_words: int = DEFAULT_MIN_WORDS) -> dict:
     """Get current classification progress."""
     conn = get_db_connection()
@@ -206,9 +209,9 @@ def get_classification_stats(min_words: int = DEFAULT_MIN_WORDS) -> dict:
         with conn.cursor() as cur:
             cur.execute(f"""
                 SELECT
-                    COUNT(*) FILTER (WHERE {UPLOADED})::int as total,
+                    COUNT(*) FILTER (WHERE {STORED})::int as total,
                     COUNT(*) FILTER (
-                        WHERE {UPLOADED} AND classification_model IS NOT NULL
+                        WHERE {STORED} AND classification_model IS NOT NULL
                     )::int as classified,
                     COUNT(*) FILTER (WHERE {pending_where(min_words)})::int as remaining,
                     COUNT(*) FILTER (WHERE {too_short_where(min_words)})::int as too_short
@@ -266,16 +269,12 @@ def fetch_batch_texts(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Texts by document id and errors by document id: public documents' from
     their public URL, private documents' from private_store."""
-    public_ids = [d["id"] for d in docs if d["visibility"] != "private"]
-    private_ids = [d["id"] for d in docs if d["visibility"] == "private"]
-    texts, errors = fetch_texts(public_ids, max_chars=max_chars) if public_ids else ({}, {})
-    if private_ids:
-        if private_store is None:
-            raise ValueError("private documents need a PrivateTextStore")
-        private_texts, private_errors = private_store.fetch_texts(private_ids, max_chars)
-        texts.update(private_texts)
-        errors.update(private_errors)
-    return texts, errors
+    return fetch_by_visibility(
+        [(d["id"], d["visibility"]) for d in docs],
+        max_chars,
+        lambda ids, mc: fetch_texts(ids, max_chars=mc),
+        private_store,
+    )
 
 
 def process_batch(
@@ -452,19 +451,27 @@ def run_modal(args):
     gpu_map = {"t4": "T4", "a10g": "a10g", "l4": "l4", "a100": "a100"}
     gpu = gpu_map.get(args.gpu.lower(), args.gpu)
 
-    @app.function(image=inference_image, timeout=300, secrets=[db_secret], serialized=True)
+    @app.function(
+        image=inference_image, timeout=300, secrets=[db_secret, r2_secret], serialized=True
+    )
     def fetch_unclassified_ids(query: str, params: list) -> list[tuple[str, str]]:
         import os
 
         import psycopg2
 
+        import stored_text
+
         conn = psycopg2.connect(os.environ["DATABASE_URL"])
         try:
             with conn.cursor() as cur:
                 cur.execute(query, params)
-                return [(r[0], r[1]) for r in cur.fetchall()]
+                docs = [(r[0], r[1]) for r in cur.fetchall()]
         finally:
             conn.close()
+        if any(visibility == "private" for _, visibility in docs):
+            # Fail before any worker writes a label if the secret is incomplete.
+            stored_text.PrivateTextStore.from_env()
+        return docs
 
     @app.function(
         image=inference_image,
@@ -494,9 +501,13 @@ def run_modal(args):
         import label_store
         import stored_text
 
+        visibility_of = dict(docs)
         doc_ids = [did for did, _ in docs]
-        private_ids = {did for did, visibility in docs if visibility == "private"}
-        private_store = stored_text.PrivateTextStore.from_env() if private_ids else None
+        private_store = (
+            stored_text.PrivateTextStore.from_env(max_connections=50)
+            if "private" in visibility_of.values()
+            else None
+        )
 
         TEXT_BASE_URL = "https://docxcorp.us/extracted"
 
@@ -576,16 +587,13 @@ def run_modal(args):
 
         for i in range(0, len(doc_ids), 100):
             batch = doc_ids[i : i + 100]
-            texts, errs = fetch_parallel(
-                [did for did in batch if did not in private_ids], max_chars
+            texts, errs = stored_text.fetch_by_visibility(
+                [(did, visibility_of[did]) for did in batch],
+                max_chars,
+                fetch_parallel,
+                private_store,
+                max_workers=50,
             )
-            batch_private = [did for did in batch if did in private_ids]
-            if batch_private and private_store:
-                private_texts, private_errs = private_store.fetch_texts(
-                    batch_private, max_chars, max_workers=50
-                )
-                texts.update(private_texts)
-                errs.update(private_errs)
             total_errors += len(errs)
             error_examples.extend(f"{did}: {err}" for did, err in errs.items())
             del error_examples[ERROR_EXAMPLES:]

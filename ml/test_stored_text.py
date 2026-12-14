@@ -117,6 +117,36 @@ class PrivateTextStoreTests(unittest.TestCase):
             self.assertTrue(path.startswith("/corpus/private/extracted/"), path)
 
 
+class FetchByVisibilityTests(unittest.TestCase):
+    class Store(stored_text.PrivateTextStore):
+        def __init__(self):
+            super().__init__(None, "corpus")
+            self.asked = []
+
+        def fetch_texts(self, doc_ids, max_chars=2000, max_workers=20):
+            self.asked.extend(doc_ids)
+            return {d: "private" for d in doc_ids}, {}
+
+    def test_private_ids_go_only_to_the_store_and_the_rest_only_to_the_public_fetch(self):
+        asked_public = []
+
+        def fetch_public(ids, max_chars):
+            asked_public.extend(ids)
+            return {d: "public" for d in ids}, {}
+
+        store = self.Store()
+        docs = [("p1", "public"), ("s1", "private"), ("p2", "public"), ("s2", "private")]
+        texts, errors = stored_text.fetch_by_visibility(docs, 10, fetch_public, store)
+        self.assertEqual(asked_public, ["p1", "p2"])
+        self.assertEqual(store.asked, ["s1", "s2"])
+        self.assertEqual(texts, {"p1": "public", "p2": "public", "s1": "private", "s2": "private"})
+        self.assertEqual(errors, {})
+
+    def test_private_ids_without_a_store_are_refused_not_dropped(self):
+        with self.assertRaisesRegex(ValueError, "PrivateTextStore"):
+            stored_text.fetch_by_visibility([("s1", "private")], 10, lambda ids, mc: ({}, {}), None)
+
+
 class KeyTests(unittest.TestCase):
     def test_the_key_matches_document_keys_for_a_private_document(self):
         self.assertEqual(stored_text.private_text_key(PRIVATE), f"private/extracted/{PRIVATE}.txt")

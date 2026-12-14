@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { resolve, join } from "node:path";
 import { lambdaSource, scrape } from "@docx-corpus/scraper";
 import { createDb } from "@docx-corpus/shared";
@@ -125,8 +125,12 @@ describe.skipIf(!url)("corpus db requeue-duplicates", () => {
     }
   };
 
-  beforeAll(async () => {
+  beforeAll(() => {
     admin = new SQL({ url, max: 1 });
+  });
+
+  beforeEach(async () => {
+    await db?.close();
     await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
     await admin.unsafe(`CREATE DATABASE ${name}`);
     await runWithPsql(databaseUrl, join(repoDb, "schema.sql"));
@@ -191,12 +195,14 @@ describe.skipIf(!url)("corpus db requeue-duplicates", () => {
   });
 
   test("a rerun requeues nothing", async () => {
+    expect(await requeue(["--apply"])).toContain("Requeued 2 duplicate rows");
     const before = await documents();
     expect(await requeue(["--apply"])).toContain("Requeued 0 duplicate rows");
     expect(await documents()).toEqual(before);
   });
 
   test("the backfill's scrape fetches only the requeued records, and stores their files", async () => {
+    await requeue(["--apply"]);
     const invoked: string[] = [];
     const staged = (sha256: string) => ({
       status: "staged",

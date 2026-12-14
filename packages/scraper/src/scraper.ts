@@ -242,6 +242,7 @@ async function recordDocx(
       original_filename: filename,
       file_size_bytes: fetched.sizeBytes,
       status: "uploaded",
+      error_message: null,
       is_valid_docx: true,
       downloaded_at: new Date().toISOString(),
       uploaded_at: new Date().toISOString(),

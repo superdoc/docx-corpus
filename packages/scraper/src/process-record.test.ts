@@ -289,6 +289,43 @@ describe.skipIf(!url)("processRecord outcomes", () => {
     expect(await captures()).toEqual([`C1 failed ${URL_A}`]);
   });
 
+  describe("a valid file a legacy backfill recorded as failed and never stored", () => {
+    let hash: string;
+
+    beforeEach(async () => {
+      hash = await computeHash(DOCX);
+      stored.length = 0;
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, error_message, is_valid_docx, served_sha256)
+        VALUES (${hash}, ${URL_A}, 'C0', 'failed', 'backfill: valid docx but not uploaded to R2', true, ${hash})
+      `;
+    });
+
+    async function document() {
+      return rows(
+        "the legacy document",
+        { source_url: text, crawl_id: text, status: text, error_message: nullable(text) },
+        await sql`SELECT source_url, crawl_id, status, error_message FROM documents`,
+      );
+    }
+
+    test("is stored from another URL, not recorded as its duplicate", async () => {
+      await run(URL_B, "C1", returns(DOCX));
+      expect(stored).toEqual([`documents/${hash}.docx`]);
+      expect(await document()).toEqual([
+        { source_url: URL_B, crawl_id: "C1", status: "uploaded", error_message: null },
+      ]);
+    });
+
+    test("is stored from its own URL", async () => {
+      await run(URL_A, "C1", returns(DOCX));
+      expect(stored).toEqual([`documents/${hash}.docx`]);
+      expect(await document()).toEqual([
+        { source_url: URL_A, crawl_id: "C1", status: "uploaded", error_message: null },
+      ]);
+    });
+  });
+
   test("an earlier failure stays until the retry has an outcome", async () => {
     await run(URL_A, "C1", fails);
     let release = () => {};

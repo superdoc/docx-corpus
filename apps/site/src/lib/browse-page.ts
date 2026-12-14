@@ -23,6 +23,9 @@ import {
 } from "./browse-render";
 import { track } from "./analytics";
 import { type BrowseActions, type BrowseView, createBrowse } from "./browse";
+import { loadClerk } from "./clerk";
+import { downloadPreview, limitCopy, type PreviewDownload, previewAccess } from "./preview-link";
+import { routes } from "./routes";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { documentUrl } from "@docx-corpus/shared/storage/keys";
 
@@ -102,23 +105,33 @@ function destroyViewer(): void {
   }
 }
 
-function showPreviewLimit(): void {
+function showPreviewLimit(limit: number | null, noKey: boolean): void {
+  const copy = limitCopy(limit, noKey);
   const message = document.createElement("p");
   message.className = "preview-limit";
-  message.textContent =
-    "Your IP address has reached today's limit of 100 downloads without a key. Previews count as downloads, so they work again after 00:00 UTC. To download more files, get a ";
+  message.textContent = copy.before;
   const link = document.createElement("a");
-  link.href = "/keys";
-  link.textContent = "free key";
-  message.append(link, ".");
+  link.href = routes.keys();
+  link.textContent = copy.link;
+  message.append(link, copy.after);
   element("preview-loading").replaceChildren(message);
 }
 
-async function downloadPreview(url: string): Promise<Blob | "limit"> {
-  const response = await fetch(url);
-  if (response.status === 429) return "limit";
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.blob();
+async function sessionToken(): Promise<string | null> {
+  const publishableKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY;
+  if (!publishableKey) return null;
+  const clerk = await loadClerk(publishableKey);
+  return (await clerk.session?.getToken()) ?? null;
+}
+
+async function fetchPreview(docId: string): Promise<PreviewDownload> {
+  const fetchUrl = (url: string, init?: RequestInit) => fetch(url, init);
+  const access = await previewAccess(docId, {
+    signedIn: document.documentElement.classList.contains("signed-in"),
+    sessionToken,
+    fetch: fetchUrl,
+  });
+  return downloadPreview(docId, access, fetchUrl);
 }
 
 function openPreview(docId: string, filename: string): void {
@@ -137,13 +150,15 @@ function openPreview(docId: string, filename: string): void {
   document.body.style.overflow = "hidden";
   destroyViewer();
 
-  Promise.all([loadSuperdoc(), downloadPreview(url)])
-    .then(([, blob]) => {
+  Promise.all([loadSuperdoc(), fetchPreview(docId)])
+    .then(([, download]) => {
       if (token !== previewToken) return;
-      if (blob === "limit") {
-        showPreviewLimit();
+      if (download.kind === "limit") {
+        showPreviewLimit(download.limit, download.noKey);
         return;
       }
+      const { blob } = download;
+      elementOf("preview-dl", HTMLAnchorElement).href = download.url;
       const library = window.SuperDocLibrary;
       if (!isSuperDocLibrary(library)) {
         loading.textContent = "Could not load SuperDoc viewer";

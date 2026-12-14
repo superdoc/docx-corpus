@@ -79,15 +79,19 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
   } catch (err) {
     if (err instanceof ConfigError) throw err;
     const interrupted = err instanceof SourceError || err instanceof StoreInterrupted;
-    await db.recordOutcome({
-      id: interrupted ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
-      source_url: record.url,
-      crawl_id: crawlId,
-      original_filename: originalFilename(record.url),
-      status: "failed",
-      error_message: err instanceof Error ? err.message : String(err),
-      is_valid_docx: null,
-    });
+    try {
+      await db.recordOutcome({
+        id: interrupted ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
+        source_url: record.url,
+        crawl_id: crawlId,
+        original_filename: originalFilename(record.url),
+        status: "failed",
+        error_message: err instanceof Error ? err.message : String(err),
+        is_valid_docx: null,
+      });
+    } catch (recordErr) {
+      if (!(err instanceof SourceError) || !isTransientDbError(recordErr)) throw recordErr;
+    }
     if (err instanceof SourceError && !err.deferred) throw err;
     if (err instanceof SourceError) {
       onDeferred?.(err);

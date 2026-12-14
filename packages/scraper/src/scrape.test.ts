@@ -508,6 +508,58 @@ describe("scrape", () => {
       expect(seen.manifest).toBe(1);
     });
 
+    test("recording a fetch failure still stops the crawl when the source said to stop", async () => {
+      const fetched: string[] = [];
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        dbRetry: { sleep: async () => {} },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async ({ url }) => {
+            fetched.push(url);
+            throw new SourceError("Common Crawl kept refusing WARC requests");
+          },
+        }),
+        db: {
+          recordOutcome: async () => {
+            throw closed();
+          },
+        },
+      });
+      const { result } = await quietly(() =>
+        scrape(options, deps).catch((err: unknown) => String(err)),
+      );
+      expect(result).toContain("Common Crawl kept refusing");
+      expect(fetched).toEqual(["https://a.example/1.docx"]);
+      expect(seen.manifest).toBe(0);
+    });
+
+    test("recording a deferred fetch failure still blocks the manifest", async () => {
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        dbRetry: { sleep: async () => {} },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async ({ url }) => {
+            if (url === urls[1]) throw new SourceError("Lambda unavailable", { deferred: true });
+            return { kind: "invalid", sizeBytes: 1, error: "too small" };
+          },
+        }),
+        db: {
+          recordOutcome: async (doc) => {
+            if (doc.source_url === urls[1]) throw closed();
+            seen.outcomes.push(doc);
+          },
+        },
+      });
+      const { result } = await quietly(() =>
+        scrape(options, deps).catch((err: unknown) => String(err)),
+      );
+      expect(result).toContain("1 records were not fetched");
+      expect(seen.outcomes.map((o) => o.source_url)).toEqual(urls.filter((_, i) => i !== 1));
+      expect(seen.manifest).toBe(0);
+    });
+
     test("other than a dropped connection still fails the crawl without retrying", async () => {
       const slept: number[] = [];
       const { deps, calls: seen } = fakeDeps({

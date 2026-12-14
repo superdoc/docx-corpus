@@ -279,7 +279,7 @@ type Attempt =
   | { kind: "worker-failed"; error: string }
   | { kind: "timed-out"; error: string }
   | { kind: "unpublished"; error: string; workerStopped?: true }
-  | { kind: "unread"; error: string }
+  | { kind: "unread"; error: string; workerStopped?: true }
   | { kind: "abandoned" };
 
 class AttemptAbandoned extends Error {
@@ -697,7 +697,7 @@ async function processBatch(
     await worker.stop().catch(() => {});
     const late = await within(work, timeouts.settleMs);
     if (!late) return { kind: "abandoned" };
-    if (late.kind === "extracted" || late.kind === "unpublished") {
+    if (late.kind === "extracted" || late.kind === "unpublished" || late.kind === "unread") {
       return { ...late, workerStopped: true };
     }
     return { kind: "timed-out", error: timeoutMessage(timeouts.documentMs / 1000) };
@@ -777,8 +777,9 @@ async function processBatch(
         }
         const workerUsable =
           outcome.kind === "failed" ||
-          outcome.kind === "unread" ||
-          ((outcome.kind === "extracted" || outcome.kind === "unpublished") &&
+          ((outcome.kind === "extracted" ||
+            outcome.kind === "unpublished" ||
+            outcome.kind === "unread") &&
             !outcome.workerStopped);
         if (!workerUsable) {
           worker = await renew(worker);

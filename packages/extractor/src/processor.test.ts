@@ -1060,6 +1060,29 @@ describe("timeouts", () => {
     expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
     expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
   });
+
+  test("a storage read that fails after the timeout is left unrecorded, not recorded as a timeout", async () => {
+    const c = corpus({ a: "ok", b: "ok" });
+    const read = c.storage.read;
+    c.storage.read = async (key) => {
+      if (key !== "documents/a.docx") return read(key);
+      await Bun.sleep(100);
+      throw new Error("read ECONNRESET");
+    };
+    let started = 0;
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      started++;
+      return { extractor: "fake/1", extract: async () => ok, stop: async () => {} };
+    };
+
+    const result = run(c, { startWorker, timeouts: { documentMs: 50, settleMs: 1_000 } });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2 });
+    expect(c.failures).toEqual([]);
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: null });
+    expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
+    expect(started).toBe(2);
+  });
 });
 
 describe("--retry-errors", () => {

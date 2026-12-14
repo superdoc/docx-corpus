@@ -41,9 +41,11 @@ describe("the enumeration query", () => {
     expect(query).not.toContain('manifestationMimeType "');
   });
 
-  test("orders items by the same string the keyset filter compares", () => {
+  test("keeps to Cellar items, ordered by the same string the keyset filter compares", () => {
     const query = enumerationQuery(MAY, "", 10);
-    expect(query).toContain('FILTER(STR(?item) > "")');
+    expect(query).toContain(
+      'FILTER(STRSTARTS(STR(?item), "http://publications.europa.eu/resource/cellar/") && STR(?item) > "")',
+    );
     expect(query).toContain("ORDER BY STR(?item)\n");
   });
 
@@ -64,7 +66,9 @@ describe("the enumeration query", () => {
   });
 
   test("escapes the keyset value it is given", () => {
-    expect(enumerationQuery(MAY, 'a"b\\c', 5)).toContain('FILTER(STR(?item) > "a\\"b\\\\c")');
+    expect(enumerationQuery(MAY, 'a"b\\c\n\rd', 5)).toContain(
+      '&& STR(?item) > "a\\"b\\\\c\\n\\rd")',
+    );
   });
 });
 

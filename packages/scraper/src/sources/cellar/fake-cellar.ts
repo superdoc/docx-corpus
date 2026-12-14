@@ -1,7 +1,7 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
 import type { Http } from "../types";
 import { ITEM_URL } from "./catalog";
-import { SPARQL_ENDPOINT } from "./sparql";
+import { CELLAR_RESOURCE, SPARQL_ENDPOINT } from "./sparql";
 
 export type Binding = Readonly<Record<string, { readonly value: string }>>;
 
@@ -69,6 +69,7 @@ function select(rows: readonly Binding[], { from, to, after, limit }: SparqlCall
       return (
         (from === null || date >= from) &&
         (to === null || date < to) &&
+        valueOf(row, "item").startsWith(CELLAR_RESOURCE) &&
         valueOf(row, "item") > after
       );
     })

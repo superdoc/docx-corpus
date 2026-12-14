@@ -40,6 +40,12 @@ describe("cursors", () => {
   test("read back what they write and refuse anything else", () => {
     const cursor = { partition: "2023-05", after: `${ITEM}0611e1d7-fa31.0002.01/DOC_1` };
     expect(parseCursor(formatCursor(cursor))).toEqual(cursor);
+    for (const after of [`${ITEM}0611e1d7/DOC_1`, `${ITEM}a.b.c/DOC_1" .`]) {
+      expect(parseCursor(formatCursor({ partition: "2023-05", after }))).toEqual({
+        partition: "2023-05",
+        after,
+      });
+    }
     expect(parseCursor(formatCursor({ partition: "pre-2015", after: "" }))).toEqual({
       partition: "pre-2015",
       after: "",
@@ -50,7 +56,7 @@ describe("cursors", () => {
       "[]",
       '{"partition":"2023-5","after":""}',
       '{"partition":"2023-05","after":"https://elsewhere.example/a.b.c/DOC_1"}',
-      `{"partition":"2023-05","after":"${ITEM}a.b.c/DOC_1\\" ."}`,
+      '{"partition":"2023-05","after":"a.b.c/DOC_1"}',
     ]) {
       expect(parseCursor(bad)).toBeNull();
     }

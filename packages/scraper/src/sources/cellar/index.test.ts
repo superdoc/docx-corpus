@@ -133,6 +133,22 @@ describe("the Cellar source", () => {
     }
   });
 
+  test("resumes after a page that ends on an item it does not turn into a candidate", async () => {
+    const [may] = await fixtureRows("sparql-2023-05.json");
+    const odd = {
+      ...may,
+      item: { value: "http://publications.europa.eu/resource/cellar/zz/DOC_1" },
+    };
+    const server = { rows: [...rows, odd] };
+    const first = await enumerateAll(setup(server, { pageSize: 1 }));
+    expect(first.some((page) => page.cursor?.includes("cellar/zz/DOC_1") === true)).toBe(true);
+    for (const [at, page] of first.slice(0, -1).entries()) {
+      const resumed = await enumerateAll(setup(server, { pageSize: 1 }), page.cursor);
+      expect(resumed.flatMap((p) => p.keys)).toEqual(first.slice(at + 1).flatMap((p) => p.keys));
+    }
+    expect(first.flatMap((page) => page.keys)).toEqual(ordered);
+  });
+
   test("rejects a cursor it did not write", async () => {
     for (const cursor of ["7", '{"partition":"1999-01","after":""}', '{"partition":"2023-05"}']) {
       await expect(enumerateAll(setup(), cursor)).rejects.toThrow("bad Cellar cursor");

@@ -74,7 +74,7 @@ export function parseCursor(value: string): Cursor | null {
   const { partition, after } = parsed;
   if (typeof partition !== "string" || typeof after !== "string") return null;
   if (partition !== "pre-2015" && !MONTH.test(partition)) return null;
-  if (after !== "" && itemKeyOf(after) === null) return null;
+  if (after !== "" && !after.startsWith(CELLAR_RESOURCE)) return null;
   return { partition, after };
 }
 

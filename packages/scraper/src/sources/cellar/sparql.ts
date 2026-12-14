@@ -28,7 +28,7 @@ export interface SparqlOptions {
 }
 
 const literal = (value: string) =>
-  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"`;
+  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
 
 export function enumerationQuery(partition: Partition, after: string, limit: number): string {
   const bounds = [
@@ -52,7 +52,7 @@ ${bounds.length === 0 ? "" : `  FILTER(${bounds.join(" && ")})\n`}  ?expr0 cdm:e
   FILTER(STR(?t) = "docx")
   ?item cdm:item_belongs_to_manifestation ?manif0 ; cmr:manifestationMimeType ?mime .
   FILTER(STR(?mime) = ${literal(DOCX_MIME)})
-  FILTER(STR(?item) > ${literal(after)})
+  FILTER(STRSTARTS(STR(?item), ${literal(CELLAR_RESOURCE)}) && STR(?item) > ${literal(after)})
   OPTIONAL { ?item tdm:stream_size ?size0 }
   OPTIONAL { ?item tdm:stream_name ?name0 }
   OPTIONAL { ?item tdm:stream_fixity/tdm:fixity_message_digest ?sha10 }

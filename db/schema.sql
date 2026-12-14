@@ -7,6 +7,47 @@
 -- yet, in order, with `corpus db migrate`; db/src/schema.test.ts checks that this
 -- file already contains what each does.
 
+-- Why a capture failed, one row per code in FAILURE_REASONS of
+-- packages/shared/src/failure-reasons.ts (migration 023).
+CREATE TABLE IF NOT EXISTS failure_reasons (
+    code TEXT PRIMARY KEY,
+    category TEXT NOT NULL,                            -- fetch | invalid | infra | legacy
+    retryable BOOLEAN NOT NULL,                        -- false only for content that is not a docx, as is_valid_docx = false
+    description TEXT NOT NULL,
+    CONSTRAINT valid_failure_category CHECK (category IN ('fetch', 'invalid', 'infra', 'legacy'))
+);
+
+INSERT INTO failure_reasons (code, category, retryable, description) VALUES
+  ('warc_forbidden', 'fetch', true, 'Common Crawl refused the WARC read with HTTP 403'),
+  ('warc_throttled', 'fetch', true, 'Common Crawl throttled the WARC read (HTTP 429, 503 or SlowDown)'),
+  ('warc_http_error', 'fetch', true, 'The WARC read failed with another HTTP error'),
+  ('warc_not_found', 'fetch', true, 'The WARC file or byte range does not exist (HTTP 404 or 416)'),
+  ('warc_network', 'fetch', true, 'The WARC read failed or timed out without an HTTP status'),
+  ('deadline_exceeded', 'fetch', true, 'The cc-fetch invocation ran out of time before the read finished'),
+  ('warc_unparseable', 'fetch', true, 'The WARC record or its locator could not be parsed'),
+  ('invalid_too_small', 'invalid', false, 'File too small to be valid docx'),
+  ('invalid_not_zip', 'invalid', false, 'Not a valid ZIP file (wrong magic bytes)'),
+  ('invalid_truncated', 'invalid', false, 'File is truncated: no end of central directory'),
+  ('invalid_truncated_at_cap', 'invalid', false, 'File is truncated at Common Crawl''s 5 MiB limit'),
+  ('invalid_excess_bytes', 'invalid', false, 'File is corrupt: unexpected bytes after the zip archive'),
+  ('invalid_bad_central_directory', 'invalid', false, 'File is corrupt: unreadable central directory'),
+  ('invalid_integrity', 'invalid', false, 'File is corrupt: zip integrity check failed'),
+  ('invalid_no_content_types', 'invalid', false, 'Missing [Content_Types].xml'),
+  ('invalid_no_document', 'invalid', false, 'Missing word/document.xml'),
+  ('invalid_warc_truncated', 'invalid', false, 'Common Crawl cut the record short (WARC-Truncated)'),
+  ('stage_upload_failed', 'infra', true, 'The cc-fetch Lambda could not stage the file in incoming/'),
+  ('source_unavailable', 'infra', true, 'The cc-fetch invocation failed or the scrape stopped before it'),
+  ('source_protocol_error', 'infra', true, 'cc-fetch returned a result the scraper could not read'),
+  ('store_failed', 'infra', true, 'Storing the file in R2 failed'),
+  ('record_failed', 'infra', true, 'Recording the stored file in the database failed'),
+  ('stored_truncated', 'legacy', true, 'A stored file has no end of central directory (migration 014)'),
+  ('stored_corrupt_integrity', 'legacy', true, 'A stored file fails the zip integrity check (migration 014)'),
+  ('stored_excess_bytes', 'legacy', true, 'A stored file has unexpected bytes after the zip archive (migration 014)'),
+  ('legacy_not_uploaded', 'legacy', true, 'A valid docx a backfill found was never uploaded'),
+  ('legacy_unclassified_valid', 'legacy', true, 'A failure message no other code matches, on content not known to be invalid'),
+  ('legacy_unclassified_invalid', 'legacy', false, 'A failure message no other code matches, on content known to be invalid')
+ON CONFLICT (code) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,                               -- SHA-256 of the file as scraped; dup-/failed-/removed- prefixed for rows without stored content
     source_url TEXT NOT NULL,
@@ -43,8 +84,18 @@ CREATE TABLE IF NOT EXISTS documents (
     classified_at TIMESTAMP WITH TIME ZONE,            -- set by ml/classify.py; NULL for rows labeled before migration 013
     extractor TEXT,                                    -- name/version that wrote extracted/{id}.txt; NULL for rows Docling extracted before migration 017
     served_sha256 TEXT,                                -- SHA-256 of the bytes documents/{id}.docx serves: id, or the corrected bytes' hash (migration 021_a); NULL without a stored file
+    quarantine_reason TEXT                             -- why a stored file left the catalog (migration 024)
+      CONSTRAINT documents_quarantine_reason_fkey REFERENCES failure_reasons(code),
+    canonical_id TEXT                                  -- a retired copy's kept document (migration 024)
+      CONSTRAINT documents_canonical_id_fkey REFERENCES documents(id),
 
-    CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate', 'removed')),
+    -- quarantined and retired replace failed and duplicate once the scraper and classifier write them (migration 024)
+    CONSTRAINT valid_status CHECK (
+      status IN ('uploaded', 'failed', 'duplicate', 'removed', 'quarantined', 'retired')
+    ),
+    CONSTRAINT quarantine_recorded CHECK (status <> 'quarantined' OR quarantine_reason IS NOT NULL),
+    CONSTRAINT retirement_recorded CHECK (status <> 'retired' OR canonical_id IS NOT NULL),
+    CONSTRAINT canonical_is_another_document CHECK (canonical_id <> id),
     CONSTRAINT removal_recorded CHECK (
       status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)
     ),
@@ -80,6 +131,69 @@ CREATE INDEX IF NOT EXISTS idx_documents_language ON documents(language) WHERE l
 CREATE INDEX IF NOT EXISTS idx_documents_topic ON documents(document_topic) WHERE document_topic IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, document_topic) WHERE document_type IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_served_sha256 ON documents(served_sha256) WHERE served_sha256 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_canonical_id ON documents(canonical_id) WHERE canonical_id IS NOT NULL;
+
+-- What each crawl's capture of a URL came to (migration 024): one row per crawl,
+-- URL and stored document, and at most one row without a document per crawl and
+-- URL. `corpus captures backfill` fills it from documents.
+CREATE TABLE IF NOT EXISTS captures (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    crawl_id TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    url_hash BYTEA NOT NULL GENERATED ALWAYS AS (decode(md5(source_url), 'hex')) STORED,
+    outcome TEXT NOT NULL,                             -- settled: stored, duplicate, digest_match, removed
+    failure_reason TEXT CONSTRAINT captures_failure_reason_fkey REFERENCES failure_reasons(code),
+    error_detail TEXT,                                 -- the failure's message, or a legacy message naming a document that is gone
+    document_id TEXT CONSTRAINT captures_document_id_fkey REFERENCES documents(id),
+    sha256 TEXT,                                       -- SHA-256 of the bytes fetched, when known
+    original_filename TEXT,
+    file_size_bytes BIGINT,
+    warc_filename TEXT,
+    warc_offset BIGINT,
+    warc_length BIGINT,
+    cdx_digest TEXT,
+    mime TEXT,
+    mime_detected TEXT,
+    captured_at TIMESTAMPTZ,                           -- Common Crawl's capture time; NULL for crawls filtered before it was kept
+    first_attempted_at TIMESTAMPTZ,
+    last_attempted_at TIMESTAMPTZ,
+    attempts INTEGER NOT NULL DEFAULT 0,               -- 0 for seen_url, which is never fetched
+    CONSTRAINT one_capture_per_document UNIQUE NULLS NOT DISTINCT (crawl_id, url_hash, document_id),
+    CONSTRAINT valid_capture_outcome CHECK (outcome IN (
+      'seen_url', 'failed', 'interrupted', 'stored', 'duplicate', 'digest_match', 'removed'
+    )),
+    CONSTRAINT failure_has_reason CHECK (
+      (outcome IN ('failed', 'interrupted')) = (failure_reason IS NOT NULL)
+    ),
+    CONSTRAINT stored_has_document CHECK (
+      outcome NOT IN ('stored', 'digest_match') OR document_id IS NOT NULL
+    ),
+    CONSTRAINT unsettled_has_no_document CHECK (
+      outcome IN ('stored', 'duplicate', 'digest_match', 'removed') OR document_id IS NULL
+    ),
+    CONSTRAINT capture_of_a_stored_id CHECK (document_id ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT valid_capture_sha256 CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT valid_cdx_digest CHECK (cdx_digest ~ '^[A-Z2-7]{32}$'),
+    CONSTRAINT whole_warc_locator CHECK (num_nulls(warc_filename, warc_offset, warc_length) IN (0, 3)),
+    CONSTRAINT valid_capture_counts CHECK (
+      LEAST(file_size_bytes, warc_offset, warc_length, attempts) >= 0
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_captures_url_hash ON captures (url_hash);
+CREATE INDEX IF NOT EXISTS idx_captures_document_id
+  ON captures USING hash (document_id) WHERE document_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_captures_cdx_digest
+  ON captures USING hash (cdx_digest) WHERE cdx_digest IS NOT NULL;
+
+-- Every URL a takedown named; later crawls refuse it (migration 024).
+CREATE TABLE IF NOT EXISTS removed_urls (
+    source_url TEXT PRIMARY KEY,
+    url_hash BYTEA NOT NULL GENERATED ALWAYS AS (decode(md5(source_url), 'hex')) STORED,
+    reason TEXT NOT NULL,                              -- as documents.removal_reason: why, never who asked
+    removed_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT short_removed_url_reason CHECK (char_length(reason) <= 200)
+);
 
 -- Each uploaded document's latest extraction, written by `corpus extract`, which
 -- also copies the counts, language and extractor to documents. Facets are NULL
@@ -227,47 +341,6 @@ $$;
 CREATE OR REPLACE TRIGGER labels_append_only
 BEFORE UPDATE OR DELETE ON labels
 FOR EACH ROW EXECUTE FUNCTION reject_label_change();
-
--- Why a capture failed, one row per code in FAILURE_REASONS of
--- packages/shared/src/failure-reasons.ts (migration 023).
-CREATE TABLE IF NOT EXISTS failure_reasons (
-    code TEXT PRIMARY KEY,
-    category TEXT NOT NULL,                            -- fetch | invalid | infra | legacy
-    retryable BOOLEAN NOT NULL,                        -- false only for content that is not a docx, as is_valid_docx = false
-    description TEXT NOT NULL,
-    CONSTRAINT valid_failure_category CHECK (category IN ('fetch', 'invalid', 'infra', 'legacy'))
-);
-
-INSERT INTO failure_reasons (code, category, retryable, description) VALUES
-  ('warc_forbidden', 'fetch', true, 'Common Crawl refused the WARC read with HTTP 403'),
-  ('warc_throttled', 'fetch', true, 'Common Crawl throttled the WARC read (HTTP 429, 503 or SlowDown)'),
-  ('warc_http_error', 'fetch', true, 'The WARC read failed with another HTTP error'),
-  ('warc_not_found', 'fetch', true, 'The WARC file or byte range does not exist (HTTP 404 or 416)'),
-  ('warc_network', 'fetch', true, 'The WARC read failed or timed out without an HTTP status'),
-  ('deadline_exceeded', 'fetch', true, 'The cc-fetch invocation ran out of time before the read finished'),
-  ('warc_unparseable', 'fetch', true, 'The WARC record or its locator could not be parsed'),
-  ('invalid_too_small', 'invalid', false, 'File too small to be valid docx'),
-  ('invalid_not_zip', 'invalid', false, 'Not a valid ZIP file (wrong magic bytes)'),
-  ('invalid_truncated', 'invalid', false, 'File is truncated: no end of central directory'),
-  ('invalid_truncated_at_cap', 'invalid', false, 'File is truncated at Common Crawl''s 5 MiB limit'),
-  ('invalid_excess_bytes', 'invalid', false, 'File is corrupt: unexpected bytes after the zip archive'),
-  ('invalid_bad_central_directory', 'invalid', false, 'File is corrupt: unreadable central directory'),
-  ('invalid_integrity', 'invalid', false, 'File is corrupt: zip integrity check failed'),
-  ('invalid_no_content_types', 'invalid', false, 'Missing [Content_Types].xml'),
-  ('invalid_no_document', 'invalid', false, 'Missing word/document.xml'),
-  ('invalid_warc_truncated', 'invalid', false, 'Common Crawl cut the record short (WARC-Truncated)'),
-  ('stage_upload_failed', 'infra', true, 'The cc-fetch Lambda could not stage the file in incoming/'),
-  ('source_unavailable', 'infra', true, 'The cc-fetch invocation failed or the scrape stopped before it'),
-  ('source_protocol_error', 'infra', true, 'cc-fetch returned a result the scraper could not read'),
-  ('store_failed', 'infra', true, 'Storing the file in R2 failed'),
-  ('record_failed', 'infra', true, 'Recording the stored file in the database failed'),
-  ('stored_truncated', 'legacy', true, 'A stored file has no end of central directory (migration 014)'),
-  ('stored_corrupt_integrity', 'legacy', true, 'A stored file fails the zip integrity check (migration 014)'),
-  ('stored_excess_bytes', 'legacy', true, 'A stored file has unexpected bytes after the zip archive (migration 014)'),
-  ('legacy_not_uploaded', 'legacy', true, 'A valid docx a backfill found was never uploaded'),
-  ('legacy_unclassified_valid', 'legacy', true, 'A failure message no other code matches, on content not known to be invalid'),
-  ('legacy_unclassified_invalid', 'legacy', false, 'A failure message no other code matches, on content known to be invalid')
-ON CONFLICT (code) DO NOTHING;
 
 -- One row per file in db/migrations/ that `corpus db migrate` ran or recorded
 -- with --baseline, with the SHA-256 of the file it ran.

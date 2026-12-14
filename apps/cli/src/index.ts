@@ -3,6 +3,7 @@
 import { ConfigError, writeErrorLine, writeLine } from "@docx-corpus/shared";
 import { runAccounts } from "./commands/accounts";
 import { runBackfill } from "./commands/backfill";
+import { runCaptures } from "./commands/captures";
 import { runCdxFilter } from "./commands/cdx-filter";
 import { runClassify } from "./commands/classify";
 import { runCrawls } from "./commands/crawls";
@@ -33,6 +34,7 @@ Commands
   status      Show corpus statistics
   takedown    Remove documents on request
   db          Run database migrations (corpus db migrate)
+  captures    Fill the captures table from documents (corpus captures backfill)
   accounts    List download key sign-ups and their downloads
 
 Options
@@ -100,6 +102,9 @@ async function main() {
       break;
     case "db":
       await runDb(commandArgs);
+      break;
+    case "captures":
+      await runCaptures(commandArgs);
       break;
     case "accounts":
       await runAccounts(commandArgs);

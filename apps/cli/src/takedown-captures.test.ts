@@ -396,4 +396,36 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
       expect(plan.unmatched).toEqual([`pmc:${key}`]);
     });
   });
+
+  describe("a Common Crawl item at a URL another source also stored", () => {
+    const PMC_FILE = "7".repeat(64);
+    const CC_FILE = "8".repeat(64);
+    const key = new Bun.CryptoHasher("md5").update(URL_B).digest("hex");
+    const item = { source: "commoncrawl", itemKey: key };
+
+    beforeEach(async () => {
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+        VALUES (${PMC_FILE}, ${URL_B}, 'pmc/oa', 'uploaded', ${PMC_FILE})
+      `;
+    });
+
+    test("matches nothing while only the other source has a row there", async () => {
+      const plan = await db.getTakedownPlan({ ids: [], urls: [], items: [item] });
+      expect(plan.fileIds).toEqual([]);
+      expect(plan.unmatched).toEqual([`commoncrawl:${key}`]);
+    });
+
+    test("takes only the Common Crawl row and its file", async () => {
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+        VALUES (${CC_FILE}, ${URL_B}, 'C1', 'uploaded', ${CC_FILE})
+      `;
+      const plan = await db.getTakedownPlan({ ids: [], urls: [], items: [item] });
+      expect(plan.fileIds).toEqual([CC_FILE]);
+      expect(plan.rows.map((r) => r.id)).toEqual([CC_FILE]);
+      expect(plan.removals.items).toEqual([{ source: "commoncrawl", itemKey: key }]);
+      expect(plan.unmatched).toEqual([]);
+    });
+  });
 });

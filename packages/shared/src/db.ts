@@ -62,7 +62,7 @@ const TAKEDOWN_FILES = `
 WITH RECURSIVE
 named AS (
   SELECT id, crawl_id, source_url, error_message, canonical_id FROM documents
-  WHERE id = ANY($1::text[]) OR source_url = ANY($5::text[]) OR served_sha256 = ANY($1::text[])
+  WHERE id = ANY($1::text[]) OR source_url = ANY($2::text[]) OR served_sha256 = ANY($1::text[])
 ),
 seeds(id) AS (
   SELECT id FROM named
@@ -120,8 +120,8 @@ WHERE d.error_message = ANY($1::text[]) AND d.id !~ ${SYNTHETIC_ID}
 `;
 
 const LEGACY_COMMON_CRAWL_ITEMS = `
-SELECT DISTINCT md5(source_url) AS item_key, source_url FROM documents
-WHERE md5(source_url) = ANY($1::text[])
+SELECT id, md5(source_url) AS item_key FROM documents
+WHERE md5(source_url) = ANY($1::text[]) AND position('/' IN crawl_id) = 0
 `;
 
 const TAKEDOWN_CAPTURES = `
@@ -621,17 +621,17 @@ export async function createDb(
           ? []
           : rows(
               "getTakedownPlan legacy Common Crawl items",
-              { item_key: text, source_url: text },
+              { id: text, item_key: text },
               await sql.unsafe(LEGACY_COMMON_CRAWL_ITEMS, [commonCrawlKeys]),
             );
-      const documentUrls = [...urlList, ...legacyItems.map((r) => r.source_url)];
-      let seedIds = idList;
+      const legacyIds = legacyItems.map((r) => r.id);
+      let seedIds = [...idList, ...legacyIds];
       let fileIds: string[] = [];
       for (;;) {
         fileIds = rows(
           "getTakedownPlan files",
           { id: text },
-          await sql.unsafe(TAKEDOWN_FILES, [seedIds, urlList, sources, keys, documentUrls]),
+          await sql.unsafe(TAKEDOWN_FILES, [seedIds, urlList, sources, keys]),
         ).map((f) => f.id);
         const found = new Set(fileIds);
         const copies = rows(
@@ -648,8 +648,8 @@ export async function createDb(
         "getTakedownPlan rows",
         TAKEDOWN_ROW,
         await sql.unsafe(TAKEDOWN_ROWS, [
-          idList,
-          documentUrls,
+          [...idList, ...legacyIds],
+          urlList,
           fileIds,
           fileIds.map((id) => `${DUPLICATE_OF}${id}`),
         ]),

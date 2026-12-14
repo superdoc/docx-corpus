@@ -103,7 +103,14 @@ export async function searchPage(
 ): Promise<SearchPage> {
   const url = searchUrl(query);
   for (let failures = 1; ; failures++) {
-    const reply = await ask(url, ctx, timeoutMs);
+    const asked = await ask(url, ctx, timeoutMs);
+    const reply: Reply =
+      asked.kind === "page" && asked.page.items.length === 0 && query.start < asked.page.total
+        ? {
+            kind: "retry",
+            detail: `an empty page at ${query.start} of ${asked.page.total} results`,
+          }
+        : asked;
     if (reply.kind === "page") return reply.page;
     if (failures >= attempts) {
       throw new Error(`Dataverse search failed ${attempts} times for ${url} (${reply.detail})`);

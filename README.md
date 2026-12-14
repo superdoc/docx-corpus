@@ -58,4 +58,4 @@ To have a document removed, email [help@docxcorp.us](mailto:help@docxcorp.us) wi
 
 - Pipeline source code: [MIT](LICENSE).
 - Dataset metadata: [ODC-BY 1.0](https://opendatacommons.org/licenses/by/1-0/). Credit it as "docx-corpus by SuperDoc (https://docxcorp.us)".
-- Individual documents: copyright stays with their original authors.
+- Individual documents: each keeps its original copyright status and any license it was published under.

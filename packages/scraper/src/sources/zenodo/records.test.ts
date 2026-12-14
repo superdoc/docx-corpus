@@ -181,6 +181,8 @@ describe("licenses", () => {
     expect(spdxOf("cc-by-1.0")).toBe("CC-BY-1.0");
     expect(spdxOf("cc-by-sa-4.0")).toBe("CC-BY-SA-4.0");
     expect(spdxOf("cc-by-3.0-us")).toBe("CC-BY-3.0-US");
+    expect(spdxOf("cc-by-sa-2.1-jp")).toBe("CC-BY-SA-2.1-JP");
+    expect(spdxOf("cc-by-2.5")).toBe("CC-BY-2.5");
     expect(spdxOf("CC0-1.0")).toBe("CC0-1.0");
     expect(spdxOf("mit")).toBe("MIT");
     expect(spdxOf("apache-2.0")).toBe("Apache-2.0");
@@ -200,6 +202,10 @@ describe("licenses", () => {
       "other-closed",
       "other-nc",
       "cc-by",
+      "cc-by-9.9",
+      "cc-by-9.9-xyz",
+      "cc-by-4.0-us",
+      "cc-by-sa-2.1",
       "constructor",
       "__proto__",
       null,

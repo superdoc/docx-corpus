@@ -137,7 +137,22 @@ export function readRecord(value: unknown, snapshot: Snapshot): Reading {
     : { kind: "docx", locators: locators.sort((a, b) => (a.key < b.key ? -1 : 1)) };
 }
 
-const CREATIVE_COMMONS = /^cc-by(-sa)?-\d\.\d(-[a-z]{2,3})?$/;
+const CREATIVE_COMMONS = /^cc-by(?:-sa)?-(\d\.\d)(-[a-z]{2,3})?$/;
+const CC_VERSIONS = new Set(["1.0", "2.0", "2.5", "3.0", "4.0"]);
+const CC_PORTS = new Set([
+  "CC-BY-2.5-AU",
+  "CC-BY-3.0-AT",
+  "CC-BY-3.0-AU",
+  "CC-BY-3.0-DE",
+  "CC-BY-3.0-IGO",
+  "CC-BY-3.0-NL",
+  "CC-BY-3.0-US",
+  "CC-BY-SA-2.0-UK",
+  "CC-BY-SA-2.1-JP",
+  "CC-BY-SA-3.0-AT",
+  "CC-BY-SA-3.0-DE",
+  "CC-BY-SA-3.0-IGO",
+]);
 
 const OPEN_LICENSES: Readonly<Record<string, string>> = {
   "cc0-1.0": "CC0-1.0",
@@ -176,7 +191,12 @@ const OPEN_LICENSES: Readonly<Record<string, string>> = {
 export function spdxOf(zenodoId: string | null): string | null {
   if (zenodoId === null) return null;
   const lower = zenodoId.toLowerCase();
-  if (CREATIVE_COMMONS.test(lower)) return lower.toUpperCase();
+  const cc = CREATIVE_COMMONS.exec(lower);
+  if (cc !== null) {
+    const spdx = lower.toUpperCase();
+    const known = cc[2] === undefined ? CC_VERSIONS.has(cc[1] ?? "") : CC_PORTS.has(spdx);
+    return known ? spdx : null;
+  }
   return Object.hasOwn(OPEN_LICENSES, lower) ? (OPEN_LICENSES[lower] ?? null) : null;
 }
 

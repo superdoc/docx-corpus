@@ -1,9 +1,13 @@
-import { createMemoryStorage } from "@docx-corpus/shared";
+import { createMemoryStorage, createR2Client } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createSourceContext } from "../context";
-import { readDeletions } from "./deletions";
+import { localIndex, memoryIndex, r2Index } from "./shards";
+import { type Deletion, deletionsIn, formatDeletion, RecordIds, writeDeletions } from "./deletions";
 import {
   csvRows,
   DumpError,
@@ -254,13 +258,198 @@ describe("the deletions file", () => {
       "202,10.5281/zenodo.202,,,,,2026-02-03,\n",
       "not-a-number,,,,,spam,,\n",
     ]);
-    const deletions = await readDeletions(gunzip(chunked(bytes, 11)));
-    expect([...deletions.values()]).toEqual([
+    const deletions = await collect(deletionsIn(gunzip(chunked(bytes, 11))));
+    expect(deletions).toEqual([
       { recid: "101", parent_id: "100", reason: "spam", date: "2026-01-02" },
       { recid: "202", parent_id: null, reason: null, date: "2026-02-03" },
     ]);
     await expect(
-      readDeletions(chunked(new TextEncoder().encode(DELETIONS_HEADER.replace("record_id", "x")))),
+      collect(
+        deletionsIn(chunked(new TextEncoder().encode(DELETIONS_HEADER.replace("record_id", "x")))),
+      ),
     ).rejects.toThrow("no record_id column");
+  });
+
+  test("writes each record once, where it first appears, with its last row's values", async () => {
+    const rows = [
+      "7,,6,,,spam,2026-01-01,\n",
+      "0012,,,,,test-record,2026-01-02,\n",
+      "9,,8,,,spam,2026-01-03,\n",
+      "7,,6,,,personal-data,2026-01-04,\n",
+      "12,,,,,duplicate,2026-01-05,\n",
+      "7,,6,,,uploader-request,2026-01-06,\n",
+      "99999999999999999999,,,,,spam,,\n",
+    ];
+    const bytes = deletionsOf(rows);
+    const byRecord = new Map<string, Deletion>();
+    for (const deletion of await collect(deletionsIn(gunzip(chunked(bytes, 5))))) {
+      byRecord.set(deletion.recid, deletion);
+    }
+    const written: string[] = [];
+    let opened = 0;
+    const ids = await writeDeletions(
+      () => {
+        opened++;
+        return gunzip(chunked(bytes, 5));
+      },
+      () => {
+        let text = "";
+        return {
+          write: async (part) => {
+            text += part;
+          },
+          end: async () => {
+            written.push(text);
+          },
+          abort: async () => {},
+        };
+      },
+    );
+    expect(opened).toBe(2);
+    expect(written.at(-1)).toBe([...byRecord.values()].map(formatDeletion).join(""));
+    expect(ids.size).toBe(byRecord.size);
+    for (const recid of ["7", "0012", "9", "12", "99999999999999999999"]) {
+      expect(ids.has(recid)).toBe(true);
+    }
+    for (const recid of ["8", "012", "99999999999999999998", "100000000000000000000"]) {
+      expect(ids.has(recid)).toBe(false);
+    }
+  });
+
+  test("leaves no deletions list behind when the deletions file fails partway", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zenodo-deletions-"));
+    try {
+      const index = localIndex(dir);
+      const path = join(dir, "zenodo-index/v1/v/deletions.jsonl");
+      const rows = Array.from({ length: 50_000 }, (_, at) => `${at + 1},,,,,spam,,\n`);
+      const bytes = new TextEncoder().encode(DELETIONS_HEADER + rows.join(""));
+      async function* failing() {
+        yield* chunked(bytes.subarray(0, bytes.length - 10), 64 * 1024);
+        throw new DumpError("the deletions file ended early");
+      }
+      await expect(
+        writeDeletions(failing, () => index.writer("v/deletions.jsonl")),
+      ).rejects.toThrow("ended early");
+      expect(await Bun.file(path).exists()).toBe(false);
+      const memory = memoryIndex();
+      await expect(
+        writeDeletions(failing, () => memory.writer("v/deletions.jsonl")),
+      ).rejects.toThrow("ended early");
+      expect(memory.files.size).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("writes nothing when the second read of a file with repeated records fails", async () => {
+    const bytes = deletionsOf(["7,,,,,spam,,\n", "8,,,,,spam,,\n", "7,,,,,duplicate,,\n"]);
+    const memory = memoryIndex();
+    let opened = 0;
+    async function* source() {
+      opened++;
+      yield* gunzip(chunked(bytes, 4));
+      if (opened === 2) throw new DumpError("the second read failed");
+    }
+    await expect(writeDeletions(source, () => memory.writer("v/deletions.jsonl"))).rejects.toThrow(
+      "the second read failed",
+    );
+    expect(memory.files.size).toBe(0);
+  });
+
+  test("uploads a long deletions list to R2 in equal parts, and a short one whole", async () => {
+    const uploads = new Map<string, Uint8Array[]>();
+    const objects = new Map<string, string>();
+    const requests: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "localhost",
+      async fetch(req) {
+        const url = new URL(req.url);
+        const id = url.searchParams.get("uploadId");
+        requests.push(`${req.method} ${url.pathname}${id === null ? "" : " part"}`);
+        if (req.method === "POST" && url.searchParams.has("uploads")) {
+          uploads.set("u1", []);
+          return new Response(
+            "<InitiateMultipartUploadResult><UploadId>u1</UploadId></InitiateMultipartUploadResult>",
+          );
+        }
+        if (req.method === "PUT" && id !== null) {
+          uploads.get(id)?.push(new Uint8Array(await req.arrayBuffer()));
+          return new Response(null, {
+            headers: { ETag: `"p${url.searchParams.get("partNumber")}"` },
+          });
+        }
+        if (req.method === "POST" && id !== null) {
+          objects.set(url.pathname, Buffer.concat(uploads.get(id) ?? []).toString());
+          return new Response(
+            `<CompleteMultipartUploadResult><ETag>"x"</ETag></CompleteMultipartUploadResult>`,
+          );
+        }
+        if (req.method === "DELETE" && id !== null) {
+          uploads.delete(id);
+          return new Response(null, { status: 204 });
+        }
+        if (req.method === "PUT") {
+          objects.set(url.pathname, await req.text());
+          return new Response(null);
+        }
+        const stored = req.method === "GET" ? objects.get(url.pathname) : undefined;
+        if (stored !== undefined) return new Response(stored);
+        return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+      },
+    });
+    try {
+      const config = {
+        accountId: "",
+        accessKeyId: "key",
+        secretAccessKey: "secret",
+        bucket: "corpus",
+        endpoint: `http://localhost:${server.port}`,
+      };
+      const index = r2Index(config, createR2Client(config), 10);
+      const lines = Array.from({ length: 9 }, (_, at) => `line ${at} caf\u00e9\n`);
+      const long = index.writer("v/deletions.jsonl");
+      for (const line of lines) await long.write(line);
+      await long.end();
+      expect(objects.get("/corpus/zenodo-index/v1/v/deletions.jsonl")).toBe(lines.join(""));
+      const sizes = (uploads.get("u1") ?? []).map((part) => part.length);
+      expect(sizes.slice(0, -1).every((size) => size === 10)).toBe(true);
+      expect(sizes.length).toBeGreaterThan(5);
+      const short = index.writer("w/deletions.jsonl");
+      await short.write("one\n");
+      await short.end();
+      expect(await index.read("w/deletions.jsonl")).toBe("one\n");
+      const dropped = r2Index(config, createR2Client(config), 1 << 20).writer("x/deletions.jsonl");
+      for (let at = 0; at < 3; at++) await dropped.write("x".repeat(1 << 20));
+      expect(uploads.get("u1")?.length).toBeGreaterThan(0);
+      await dropped.abort();
+      expect(uploads.has("u1")).toBe(false);
+      expect(objects.has("/corpus/zenodo-index/v1/x/deletions.jsonl")).toBe(false);
+      expect(requests.filter((r) => r.startsWith("DELETE"))).toHaveLength(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("reads the deletions file once when no record repeats", async () => {
+    const bytes = deletionsOf(["1,,,,,spam,,\n", "2,,,,,spam,,\n"]);
+    let opened = 0;
+    let text = "";
+    const ids = await writeDeletions(
+      () => {
+        opened++;
+        return gunzip(chunked(bytes, 3));
+      },
+      () => ({
+        write: async (part) => {
+          text += part;
+        },
+        end: async () => {},
+        abort: async () => {},
+      }),
+    );
+    expect(opened).toBe(1);
+    expect(text.split("\n")).toHaveLength(3);
+    expect([ids.size, ids.has("2"), new RecordIds().has("2")]).toEqual([2, true, false]);
   });
 });

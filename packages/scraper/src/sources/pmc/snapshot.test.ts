@@ -26,7 +26,7 @@ const sorted = (...names: string[]) => {
     const [, pmcid, version] = /^PMC(\d+)\.(\d+)$/.exec(name) ?? [];
     list.push(Number(pmcid), Number(version));
   }
-  return list.sorted();
+  return [...list.unique()];
 };
 
 const snapshot = (date: string, previous: string | null, removed = 0): Snapshot => ({
@@ -64,13 +64,17 @@ describe("PMC snapshots", () => {
     expect(() => decodeShard(gzipSync("PMC3\n"), "s")).toThrow("not a PMC article");
   });
 
-  test("finds versions in the old inventory that are gone from the new one", () => {
+  test("finds versions in the old inventory that are gone from the new one", async () => {
     const before = sorted("PMC1.1", "PMC2.1", "PMC2.2", "PMC5.1", "PMC9.1");
     const after = sorted("PMC2.2", "PMC3.1", "PMC5.1", "PMC5.2");
-    expect(removedVersions(before, after).map(versionName)).toEqual(["PMC1.1", "PMC2.1", "PMC9.1"]);
-    expect(removedVersions(before, new Float64Array()).map(versionName)).toHaveLength(5);
-    expect(removedVersions(new Float64Array(), after)).toEqual([]);
-    expect(decodeRemoved(encodeRemoved(removedVersions(before, after)))).toEqual([
+    expect((await removedVersions(before, after)).map(versionName)).toEqual([
+      "PMC1.1",
+      "PMC2.1",
+      "PMC9.1",
+    ]);
+    expect(await removedVersions(before, [])).toHaveLength(5);
+    expect(await removedVersions([], after)).toEqual([]);
+    expect(decodeRemoved(encodeRemoved(await removedVersions(before, after)))).toEqual([
       "PMC1.1",
       "PMC2.1",
       "PMC9.1",

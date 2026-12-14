@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { gunzipSync } from "node:zlib";
+import { createGunzip } from "node:zlib";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { fetchObject, type ObjectFetchOptions } from "../../fetchers/object";
 import type { DownloadLimits, SourceContext } from "../types";
@@ -111,26 +111,51 @@ export function checksumMatches(checksum: string, manifest: Uint8Array): boolean
 }
 
 export class VersionList {
-  private data = new Float64Array(1 << 16);
-  private size = 0;
+  private readonly runs: Float64Array[] = [];
+  private run: Float64Array;
+  private used = 0;
+  private sorted = false;
 
-  push(pmcid: number, version: number): void {
-    if (this.size === this.data.length) {
-      const grown = new Float64Array(this.data.length * 2);
-      grown.set(this.data);
-      this.data = grown;
-    }
-    this.data[this.size++] = pmcid * VERSION_LIMIT + version;
+  constructor(private readonly runSize = 1 << 20) {
+    this.run = new Float64Array(runSize);
   }
 
-  sorted(): Float64Array {
-    const keys = this.data.slice(0, this.size).sort();
-    let kept = 0;
-    for (let at = 0; at < keys.length; at++) {
-      const key = keys[at] ?? 0;
-      if (kept === 0 || keys[kept - 1] !== key) keys[kept++] = key;
+  push(pmcid: number, version: number): void {
+    if (this.used === this.run.length) {
+      this.runs.push(this.run);
+      this.run = new Float64Array(this.runSize);
+      this.used = 0;
     }
-    return keys.slice(0, kept);
+    this.run[this.used++] = pmcid * VERSION_LIMIT + version;
+    this.sorted = false;
+  }
+
+  *unique(): Generator<number> {
+    const runs = [...this.runs, this.run.subarray(0, this.used)];
+    if (!this.sorted) for (const run of runs) run.sort();
+    this.sorted = true;
+    const at = runs.map(() => 0);
+    let last = -1;
+    for (;;) {
+      let next = -1;
+      let min = Number.POSITIVE_INFINITY;
+      for (let r = 0; r < runs.length; r++) {
+        const key = runs[r]?.[at[r] ?? 0];
+        if (key !== undefined && key < min) {
+          min = key;
+          next = r;
+        }
+      }
+      if (next === -1) return;
+      at[next] = (at[next] ?? 0) + 1;
+      if (min !== last) yield (last = min);
+    }
+  }
+
+  count(): number {
+    let n = 0;
+    for (const _ of this.unique()) n++;
+    return n;
   }
 }
 
@@ -138,25 +163,38 @@ export const pmcidOf = (key: number): number => Math.floor(key / VERSION_LIMIT);
 export const versionOf = (key: number): number => key % VERSION_LIMIT;
 export const versionName = (key: number): string => `PMC${pmcidOf(key)}.${versionOf(key)}`;
 
-export function readRows(text: string, into: VersionList): number {
-  let unreadable = 0;
-  for (const line of text.split("\n")) {
-    const row = line.endsWith("\r") ? line.slice(0, -1) : line;
-    if (row === "") continue;
-    const cells = ROW.exec(row);
-    const key = cells?.[1] === BUCKET ? METADATA_KEY.exec(cells[2] ?? "") : null;
-    const pmcid = Number(key?.[1]);
-    const version = Number(key?.[2]);
-    if (
-      !Number.isSafeInteger(pmcid) ||
-      !Number.isSafeInteger(version) ||
-      version >= VERSION_LIMIT
-    ) {
-      unreadable++;
-      continue;
-    }
-    into.push(pmcid, version);
+function readRow(line: string, into: VersionList): boolean {
+  const row = line.endsWith("\r") ? line.slice(0, -1) : line;
+  if (row === "") return true;
+  const cells = ROW.exec(row);
+  const key = cells?.[1] === BUCKET ? METADATA_KEY.exec(cells[2] ?? "") : null;
+  const pmcid = Number(key?.[1]);
+  const version = Number(key?.[2]);
+  if (!Number.isSafeInteger(pmcid) || !Number.isSafeInteger(version) || version >= VERSION_LIMIT) {
+    return false;
   }
+  into.push(pmcid, version);
+  return true;
+}
+
+export async function readRows(
+  source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+  into: VersionList,
+): Promise<number> {
+  const decoder = new TextDecoder();
+  let unreadable = 0;
+  let rest: string[] = [];
+  const take = (text: string, last: boolean) => {
+    if (!last && !text.includes("\n")) {
+      rest.push(text);
+      return;
+    }
+    const lines = (rest.join("") + text).split("\n");
+    rest = last ? [] : [lines.pop() ?? ""];
+    for (const line of lines) if (!readRow(line, into)) unreadable++;
+  };
+  for await (const chunk of source) take(decoder.decode(chunk, { stream: true }), false);
+  take(decoder.decode(), true);
   return unreadable;
 }
 
@@ -223,8 +261,8 @@ export async function readInventoryFile(
   file: InventoryFile,
   ctx: SourceContext,
   options: ObjectFetchOptions,
-): Promise<string> {
-  const { maxDownloadBytes, maxInflatedBytes } = ctx.limits;
+): Promise<Uint8Array> {
+  const { maxDownloadBytes } = ctx.limits;
   if (file.size > maxDownloadBytes) {
     throw new InventoryError(
       `${file.key} is listed at ${file.size} bytes, over the ${maxDownloadBytes} byte limit`,
@@ -255,13 +293,31 @@ export async function readInventoryFile(
   if (md5 !== file.md5) {
     throw new InventoryError(`${file.key} has MD5 ${md5}, but its manifest lists ${file.md5}`);
   }
+  return bytes;
+}
+
+export async function* inflated(
+  file: InventoryFile,
+  bytes: Uint8Array,
+  maxInflatedBytes: number,
+): AsyncGenerator<Uint8Array> {
+  const inflate = createGunzip({ chunkSize: 64 * 1024 });
+  inflate.end(bytes);
+  let total = 0;
   try {
-    return new TextDecoder().decode(gunzipSync(bytes, { maxOutputLength: maxInflatedBytes }));
-  } catch (err) {
-    if (err instanceof RangeError) {
-      throw new InventoryError(`${file.key} inflates past the ${maxInflatedBytes} byte limit`);
+    for await (const chunk of inflate) {
+      if (!(chunk instanceof Uint8Array)) throw new Error("the gzip stream gave text");
+      total += chunk.length;
+      if (total > maxInflatedBytes) {
+        throw new InventoryError(`${file.key} inflates past the ${maxInflatedBytes} byte limit`);
+      }
+      yield chunk;
     }
+  } catch (err) {
+    if (err instanceof InventoryError) throw err;
     const message = err instanceof Error ? err.message : String(err);
     throw new InventoryError(`${file.key} is not valid gzip: ${message}`);
+  } finally {
+    inflate.destroy();
   }
 }

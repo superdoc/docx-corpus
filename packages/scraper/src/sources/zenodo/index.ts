@@ -9,7 +9,7 @@ import {
   type SourceAdapter,
   type SourceContext,
 } from "../types";
-import { type Deletions, formatDeletions, readDeletions } from "./deletions";
+import { type RecordIds, writeDeletions } from "./deletions";
 import {
   DELETIONS_DUMP,
   DumpError,
@@ -51,6 +51,7 @@ export type { ZenodoLocator } from "./records";
 export const HOST = "zenodo.org";
 export const LOW_REMAINING = 10;
 const RESET_FALLBACK_MS = 60_000;
+const GC_RECORDS = 200_000;
 
 export interface ZenodoOptions {
   index?: (ctx: SourceContext) => ZenodoIndex | null;
@@ -115,7 +116,7 @@ async function exportsOf(ctx: SourceContext, options: ObjectFetchOptions) {
 
 interface ShardRun {
   dump: Export;
-  deletions: Deletions;
+  deletions: RecordIds;
   index: ZenodoIndex;
   shardSize: number;
   stream: StreamOptions;
@@ -148,6 +149,7 @@ async function writeShards({
   const inflated = gunzip(verifiedBytes(dump, ctx, stream));
   for await (const file of tarFiles(inflated)) {
     records++;
+    if (records % GC_RECORDS === 0) Bun.gc(true);
     if (!mentionsDocx(file.body)) {
       skip("no-docx");
       continue;
@@ -199,10 +201,10 @@ async function prepareSnapshot(
     return { ready: true };
   }
   const deletionsDump = heads.get(DELETIONS_DUMP);
-  const deletions: Deletions = deletionsDump
-    ? await readDeletions(gunzip(verifiedBytes(deletionsDump, ctx, stream)))
-    : new Map();
-  await index.write(deletionsName(dump.versionId), formatDeletions(deletions));
+  const writer = () => index.writer(deletionsName(dump.versionId));
+  const deletions = await writeDeletions(async function* () {
+    if (deletionsDump) yield* gunzip(verifiedBytes(deletionsDump, ctx, stream));
+  }, writer);
   const written = await writeShards({ dump, deletions, index, shardSize, stream, ctx });
   const manifest: Manifest = {
     version_id: dump.versionId,

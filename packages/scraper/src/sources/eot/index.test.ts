@@ -14,6 +14,7 @@ import { runSource } from "../runner";
 import { defineSource, type Http, SourceHalt } from "../types";
 import {
   candidateOf,
+  candidatesIn,
   candidatesOf,
   defaultIndex,
   digestKey,
@@ -22,10 +23,13 @@ import {
   endOfTermAdapter,
   type EndOfTermOptions,
   type EotIndex,
+  linesOf,
+  localIndex,
   INDEX_PREFIX,
   isExcluded,
   MANIFEST,
   objectUrl,
+  r2Index,
   SHARD_FORMAT,
 } from "./index";
 import { US_GOV_PUBLIC_DOMAIN } from "./license";
@@ -80,6 +84,11 @@ function memoryIndex(files: Record<string, string>): EotIndex & { reads: string[
     async read(crawl, name) {
       reads.push(name);
       return crawl === CRAWL ? (files[name] ?? null) : null;
+    },
+    async chunks(crawl, name) {
+      reads.push(name);
+      const text = crawl === CRAWL ? files[name] : undefined;
+      return text === undefined ? null : [new TextEncoder().encode(text)];
     },
   };
 }
@@ -277,6 +286,27 @@ describe("the End of Term adapter", () => {
     expect(digestKey("sha256:abc")).toBe("sha256:abc");
   });
 
+  test("finds the same candidates in a shard read in chunks as in its whole text", async () => {
+    const same = { digest: "sha1:samedigest" };
+    const text = [
+      capture("https://www.usaid.gov/1.docx", "one.warc.gz", same),
+      capture("https://www.maine.gov/caf\u00e9.docx", "two.warc.gz"),
+      capture("https://www.usaid.gov/3.docx", "three.warc.gz", same),
+      capture("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/bin/a.docx", "pmc.warc.gz"),
+    ]
+      .map(line)
+      .join("\r\n");
+    const bytes = new TextEncoder().encode(`${text}\nnot json\n\n`);
+    const whole = candidatesOf(CRAWL, PREPARED, new TextDecoder().decode(bytes));
+    expect(whole).toHaveLength(2);
+    for (const size of [1, 3, 64, bytes.length]) {
+      const chunks = [];
+      for (let at = 0; at < bytes.length; at += size) chunks.push(bytes.subarray(at, at + size));
+      expect(await candidatesIn(CRAWL, PREPARED, chunks)).toEqual(whole);
+    }
+    expect(await Array.fromAsync(linesOf([bytes.subarray(0, 0)]))).toEqual([""]);
+  });
+
   test("keeps a federal capture of a payload first even when other hosts captured it earlier", () => {
     const same = { digest: "sha1:shared" };
     const shard = [
@@ -435,11 +465,50 @@ describe("the End of Term adapter", () => {
         urls.push(...page.candidates.map((c) => c.sourceUrl));
       }
       expect(urls).toHaveLength(4);
+      expect(await localIndex(root).chunks(CRAWL, "shard-09999.jsonl")).toBeNull();
       expect(await adapter.prepare?.("EOT-2020", ctx)).toMatchObject({ ready: false });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
     expect(() => defaultIndex(context(archive().http))).toThrow(ConfigError);
+  });
+
+  test("reads the manifest and streams shards from R2", async () => {
+    const files: Record<string, string> = shardFiles(SHARDS);
+    const server = Bun.serve({
+      port: 0,
+      hostname: "localhost",
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        const prefix = `/corpus/${INDEX_PREFIX}${CRAWL}/`;
+        const text = pathname.startsWith(prefix) ? files[pathname.slice(prefix.length)] : undefined;
+        return text === undefined
+          ? new Response("<Error><Code>NoSuchKey</Code></Error>", {
+              status: 404,
+              headers: { "Content-Type": "application/xml" },
+            })
+          : new Response(text);
+      },
+    });
+    try {
+      const index = r2Index({
+        accountId: "",
+        accessKeyId: "key",
+        secretAccessKey: "secret",
+        bucket: "corpus",
+        endpoint: `http://localhost:${server.port}`,
+      });
+      expect(await index.read(CRAWL, MANIFEST)).toBe(files[MANIFEST] ?? "");
+      const chunks = await index.chunks(CRAWL, "shard-00001.jsonl");
+      if (chunks === null) throw new Error("the shard is missing");
+      expect(await candidatesIn(CRAWL, PREPARED, chunks)).toEqual(
+        candidatesOf(CRAWL, PREPARED, files["shard-00001.jsonl"] ?? ""),
+      );
+      expect(await index.read(CRAWL, "shard-09999.jsonl")).toBeNull();
+      expect(await index.chunks(CRAWL, "shard-09999.jsonl")).toBeNull();
+    } finally {
+      await server.stop(true);
+    }
   });
 
   test("reads back a locator saved as JSON and refuses one from another bucket", () => {

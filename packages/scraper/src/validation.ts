@@ -150,11 +150,11 @@ function readPart({ data, view, entries, shift }: Package, name: string): string
 }
 
 function elements(xml: string, local: string): Map<string, string>[] {
-  const tag = new RegExp(`<(?:[\\w.-]+:)?${local}\\b[^>]*>`, "g");
+  const tag = new RegExp(`<(?:[\\w.-]+:)?${local}\\b[^<>]*>`, "g");
   return [...xml.matchAll(tag)].map(
     ([element]) =>
       new Map(
-        [...element.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
+        [...element.matchAll(/(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
           ([, attribute = "", double, single]) => [attribute, double ?? single ?? ""],
         ),
       ),

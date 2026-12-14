@@ -265,20 +265,26 @@ describe("validateDocx", () => {
     expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
   });
 
-  const relationshipTo = (target: string) =>
-    `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${target}"/></Relationships>`;
+  const OFFICE_DOCUMENT =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+  const relationshipTo = (target: string, attributes = `Type="${OFFICE_DOCUMENT}"`) =>
+    `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" ${attributes} Target="${target}"/></Relationships>`;
   const contentTypesFor = (part: string, type: string) =>
     `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="${part}" ContentType="${type}"/></Types>`;
   const WORD_MAIN =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-
-  test("accepts a Word document part outside word/ that the package relationship names", async () => {
-    const zip = buildZip([
-      { name: "[Content_Types].xml", data: contentTypesFor("/document.xml", WORD_MAIN) },
-      { name: "_rels/.rels", data: relationshipTo("document.xml") },
+  const rootDocument = (
+    relationships = relationshipTo("document.xml"),
+    contentTypes = contentTypesFor("/document.xml", WORD_MAIN),
+  ) =>
+    buildZip([
+      { name: "[Content_Types].xml", data: contentTypes },
+      { name: "_rels/.rels", data: relationships },
       { name: "document.xml", data: documentXml() },
     ]);
-    expect(await validateDocx(zip)).toEqual({ isValid: true });
+
+  test("accepts a Word document part outside word/ that the package relationship names", async () => {
+    expect(await validateDocx(rootDocument())).toEqual({ isValid: true });
   });
 
   test("accepts a named Word part given by an absolute or dotted target", async () => {
@@ -314,6 +320,21 @@ describe("validateDocx", () => {
       { name: "other.xml", data: documentXml() },
     ]);
     expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+  });
+
+  test("reads package parts with unterminated tags and long attribute runs in linear time", async () => {
+    const filler = "<Override ".repeat(20_000) + `<Override ${"a".repeat(600_000)}>`;
+    const contentTypes = contentTypesFor("/document.xml", WORD_MAIN).replace(
+      "</Types>",
+      `${filler}</Types>`,
+    );
+    const relationships = relationshipTo("document.xml").replace(
+      "</Relationships>",
+      `<Relationship ${"b".repeat(200_000)}>${"<Relationship ".repeat(20_000)}</Relationships>`,
+    );
+    expect(await validateDocx(rootDocument(relationships, contentTypes))).toEqual({
+      isValid: true,
+    });
   });
 
   test("rejects a document part nested deeper than word/, even written with backslashes", async () => {

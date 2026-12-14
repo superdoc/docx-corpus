@@ -262,7 +262,7 @@ describe("the Dataverse source", () => {
     expect(run.ctx.pacer.hosts()).toEqual([HARVARD]);
   });
 
-  test("records stored files with their license, and publishes only CC0, CC BY and CC BY-SA", async () => {
+  test("records stored files with their license, and publishes only CC0, CC BY, CC BY-SA and MIT", async () => {
     const run = setup({}, { pageSize: 3 });
     const store = memoryCaptureStore();
     const [result] = await runSource(defineSource(run.adapter), { store, context: run.ctx });
@@ -285,7 +285,8 @@ describe("the Dataverse source", () => {
       publishable: true,
     });
     expect(byKey.get(SURVEY)?.detail).toContain("guestbook");
-    for (const key of ["9000001", "9000002", "9000005", "2971594"]) {
+    expect(byKey.get("9000005")).toMatchObject({ publishable: true, license: { id: "MIT" } });
+    for (const key of ["9000001", "9000002", "2971594"]) {
       expect(byKey.get(key)).toMatchObject({ publishable: false, license: { id: null } });
     }
     expect(byKey.get("14542260")).toMatchObject({

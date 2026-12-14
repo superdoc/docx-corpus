@@ -102,6 +102,35 @@ class SyntheticCaseTests(unittest.TestCase):
         ir = compile_bytes(synthetic.CASES["hidden_textbox"]["build"]())
         self.assertEqual([b for b in ir["body"] if b.get("img")], [])
 
+    def test_a_backslash_package_without_package_relationships_finds_its_main_part(self):
+        body = synthetic.doc(synthetic.p("Clausetext", "ClauseHead"))
+        for main_override in (True, False):
+            with self.subTest(main_override=main_override):
+                docx = synthetic.write_docx(body, main_override=main_override)
+                data = synthetic.backslashed(docx, drop=("_rels/.rels",))
+                pkg = package.Package(io.BytesIO(data))
+                self.assertEqual(pkg.main_part(), "word/document.xml")
+                pkg.close()
+                self.assertIn("### Clausetext", markdown(compile_bytes(data)))
+
+    def test_a_forward_slash_entry_wins_over_a_backslash_entry_with_the_same_name(self):
+        forward = synthetic.doc(synthetic.p("Forwardtext"))
+        backslash = synthetic.doc(synthetic.p("Backslashtext"))
+        docx = synthetic.write_docx(forward)
+        for backslash_first in (True, False):
+            with self.subTest(backslash_first=backslash_first):
+                buf = io.BytesIO()
+                with zipfile.ZipFile(io.BytesIO(docx)) as src, zipfile.ZipFile(buf, "w") as dst:
+                    if backslash_first:
+                        dst.writestr("word\\document.xml", backslash)
+                    for info in src.infolist():
+                        dst.writestr(info.filename, src.read(info.filename))
+                    if not backslash_first:
+                        dst.writestr("word\\document.xml", backslash)
+                text = faithful(compile_bytes(buf.getvalue()))
+                self.assertIn("Forwardtext", text)
+                self.assertNotIn("Backslashtext", text)
+
     def test_no_recording_is_left_without_a_case(self):
         recorded = {p.stem for p in EXPECT.glob("*.txt")}
         self.assertEqual(recorded - set(synthetic.CASES) - EXTRA_RECORDINGS, set())

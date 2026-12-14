@@ -90,6 +90,12 @@ def rel_kind(rel_type):
     return rel_type.rstrip("/").rsplit("/", 1)[-1]
 
 
+def part_key(name):
+    """A part name as the package's lookup key: case-insensitive, without a leading slash, with
+    backslashes read as forward slashes."""
+    return name.replace("\\", "/").lower().lstrip("/")
+
+
 def source_size(source: str | os.PathLike[str] | IO[bytes]) -> int:
     if isinstance(source, (str, os.PathLike)):
         return os.path.getsize(source)
@@ -120,7 +126,9 @@ class Package:
             raise PackageError(f"too many zip entries: {len(infos)}")
         self.names = {}
         for info in infos:
-            self.names[info.filename.lower().lstrip("/")] = info.filename
+            key = part_key(info.filename)
+            if "\\" not in info.filename or key not in self.names:
+                self.names[key] = info.filename
         self.root: Package = self if parent is None else parent.root
         self.inflated = 0
         self.strict = False
@@ -130,10 +138,10 @@ class Package:
         self.z.close()
 
     def exists(self, name):
-        return name.lower().lstrip("/") in self.names
+        return part_key(name) in self.names
 
     def read(self, name):
-        real = self.names.get(name.lower().lstrip("/"))
+        real = self.names.get(part_key(name))
         if real is None:
             raise KeyError(name)
         info = self.z.getinfo(real)
@@ -197,12 +205,12 @@ class Package:
             if tag == "Default":
                 out["default"][(el.get("Extension") or "").lower()] = el.get("ContentType", "")
             elif tag == "Override":
-                part = (el.get("PartName") or "").lower().lstrip("/")
+                part = part_key(el.get("PartName") or "")
                 out["override"][part] = el.get("ContentType", "")
         return out
 
     def content_type(self, name):
-        n = name.lower().lstrip("/")
+        n = part_key(name)
         if n in self.content_types["override"]:
             return self.content_types["override"][n]
         return self.content_types["default"].get(n.rsplit(".", 1)[-1], "")
@@ -241,11 +249,11 @@ class Package:
         for n in self.content_types["override"]:
             ct = self.content_types["override"][n]
             if any(ct.endswith(t) for t in MAIN_TYPES) and self.exists(n):
-                return self.names[n]
+                return self.names[n].replace("\\", "/")
         for cand in ("word/document.xml", "word/document2.xml"):
             if self.exists(cand):
-                return self.names[cand.lower()]
+                return self.names[cand].replace("\\", "/")
         for n, real in self.names.items():
             if re.fullmatch(r"word/[^/]*document[^/]*\.xml", n) and "glossary" not in n:
-                return real
+                return real.replace("\\", "/")
         raise PackageError("no main document part")

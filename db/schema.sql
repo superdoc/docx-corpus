@@ -8,7 +8,7 @@
 -- file already contains what each does.
 
 -- Why a capture failed, one row per code in FAILURE_REASONS of
--- packages/shared/src/failure-reasons.ts (migrations 023, 025 and 028).
+-- packages/shared/src/failure-reasons.ts (migrations 023, 025, 028 and 030).
 CREATE TABLE IF NOT EXISTS failure_reasons (
     code TEXT PRIMARY KEY,
     category TEXT NOT NULL,                            -- fetch | invalid | infra | legacy
@@ -49,7 +49,9 @@ INSERT INTO failure_reasons (code, category, retryable, description) VALUES
   ('invalid_too_large', 'invalid', false, 'File is larger than the source''s download limit'),
   ('invalid_inflate_limit', 'invalid', false, 'File inflates past the decompression limit'),
   ('checksum_mismatch', 'fetch', true, 'File does not match the size or checksum the source published'),
-  ('access_guestbook_required', 'fetch', false, 'The source requires a guestbook response before download, which the corpus does not submit')
+  ('access_guestbook_required', 'fetch', false, 'The source requires a guestbook response before download, which the corpus does not submit'),
+  ('warc_forbidden_again', 'fetch', false, 'Common Crawl refused the WARC read through cc-fetch after an earlier 403 in the same crawl'),
+  ('warc_not_found_again', 'fetch', false, 'The WARC file or byte range was missing through cc-fetch after an earlier 404 or 416 in the same crawl')
 ON CONFLICT (code) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS documents (

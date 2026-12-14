@@ -387,6 +387,7 @@ export interface DbClient {
     records: { id: string; sourceUrl: string; crawlId: string; filename: string }[],
   ): Promise<void>;
   getUrlsForCrawl(crawlId: string): Promise<Set<string>>;
+  getFetchFailures(crawlId: string): Promise<Map<string, string[]>>;
   getStats(): Promise<{ status: string | null; count: number }[]>;
 
   getTakedownPlan(target: TakedownTarget): Promise<TakedownPlan>;
@@ -711,6 +712,23 @@ export async function createDb(
         await sql`SELECT source_url FROM documents WHERE crawl_id = ${crawlId}`,
       );
       return new Set(urls.map((r) => r.source_url));
+    },
+
+    async getFetchFailures(crawlId: string) {
+      const failures = rows(
+        "getFetchFailures",
+        { source_url: text, error_message: text },
+        await sql`
+          SELECT source_url, error_message FROM documents
+          WHERE crawl_id = ${crawlId} AND status = 'failed' AND is_valid_docx IS NULL
+            AND error_message IS NOT NULL AND id NOT LIKE ${`${INTERRUPTED_PREFIX}%`}
+        `,
+      );
+      const byUrl = new Map<string, string[]>();
+      for (const { source_url, error_message } of failures) {
+        byUrl.set(source_url, [...(byUrl.get(source_url) ?? []), error_message]);
+      }
+      return byUrl;
     },
 
     async getStats() {
@@ -1167,5 +1185,6 @@ export async function createDb(
     getPermanentlyFailedUrlHashes: () => onPool(() => client.getPermanentlyFailedUrlHashes()),
     upsertDuplicateBatch: (records) => onPool(() => client.upsertDuplicateBatch(records)),
     getUrlsForCrawl: (crawlId) => onPool(() => client.getUrlsForCrawl(crawlId)),
+    getFetchFailures: (crawlId) => onPool(() => client.getFetchFailures(crawlId)),
   };
 }

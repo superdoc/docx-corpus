@@ -70,6 +70,7 @@ function fakeDeps(
         getProcessedUrlHashes: async () => new Set(processed),
         getPermanentlyFailedUrlHashes: async () => permanent,
         getUrlsForCrawl: async () => new Set(),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async (batch) => {
           calls.duplicates.push(...batch.map((d) => d.sourceUrl));
         },
@@ -1295,7 +1296,9 @@ describe("scrape", () => {
     expect(calls.duplicates).toEqual([]);
     const output = written.join("\n");
     expect(output).toContain("Permanent  1 failed URLs will not be retried");
-    expect(output).toContain("Not retried 1 permanent failures (not a docx, truncated or corrupt)");
+    expect(output).toContain(
+      "Not retried 1 permanent failures (not a docx, truncated or corrupt, or refused through cc-fetch twice)",
+    );
   });
 
   test("--verbose logs each fetch error with its URL", async () => {

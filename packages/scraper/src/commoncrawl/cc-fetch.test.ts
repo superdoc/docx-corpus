@@ -990,6 +990,7 @@ describe("scrape --fetch lambda --retry-failed", () => {
         getProcessedUrlHashes: async (opts) => new Set(opts?.excludeFailed ? [] : [md5(failedUrl)]),
         getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set([failedUrl]),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async () => {},
       }),
       createStorage: () => ({
@@ -1065,6 +1066,7 @@ describe("scrape --fetch lambda result", () => {
         getProcessedUrlHashes: async () => new Set(),
         getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set(),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async () => {},
       }),
       createStorage: () => ({
@@ -1121,6 +1123,7 @@ describe("scrape --fetch lambda result", () => {
         getProcessedUrlHashes: async () => new Set(),
         getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set(),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async () => {},
       }),
       createStorage: () => ({
@@ -1194,6 +1197,7 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
         },
         getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set(),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async () => {},
       }),
       createStorage: () => ({
@@ -1409,6 +1413,7 @@ describe("scrape --fetch lambda stopped mid-batch", () => {
         getProcessedUrlHashes: async () => new Set(),
         getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set(),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async () => {},
       }),
       createStorage: () => ({
@@ -1509,6 +1514,7 @@ describe("scrape --fetch lambda with a failed invocation", () => {
         getProcessedUrlHashes: async () => new Set(),
         getPermanentlyFailedUrlHashes: async () => new Set(),
         getUrlsForCrawl: async () => new Set(),
+        getFetchFailures: async () => new Map(),
         upsertDuplicateBatch: async () => {},
       }),
       createStorage: () => ({

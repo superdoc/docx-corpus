@@ -10,6 +10,7 @@ import {
   type ScrapeResult,
 } from "@docx-corpus/scraper";
 import { ConfigError, createDb } from "@docx-corpus/shared";
+import { failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import { rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
@@ -712,5 +713,67 @@ describe.skipIf(!testUrl)("backfill with the real scraper and a stub cc-fetch La
     expect(await run({ once: true })).toBe("complete");
     expect(invoked).toEqual([URL]);
     expect(opened).toEqual([testUrl, testUrl]);
+  });
+
+  describe.each([
+    {
+      refusal: "a 403",
+      earlier: "WARC fetch HTTP 403",
+      error: "S3 GetObject failed after 1 attempts: AccessDenied: Access Denied",
+      reason: "warc_forbidden",
+      settled: "warc_forbidden_again",
+    },
+    {
+      refusal: "a missing WARC file",
+      earlier: "WARC fetch failed: 404 Not Found",
+      error: "S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist.",
+      reason: "warc_not_found",
+      settled: "warc_not_found_again",
+    },
+  ])("$refusal that cc-fetch returns again", ({ earlier, error, reason, settled }) => {
+    const REFUSED = { status: "fetch_failed", error, reason };
+    const failure = async () =>
+      rows(
+        "failure",
+        { id: text, error_message: text },
+        await db()`SELECT id, error_message FROM documents WHERE source_url = ${URL}`,
+      ).map((row) => ({ id: row.id, code: failureReasonOf(row.error_message, null) }));
+    const scopedId = new Bun.CryptoHasher("sha256").update(URL + CRAWL).digest("hex");
+
+    test("settles a record an earlier scrape left failed, so the crawl completes and no pass fetches it again", async () => {
+      await db()`DELETE FROM documents WHERE source_url = ${URL}`;
+      await db()`
+        INSERT INTO documents (id, source_url, crawl_id, status, error_message)
+        VALUES (${`failed-${scopedId}`}, ${URL}, ${CRAWL}, 'failed', ${earlier})
+      `;
+      const { deps, invoked } = scrapeDeps(() => REFUSED);
+      const { run, state } = harness({
+        crawls: async () => [CRAWL],
+        scrape: scrapeCrawl(config, { region: "us-east-1", invocations: 1 }, deps),
+      });
+
+      expect(await run({ once: true })).toBe("complete");
+      expect(await failure()).toEqual([{ id: `failed-${scopedId}`, code: settled }]);
+      await state.save({ completed: {} });
+      expect(await run({ once: true })).toBe("complete");
+      expect(invoked).toEqual([URL]);
+    });
+
+    test("fetches a record refused on its first fetch once more, then settles it", async () => {
+      await db()`DELETE FROM documents WHERE source_url = ${URL}`;
+      const { deps, invoked } = scrapeDeps(() => REFUSED);
+      const { run, state } = harness({
+        crawls: async () => [CRAWL],
+        scrape: scrapeCrawl(config, { region: "us-east-1", invocations: 1 }, deps),
+      });
+
+      expect(await run({ once: true })).toBe("failed");
+      expect(await failure()).toEqual([{ id: `failed-${scopedId}`, code: reason }]);
+      expect(await run({ once: true })).toBe("complete");
+      expect(await failure()).toEqual([{ id: `failed-${scopedId}`, code: settled }]);
+      await state.save({ completed: {} });
+      expect(await run({ once: true })).toBe("complete");
+      expect(invoked).toEqual([URL, URL]);
+    });
   });
 });

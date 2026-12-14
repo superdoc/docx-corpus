@@ -10,6 +10,7 @@ export type ScrapeDb = Pick<
   | "getProcessedUrlHashes"
   | "getPermanentlyFailedUrlHashes"
   | "getUrlsForCrawl"
+  | "getFetchFailures"
   | "upsertDuplicateBatch"
 >;
 
@@ -24,6 +25,7 @@ export function guardDb(db: ScrapeDb, guard: RetryGuard): ScrapeDb {
     getProcessedUrlHashes: (opts) => guard.run(() => db.getProcessedUrlHashes(opts)),
     getPermanentlyFailedUrlHashes: () => guard.run(() => db.getPermanentlyFailedUrlHashes()),
     getUrlsForCrawl: (crawlId) => guard.run(() => db.getUrlsForCrawl(crawlId)),
+    getFetchFailures: (crawlId) => guard.run(() => db.getFetchFailures(crawlId)),
     upsertDuplicateBatch: (records) => guard.run(() => db.upsertDuplicateBatch(records)),
   };
 }

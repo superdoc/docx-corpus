@@ -856,19 +856,36 @@ def _strict():
     )
 
 
-@case(
-    "backslash_part_names",
-    "zip entries named with backslashes, as some Windows tools write them; Word opens these",
-    [{"contains": "Backslashheading"}, {"contains": "Backslashtext"}],
-)
-def _backslash():
-    body = p("Backslashheading", "Heading1") + p("Backslashtext")
-    source = zipfile.ZipFile(io.BytesIO(write_docx(doc(body))))
+def backslashed(docx, drop=()):
+    """The package with every zip entry named with backslashes, leaving out the entries in drop."""
+    source = zipfile.ZipFile(io.BytesIO(docx))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for info in source.infolist():
-            entry(z, info.filename.replace("/", "\\"), source.read(info))
+            if info.filename not in drop:
+                entry(z, info.filename.replace("/", "\\"), source.read(info))
     return buf.getvalue()
+
+
+@case(
+    "backslash_part_names",
+    "zip entries named with backslashes, as some Windows tools write them; Word opens these. "
+    "The clause heading and the list label come from styles and numbering reached through the "
+    "document's relationships",
+    [
+        {"md_heading": "Backslashclause", "level": 3},
+        {"md_list": "Backslashitem", "label": "Article I"},
+        {"contains": "Backslashtext"},
+    ],
+    kind="structure",
+)
+def _backslash():
+    body = (
+        p("Backslashclause", "ClauseHead")
+        + p("Backslashitem", None, '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr>')
+        + p("Backslashtext")
+    )
+    return backslashed(write_docx(doc(body)))
 
 
 @case(

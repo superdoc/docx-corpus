@@ -1,19 +1,23 @@
 case: backslash_part_names
-zip entries named with backslashes, as some Windows tools write them; Word opens these
+zip entries named with backslashes, as some Windows tools write them; Word opens these. The clause heading and the list label come from styles and numbering reached through the document's relationships
 
 == faithful
-Backslashheading
+Backslashclause
+Article I Backslashitem
 Backslashtext
 
 == markdown
-# Backslashheading
+### Backslashclause
+
+- Article I Backslashitem
 
 Backslashtext
 
 == b_digest/1
-Profile: 2 words, 1 headings
+Profile: 3 words, 1 list items, 1 headings
 Text:
-# Backslashheading
+### Backslashclause
+- Article I Backslashitem
 Backslashtext
 
 == stats
@@ -22,7 +26,8 @@ Backslashtext
  "fields": {},
  "headings": 1,
  "inferred_headings": 0,
- "paragraphs": 2,
+ "list_items": 1,
+ "paragraphs": 3,
  "sdt_tags": {},
  "sdt_types": {},
  "sections": 1

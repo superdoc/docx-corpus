@@ -413,6 +413,37 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved on documents alone", () =
     expect(recorded.map((r) => r.entry)).toEqual([`content ${CLEAN}`, `url ${URL_A}`]);
   });
 
+  test("findRemoved refuses recorded content, URLs and Common Crawl items without their rows", async () => {
+    const GONE = "9".repeat(64);
+    const FRESH = "8".repeat(64);
+    const BY_URL = "https://u.example/1.docx";
+    const BY_ITEM = "https://i.example/1.docx";
+    const OTHER_SOURCE = "https://p.example/2.docx";
+    await sql`
+      INSERT INTO removals (match, source, value, reason) VALUES
+        ('content', NULL, ${GONE}, 'By content'),
+        ('url', NULL, ${BY_URL}, 'By URL'),
+        ('item', 'commoncrawl', md5(${BY_ITEM}), 'By item'),
+        ('item', 'pmc', md5(${OTHER_SOURCE}), 'Another source')
+    `;
+    expect(await db.findRemoved(GONE, "https://new.example/1.docx")).toEqual({
+      id: GONE,
+      removal_reason: "By content",
+      match: "content",
+    });
+    expect(await db.findRemoved(FRESH, BY_URL)).toEqual({
+      id: BY_URL,
+      removal_reason: "By URL",
+      match: "url",
+    });
+    expect(await db.findRemoved(FRESH, BY_ITEM)).toEqual({
+      id: BY_ITEM,
+      removal_reason: "By item",
+      match: "url",
+    });
+    expect(await db.findRemoved(FRESH, OTHER_SOURCE)).toBeNull();
+  });
+
   test("names nothing for an unknown id or URL", async () => {
     expect(await db.getTakedownPlan({ ids: ["nope"], urls: ["https://x.example/"] })).toEqual({
       rows: [],

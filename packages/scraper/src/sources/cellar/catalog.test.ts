@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   candidateOf,
+  EESC_ONLY,
   EU_REUSE,
   formatCursor,
   licenseOf,
@@ -67,14 +68,23 @@ describe("licenses", () => {
   const license = (agents: string[], types: string[] = ["REPORT"]) =>
     licenseOf({ agents, resource_types: types });
 
-  test("give Commission and EESC documents the EU reuse license", () => {
+  test("give documents with the Commission among their authors the EU reuse license", () => {
     expect(license(["COM", "GROW"])).toEqual(EU_REUSE);
-    expect(license(["EESC"])).toEqual(EU_REUSE);
+    expect(license(["COM", "EESC"])).toEqual(EU_REUSE);
     expect(EU_REUSE).toEqual({
       id: "LicenseRef-EU-Reuse-2011-833",
       url: "https://eur-lex.europa.eu/eli/dec/2011/833/oj",
       attribution: "© European Union, https://eur-lex.europa.eu",
     });
+  });
+
+  test("leave EESC-only documents unknown, with the reason kept beside the license", () => {
+    expect(license(["EESC"])).toEqual({
+      id: null,
+      attribution:
+        "EESC legal notice applies the Commission reuse policy and CC BY 4.0 to EU-owned content on its website; scope for EUR-Lex copies unconfirmed",
+    });
+    expect(license(["EESC"])).toBe(EESC_ONLY);
   });
 
   test("leave national implementing measures and other authors unknown", () => {

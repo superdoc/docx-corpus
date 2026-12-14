@@ -11,8 +11,13 @@ export const EU_REUSE: License = {
   attribution: "© European Union, https://eur-lex.europa.eu",
 };
 
+export const EESC_ONLY: License = {
+  id: null,
+  attribution:
+    "EESC legal notice applies the Commission reuse policy and CC BY 4.0 to EU-owned content on its website; scope for EUR-Lex copies unconfirmed",
+};
+
 const UNKNOWN_LICENSE: License = { id: null };
-const REUSE_AGENTS = new Set(["COM", "EESC"]);
 const THIRD_PARTY_TYPES = new Set(["MEAS_NATION_IMPL"]);
 
 export interface CellarLocator extends Locator {
@@ -94,7 +99,8 @@ const text = (value: string | undefined): string | null =>
 
 export function licenseOf(locator: Pick<CellarLocator, "agents" | "resource_types">): License {
   if (locator.resource_types.some((type) => THIRD_PARTY_TYPES.has(type))) return UNKNOWN_LICENSE;
-  return locator.agents.some((agent) => REUSE_AGENTS.has(agent)) ? EU_REUSE : UNKNOWN_LICENSE;
+  if (locator.agents.includes("COM")) return EU_REUSE;
+  return locator.agents.includes("EESC") ? EESC_ONLY : UNKNOWN_LICENSE;
 }
 
 export const itemKeyOf = (itemIri: string): string | null =>

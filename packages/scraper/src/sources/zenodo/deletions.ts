@@ -84,13 +84,15 @@ export async function writeDeletions(
         ids.add(deletion.recid);
         await out.write(formatDeletion(later?.get(deletion.recid) ?? deletion));
       }
-    } finally {
-      await out.end();
+    } catch (err) {
+      await out.abort().catch(() => {});
+      throw err;
     }
+    await out.end();
     return { ids, repeated };
   };
-  const first = await pass(null);
-  return first.repeated.size === 0 ? first.ids : (await pass(first.repeated)).ids;
+  const { ids, repeated } = await pass(null);
+  return repeated.size === 0 ? ids : (await pass(repeated)).ids;
 }
 
 const textOrNull = (value: unknown): value is string | null =>

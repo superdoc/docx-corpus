@@ -256,13 +256,18 @@ export function candidateOf(
 
 export async function* linesOf(chunks: Chunks): AsyncGenerator<string> {
   const decoder = new TextDecoder();
-  let rest = "";
+  let rest: string[] = [];
   for await (const chunk of chunks) {
-    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
-    rest = lines.pop() ?? "";
+    const text = decoder.decode(chunk, { stream: true });
+    if (!text.includes("\n")) {
+      rest.push(text);
+      continue;
+    }
+    const lines = (rest.join("") + text).split("\n");
+    rest = [lines.pop() ?? ""];
     yield* lines;
   }
-  yield rest + decoder.decode();
+  yield rest.join("") + decoder.decode();
 }
 
 class Groups {

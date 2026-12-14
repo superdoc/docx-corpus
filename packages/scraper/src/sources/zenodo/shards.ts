@@ -4,7 +4,7 @@ import {
   createR2Storage,
   type Storage,
 } from "@docx-corpus/shared";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import type { FileSink } from "bun";
@@ -18,6 +18,7 @@ export const HEAD = "head.json";
 export interface TextWriter {
   write(text: string): Promise<void>;
   end(): Promise<void>;
+  abort(): Promise<void>;
 }
 
 export interface ZenodoIndex {
@@ -27,12 +28,15 @@ export interface ZenodoIndex {
 }
 
 function bufferedWriter(write: (text: string) => Promise<void>): TextWriter {
-  const parts: string[] = [];
+  let parts: string[] = [];
   return {
     write: async (text) => {
       parts.push(text);
     },
     end: () => write(parts.join("")),
+    abort: async () => {
+      parts = [];
+    },
   };
 }
 
@@ -92,8 +96,16 @@ export function localIndex(dir: string): ZenodoIndex {
           if (size >= FLUSH_BYTES) await flush();
         },
         async end() {
-          await flush();
+          try {
+            await flush();
+          } finally {
+            await sink?.end();
+          }
+        },
+        async abort() {
+          parts = [];
           await sink?.end();
+          await rm(path, { force: true });
         },
       };
     },

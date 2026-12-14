@@ -263,6 +263,16 @@ export interface PrepareOptions {
   fetch: ObjectFetchOptions;
 }
 
+async function readFile(
+  file: InventoryFile,
+  into: VersionList,
+  ctx: SourceContext,
+  fetch: ObjectFetchOptions,
+): Promise<number> {
+  const bytes = await readInventoryFile(file, ctx, fetch);
+  return readRows(inflated(file, bytes, ctx.limits.maxInflatedBytes), into);
+}
+
 async function setHead(index: PmcIndex, date: string): Promise<void> {
   if ((await headDate(index)) !== date) {
     await index.write(HEAD, `${JSON.stringify({ inventory_date: date })}\n`);
@@ -290,8 +300,7 @@ export async function prepareSnapshot(
   let unreadable = 0;
   for (const file of manifest.files) {
     ctx.signal.throwIfAborted();
-    const bytes = await readInventoryFile(file, ctx, fetch);
-    unreadable += await readRows(inflated(file, bytes, ctx.limits.maxInflatedBytes), list);
+    unreadable += await readFile(file, list, ctx, fetch);
     Bun.gc(true);
   }
   const versions = list.count();

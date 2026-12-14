@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { gzipSync } from "node:zlib";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import {
   checksumMatches,
+  inflated,
+  InventoryError,
   inventoryDates,
   inventoryTime,
   objectUrl,
@@ -161,6 +164,22 @@ describe("the PMC inventory", () => {
       expect(await readRows(chunks, split)).toBe(unreadable);
       expect([...split.unique()]).toEqual([...whole.unique()]);
     }
+  });
+
+  test("inflates an inventory file in chunks, refusing bad gzip and files past the limit", async () => {
+    const file = { key: "inventory.csv.gz", size: 1, md5: "0".repeat(32) };
+    const text = "x".repeat(200_000);
+    const bytes = gzipSync(text);
+    const read = async (gz: Uint8Array, limit: number) =>
+      Buffer.concat(await Array.fromAsync(inflated(file, gz, limit))).toString();
+    expect(await read(bytes, text.length)).toBe(text);
+    await expect(read(bytes, text.length - 1)).rejects.toThrow(
+      `inventory.csv.gz inflates past the ${text.length - 1} byte limit`,
+    );
+    await expect(read(new Uint8Array([1, 2, 3]), text.length)).rejects.toThrow(
+      "inventory.csv.gz is not valid gzip",
+    );
+    await expect(read(bytes.subarray(0, 100), text.length)).rejects.toBeInstanceOf(InventoryError);
   });
 
   test("builds object URLs with each key segment encoded", () => {

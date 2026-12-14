@@ -1,8 +1,12 @@
 import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createSourceContext } from "../context";
+import { localIndex, memoryIndex } from "./shards";
 import { type Deletion, deletionsIn, formatDeletion, RecordIds, writeDeletions } from "./deletions";
 import {
   csvRows,
@@ -297,6 +301,7 @@ describe("the deletions file", () => {
           end: async () => {
             written.push(text);
           },
+          abort: async () => {},
         };
       },
     );
@@ -308,6 +313,31 @@ describe("the deletions file", () => {
     }
     for (const recid of ["8", "012", "99999999999999999998", "100000000000000000000"]) {
       expect(ids.has(recid)).toBe(false);
+    }
+  });
+
+  test("leaves no deletions list behind when the deletions file fails partway", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zenodo-deletions-"));
+    try {
+      const index = localIndex(dir);
+      const path = join(dir, "zenodo-index/v1/v/deletions.jsonl");
+      const rows = Array.from({ length: 50_000 }, (_, at) => `${at + 1},,,,,spam,,\n`);
+      const bytes = new TextEncoder().encode(DELETIONS_HEADER + rows.join(""));
+      async function* failing() {
+        yield* chunked(bytes.subarray(0, bytes.length - 10), 64 * 1024);
+        throw new DumpError("the deletions file ended early");
+      }
+      await expect(
+        writeDeletions(failing, () => index.writer("v/deletions.jsonl")),
+      ).rejects.toThrow("ended early");
+      expect(await Bun.file(path).exists()).toBe(false);
+      const memory = memoryIndex();
+      await expect(
+        writeDeletions(failing, () => memory.writer("v/deletions.jsonl")),
+      ).rejects.toThrow("ended early");
+      expect(memory.files.size).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 
@@ -325,6 +355,7 @@ describe("the deletions file", () => {
           text += part;
         },
         end: async () => {},
+        abort: async () => {},
       }),
     );
     expect(opened).toBe(1);

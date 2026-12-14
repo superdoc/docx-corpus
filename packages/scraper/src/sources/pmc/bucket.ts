@@ -183,10 +183,14 @@ export async function readRows(
 ): Promise<number> {
   const decoder = new TextDecoder();
   let unreadable = 0;
-  let rest = "";
+  let rest: string[] = [];
   const take = (text: string, last: boolean) => {
-    const lines = (rest + text).split("\n");
-    rest = last ? "" : (lines.pop() ?? "");
+    if (!last && !text.includes("\n")) {
+      rest.push(text);
+      return;
+    }
+    const lines = (rest.join("") + text).split("\n");
+    rest = last ? [] : [lines.pop() ?? ""];
     for (const line of lines) if (!readRow(line, into)) unreadable++;
   };
   for await (const chunk of source) take(decoder.decode(chunk, { stream: true }), false);
@@ -302,7 +306,7 @@ export async function* inflated(
   let total = 0;
   try {
     for await (const chunk of inflate) {
-      if (!(chunk instanceof Uint8Array)) continue;
+      if (!(chunk instanceof Uint8Array)) throw new Error("the gzip stream gave text");
       total += chunk.length;
       if (total > maxInflatedBytes) {
         throw new InventoryError(`${file.key} inflates past the ${maxInflatedBytes} byte limit`);

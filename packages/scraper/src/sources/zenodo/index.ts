@@ -51,6 +51,7 @@ export type { ZenodoLocator } from "./records";
 export const HOST = "zenodo.org";
 export const LOW_REMAINING = 10;
 const RESET_FALLBACK_MS = 60_000;
+const GC_RECORDS = 200_000;
 
 export interface ZenodoOptions {
   index?: (ctx: SourceContext) => ZenodoIndex | null;
@@ -148,6 +149,7 @@ async function writeShards({
   const inflated = gunzip(verifiedBytes(dump, ctx, stream));
   for await (const file of tarFiles(inflated)) {
     records++;
+    if (records % GC_RECORDS === 0) Bun.gc(true);
     if (!mentionsDocx(file.body)) {
       skip("no-docx");
       continue;

@@ -1,0 +1,257 @@
+import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
+import { isRecord } from "@docx-corpus/shared/is-record";
+import { fetchObject, type ObjectFetchOptions } from "../../fetchers/object";
+import type { SourceContext } from "../types";
+
+export const BUCKET = "pmc-oa-opendata";
+export const HOST = `${BUCKET}.s3.amazonaws.com`;
+export const BASE = `https://${HOST}/`;
+export const INVENTORY_PREFIX = `inventory-reports/${BUCKET}/metadata/`;
+export const INVENTORY_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}Z$/;
+export const FILE_SCHEMA = "Bucket, Key, LastModifiedDate, ETag";
+export const VERSION_LIMIT = 65_536;
+
+const INVENTORY_TIMEOUT_MS = 15 * 60_000;
+const SMALL_OBJECT_BYTES = 4 * 1024 * 1024;
+const MD5 = /^[0-9a-f]{32}$/;
+const ROW = /^"([^"]*)","([^"]*)","([^"]*)","([^"]*)"$/;
+const METADATA_KEY = /^metadata\/PMC([1-9]\d{0,8})\.([1-9]\d{0,4})\.json$/;
+
+export class InventoryError extends Error {}
+
+export const objectUrl = (key: string): string =>
+  `${BASE}${key.split("/").map(encodeURIComponent).join("/")}`;
+
+export const listingUrl = (): string =>
+  `${BASE}?list-type=2&prefix=${encodeURIComponent(INVENTORY_PREFIX)}&delimiter=%2F`;
+
+export const manifestKey = (date: string): string => `${INVENTORY_PREFIX}${date}/manifest.json`;
+
+export const checksumKey = (date: string): string => `${INVENTORY_PREFIX}${date}/manifest.checksum`;
+
+export const metadataKey = (pmcid: number, version: number): string =>
+  `metadata/PMC${pmcid}.${version}.json`;
+
+export interface InventoryFile {
+  key: string;
+  size: number;
+  md5: string;
+}
+
+export interface InventoryManifest {
+  date: string;
+  created: string;
+  files: InventoryFile[];
+}
+
+const md5Of = (bytes: Uint8Array): string => createHash("md5").update(bytes).digest("hex");
+
+export function inventoryDates(xml: string): string[] {
+  if (/<IsTruncated>\s*true\s*<\/IsTruncated>/.test(xml)) {
+    throw new InventoryError("the inventory listing is truncated");
+  }
+  const dates = new Set<string>();
+  for (const [, prefix = ""] of xml.matchAll(
+    /<CommonPrefixes>\s*<Prefix>([^<]*)<\/Prefix>\s*<\/CommonPrefixes>/g,
+  )) {
+    if (!prefix.startsWith(INVENTORY_PREFIX) || !prefix.endsWith("/")) continue;
+    const date = prefix.slice(INVENTORY_PREFIX.length, -1);
+    if (INVENTORY_DATE.test(date)) dates.add(date);
+  }
+  return [...dates].sort();
+}
+
+export function inventoryTime(date: string): number {
+  const parts = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})Z$/.exec(date);
+  return parts === null ? Number.NaN : Date.parse(`${parts[1]}T${parts[2]}:${parts[3]}:00Z`);
+}
+
+function fileOf(value: unknown): InventoryFile | null {
+  if (!isRecord(value)) return null;
+  const { key, size, MD5checksum: md5 } = value;
+  if (typeof key !== "string" || !key.startsWith(`${INVENTORY_PREFIX}data/`)) return null;
+  if (!key.endsWith(".csv.gz") || key.includes("..")) return null;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return null;
+  if (typeof md5 !== "string" || !MD5.test(md5)) return null;
+  return { key, size, md5 };
+}
+
+export function parseInventoryManifest(text: string, date: string): InventoryManifest | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return "the inventory manifest is not JSON";
+  }
+  if (!isRecord(value)) return "the inventory manifest is not a JSON object";
+  const { sourceBucket, fileFormat, fileSchema, creationTimestamp, files } = value;
+  if (sourceBucket !== BUCKET) return `the inventory manifest is for ${String(sourceBucket)}`;
+  if (fileFormat !== "CSV") return `the inventory is ${String(fileFormat)}, not CSV`;
+  if (
+    typeof fileSchema !== "string" ||
+    fileSchema.replace(/\s/g, "") !== FILE_SCHEMA.replace(/\s/g, "")
+  ) {
+    return `the inventory has columns ${String(fileSchema)}, not ${FILE_SCHEMA}`;
+  }
+  const created = typeof creationTimestamp === "string" ? Number(creationTimestamp) : Number.NaN;
+  if (!Number.isSafeInteger(created) || created <= 0) {
+    return "the inventory manifest has no creation time";
+  }
+  if (!Array.isArray(files) || files.length === 0) return "the inventory manifest lists no files";
+  const parsed = files.map(fileOf);
+  const valid = parsed.filter((file): file is InventoryFile => file !== null);
+  if (valid.length !== parsed.length) return "the inventory manifest lists a file it cannot read";
+  return { date, created: new Date(created).toISOString(), files: valid };
+}
+
+export function checksumMatches(checksum: string, manifest: Uint8Array): boolean {
+  const listed = checksum.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return MD5.test(listed) && listed === md5Of(manifest);
+}
+
+export class VersionList {
+  private data = new Float64Array(1 << 16);
+  private size = 0;
+
+  push(pmcid: number, version: number): void {
+    if (this.size === this.data.length) {
+      const grown = new Float64Array(this.data.length * 2);
+      grown.set(this.data);
+      this.data = grown;
+    }
+    this.data[this.size++] = pmcid * VERSION_LIMIT + version;
+  }
+
+  sorted(): Float64Array {
+    const keys = this.data.slice(0, this.size).sort();
+    let kept = 0;
+    for (let at = 0; at < keys.length; at++) {
+      const key = keys[at] ?? 0;
+      if (kept === 0 || keys[kept - 1] !== key) keys[kept++] = key;
+    }
+    return keys.slice(0, kept);
+  }
+}
+
+export const pmcidOf = (key: number): number => Math.floor(key / VERSION_LIMIT);
+export const versionOf = (key: number): number => key % VERSION_LIMIT;
+export const versionName = (key: number): string => `PMC${pmcidOf(key)}.${versionOf(key)}`;
+
+export function readRows(text: string, into: VersionList): number {
+  let unreadable = 0;
+  for (const line of text.split("\n")) {
+    const row = line.endsWith("\r") ? line.slice(0, -1) : line;
+    if (row === "") continue;
+    const cells = ROW.exec(row);
+    const key = cells?.[1] === BUCKET ? METADATA_KEY.exec(cells[2] ?? "") : null;
+    const pmcid = Number(key?.[1]);
+    const version = Number(key?.[2]);
+    if (
+      !Number.isSafeInteger(pmcid) ||
+      !Number.isSafeInteger(version) ||
+      version >= VERSION_LIMIT
+    ) {
+      unreadable++;
+      continue;
+    }
+    into.push(pmcid, version);
+  }
+  return unreadable;
+}
+
+function inventoryContext(ctx: SourceContext, maxDownloadBytes: number): SourceContext {
+  return { ...ctx, limits: { ...ctx.limits, maxDownloadBytes, timeoutMs: INVENTORY_TIMEOUT_MS } };
+}
+
+export async function readSmallObject(
+  key: string,
+  ctx: SourceContext,
+  options: ObjectFetchOptions,
+): Promise<Uint8Array | null> {
+  const response = await fetchObject(
+    objectUrl(key),
+    inventoryContext(ctx, SMALL_OBJECT_BYTES),
+    options,
+  );
+  switch (response.kind) {
+    case "bytes":
+      return response.bytes;
+    case "too_large":
+      throw new InventoryError(`${key} is over ${SMALL_OBJECT_BYTES} bytes`);
+    case "failed":
+      if (response.reason === "warc_not_found") return null;
+      throw new InventoryError(`could not read ${key}: ${response.detail}`);
+  }
+}
+
+export async function latestInventory(
+  ctx: SourceContext,
+  options: ObjectFetchOptions,
+): Promise<string | null> {
+  const response = await fetchObject(
+    listingUrl(),
+    inventoryContext(ctx, SMALL_OBJECT_BYTES),
+    options,
+  );
+  if (response.kind !== "bytes") {
+    const detail = response.kind === "failed" ? response.detail : "the listing is too large";
+    throw new InventoryError(`could not list the PMC inventories: ${detail}`);
+  }
+  return inventoryDates(new TextDecoder().decode(response.bytes)).at(-1) ?? null;
+}
+
+export async function readInventoryManifest(
+  date: string,
+  ctx: SourceContext,
+  options: ObjectFetchOptions,
+): Promise<InventoryManifest> {
+  const bytes = await readSmallObject(manifestKey(date), ctx, options);
+  if (bytes === null) throw new InventoryError(`the ${date} inventory has no manifest.json`);
+  const checksum = await readSmallObject(checksumKey(date), ctx, options);
+  if (checksum === null) throw new InventoryError(`the ${date} inventory has no manifest.checksum`);
+  if (!checksumMatches(new TextDecoder().decode(checksum), bytes)) {
+    throw new InventoryError(`the ${date} manifest.json does not match its manifest.checksum`);
+  }
+  const manifest = parseInventoryManifest(new TextDecoder().decode(bytes), date);
+  if (typeof manifest === "string") throw new InventoryError(`${date}: ${manifest}`);
+  return manifest;
+}
+
+export async function readInventoryFile(
+  file: InventoryFile,
+  ctx: SourceContext,
+  options: ObjectFetchOptions,
+): Promise<string> {
+  const response = await fetchObject(
+    objectUrl(file.key),
+    inventoryContext(ctx, file.size),
+    options,
+  );
+  switch (response.kind) {
+    case "failed":
+      throw new InventoryError(`could not read ${file.key}: ${response.detail}`);
+    case "too_large":
+      throw new InventoryError(
+        `${file.key} is longer than the ${file.size} bytes its manifest lists`,
+      );
+    case "bytes":
+      break;
+  }
+  const { bytes } = response;
+  if (bytes.length !== file.size) {
+    throw new InventoryError(
+      `${file.key} is ${bytes.length} bytes, but its manifest lists ${file.size}`,
+    );
+  }
+  const md5 = md5Of(bytes);
+  if (md5 !== file.md5) {
+    throw new InventoryError(`${file.key} has MD5 ${md5}, but its manifest lists ${file.md5}`);
+  }
+  try {
+    return new TextDecoder().decode(gunzipSync(bytes));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new InventoryError(`${file.key} is not valid gzip: ${message}`);
+  }
+}

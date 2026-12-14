@@ -1,0 +1,143 @@
+import { describe, expect, test } from "bun:test";
+import { isRecord } from "@docx-corpus/shared/is-record";
+import {
+  checksumMatches,
+  inventoryDates,
+  inventoryTime,
+  objectUrl,
+  parseInventoryManifest,
+  readRows,
+  VersionList,
+  versionName,
+} from "./bucket";
+import { fixtureBytes, fixtureText } from "./fake-pmc";
+
+const DATE = "2026-12-13T01-00Z";
+
+describe("the PMC inventory", () => {
+  test("lists the daily inventory dates from the bucket listing, oldest first", async () => {
+    const dates = inventoryDates(await fixtureText("inventory-listing.xml"));
+    expect(dates).toHaveLength(31);
+    expect(dates[0]).toBe("2026-11-13T01-00Z");
+    expect(dates.at(-1)).toBe(DATE);
+    expect(dates.every((date) => /^\d{4}-\d{2}-\d{2}T01-00Z$/.test(date))).toBe(true);
+  });
+
+  test("refuses a truncated listing rather than missing the newest inventory", () => {
+    expect(() => inventoryDates("<IsTruncated>true</IsTruncated>")).toThrow("truncated");
+  });
+
+  test("reads an inventory date as a time", () => {
+    expect(inventoryTime(DATE)).toBe(Date.parse("2026-12-13T01:00:00Z"));
+    expect(inventoryTime("2026-12-13")).toBeNaN();
+  });
+
+  test("checks manifest.json against manifest.checksum", async () => {
+    const manifest = await fixtureBytes("inventory-manifest.json.txt");
+    const checksum = await fixtureText("inventory-manifest.checksum");
+    expect(checksumMatches(checksum, manifest)).toBe(true);
+    expect(checksumMatches(checksum.toUpperCase(), manifest)).toBe(true);
+    expect(checksumMatches("0".repeat(32), manifest)).toBe(false);
+    expect(checksumMatches("", manifest)).toBe(false);
+  });
+
+  test("parses the real manifest into its gzip files with sizes and MD5s", async () => {
+    const manifest = parseInventoryManifest(await fixtureText("inventory-manifest.json.txt"), DATE);
+    if (typeof manifest === "string") throw new Error(manifest);
+    expect(manifest.date).toBe(DATE);
+    expect(manifest.created).toBe("2026-12-13T01:00:00.000Z");
+    expect(manifest.files).toHaveLength(11);
+    expect(manifest.files[0]).toEqual({
+      key: "inventory-reports/pmc-oa-opendata/metadata/data/4d99a98b-9a6f-4aa9-96fd-ce6efd2c76cb.csv.gz",
+      size: 23683976,
+      md5: "23915c115a460383ed07a003554578b3",
+    });
+  });
+
+  test("refuses a manifest for another bucket, format or schema, or with a bad file", async () => {
+    const real: unknown = JSON.parse(await fixtureText("inventory-manifest.json.txt"));
+    if (!isRecord(real)) throw new Error("the manifest fixture is not an object");
+    const variant = (change: Record<string, unknown>) =>
+      parseInventoryManifest(JSON.stringify({ ...real, ...change }), DATE);
+    expect(parseInventoryManifest("{", DATE)).toBe("the inventory manifest is not JSON");
+    expect(variant({ sourceBucket: "other" })).toBe("the inventory manifest is for other");
+    expect(variant({ fileFormat: "Parquet" })).toBe("the inventory is Parquet, not CSV");
+    expect(variant({ fileSchema: "Bucket, Key" })).toContain("has columns Bucket, Key");
+    expect(variant({ creationTimestamp: "soon" })).toBe(
+      "the inventory manifest has no creation time",
+    );
+    expect(variant({ files: [] })).toBe("the inventory manifest lists no files");
+    for (const bad of [
+      { key: "elsewhere/x.csv.gz", size: 1, MD5checksum: "0".repeat(32) },
+      {
+        key: "inventory-reports/pmc-oa-opendata/metadata/data/x.csv",
+        size: 1,
+        MD5checksum: "0".repeat(32),
+      },
+      {
+        key: "inventory-reports/pmc-oa-opendata/metadata/data/x.csv.gz",
+        size: 0,
+        MD5checksum: "0".repeat(32),
+      },
+      {
+        key: "inventory-reports/pmc-oa-opendata/metadata/data/x.csv.gz",
+        size: 1,
+        MD5checksum: "x",
+      },
+    ]) {
+      expect(variant({ files: [bad] })).toBe("the inventory manifest lists a file it cannot read");
+    }
+  });
+
+  test("reads article versions from inventory rows and counts the rows it cannot read", async () => {
+    const list = new VersionList();
+    expect(readRows(await fixtureText("inventory-rows.csv"), list)).toBe(0);
+    const names = [...list.sorted()].map(versionName);
+    expect(names).toHaveLength(12);
+    expect(names).toContain("PMC12805672.2");
+    expect(names[0]).toBe("PMC7280135.1");
+    const bad = [
+      '"other-bucket","metadata/PMC1.1.json","2026-01-01T00:00:00.000Z","x"',
+      '"pmc-oa-opendata","PMC1.1/PMC1.1.json","2026-01-01T00:00:00.000Z","x"',
+      '"pmc-oa-opendata","metadata/PMC1.65536.json","2026-01-01T00:00:00.000Z","x"',
+      '"pmc-oa-opendata","metadata/PMC01.1.json","2026-01-01T00:00:00.000Z","x"',
+      "not,a,row",
+      '"pmc-oa-opendata","metadata/PMC5.3369.json","2026-01-01T00:00:00.000Z","x"\r',
+      "",
+    ].join("\n");
+    const other = new VersionList();
+    expect(readRows(bad, other)).toBe(5);
+    expect([...other.sorted()].map(versionName)).toEqual(["PMC5.3369"]);
+  });
+
+  test("sorts versions by article and version, and drops duplicates", () => {
+    const list = new VersionList();
+    for (const [pmcid, version] of [
+      [20, 2],
+      [3, 1],
+      [20, 1],
+      [3, 1],
+      [13_863_429, 319],
+    ] as const) {
+      list.push(pmcid, version);
+    }
+    expect([...list.sorted()].map(versionName)).toEqual([
+      "PMC3.1",
+      "PMC20.1",
+      "PMC20.2",
+      "PMC13863429.319",
+    ]);
+  });
+
+  test("grows past its first allocation", () => {
+    const list = new VersionList();
+    for (let pmcid = 1; pmcid <= 70_000; pmcid++) list.push(pmcid, 1);
+    expect(list.sorted()).toHaveLength(70_000);
+  });
+
+  test("builds object URLs with each key segment encoded", () => {
+    expect(objectUrl("PMC1.1/Table 1 (a).docx")).toBe(
+      "https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/Table%201%20(a).docx",
+    );
+  });
+});

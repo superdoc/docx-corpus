@@ -423,7 +423,7 @@ describe("running a source", () => {
     expect(await store.collectionState("pmc", "c1")).toMatchObject({ cursor: "2" });
   });
 
-  test("fails the run when the listing fails for a reason other than a stop", async () => {
+  test("fails the run when the listing fails for a reason other than a stop, even once stopped", async () => {
     const items: FakeItem[] = Array.from({ length: 4 }, (_, i) => ({
       itemKey: `k${i}`,
       bytes: docxBytes(`k${i}`),
@@ -446,6 +446,12 @@ describe("running a source", () => {
         throw new Error("archive.org answered HTTP 404");
       }),
     ).rejects.toThrow("archive.org answered HTTP 404");
+    await expect(
+      failing((controller) => {
+        controller.abort();
+        throw new Error("pmc/inventory/shard-00003 is missing");
+      }),
+    ).rejects.toThrow("pmc/inventory/shard-00003 is missing");
     await expect(
       failing((controller) => {
         controller.abort();

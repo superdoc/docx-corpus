@@ -19,7 +19,6 @@ import {
   type ReadySource,
   type SourceAdapter,
   type SourceContext,
-  SourceHalt,
   type SourceStorage,
 } from "./types";
 
@@ -284,7 +283,7 @@ async function collectionRun<L extends Locator>(
       try {
         next = await pages.next();
       } catch (err) {
-        if (ctx.signal.aborted && !(err instanceof SourceHalt)) {
+        if (ctx.signal.aborted && err === ctx.signal.reason) {
           return { collection, status: "stopped", tally };
         }
         throw err;

@@ -24,10 +24,9 @@ import {
 import { track } from "./analytics";
 import { type BrowseActions, type BrowseView, createBrowse } from "./browse";
 import { loadClerk } from "./clerk";
-import { downloadPreview, limitCopy, type PreviewDownload, previewAccess } from "./preview-link";
+import { limitCopy, previewAccess, showPreview } from "./preview-link";
 import { routes } from "./routes";
 import { isRecord } from "@docx-corpus/shared/is-record";
-import { documentUrl } from "@docx-corpus/shared/storage/keys";
 
 declare global {
   interface Window {
@@ -124,25 +123,50 @@ async function sessionToken(): Promise<string | null> {
   return (await clerk.session?.getToken()) ?? null;
 }
 
-async function fetchPreview(docId: string): Promise<PreviewDownload> {
-  const fetchUrl = (url: string, init?: RequestInit) => fetch(url, init);
-  const access = await previewAccess(docId, {
-    signedIn: document.documentElement.classList.contains("signed-in"),
-    sessionToken,
-    fetch: fetchUrl,
-  });
-  return downloadPreview(docId, access, fetchUrl);
+function setPreviewDownload(url: string | null): void {
+  const link = elementOf("preview-dl", HTMLAnchorElement);
+  if (url) {
+    link.href = url;
+    link.removeAttribute("aria-disabled");
+  } else {
+    link.removeAttribute("href");
+    link.setAttribute("aria-disabled", "true");
+  }
+}
+
+function renderPreview(blob: Blob, name: string, loading: HTMLElement): void {
+  const library = window.SuperDocLibrary;
+  if (!isSuperDocLibrary(library)) {
+    loading.textContent = "Could not load SuperDoc viewer";
+    return;
+  }
+  try {
+    currentViewer = new library.SuperDoc({
+      selector: "#preview-container",
+      document: new File([blob], name, { type: blob.type }),
+      documentMode: "viewing",
+      role: "viewer",
+      hideToolbar: true,
+      onReady: () => {
+        loading.style.display = "none";
+      },
+      onContentError: () => {
+        loading.textContent = "Could not render this document";
+      },
+    });
+  } catch {
+    loading.textContent = "Could not load SuperDoc viewer";
+  }
 }
 
 function openPreview(docId: string, filename: string): void {
   track("document_preview_opened");
-  const url = documentUrl(docId);
   const name = filename || "unknown.docx";
   const token = ++previewToken;
   const loading = element("preview-loading");
+  const fetchUrl = (url: string, init?: RequestInit) => fetch(url, init);
 
   element("preview-title").textContent = name;
-  elementOf("preview-dl", HTMLAnchorElement).href = url;
   loading.style.display = "flex";
   loading.textContent = "Loading preview…";
   element("preview-container").innerHTML = "";
@@ -150,42 +174,28 @@ function openPreview(docId: string, filename: string): void {
   document.body.style.overflow = "hidden";
   destroyViewer();
 
-  Promise.all([loadSuperdoc(), fetchPreview(docId)])
-    .then(([, download]) => {
-      if (token !== previewToken) return;
-      if (download.kind === "limit") {
-        showPreviewLimit(download.limit, download.noKey);
-        return;
-      }
-      const { blob } = download;
-      elementOf("preview-dl", HTMLAnchorElement).href = download.url;
-      const library = window.SuperDocLibrary;
-      if (!isSuperDocLibrary(library)) {
-        loading.textContent = "Could not load SuperDoc viewer";
-        return;
-      }
-      try {
-        currentViewer = new library.SuperDoc({
-          selector: "#preview-container",
-          document: new File([blob], name, { type: blob.type }),
-          documentMode: "viewing",
-          role: "viewer",
-          hideToolbar: true,
-          onReady: () => {
-            loading.style.display = "none";
-          },
-          onContentError: () => {
-            loading.textContent = "Could not render this document";
-          },
-        });
-      } catch {
-        loading.textContent = "Could not load SuperDoc viewer";
-      }
-    })
-    .catch(() => {
-      if (token !== previewToken) return;
-      loading.textContent = "Could not load this document";
-    });
+  void showPreview(
+    docId,
+    {
+      access: () =>
+        previewAccess(docId, {
+          signedIn: document.documentElement.classList.contains("signed-in"),
+          sessionToken,
+          fetch: fetchUrl,
+        }),
+      fetch: fetchUrl,
+      viewer: loadSuperdoc,
+    },
+    {
+      current: () => token === previewToken,
+      download: setPreviewDownload,
+      limit: showPreviewLimit,
+      render: (blob) => renderPreview(blob, name, loading),
+      failed: (message) => {
+        loading.textContent = message;
+      },
+    },
+  );
 }
 
 function closePreview(): void {

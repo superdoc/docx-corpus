@@ -1,12 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import {
+  downloadHref,
   downloadPreview,
   type Fetch,
   limitCopy,
   limitFromMessage,
   type PreviewAccess,
   type PreviewAccessDeps,
+  type PreviewDownload,
   previewAccess,
+  type PreviewSteps,
+  type PreviewView,
+  showPreview,
 } from "./preview-link.ts";
 
 const ID = "5078747afec134839ca5009f296730a89e0c877e9d00085186a7c6c307ce784c";
@@ -41,6 +46,7 @@ function signedIn(responses: Record<string, () => Response>, token: string | nul
 }
 
 const PREVIEW_API = `/keys/api/preview/${ID}`;
+const ANON: PreviewAccess = { kind: "anonymous" };
 
 describe("previewAccess", () => {
   test("a signed-out visitor doesn't ask for a session or a link", async () => {
@@ -187,6 +193,184 @@ describe("downloadPreview", () => {
   test("other failures throw", async () => {
     const { fetch } = fakeFetch({ [PLAIN]: () => new Response("", { status: 500 }) });
     await expect(downloadPreview(ID, { kind: "anonymous" }, fetch)).rejects.toThrow("HTTP 500");
+  });
+});
+
+describe("downloadHref", () => {
+  const KEY: PreviewAccess = { kind: "key", url: SIGNED };
+  const file = (url: string): PreviewDownload => ({ kind: "file", blob: new Blob([]), url });
+
+  test("follows the URL the preview was downloaded from", () => {
+    expect(downloadHref(ID, KEY, file(SIGNED))).toBe(SIGNED);
+    expect(downloadHref(ID, KEY, file(PLAIN))).toBe(PLAIN);
+  });
+
+  test("stays off when the visitor has reached the limit", () => {
+    expect(downloadHref(ID, KEY, { kind: "limit", limit: 250, noKey: true })).toBeNull();
+    expect(downloadHref(ID, ANON, { kind: "limit", limit: 250, noKey: false })).toBeNull();
+  });
+
+  test("offers the best known URL when the preview failed", () => {
+    expect(downloadHref(ID, KEY, null)).toBe(SIGNED);
+    expect(downloadHref(ID, ANON, null)).toBe(PLAIN);
+    expect(downloadHref(ID, { kind: "no-key" }, null)).toBe(PLAIN);
+  });
+});
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function recordingView(current: () => boolean = () => true) {
+  const events: string[] = [];
+  let href: string | null | undefined;
+  const view: PreviewView = {
+    current,
+    download: (url) => {
+      href = url;
+      events.push(`download ${url ?? "off"}`);
+    },
+    limit: (limit, noKey) => events.push(`limit ${limit} ${noKey}`),
+    render: () => events.push("render"),
+    failed: (message) => events.push(`failed ${message}`),
+  };
+  return { view, events, href: () => href };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("showPreview", () => {
+  const docx = () => new Response("docx bytes");
+  const signedSteps = (viewer: () => Promise<void>): PreviewSteps => ({
+    access: async () => ({ kind: "key", url: SIGNED }),
+    fetch: fakeFetch({ [SIGNED]: docx }).fetch,
+    viewer,
+  });
+
+  test("keeps Download off while the document loads", async () => {
+    const access = deferred<PreviewAccess>();
+    const { view, href } = recordingView();
+    const done = showPreview(
+      ID,
+      {
+        access: () => access.promise,
+        fetch: fakeFetch({ [SIGNED]: docx }).fetch,
+        viewer: async () => {},
+      },
+      view,
+    );
+    expect(href()).toBeNull();
+    await tick();
+    expect(href()).toBeNull();
+    access.resolve({ kind: "key", url: SIGNED });
+    await done;
+    expect(href()).toBe(SIGNED);
+  });
+
+  test("uses the signed URL for Download before the viewer finishes loading", async () => {
+    const viewer = deferred<void>();
+    const { view, events, href } = recordingView();
+    const done = showPreview(
+      ID,
+      signedSteps(() => viewer.promise),
+      view,
+    );
+    await tick();
+    expect(href()).toBe(SIGNED);
+    expect(events).toEqual(["download off", `download ${SIGNED}`]);
+    viewer.resolve();
+    await done;
+    expect(events).toEqual(["download off", `download ${SIGNED}`, "render"]);
+  });
+
+  test("keeps the signed Download when the viewer fails to load", async () => {
+    const { view, events, href } = recordingView();
+    await showPreview(
+      ID,
+      signedSteps(() => Promise.reject(new Error("blocked"))),
+      view,
+    );
+    expect(href()).toBe(SIGNED);
+    expect(events).toEqual([
+      "download off",
+      `download ${SIGNED}`,
+      "failed Could not load SuperDoc viewer",
+    ]);
+  });
+
+  test("a stale preview doesn't overwrite a newer one's Download", async () => {
+    const access = deferred<PreviewAccess>();
+    let token = 1;
+    const { view, events } = recordingView(() => token === 1);
+    const done = showPreview(
+      ID,
+      {
+        access: () => access.promise,
+        fetch: fakeFetch({ [SIGNED]: docx }).fetch,
+        viewer: async () => {},
+      },
+      view,
+    );
+    token = 2;
+    access.resolve({ kind: "key", url: SIGNED });
+    await done;
+    expect(events).toEqual(["download off"]);
+  });
+
+  test("a preview replaced while its viewer loads doesn't render", async () => {
+    const viewer = deferred<void>();
+    let token = 1;
+    const { view, events } = recordingView(() => token === 1);
+    const done = showPreview(
+      ID,
+      signedSteps(() => viewer.promise),
+      view,
+    );
+    await tick();
+    token = 2;
+    viewer.resolve();
+    await done;
+    expect(events).toEqual(["download off", `download ${SIGNED}`]);
+  });
+
+  test("keeps Download off and shows the limit when the preview hits it", async () => {
+    const { view, events, href } = recordingView();
+    await showPreview(
+      ID,
+      {
+        access: async () => ANON,
+        fetch: fakeFetch({ [PLAIN]: () => new Response(LIMIT_TEXT, { status: 429 }) }).fetch,
+        viewer: async () => {},
+      },
+      view,
+    );
+    expect(href()).toBeNull();
+    expect(events).toEqual(["download off", "download off", "limit 250 false"]);
+  });
+
+  test("leaves Download on the best URL when the document fails to load", async () => {
+    const { view, events, href } = recordingView();
+    await showPreview(
+      ID,
+      {
+        access: async () => ({ kind: "key", url: SIGNED }),
+        fetch: fakeFetch({ [SIGNED]: () => new Response("", { status: 500 }) }).fetch,
+        viewer: async () => {},
+      },
+      view,
+    );
+    expect(href()).toBe(SIGNED);
+    expect(events).toEqual([
+      "download off",
+      `download ${SIGNED}`,
+      "failed Could not load this document",
+    ]);
   });
 });
 

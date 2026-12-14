@@ -104,3 +104,60 @@ export function limitCopy(limit: number | null, noKey: boolean): LimitCopy {
     after: ".",
   };
 }
+
+export function downloadHref(
+  id: string,
+  access: PreviewAccess,
+  download: PreviewDownload | null,
+): string | null {
+  if (download?.kind === "limit") return null;
+  if (download) return download.url;
+  return access.kind === "key" ? access.url : documentUrl(id);
+}
+
+export interface PreviewSteps {
+  access: () => Promise<PreviewAccess>;
+  fetch: Fetch;
+  viewer: () => Promise<void>;
+}
+
+export interface PreviewView {
+  current: () => boolean;
+  download: (url: string | null) => void;
+  limit: (limit: number | null, noKey: boolean) => void;
+  render: (blob: Blob) => void;
+  failed: (message: string) => void;
+}
+
+export async function showPreview(
+  id: string,
+  steps: PreviewSteps,
+  view: PreviewView,
+): Promise<void> {
+  view.download(null);
+  const viewerReady = steps.viewer().then(
+    () => true,
+    () => false,
+  );
+  let access: PreviewAccess = ANONYMOUS;
+  let download: PreviewDownload;
+  try {
+    access = await steps.access();
+    download = await downloadPreview(id, access, steps.fetch);
+  } catch {
+    if (!view.current()) return;
+    view.download(downloadHref(id, access, null));
+    view.failed("Could not load this document");
+    return;
+  }
+  if (!view.current()) return;
+  view.download(downloadHref(id, access, download));
+  if (download.kind === "limit") {
+    view.limit(download.limit, download.noKey);
+    return;
+  }
+  const ready = await viewerReady;
+  if (!view.current()) return;
+  if (ready) view.render(download.blob);
+  else view.failed("Could not load SuperDoc viewer");
+}

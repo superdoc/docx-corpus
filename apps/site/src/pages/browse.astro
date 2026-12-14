@@ -520,6 +520,14 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
       color: #fff;
     }
 
+    .preview-dl[aria-disabled="true"] {
+      border-color: #e5e5e5;
+      background: #fff;
+      color: var(--muted);
+      cursor: default;
+      pointer-events: none;
+    }
+
     .preview-close {
       border: 1px solid #e5e5e5;
       background: #fff;
@@ -683,7 +691,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
         <div class="preview-title" id="preview-title">document.docx</div>
         <div class="preview-actions">
           <span class="preview-badge">Powered by <a href="https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=preview" target="_blank">SuperDoc</a> — DOCX Editor and Agent SDK</span>
-          <a class="preview-dl" id="preview-dl" href="#" download>Download</a>
+          <a class="preview-dl" id="preview-dl" role="link" aria-disabled="true" download>Download</a>
           <button class="preview-close" id="preview-close">Close</button>
         </div>
       </div>

@@ -181,6 +181,22 @@ describe.skipIf(!url)("download key tables", () => {
     expect(await store.keys("user_1")).toHaveLength(5);
   });
 
+  test("finds the owner's newest unrevoked key", async () => {
+    const store = createAccountStore(query, transaction);
+    expect(await store.activeKey("user_1")).toBeNull();
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    await store.saveAccount("user_2", "b@example.com", ANSWERS);
+    await store.createKey("user_1", "000000000001", hash(1));
+    await store.createKey("user_1", "000000000002", hash(2));
+    await store.createKey("user_2", "000000000003", hash(3));
+    expect(await store.activeKey("user_1")).toBe("000000000002");
+    await store.revokeKey("user_1", "000000000002");
+    expect(await store.activeKey("user_1")).toBe("000000000001");
+    await store.revokeKey("user_1", "000000000001");
+    expect(await store.activeKey("user_1")).toBeNull();
+    expect(await store.activeKey("user_2")).toBe("000000000003");
+  });
+
   test("revokes only the owner's key, and the directory stops finding it", async () => {
     const store = createAccountStore(query, transaction);
     const directory = createKeyDirectory(query);

@@ -1,11 +1,19 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { describe, expect, test } from "bun:test";
-import { hashKey, keyPrefix } from "@docx-corpus/shared/download-keys";
+import {
+  hashKey,
+  importSigningKey,
+  keyPrefix,
+  verifyDocumentQuery,
+} from "@docx-corpus/shared/download-keys";
 import type { Account, AccountAnswers, AccountStore, KeySummary } from "./accounts";
-import { handleKeysApi, type KeysApiDeps } from "./keys-api";
+import { handleKeysApi, type KeysApiDeps, previewExpiry } from "./keys-api";
 
 const USER = "user_123";
 const SESSION = "session-token";
+const SIGNING = importSigningKey("signing-secret");
+const NOW = new Date("2026-12-11T12:00:00Z");
+const DOC = "5078747afec134839ca5009f296730a89e0c877e9d00085186a7c6c307ce784c";
 
 function fakeStore() {
   const accounts = new Map<string, Account>();
@@ -16,6 +24,9 @@ function fakeStore() {
     },
     async keys(userId) {
       return keys.filter((key) => key.userId === userId);
+    },
+    async activeKey(userId) {
+      return keys.findLast((key) => key.userId === userId && !key.revokedAt)?.prefix ?? null;
     },
     async saveAccount(userId, email, answers: AccountAnswers) {
       const account = { ...answers, email, createdAt: "2026-12-11T12:00:00Z" };
@@ -49,6 +60,8 @@ function setup(overrides: Partial<KeysApiDeps> = {}) {
     lookupUser: async () => ({ email: "person@example.com" }),
     accounts: store,
     keyAccess: { forget: (prefix, hash) => forgotten.push([prefix, hash]) },
+    signingKey: SIGNING,
+    now: () => NOW,
     ...overrides,
   };
   function call(method: string, path: string, body?: unknown, session = SESSION) {
@@ -260,4 +273,110 @@ describe("keys API", () => {
     expect((await call("GET", "/keys/api/keys/0123456789ab")).status).toBe(405);
     expect((await call("GET", "/keys/api/other")).status).toBe(404);
   });
+});
+
+describe("preview links", () => {
+  async function previewUrl(response: Response): Promise<URL> {
+    const { url } = await jsonBody(response);
+    if (typeof url !== "string") throw new Error("Expected a preview URL");
+    return new URL(url);
+  }
+
+  async function withKey(overrides: Partial<KeysApiDeps> = {}) {
+    const api = setup(overrides);
+    await api.call("PUT", "/keys/api/account", ANSWERS);
+    const created = await createdKey(await api.call("POST", "/keys/api/keys"));
+    return { ...api, prefix: created.prefix.slice(4) };
+  }
+
+  test("need a Clerk session", async () => {
+    const { call } = await withKey();
+    const response = await call("GET", `/keys/api/preview/${DOC}`, undefined, "wrong");
+    expect(response.status).toBe(401);
+  });
+
+  test("are 409 without an active key", async () => {
+    const { call } = setup();
+    expect((await call("GET", `/keys/api/preview/${DOC}`)).status).toBe(409);
+    await call("PUT", "/keys/api/account", ANSWERS);
+    const { prefix } = await createdKey(await call("POST", "/keys/api/keys"));
+    await call("DELETE", `/keys/api/keys/${prefix}`);
+    const response = await call("GET", `/keys/api/preview/${DOC}`);
+    expect(response.status).toBe(409);
+    expect(await jsonBody(response)).toEqual({
+      error: "Create a key at https://docxcorp.us/keys first",
+    });
+  });
+
+  test("sign the document URL with the newest active key", async () => {
+    const { call } = await withKey();
+    const newest = await createdKey(await call("POST", "/keys/api/keys"));
+    const response = await call("GET", `/keys/api/preview/${DOC}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const url = await previewUrl(response);
+    expect(`${url.origin}${url.pathname}`).toBe(`https://docxcorp.us/documents/${DOC}.docx`);
+    expect(url.searchParams.get("kid")).toBe(newest.prefix.slice(4));
+    expect(url.searchParams.get("exp")).toBe(String(previewExpiry(NOW)));
+    const check = await verifyDocumentQuery(
+      await SIGNING,
+      DOC,
+      url.searchParams,
+      NOW.getTime() / 1000,
+    );
+    expect(check).toEqual({ ok: true, kid: newest.prefix.slice(4) });
+  });
+
+  test("keep the same URL through the UTC day, so the browser cache serves repeats", async () => {
+    let now = new Date("2026-12-11T00:00:01Z");
+    const { call } = await withKey({ now: () => now });
+    const first = await previewUrl(await call("GET", `/keys/api/preview/${DOC}`));
+    now = new Date("2026-12-11T23:59:59Z");
+    const later = await previewUrl(await call("GET", `/keys/api/preview/${DOC}`));
+    expect(later.href).toBe(first.href);
+    now = new Date("2026-12-12T00:00:00Z");
+    const nextDay = await previewUrl(await call("GET", `/keys/api/preview/${DOC}`));
+    expect(nextDay.href).not.toBe(first.href);
+  });
+
+  const invalidIds = [
+    DOC.toUpperCase(),
+    DOC.slice(1),
+    `${DOC}0`,
+    `${DOC}.docx`,
+    "g".repeat(64),
+    `..%2F${DOC}`,
+    "",
+  ];
+  for (const id of invalidIds) {
+    test(`are 400 for the id ${JSON.stringify(id)}`, async () => {
+      const { call } = await withKey();
+      expect((await call("GET", `/keys/api/preview/${id}`)).status).toBe(400);
+    });
+  }
+
+  test("only answer GET", async () => {
+    const { call } = await withKey();
+    const response = await call("POST", `/keys/api/preview/${DOC}`);
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("GET");
+  });
+
+  test("are 503 without a signing secret", async () => {
+    const { call } = await withKey({ signingKey: undefined });
+    expect((await call("GET", `/keys/api/preview/${DOC}`)).status).toBe(503);
+  });
+});
+
+describe("previewExpiry", () => {
+  const cases: [string, string][] = [
+    ["2026-12-11T00:00:00Z", "2026-12-13T00:00:00Z"],
+    ["2026-12-11T12:00:00Z", "2026-12-13T00:00:00Z"],
+    ["2026-12-11T23:59:59.999Z", "2026-12-13T00:00:00Z"],
+  ];
+  for (const [now, expires] of cases) {
+    test(`a link made at ${now} works until ${expires}`, () => {
+      expect(previewExpiry(new Date(now))).toBe(new Date(expires).getTime() / 1000);
+    });
+  }
 });

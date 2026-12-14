@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isRecord } from "@docx-corpus/shared/is-record";
 import {
   EXPIRED_LINK_MESSAGE,
   generateKey,
@@ -15,6 +16,8 @@ import {
   type StoredObject,
   type StoredObjectBody,
 } from "./handler";
+import type { AccountStore } from "./accounts";
+import { handleKeysApi, previewExpiry } from "./keys-api";
 import type { Download, Meter } from "./metering";
 
 const ID = "5078747afec134839ca5009f296730a89e0c877e9d00085186a7c6c307ce784c";
@@ -932,6 +935,42 @@ describe("downloads with a key", () => {
     const response = await get(await signedPath());
     expect(response.status).toBe(401);
     expect(await response.text()).toBe(INVALID_KEY_MESSAGE);
+  });
+
+  test("a preview link from the keys API counts against its key until the next day ends", async () => {
+    const unused = () => Promise.reject(new Error("unused"));
+    const accounts: AccountStore = {
+      account: unused,
+      keys: unused,
+      activeKey: async () => KEY.prefix,
+      saveAccount: unused,
+      createKey: unused,
+      revokeKey: unused,
+    };
+    const preview = await handleKeysApi(
+      request(`/keys/api/preview/${ID}`, { headers: { Authorization: "Bearer session" } }),
+      {
+        authenticate: async () => "user_1",
+        lookupUser: unused,
+        accounts,
+        keyAccess: { forget: () => {} },
+        signingKey: SIGNING,
+        now: () => NOW,
+      },
+    );
+    const body: unknown = await preview.json();
+    if (!isRecord(body) || typeof body.url !== "string") throw new Error("Expected a URL");
+    const link = new URL(body.url);
+    const path = `${link.pathname}${link.search}`;
+    const { get, recorded, anonymous } = keyed();
+    const response = await get(path);
+    expect(response.status).toBe(200);
+    expect(await bytesOf(response)).toEqual(BYTES);
+    expect(recorded).toEqual([{ prefix: KEY.prefix, day: "2026-12-11" }]);
+    expect(anonymous).toEqual([]);
+    const expires = previewExpiry(NOW) * 1000;
+    expect((await get(path, {}, { now: () => new Date(expires - 1000) })).status).toBe(200);
+    expect((await get(path, {}, { now: () => new Date(expires) })).status).toBe(401);
   });
 
   test("without a signing secret, signed parameters are ignored", async () => {

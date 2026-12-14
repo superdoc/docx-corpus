@@ -34,9 +34,13 @@ in rare cases a file of a document that is no longer public.
 in order, and compares each key with the database:
 
   a public key of a document that is not public is deleted, after copying it
-  under private/ when the document is still stored and has no private copy;
+  under private/ when the document has no private copy and was neither taken
+  down nor removed by its content, so no stored file is lost;
   a private file of a public document with no public copy is copied to the
   public key, then the document is checked again, as every publication is.
+
+A file named by the SHA-256 a public document serves, the corrected bytes of
+a legacy Common Crawl document, stays public.
 
 Without --apply it only prints what it would change. Stop source runs,
 scrapes and extractions before passing --apply: \`corpus scrape\` still writes
@@ -132,7 +136,7 @@ export async function repairPublication(
     const states = await db.publicationStates([...new Set(entries.map((e) => e.id))]);
     for (const entry of entries) {
       const state: FileState = states.get(entry.id) ?? "gone";
-      if (entry.published && state !== "public") {
+      if (entry.published && (state === "private" || state === "gone")) {
         log(`  withdraw ${entry.key} (${state})`);
         tally.withdrawn++;
         if (!apply) continue;

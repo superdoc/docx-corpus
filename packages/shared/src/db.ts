@@ -175,6 +175,24 @@ JOIN captures c ON c.source = r.source AND c.item_key = r.value
 WHERE r.match = 'item' AND c.document_id IS NOT NULL
 `;
 
+const FILE_STATE = `
+CASE
+  WHEN EXISTS (
+    SELECT FROM documents d WHERE d.id = k AND d.status = 'uploaded' AND d.visibility = 'public'
+  ) THEN 'public'
+  WHEN EXISTS (
+    SELECT FROM documents d
+    WHERE d.served_sha256 = k AND d.status = 'uploaded' AND d.visibility = 'public'
+  ) THEN 'served'
+  WHEN EXISTS (SELECT FROM documents d WHERE d.id = k AND d.status <> 'removed')
+    AND NOT EXISTS (
+      SELECT FROM removals r WHERE r.match = 'content' AND r.source IS NULL AND r.value = k
+    )
+    AND NOT EXISTS (SELECT FROM documents d WHERE d.served_sha256 = k AND d.status = 'removed')
+    THEN 'private'
+  ELSE 'gone'
+END`;
+
 const NO_REMOVALS: TakedownRemovals = { urls: [], items: [], content: [] };
 
 interface DocumentRecord {
@@ -281,7 +299,7 @@ export interface UnpublishedDocument {
   stored: boolean;
 }
 
-export const FILE_STATES = ["public", "private", "gone"] as const;
+export const FILE_STATES = ["public", "served", "private", "gone"] as const;
 export type FileState = (typeof FILE_STATES)[number];
 
 export interface TakedownRemovals {
@@ -770,14 +788,20 @@ export async function createDb(
         await tx`DELETE FROM labels WHERE document_id = ANY(${idList})`;
         const unpublished = rows(
           "markRemoved unpublished documents",
-          { id: text, status: nullable(oneOf(DOCUMENT_STATUSES)) },
+          { id: text, state: oneOf(FILE_STATES) },
           await tx`
-            SELECT id, status FROM documents
-            WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
-              AND NOT (status = 'uploaded' AND visibility = 'public')
-            ORDER BY id
+            WITH files(k) AS (
+              SELECT id FROM documents
+              WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+              UNION
+              SELECT served_sha256 FROM documents
+              WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+                AND served_sha256 IS NOT NULL
+            ),
+            states AS (SELECT k, ${sql.unsafe(FILE_STATE)} AS state FROM files)
+            SELECT k AS id, state FROM states WHERE state IN ('private', 'gone') ORDER BY k
           `,
-        ).map((row) => ({ id: row.id, stored: row.status === "uploaded" }));
+        ).map((row) => ({ id: row.id, stored: row.state === "private" }));
         return { rows: changed.count, removals: recorded.count, unpublished };
       });
     },
@@ -799,17 +823,7 @@ export async function createDb(
         "publicationStates",
         { id: text, state: oneOf(FILE_STATES) },
         await sql`
-          SELECT k AS id,
-            CASE
-              WHEN EXISTS (
-                SELECT FROM documents d
-                WHERE (d.id = k OR d.served_sha256 = k)
-                  AND d.status = 'uploaded' AND d.visibility = 'public'
-              ) THEN 'public'
-              WHEN EXISTS (SELECT FROM documents d WHERE d.id = k AND d.status = 'uploaded')
-                THEN 'private'
-              ELSE 'gone'
-            END AS state
+          SELECT k AS id, ${sql.unsafe(FILE_STATE)} AS state
           FROM unnest(${sql.array([...fileIds], "TEXT")}::text[]) k
         `,
       );

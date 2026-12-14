@@ -11,6 +11,8 @@ const REMOVED = "c".repeat(64);
 const SERVED = "d".repeat(64);
 const CORRECTED = "e".repeat(64);
 const STRAY = "f".repeat(64);
+const QUARANTINED = "1".repeat(64);
+const CONTENT_REMOVED = "2".repeat(64);
 
 describe("corpus publish", () => {
   test("needs --repair", async () => {
@@ -44,7 +46,14 @@ describe.skipIf(!url)("corpus publish --repair", () => {
         (${KEPT}, 'https://x.example/b.docx', 'pmc/oa', 'uploaded', ${KEPT}, 'private', NULL, NULL),
         (${REMOVED}, 'https://x.example/c.docx', 'pmc/oa', 'removed', ${REMOVED}, 'public',
          now(), 'Owner request'),
-        (${SERVED}, 'https://x.example/d.docx', 'C1', 'uploaded', ${CORRECTED}, 'public', NULL, NULL)
+        (${SERVED}, 'https://x.example/d.docx', 'C1', 'uploaded', ${CORRECTED}, 'public', NULL, NULL),
+        (${QUARANTINED}, 'https://x.example/q.docx', 'C1', 'failed', ${QUARANTINED}, 'public',
+         NULL, NULL),
+        (${CONTENT_REMOVED}, 'https://x.example/r.docx', 'pmc/oa', 'uploaded', ${CONTENT_REMOVED},
+         'private', NULL, NULL)
+    `;
+    await sql`
+      INSERT INTO removals (match, value, reason) VALUES ('content', ${CONTENT_REMOVED}, 'Owner request')
     `;
   });
 
@@ -66,6 +75,9 @@ describe.skipIf(!url)("corpus publish --repair", () => {
       `documents/${SERVED}.docx`,
       `documents/${CORRECTED}.docx`,
       `documents/${STRAY}.docx`,
+      `documents/${QUARANTINED}.docx`,
+      `documents/${CONTENT_REMOVED}.docx`,
+      `private/extracted/${CORRECTED}.txt`,
       "documents/readme.txt",
     ]) {
       await files.write(key, key);
@@ -90,6 +102,8 @@ describe.skipIf(!url)("corpus publish --repair", () => {
     const output = await repair(files, []);
     expect([...files.objects.keys()].sort()).toEqual(before);
     expect(output.filter((line) => line.startsWith("  "))).toEqual([
+      `  withdraw documents/${QUARANTINED}.docx (private)`,
+      `  withdraw documents/${CONTENT_REMOVED}.docx (gone)`,
       `  publish documents/${PUBLIC}.docx`,
       `  withdraw documents/${KEPT}.docx (private)`,
       `  withdraw documents/${REMOVED}.docx (gone)`,
@@ -97,7 +111,7 @@ describe.skipIf(!url)("corpus publish --repair", () => {
       "  skip documents/readme.txt: not a document file",
       `  withdraw extracted/${KEPT}.json (private)`,
     ]);
-    expect(output).toContain("Would withdraw 4 public files of documents that are not public.");
+    expect(output).toContain("Would withdraw 6 public files of documents that are not public.");
     expect(output).toContain("Would publish 1 private files of public documents.");
   });
 
@@ -110,10 +124,12 @@ describe.skipIf(!url)("corpus publish --repair", () => {
       `documents/${CORRECTED}.docx`,
       "documents/readme.txt",
       `extracted/${PUBLIC}.txt`,
+      `private/documents/${QUARANTINED}.docx`,
       `private/documents/${PUBLIC}.docx`,
       `private/documents/${KEPT}.docx`,
       `private/extracted/${PUBLIC}.txt`,
       `private/extracted/${KEPT}.json`,
+      `private/extracted/${CORRECTED}.txt`,
     ]);
     expect(new TextDecoder().decode(files.objects.get(`private/extracted/${KEPT}.json`))).toBe(
       `private/extracted/${KEPT}.json`,

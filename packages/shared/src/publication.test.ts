@@ -273,3 +273,81 @@ describe.skipIf(!url)("publish against PostgreSQL", () => {
     expect(keysOf(files)).toEqual(PRIVATE_KEYS);
   });
 });
+
+describe.skipIf(!url)("markRemoved, for the files it leaves to withdraw", () => {
+  const NAMED = "1".repeat(64);
+  const QUARANTINED = "2".repeat(64);
+  const CORRECTED = "3".repeat(64);
+  const CORRECTED_COPY = "4".repeat(64);
+  const STILL_PUBLIC = "5".repeat(64);
+  const SHARED_URL = "https://shared.example/a.docx";
+  let db: DbClient;
+  let sql: SQL;
+
+  beforeEach(async () => {
+    db ??= await createDb(url);
+    sql ??= new SQL({ url });
+    await sql`DELETE FROM captures`;
+    await sql`DELETE FROM removals`;
+    await sql`DELETE FROM documents`;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, visibility)
+      VALUES
+        (${NAMED}, ${SHARED_URL}, 'pmc/oa', 'uploaded', ${NAMED}, 'public'),
+        (${QUARANTINED}, ${SHARED_URL}, 'pmc/oa', 'failed', ${QUARANTINED}, 'public'),
+        (${CORRECTED}, ${SHARED_URL}, 'pmc/oa', 'uploaded', ${CORRECTED_COPY}, 'public'),
+        (${STILL_PUBLIC}, ${SHARED_URL}, 'pmc/oa', 'uploaded', ${STILL_PUBLIC}, 'public')
+    `;
+    await sql`
+      INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256,
+                            source_url, publishable)
+      SELECT 'pmc', 'oa', id, 'stored', id, id, ${SHARED_URL}, true FROM documents
+    `;
+    await sql`
+      INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256,
+                            source_url, publishable)
+      VALUES ('zenodo', 'records', 'z1', 'stored', ${STILL_PUBLIC}, ${STILL_PUBLIC},
+              'https://other.example/a.docx', true)
+    `;
+  });
+
+  afterAll(async () => {
+    await sql?.unsafe("DELETE FROM captures; DELETE FROM removals; DELETE FROM documents");
+    await db?.close();
+    await sql?.close();
+  });
+
+  const takedown = () =>
+    db.markRemoved([NAMED], "Owner request", {
+      urls: [SHARED_URL],
+      items: [],
+      content: [NAMED],
+    });
+
+  test("keeps a private copy of a quarantined file, and withdraws the corrected bytes a document served", async () => {
+    const marked = await takedown();
+    expect(marked.unpublished).toEqual([
+      { id: QUARANTINED, stored: true },
+      { id: CORRECTED, stored: true },
+      { id: CORRECTED_COPY, stored: false },
+    ]);
+  });
+
+  test("names the same files again when the takedown is rerun, so a failed withdrawal can be retried", async () => {
+    await takedown();
+    expect((await takedown()).unpublished.map(({ id }) => id)).toEqual([
+      QUARANTINED,
+      CORRECTED,
+      CORRECTED_COPY,
+    ]);
+  });
+
+  test("leaves the corrected bytes public while another public document serves them", async () => {
+    const peer = "6".repeat(64);
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, visibility)
+      VALUES (${peer}, 'https://peer.example/a.docx', 'C1', 'uploaded', ${CORRECTED_COPY}, 'public')
+    `;
+    expect((await takedown()).unpublished.map(({ id }) => id)).toEqual([QUARANTINED, CORRECTED]);
+  });
+});

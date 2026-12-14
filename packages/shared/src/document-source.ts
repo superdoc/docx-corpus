@@ -1,6 +1,47 @@
 export const COMMON_CRAWL = "commoncrawl";
 
-export const DOCUMENT_SOURCE_SQL = `CASE WHEN position('/' in crawl_id) > 0 THEN split_part(crawl_id, '/', 1) ELSE '${COMMON_CRAWL}' END`;
+function crawlIdSourceSql(document: string): string {
+  return `CASE WHEN position('/' in ${document}.crawl_id) > 0 THEN split_part(${document}.crawl_id, '/', 1) ELSE '${COMMON_CRAWL}' END`;
+}
+
+function legacyCommonCrawlRowSql(document: string): string {
+  return `position('/' in ${document}.crawl_id) = 0`;
+}
+
+function unrecordedLegacyCaptureSql(document: string): string {
+  return `${legacyCommonCrawlRowSql(document)}
+    AND NOT EXISTS (SELECT FROM captures s WHERE s.document_id = ${document}.id AND s.outcome = 'stored')`;
+}
+
+export function publishingSourcesSql(document: string): string {
+  return `COALESCE(${document}.publishing_sources,
+    CASE WHEN ${legacyCommonCrawlRowSql(document)} THEN ARRAY['${COMMON_CRAWL}'] ELSE ARRAY[]::text[] END)`;
+}
+
+export function publishedBySql(document: string, source: string): string {
+  return `${source} = ANY (${publishingSourcesSql(document)})`;
+}
+
+export function discoverySourceSql(document: string): string {
+  return `COALESCE(
+    (SELECT c.source FROM captures c WHERE c.document_id = ${document}.id AND c.outcome = 'stored'
+     ORDER BY c.first_attempted_at NULLS LAST, c.id LIMIT 1),
+    ${crawlIdSourceSql(document)})`;
+}
+
+export function publicationJoinSql(document: string, alias: string): string {
+  return `LEFT JOIN LATERAL (
+    SELECT source, collection, provenance_url, license FROM (
+      SELECT c.source, c.collection, c.provenance_url, c.license, c.first_attempted_at, c.id
+      FROM publishing_captures c WHERE c.document_id = ${document}.id
+      UNION ALL
+      SELECT '${COMMON_CRAWL}', ${document}.crawl_id, NULL, NULL, ${document}.discovered_at, NULL
+      WHERE ${unrecordedLegacyCaptureSql(document)}
+    ) publishing
+    ORDER BY (license ->> 'id') IS NULL, first_attempted_at NULLS LAST, id NULLS FIRST
+    LIMIT 1
+  ) AS ${alias} ON true`;
+}
 
 export function crawlIdOf(source: string, collection: string): string {
   return source === COMMON_CRAWL ? collection : `${source}/${collection}`;

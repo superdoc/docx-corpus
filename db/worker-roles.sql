@@ -18,11 +18,10 @@
 -- and the same for docx_corpus_api_b, docx_corpus_files_a and docx_corpus_files_b.
 --
 -- api_role is the read-only DATABASE_URL of the docx-corpus-api Worker and of
--- the site build: it reads documents, the capture and removal columns that
--- choose a document's license and provenance, the publishing captures
--- (migration 033), the capture columns that name where a document was first
--- found, and a key's prefix, hash and revocation time to sign manifests, and
--- nothing about accounts. files_role is
+-- the site build: it reads documents, the publishing captures (migration 033)
+-- that give a document's license and provenance, the capture columns that name
+-- where a document was first found, and a key's prefix, hash and revocation
+-- time to sign manifests, and nothing about accounts. files_role is
 -- the docx-corpus-files Worker's FILES_DATABASE_URL: it records accounts and
 -- keys, revokes keys and writes download counts, and reads nothing else.
 --
@@ -62,9 +61,7 @@ GRANT USAGE ON SCHEMA public TO :"api_role", :"files_role";
 
 GRANT SELECT ON documents TO :"api_role";
 GRANT SELECT (prefix, key_hash, revoked_at) ON download_keys TO :"api_role";
-GRANT SELECT (id, source, item_key, outcome, document_id, source_url, url_hash, provenance_url,
-              license, publishable, captured_at, first_attempted_at) ON captures TO :"api_role";
-GRANT SELECT (match, source, value, url_hash) ON removals TO :"api_role";
+GRANT SELECT (id, source, outcome, document_id, first_attempted_at) ON captures TO :"api_role";
 GRANT SELECT ON publishing_captures TO :"api_role";
 
 GRANT SELECT, INSERT, UPDATE ON download_accounts TO :"files_role";

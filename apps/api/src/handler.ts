@@ -5,7 +5,13 @@ import type {
 } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { CATALOG, UPLOADED } from "@docx-corpus/shared/document-sets";
-import { COMMON_CRAWL, DOCUMENT_SOURCE_SQL } from "@docx-corpus/shared/document-source";
+import {
+  COMMON_CRAWL,
+  discoverySourceSql,
+  publicationJoinSql,
+  publishedBySql,
+  publishingSourcesSql,
+} from "@docx-corpus/shared/document-source";
 import {
   bearerToken,
   hashKey,
@@ -69,6 +75,8 @@ interface DocumentRow {
   word_count: number | null;
   classification_confidence: number | null;
   source: string;
+  publication_source: string | null;
+  publication_collection: string | null;
   provenance_url: string | null;
   license: string | null;
   license_url: string | null;
@@ -127,6 +135,8 @@ function isDocumentRow(value: unknown): value is DocumentRow {
     isNumberOrNull(value.word_count) &&
     isNumberOrNull(value.classification_confidence) &&
     typeof value.source === "string" &&
+    isStringOrNull(value.publication_source) &&
+    isStringOrNull(value.publication_collection) &&
     isStringOrNull(value.provenance_url) &&
     isStringOrNull(value.license) &&
     isStringOrNull(value.license_url) &&
@@ -497,7 +507,7 @@ function buildFilters(
   }
   if (filters.lang && exclude !== "lang") conditions.push(languageCodeIsSql(filters.lang, bind));
   if (filters.source && exclude !== "source") {
-    conditions.push(`${DOCUMENT_SOURCE_SQL} = ${bind(filters.source)}`);
+    conditions.push(publishedBySql("documents", bind(filters.source)));
   }
   if (filters.minConfidence) {
     conditions.push(`classification_confidence >= ${bind(filters.minConfidence)}`);
@@ -522,35 +532,21 @@ async function handleDocuments(
     query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
     query(
       `SELECT d.id, d.sha256, d.filename, d.document_type, d.document_topic, d.language,
-              d.word_count, d.classification_confidence, d.source,
-              CASE WHEN d.source = '${COMMON_CRAWL}' THEN NULL ELSE c.provenance_url END
+              d.word_count, d.classification_confidence, ${discoverySourceSql("d")} AS source,
+              p.source AS publication_source, p.collection AS publication_collection,
+              CASE WHEN p.source = '${COMMON_CRAWL}' THEN NULL ELSE p.provenance_url END
                 AS provenance_url,
-              c.license ->> 'id' AS license, c.license ->> 'url' AS license_url,
-              c.license ->> 'attribution' AS attribution
+              p.license ->> 'id' AS license, p.license ->> 'url' AS license_url,
+              p.license ->> 'attribution' AS attribution
        FROM (
          SELECT id, served_sha256 AS sha256, original_filename AS filename, document_type,
                 document_topic, ${LANGUAGE_CODE_SQL} AS language, word_count,
-                classification_confidence, ${DOCUMENT_SOURCE_SQL} AS source
+                classification_confidence, crawl_id, discovered_at
          FROM documents WHERE ${where}
          ORDER BY classification_confidence DESC NULLS LAST, id
          LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
        ) AS d
-       LEFT JOIN LATERAL (
-         SELECT captures.provenance_url, captures.license
-         FROM captures
-         WHERE captures.document_id = d.id AND captures.source = d.source
-           AND captures.publishable AND captures.outcome IN ('stored', 'duplicate')
-           AND NOT EXISTS (
-             SELECT FROM removals
-             WHERE (removals.match = 'url' AND removals.url_hash = captures.url_hash
-                    AND removals.value = captures.source_url)
-                OR (removals.match = 'item' AND removals.source = captures.source
-                    AND removals.value = captures.item_key)
-           )
-         ORDER BY (captures.license ->> 'id') IS NULL, captures.captured_at DESC NULLS LAST,
-                  captures.id
-         LIMIT 1
-       ) AS c ON true
+       ${publicationJoinSql("d", "p")}
        ORDER BY d.classification_confidence DESC NULLS LAST, d.id`,
       [...params, limit, offset],
     ),
@@ -573,8 +569,13 @@ async function handleDocuments(
       langFacet.params,
     ),
     query(
-      `SELECT ${DOCUMENT_SOURCE_SQL} AS id, COUNT(*)::int AS count
-       FROM documents WHERE ${sourceFacet.where}
+      `SELECT source AS id, SUM(documents)::int AS count
+       FROM (
+         SELECT ${publishingSourcesSql("documents")} AS sources, COUNT(*) AS documents
+         FROM documents WHERE ${sourceFacet.where}
+         GROUP BY 1
+       ) AS publishing
+       CROSS JOIN LATERAL unnest(publishing.sources) AS source
        GROUP BY 1 ORDER BY count DESC, id`,
       sourceFacet.params,
     ),
@@ -592,6 +593,8 @@ async function handleDocuments(
     word_count: r.word_count,
     confidence: r.classification_confidence,
     source: r.source,
+    publication_source: r.publication_source,
+    publication_collection: r.publication_collection,
     provenance_url: r.provenance_url,
     license: r.license,
     license_url: r.license_url,

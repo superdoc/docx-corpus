@@ -49,6 +49,8 @@ export interface DocumentSummary {
   word_count: number | null;
   confidence: number | null;
   source: string;
+  publication_source: string | null;
+  publication_collection: string | null;
   provenance_url: string | null;
   license: string | null;
   license_url: string | null;

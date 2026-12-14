@@ -43,11 +43,16 @@ export type BrowseDocument = Pick<
   | "language"
   | "confidence"
   | "source"
+  | "publication_source"
   | "provenance_url"
   | "license"
   | "license_url"
   | "attribution"
 >;
+
+type ApiBrowseDocument = Omit<BrowseDocument, "publication_source"> & {
+  publication_source?: string | null;
+};
 
 export interface DocumentsPage extends Pick<DocumentsResponse, "total" | "page"> {
   documents: BrowseDocument[];
@@ -135,7 +140,7 @@ function isSourceFacet(value: unknown): value is SourceFacet {
   return isRecord(value) && typeof value.id === "string" && typeof value.count === "number";
 }
 
-function isBrowseDocument(value: unknown): value is BrowseDocument {
+function isApiBrowseDocument(value: unknown): value is ApiBrowseDocument {
   return (
     isRecord(value) &&
     typeof value.id === "string" &&
@@ -145,11 +150,16 @@ function isBrowseDocument(value: unknown): value is BrowseDocument {
     typeof value.language === "string" &&
     isNumberOrNull(value.confidence) &&
     typeof value.source === "string" &&
+    (value.publication_source === undefined || isStringOrNull(value.publication_source)) &&
     isStringOrNull(value.provenance_url) &&
     isStringOrNull(value.license) &&
     isStringOrNull(value.license_url) &&
     isStringOrNull(value.attribution)
   );
+}
+
+function browseDocument(document: ApiBrowseDocument): BrowseDocument {
+  return { ...document, publication_source: document.publication_source ?? null };
 }
 
 function listOf<T>(value: unknown, is: (item: unknown) => item is T, what: string): T[] {
@@ -182,7 +192,7 @@ export function parseDocumentsPage(value: unknown): DocumentsPage {
     throw new Error("The API sent documents this page does not understand");
   }
   return {
-    documents: listOf(value.documents, isBrowseDocument, "documents"),
+    documents: listOf(value.documents, isApiBrowseDocument, "documents").map(browseDocument),
     total: value.total,
     page: value.page,
     facets: {

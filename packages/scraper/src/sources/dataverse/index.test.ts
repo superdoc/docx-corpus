@@ -224,6 +224,15 @@ describe("the Dataverse source", () => {
     expect(run.clock()).toBeGreaterThanOrEqual(20_000);
   });
 
+  test("asks again for an empty page before the end, and stops if it stays empty", async () => {
+    const empty = () => Response.json({ status: "OK", data: { total_count: 4, items: [] } });
+    const once = setup({ onSearch: (_call, at) => (at === 0 ? empty() : undefined) });
+    expect((await enumerateAll(once)).flatMap((page) => page.keys)).toEqual(everything);
+    const always = setup({ onSearch: () => empty() });
+    await expect(enumerateAll(always)).rejects.toThrow("an empty page at 0 of 4 results");
+    expect(always.fake.searches).toHaveLength(6);
+  });
+
   test("stops when the search keeps failing or refuses the query", async () => {
     const failing = setup({ onSearch: () => new Response(null, { status: 503 }) });
     await expect(enumerateAll(failing)).rejects.toThrow("Dataverse search failed 6 times");

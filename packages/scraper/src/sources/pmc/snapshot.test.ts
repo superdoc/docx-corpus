@@ -29,7 +29,7 @@ const sorted = (...names: string[]) => {
   return list.sorted();
 };
 
-const snapshot = (date: string, previous: string | null): Snapshot => ({
+const snapshot = (date: string, previous: string | null, removed = 0): Snapshot => ({
   inventory_date: date,
   inventory_created: `${date.slice(0, 10)}T01:00:00.000Z`,
   inventory_files: [],
@@ -39,7 +39,7 @@ const snapshot = (date: string, previous: string | null): Snapshot => ({
   versions: 0,
   unreadable: 0,
   previous,
-  removed: 0,
+  removed,
   prepared_at: "2026-12-14T00:00:00.000Z",
 });
 
@@ -94,7 +94,11 @@ describe("PMC snapshots", () => {
     const index = memoryIndex();
     const dates = ["2026-11-29T01-00Z", "2026-12-06T01-00Z", "2026-12-13T01-00Z"];
     for (const [at, date] of dates.entries()) {
-      await index.write(manifestName(date), JSON.stringify(snapshot(date, dates[at - 1] ?? null)));
+      const removed = at === 0 ? 0 : 2;
+      await index.write(
+        manifestName(date),
+        JSON.stringify(snapshot(date, dates[at - 1] ?? null, removed)),
+      );
     }
     await index.write(removedName(dates[1] ?? ""), encodeRemoved([...sorted("PMC4.1", "PMC6.1")]));
     await index.write(removedName(dates[2] ?? ""), encodeRemoved([...sorted("PMC6.1", "PMC8.2")]));
@@ -107,6 +111,28 @@ describe("PMC snapshots", () => {
         ["PMC4.1", dates[1] ?? ""],
       ]),
     );
+  });
+
+  test("refuses to load removals when the chain or a removal list is missing or short", async () => {
+    const older = "2026-12-06T01-00Z";
+    const newer = "2026-12-13T01-00Z";
+    const chain = async (removed: number, linked: boolean) => {
+      const index = memoryIndex();
+      if (linked) await index.write(manifestName(older), JSON.stringify(snapshot(older, null)));
+      await index.write(manifestName(newer), JSON.stringify(snapshot(newer, older, removed)));
+      await index.write(HEAD, JSON.stringify({ inventory_date: newer }));
+      return index;
+    };
+    await expect(loadRemovals(await chain(0, false))).rejects.toThrow(
+      `PMC inventory ${older} has no readable manifest`,
+    );
+    await expect(loadRemovals(await chain(2, true))).rejects.toThrow(
+      `${removedName(newer)} is missing, but its manifest counts 2 removed article versions`,
+    );
+    const short = await chain(2, true);
+    await short.write(removedName(newer), encodeRemoved([...sorted("PMC4.1")]));
+    await expect(loadRemovals(short)).rejects.toThrow("lists 1, but its manifest counts 2");
+    expect(await loadRemovals(await chain(0, true))).toEqual(new Map());
   });
 
   test("marks items of removed versions for pmc only, keeping removals the store knows", async () => {

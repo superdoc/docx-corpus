@@ -9,9 +9,16 @@ export async function loadRemovals(index: PmcIndex): Promise<Map<string, string>
   for (let date = await headDate(index); date !== null && !seen.has(date);) {
     seen.add(date);
     const snapshot = await snapshotOf(index, date);
-    if (snapshot === null) break;
+    if (snapshot === null) throw new Error(`PMC inventory ${date} has no readable manifest`);
     const bytes = await index.read(removedName(date));
-    for (const version of bytes === null ? [] : decodeRemoved(bytes)) {
+    const versions = bytes === null ? [] : decodeRemoved(bytes);
+    if (versions.length !== snapshot.removed) {
+      const found = bytes === null ? "is missing" : `lists ${versions.length}`;
+      throw new Error(
+        `${removedName(date)} ${found}, but its manifest counts ${snapshot.removed} removed article versions`,
+      );
+    }
+    for (const version of versions) {
       if (!removals.has(version)) removals.set(version, date);
     }
     date = snapshot.previous;

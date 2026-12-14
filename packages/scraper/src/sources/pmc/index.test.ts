@@ -8,7 +8,13 @@ import { contextFor } from "../context";
 import { describeSourceContract } from "../contract";
 import { findSource } from "../registry";
 import { runSource } from "../runner";
-import { type Candidate, defineSource, type DownloadLimits, type FetchOutcome } from "../types";
+import {
+  type Candidate,
+  defineSource,
+  type DownloadLimits,
+  type FetchOutcome,
+  type Http,
+} from "../types";
 import { candidateFor, type PmcLocator } from "./articles";
 import { BASE, HOST, INVENTORY_PREFIX } from "./bucket";
 import { type FakeArticle, type FakePmcOptions, fakePmc } from "./fake-pmc";
@@ -269,6 +275,19 @@ describe("the PMC source", () => {
     expect(run.index.files.has(`${DATE}/manifest.json`)).toBe(false);
     expect(run.index.files.has("head.json")).toBe(false);
     await expect(enumerateAll(run)).rejects.toThrow("no PMC inventory is prepared yet");
+  });
+
+  test("is not ready when an inventory file is over the download or inflate cap", async () => {
+    const big = await setup({ limits: { maxDownloadBytes: 10 } });
+    const refused = await big.adapter.prepare?.("oa", big.ctx);
+    expect(refused?.ready === false ? refused.reason : "").toContain("over the 10 byte limit");
+    expect(big.fake.requests.some((r) => r.url.endsWith(".csv.gz"))).toBe(false);
+    const bomb = await setup({ limits: { maxInflatedBytes: 10 } });
+    const inflated = await bomb.adapter.prepare?.("oa", bomb.ctx);
+    expect(inflated?.ready === false ? inflated.reason : "").toContain(
+      "inflates past the 10 byte limit",
+    );
+    expect(bomb.index.files.has("head.json")).toBe(false);
   });
 
   test("is not ready when manifest.json does not match manifest.checksum", async () => {
@@ -532,6 +551,18 @@ describe("the PMC source", () => {
     ).rejects.toThrow("PMC has no collection x");
   });
 
+  test("gives up on a stalled metadata read after the download timeout, not the inventory one", async () => {
+    const run = await prepared();
+    const stalled: Http = (url, init) =>
+      url.includes("/metadata/")
+        ? new Promise((_, reject) => {
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          })
+        : run.fake.http(url, init);
+    const ctx = { ...run.ctx, http: stalled, limits: { ...run.ctx.limits, timeoutMs: 20 } };
+    await expect(enumerateAll({ ...run, ctx })).rejects.toThrow("took over 20 ms");
+  });
+
   test("stops enumerating with an error when article metadata keeps failing", async () => {
     const run = await prepared(
       await setup({
@@ -551,16 +582,12 @@ describe("fetching a PMC file", () => {
     { server, limits }: Pick<Setup, "server" | "limits"> = {},
     change: (locator: PmcLocator) => PmcLocator = (l) => l,
   ): Promise<{ outcome: FetchOutcome; run: Run }> => {
-    const run = await prepared(
-      await setup({
-        ...(server === undefined ? {} : { server }),
-        ...(limits === undefined ? {} : { limits }),
-      }),
-    );
+    const run = await prepared(await setup(server === undefined ? {} : { server }));
     const found = await candidateOf(run, itemKey);
     const before = run.fake.requests.length;
+    const ctx = { ...run.ctx, limits: { ...run.ctx.limits, ...limits } };
     const outcome = await run.adapter
-      .open(run.ctx)
+      .open(ctx)
       .fetch(candidateFor(change(found.locator)), new AbortController().signal);
     run.fake.requests.splice(0, before);
     return { outcome, run };

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { fetchObject, type ObjectFetchOptions } from "../../fetchers/object";
-import type { SourceContext } from "../types";
+import type { DownloadLimits, SourceContext } from "../types";
 
 export const BUCKET = "pmc-oa-opendata";
 export const HOST = `${BUCKET}.s3.amazonaws.com`;
@@ -160,9 +160,10 @@ export function readRows(text: string, into: VersionList): number {
   return unreadable;
 }
 
-function inventoryContext(ctx: SourceContext, maxDownloadBytes: number): SourceContext {
-  return { ...ctx, limits: { ...ctx.limits, maxDownloadBytes, timeoutMs: INVENTORY_TIMEOUT_MS } };
-}
+const withLimits = (ctx: SourceContext, limits: Partial<DownloadLimits>): SourceContext => ({
+  ...ctx,
+  limits: { ...ctx.limits, ...limits },
+});
 
 export async function readSmallObject(
   key: string,
@@ -171,7 +172,7 @@ export async function readSmallObject(
 ): Promise<Uint8Array | null> {
   const response = await fetchObject(
     objectUrl(key),
-    inventoryContext(ctx, SMALL_OBJECT_BYTES),
+    withLimits(ctx, { maxDownloadBytes: SMALL_OBJECT_BYTES }),
     options,
   );
   switch (response.kind) {
@@ -191,7 +192,7 @@ export async function latestInventory(
 ): Promise<string | null> {
   const response = await fetchObject(
     listingUrl(),
-    inventoryContext(ctx, SMALL_OBJECT_BYTES),
+    withLimits(ctx, { maxDownloadBytes: SMALL_OBJECT_BYTES }),
     options,
   );
   if (response.kind !== "bytes") {
@@ -223,9 +224,15 @@ export async function readInventoryFile(
   ctx: SourceContext,
   options: ObjectFetchOptions,
 ): Promise<string> {
+  const { maxDownloadBytes, maxInflatedBytes } = ctx.limits;
+  if (file.size > maxDownloadBytes) {
+    throw new InventoryError(
+      `${file.key} is listed at ${file.size} bytes, over the ${maxDownloadBytes} byte limit`,
+    );
+  }
   const response = await fetchObject(
     objectUrl(file.key),
-    inventoryContext(ctx, file.size),
+    withLimits(ctx, { maxDownloadBytes: file.size, timeoutMs: INVENTORY_TIMEOUT_MS }),
     options,
   );
   switch (response.kind) {
@@ -249,8 +256,11 @@ export async function readInventoryFile(
     throw new InventoryError(`${file.key} has MD5 ${md5}, but its manifest lists ${file.md5}`);
   }
   try {
-    return new TextDecoder().decode(gunzipSync(bytes));
+    return new TextDecoder().decode(gunzipSync(bytes, { maxOutputLength: maxInflatedBytes }));
   } catch (err) {
+    if (err instanceof RangeError) {
+      throw new InventoryError(`${file.key} inflates past the ${maxInflatedBytes} byte limit`);
+    }
     const message = err instanceof Error ? err.message : String(err);
     throw new InventoryError(`${file.key} is not valid gzip: ${message}`);
   }

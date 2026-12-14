@@ -32,10 +32,13 @@ export const needsLicenseUrl = (code: string | null): boolean =>
   code !== null && Object.hasOwn(VERSIONED_CODES, code);
 
 const UNPARSED = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g;
+const UNCLOSED = /<!--|<!\[CDATA\[/;
 const TAG = /<(\/?)([A-Za-z_][\w.:-]*)(?:"[^"]*"|'[^']*'|[^'">])*?(\/?)>/g;
 
 export function articlePermissionsOf(xml: string): string | null {
-  const text = xml.replace(UNPARSED, "");
+  const parsed = xml.replace(UNPARSED, "");
+  const unclosed = parsed.search(UNCLOSED);
+  const text = unclosed === -1 ? parsed : parsed.slice(0, unclosed);
   let depth = -1;
   let from = -1;
   for (const { 0: tag, 1: close, 2: name, 3: empty, index } of text.matchAll(TAG)) {

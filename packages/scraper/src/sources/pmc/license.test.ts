@@ -99,11 +99,28 @@ describe("PMC licenses", () => {
       licenseUrlIn("CC BY", meta(`<!-- <permissions>${BY_3}</permissions> -->${article}`)),
     ).toBe(BY_4);
     expect(licenseUrlIn("CC BY", meta(`<title a="x>y" b='/'>T</title>${article}`))).toBe(BY_4);
+    expect(licenseUrlIn("CC BY", meta(`${article}<!-- <permissions>${BY_3}</permissions>`))).toBe(
+      BY_4,
+    );
     expect(licenseUrlIn("CC BY", meta(`<permissions/>${article}`))).toBeNull();
     expect(licenseUrlIn("CC BY", meta(`<permissions><license>${BY_4}</license>`))).toBeNull();
     expect(
       licenseUrlIn("CC BY", `<article-meta><permissions><license>${BY_4}</license>`),
     ).toBeNull();
+  });
+
+  test("ignores everything after a comment the read prefix leaves unclosed", () => {
+    const BY_3 = "https://creativecommons.org/licenses/by/3.0/";
+    const prefix = `<article><front><article-meta><!-- <permissions><license>${BY_3}</license></permissions>`;
+    expect(licenseUrlIn("CC BY", prefix)).toBeNull();
+    expect(licenseUrlIn("CC BY", `${prefix} -->`)).toBeNull();
+  });
+
+  test("ignores everything after a CDATA section the read prefix leaves unclosed", () => {
+    const BY_3 = "https://creativecommons.org/licenses/by/3.0/";
+    const prefix = `<article><front><article-meta><![CDATA[ <permissions><license>${BY_3}</license></permissions>`;
+    expect(licenseUrlIn("CC BY", prefix)).toBeNull();
+    expect(licenseUrlIn("CC BY", `${prefix} ]]>`)).toBeNull();
   });
 
   test("acknowledges NLM and names the article in the attribution", () => {

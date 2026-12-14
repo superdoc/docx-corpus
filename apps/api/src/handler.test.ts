@@ -798,7 +798,17 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
       expect(await (await get("/manifest?source=dataverse")).text()).toBe(
         `https://docxcorp.us/documents/${dataverse}.docx\n`,
       );
+
+      await sql`
+        INSERT INTO removals (match, source, value, reason)
+        VALUES ('item', 'dataverse', 'doi:10.1/a', 'test')
+      `;
+      const afterTakedown = await jsonBody(await get("/documents?source=dataverse"));
+      expect(
+        records(afterTakedown.documents).map((d) => [d.id, d.provenance_url, d.license]),
+      ).toEqual([[dataverse, "https://dataverse.example/b", null]]);
     } finally {
+      await sql`DELETE FROM removals WHERE source = 'dataverse' AND value = 'doi:10.1/a'`;
       const ids = [legacy, dataverse, crawled];
       await sql`DELETE FROM captures WHERE document_id IN ${sql(ids)}`;
       await sql`DELETE FROM documents WHERE id IN ${sql(ids)}`;

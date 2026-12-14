@@ -540,6 +540,13 @@ async function handleDocuments(
          FROM captures
          WHERE captures.document_id = d.id AND captures.source = d.source
            AND captures.publishable AND captures.outcome IN ('stored', 'duplicate')
+           AND NOT EXISTS (
+             SELECT FROM removals
+             WHERE (removals.match = 'url' AND removals.url_hash = captures.url_hash
+                    AND removals.value = captures.source_url)
+                OR (removals.match = 'item' AND removals.source = captures.source
+                    AND removals.value = captures.item_key)
+           )
          ORDER BY (captures.license ->> 'id') IS NULL, captures.captured_at DESC NULLS LAST,
                   captures.id
          LIMIT 1

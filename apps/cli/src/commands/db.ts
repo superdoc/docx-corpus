@@ -6,6 +6,7 @@ import { psqlInvocation } from "@docx-corpus/shared/psql";
 import { boolean, type RowOf, rows, text } from "@docx-corpus/shared/rows";
 import { SQL } from "bun";
 import { parseFlags } from "../flags";
+import { runRequeueDuplicates } from "./requeue-duplicates";
 
 const HELP = `
 corpus db migrate - Bring the database up to db/schema.sql
@@ -23,6 +24,9 @@ statements run outside a transaction unless it opens one. The run stops at the
 first file that fails, leaving that file and the rest pending. A file that fails
 may be partly applied, so check the database before running it again.
 
+'corpus db requeue-duplicates' makes duplicates of files that were never
+stored fetchable again; see its --help.
+
 Options
   --apply             Run the pending files and record each one
   --baseline <file>   Record every file up to and including <file> as run,
@@ -38,7 +42,8 @@ Examples
   corpus db migrate --baseline 012_removed_status.sql   # Record 001-012 as run
 `;
 
-const USAGE = "usage: corpus db migrate [--apply | --baseline <file>]";
+const USAGE =
+  "usage: corpus db migrate [--apply | --baseline <file>], or corpus db requeue-duplicates [--apply]";
 const MIGRATION_FILE = /^\d+_.+\.sql$/;
 
 export interface Migration {
@@ -147,6 +152,10 @@ async function record(sql: SQL, file: Migration): Promise<void> {
 }
 
 export async function runDb(args: string[], deps: DbDeps = defaultDeps) {
+  if (args[0] === "requeue-duplicates") {
+    await runRequeueDuplicates(args.slice(1));
+    return;
+  }
   if (args[0] !== "migrate") {
     if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
       writeLine(HELP);

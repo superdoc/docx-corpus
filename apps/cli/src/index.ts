@@ -41,7 +41,8 @@ Commands
   status      Show corpus statistics
   takedown    Remove documents on request
   publish     Make the public files in R2 match the database (corpus publish --repair [--apply])
-  db          Run database migrations (corpus db migrate)
+  db          Run database migrations (corpus db migrate), or fetch again
+              duplicates of files never stored (corpus db requeue-duplicates)
   captures    Fill the captures table from documents (corpus captures backfill)
   accounts    List download key sign-ups and their downloads
 

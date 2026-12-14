@@ -24,7 +24,7 @@ export const INTERRUPTED_PREFIX = "failed-infra-";
 
 const CROSS_CRAWL = "cross-crawl duplicate";
 const LOCK_ORDER_THAT_AVOIDS_DEADLOCKS = "ORDER BY hashtext(source_url), hashtext(crawl_id)";
-const SETTLED_CAPTURE = `(
+export const SETTLED_CAPTURE = `(
   status IN ('uploaded', 'removed')
   OR (status = 'duplicate' AND error_message IS DISTINCT FROM '${CROSS_CRAWL}')
   OR (status = 'failed' AND error_message IN (${QUARANTINE_LIST}))

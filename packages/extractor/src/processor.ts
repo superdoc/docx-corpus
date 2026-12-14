@@ -459,7 +459,7 @@ async function processBatch(
       if (!recorded) throw new Error("Document is no longer uploaded");
       return result.wordCount;
     } finally {
-      await rm(tempFile, { force: true });
+      await rm(tempFile, { force: true }).catch(() => {});
     }
   };
 

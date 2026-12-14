@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Storage } from "@docx-corpus/shared";
+import { SQL } from "bun";
 import {
   type ExtractConfig,
   type ExtractDb,
@@ -360,6 +361,21 @@ describe("publication", () => {
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
     expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
     expect(c.failures).toEqual([]);
+  });
+
+  test("a record the database rejects as invalid is recorded as an error and keeps the files of a document still uploaded", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.recordExtraction = async () => {
+      throw new SQL.PostgresError("violates check constraint", {
+        code: "ERR_POSTGRES_SERVER_ERROR",
+        errno: "23514",
+      });
+    };
+
+    await run(c, { startWorker: instant });
+
+    expect(c.failures.map((f) => f.error)).toEqual(["violates check constraint"]);
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
   });
 
   test("a record that committed but lost its reply keeps the files and counts as extracted", async () => {

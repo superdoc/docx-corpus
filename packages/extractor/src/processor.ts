@@ -14,6 +14,7 @@ import {
   writeMultiLineProgress,
 } from "@docx-corpus/shared";
 import { UNKNOWN_LANGUAGE } from "@docx-corpus/shared/language";
+import { SQL } from "bun";
 import { documentKey, extractedJsonKey, extractedTextKey } from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
@@ -251,6 +252,9 @@ class AttemptAbandoned extends Error {
 
 class PublicationFailed extends Error {}
 
+const isDataError = (err: unknown) =>
+  err instanceof SQL.PostgresError && /^2[23]/.test(err.errno ?? "");
+
 type Success = Extract<ExtractionResponse, { success: true }>;
 
 function facetColumns({ facets: f }: Success): ExtractionFacets {
@@ -454,7 +458,7 @@ async function processBatch(
 
       guard();
       const recorded = await publish().catch((err: unknown) => {
-        throw new PublicationFailed(errorMessage(err));
+        throw isDataError(err) ? err : new PublicationFailed(errorMessage(err));
       });
       if (!recorded) throw new Error("Document is no longer uploaded");
       return result.wordCount;

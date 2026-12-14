@@ -198,9 +198,11 @@ async function collectionRun<L extends Locator>(
       const writes: CaptureWrite[] = [];
       const todo: Candidate<L>[] = [];
       for (const candidate of candidates) {
-        if (!shouldFetch(prior.here.get(candidate.itemKey), retryFailed)) continue;
+        const here = prior.here.get(candidate.itemKey);
+        if (!shouldFetch(here, retryFailed)) continue;
+        const unseen = here === undefined || here.outcome === "skipped";
         const elsewhere = prior.elsewhere.get(candidate.itemKey);
-        if (adapter.urlSkip === "source" && elsewhere && isSettled(elsewhere.outcome)) {
+        if (adapter.urlSkip === "source" && unseen && elsewhere && isSettled(elsewhere.outcome)) {
           writes.push({
             ...base(candidate),
             outcome: "skipped",

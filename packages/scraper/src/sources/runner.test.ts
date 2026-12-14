@@ -291,6 +291,18 @@ describe("running a source", () => {
     expect((await store.collectionState("pmc", "c1"))?.completedAt).not.toBeNull();
   });
 
+  test("refetches an interrupted item another collection settled since, so the collection can complete", async () => {
+    const shared = docxBytes("shared");
+    const { store, run } = setup(
+      { c1: [{ itemKey: "a", bytes: shared }], c2: [{ itemKey: "a", bytes: shared }] },
+      { urlSkip: "source", failStores: 2 },
+    );
+    expect((await run({ collections: ["c2"] }))[0]?.status).toBe("incomplete");
+    expect((await run({ collections: ["c1"] }))[0]?.status).toBe("complete");
+    expect((await run({ collections: ["c2"] }))[0]?.status).toBe("complete");
+    expect(outcomes(store)).toEqual({ "c1/a": "stored", "c2/a": "duplicate" });
+  });
+
   test("stops the fetcher when its preflight fails", async () => {
     const { store, fake, context } = setup({ c1: [{ itemKey: "a", bytes: docxBytes("a") }] });
     let stopped = false;

@@ -14,6 +14,7 @@ export const GET: APIRoute = async () => {
     { loc: absoluteUrl(routes.quality()), priority: "0.9" },
     { loc: absoluteUrl(routes.download()), priority: "0.9" },
     { loc: absoluteUrl(routes.builtOn()), priority: "0.8" },
+    { loc: absoluteUrl(routes.story()), priority: "0.7" },
     { loc: absoluteUrl(routes.privacy()), priority: "0.3" },
     { loc: absoluteUrl(routes.typesIndex()), priority: "0.8" },
     { loc: absoluteUrl(routes.topicsIndex()), priority: "0.8" },

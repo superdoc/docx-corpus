@@ -12,6 +12,7 @@ export const routes = {
   keys: () => "/keys",
   keyAnswers: () => `/keys${KEY_ANSWERS_HASH}`,
   builtOn: () => "/built-on",
+  story: () => "/story",
   privacy: () => "/privacy",
   typesIndex: () => "/types",
   type: (id: string) => `/types/${id}`,

@@ -398,20 +398,100 @@ describe("publication", () => {
     expect(c.failures).toEqual([]);
   });
 
-  test("a failed record whose check also fails deletes the files", async () => {
-    const c = corpus({ a: "ok" });
+  const lostReply = (c: ReturnType<typeof corpus>, failedChecks: number) => {
     const recordExtraction = c.db.recordExtraction;
     c.db.recordExtraction = async (data) => {
       await recordExtraction(data);
       throw new Error("connection lost");
     };
-    c.db.checkExtraction = async () => {
-      throw new Error("connection lost");
+    const checkExtraction = c.db.checkExtraction;
+    let checks = 0;
+    c.db.checkExtraction = async (data) => {
+      checks++;
+      if (checks <= failedChecks) throw new Error("connection refused");
+      return checkExtraction(data);
+    };
+    return () => checks;
+  };
+
+  test("a record that committed but lost its reply, whose check fails until the database answers, keeps the files and counts as extracted", async () => {
+    const c = corpus({ a: "ok" });
+    const checks = lostReply(c, 3);
+
+    await run(c, {
+      startWorker: instant,
+      timeouts: { documentMs: 50, checkRetryMs: 40, checkMs: 5_000 },
+    });
+
+    expect(checks()).toBe(4);
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+    expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
+    expect(c.failures).toEqual([]);
+  });
+
+  test("a check that never answers keeps the files, records no error and ends the run incomplete, pointing at the sweep", async () => {
+    const c = corpus({ a: "ok" });
+    const checks = lostReply(c, Number.POSITIVE_INFINITY);
+
+    const result = run(c, {
+      startWorker: instant,
+      timeouts: { checkRetryMs: 10, checkMs: 100 },
+    });
+
+    await expect(result).rejects.toBeInstanceOf(IncompleteExtractionError);
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
+    await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
+    expect(checks()).toBeGreaterThan(1);
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+    expect(c.failures).toEqual([]);
+  });
+
+  test("a check that hangs is given up on once its time is spent, and keeps the files", async () => {
+    const c = corpus({ a: "ok" });
+    lostReply(c, 0);
+    c.db.checkExtraction = () => new Promise(() => {});
+
+    await expect(
+      run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 100 } }),
+    ).rejects.toMatchObject({ unprocessed: 1 });
+
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
+  });
+
+  test("a takedown between the lost reply and the check that answers deletes the files", async () => {
+    const c = corpus({ a: "ok" });
+    const checks = lostReply(c, 2);
+    const checkExtraction = c.db.checkExtraction;
+    c.db.checkExtraction = async (data) => {
+      if (checks() === 1) c.rows.delete("a");
+      const state = await checkExtraction(data);
+      return c.rows.has("a") ? state : "gone";
     };
 
-    await expect(run(c, { startWorker: instant })).rejects.toMatchObject({ unprocessed: 1 });
+    await expect(
+      run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 5_000 } }),
+    ).rejects.toMatchObject({ unprocessed: 1 });
 
     expect(c.outputs("a")).toEqual([]);
+    expect(c.failures).toEqual([]);
+  });
+
+  test("a record the database rejects as invalid is still recorded as an error when the check cannot answer", async () => {
+    const c = corpus({ a: "ok" });
+    c.db.recordExtraction = async () => {
+      throw new SQL.PostgresError("violates check constraint", {
+        code: "ERR_POSTGRES_SERVER_ERROR",
+        errno: "23514",
+      });
+    };
+    c.db.checkExtraction = async () => {
+      throw new Error("connection refused");
+    };
+
+    await run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 50 } });
+
+    expect(c.failures.map((f) => f.error)).toEqual(["violates check constraint"]);
+    expect(c.outputs("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
   });
 });
 

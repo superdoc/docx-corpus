@@ -10,9 +10,14 @@ import {
   type Storage,
 } from "@docx-corpus/shared";
 import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
-import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { type ExtractConfig, IncompleteExtractionError, processDirectory } from "./processor";
+import {
+  type ExtractConfig,
+  type ExtractDb,
+  IncompleteExtractionError,
+  processDirectory,
+} from "./processor";
 import { type ExtractionWorker, pythonWorkerPool, WORKER_CRASHED } from "./worker";
 
 const url = testDatabaseUrl() ?? "";
@@ -277,6 +282,54 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     expect(await read("extracted/a.txt")).toBeNull();
     expect(await read("extracted/a.json")).toBeNull();
     expect(await history()).toEqual([]);
+  });
+
+  const lostReply = async (whileUnreachable: () => Promise<unknown> = async () => {}) => {
+    const proxy = cuttableProxy(url);
+    const flaky = await createDb(proxy.url);
+    let outage: Promise<void> | undefined;
+    const losing: ExtractDb = {
+      ...flaky,
+      recordExtraction: async (extraction) => {
+        expect(await flaky.recordExtraction(extraction)).toBe(true);
+        proxy.refuse();
+        proxy.cut();
+        outage = (async () => {
+          await Bun.sleep(300);
+          await whileUnreachable();
+          proxy.accept();
+        })();
+        throw new Error("connection lost");
+      },
+    };
+    try {
+      await run({ db: losing, workers: 1, timeouts: { checkRetryMs: 50 } }).catch(() => {});
+      await outage;
+    } finally {
+      await flaky.close();
+      proxy.stop();
+    }
+  };
+
+  test("a record whose reply is lost and whose check fails until the database is back keeps its files and counts as extracted", async () => {
+    await insert("a", "new");
+
+    await lostReply();
+
+    expect(await read("extracted/a.txt")).toEndWith("/a.docx");
+    expect(await read("extracted/a.json")).toBe(JSON.stringify({ name: "doc" }));
+    expect(await history()).toEqual([{ document_id: "a", extractor: "fake/1", status: "ok" }]);
+    expect(printed).toContain("Processed: 1 success, 0 errors");
+  });
+
+  test("a takedown while the database is unreachable after a lost reply leaves no files", async () => {
+    await insert("a", "new");
+
+    await lostReply(() => db.markRemoved(["a"], "Owner request"));
+
+    expect(await read("extracted/a.txt")).toBeNull();
+    expect(await read("extracted/a.json")).toBeNull();
+    expect(printed).toContain("Processed: 0 success, 0 errors");
   });
 
   test("a JSON upload that fails for a document still uploaded keeps its files, and the next run publishes both", async () => {

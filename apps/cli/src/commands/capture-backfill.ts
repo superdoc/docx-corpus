@@ -1,3 +1,4 @@
+import { SOURCE_IDS } from "@docx-corpus/scraper";
 import { FAILURE_REASONS } from "@docx-corpus/shared/failure-reasons";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { boolean, type Column, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
@@ -29,9 +30,28 @@ export interface SetComparison {
   onlyNewSample: string[];
 }
 
+export interface SourceCount {
+  origin: string;
+  documents: number;
+  public: number;
+}
+
+export interface PublicCounts {
+  uploaded: number;
+  other: number;
+}
+
+export interface Fingerprint {
+  part: string;
+  rows: number;
+  hash: string;
+}
+
 export interface BackfillResult {
+  scanned: number;
   rows: number;
   lastId: string | null;
+  sources: SourceCount[];
   classes: Map<string, number>;
   crosstab: Map<string, number>;
   conflicts: Map<string, number>;
@@ -40,12 +60,19 @@ export interface BackfillResult {
   unexpected: { count: number; sample: string[] };
   inserted: number;
   replaced: number;
+  yielded: number;
   merged: Map<string, number>;
+  removals: number;
   quarantineReasons: number;
   canonicalIds: number;
   comparisons: SetComparison[];
   unlinkedDocuments: { count: number; sample: string[] };
   sharedKeys: { count: number; sample: string[] };
+  publicBefore: PublicCounts;
+  publicAfter: PublicCounts;
+  madePrivate: { uploaded: number; other: number; sample: string[] };
+  runnerBefore: Fingerprint[];
+  runnerAfter: Fingerprint[];
 }
 
 const anything: Column<unknown> = {
@@ -73,6 +100,82 @@ const NON_RETRYABLE = quoted(
   Object.entries(FAILURE_REASONS).flatMap(([code, { retryable }]) => (retryable ? [] : [code])),
 );
 
+const SHA256_ID = "d.id ~ '^[0-9a-f]{64}$'";
+
+const COMMON_CRAWL_ID = "(d.crawl_id ~ '^[A-Za-z0-9_.-]+$' AND d.crawl_id !~ '^[.]+$')";
+
+const SOURCE_AND_COLLECTION = `(d.crawl_id ~ '^[a-z0-9-]+/\\S{1,200}$'
+  AND split_part(d.crawl_id, '/', 1) IN (${quoted(SOURCE_IDS.filter((id) => id !== "commoncrawl"))}))`;
+
+const storedBy = (runner: boolean) => `EXISTS (
+  SELECT FROM captures s
+  WHERE s.document_id = d.id AND s.outcome = 'stored'
+    AND s.locator IS ${runner ? "NOT NULL" : "NULL"}
+)`;
+const STORED_BY_RUNNER = storedBy(true);
+
+export const LEGACY = `(${COMMON_CRAWL_ID} AND NOT ${STORED_BY_RUNNER}
+  AND (NOT (d.status = 'uploaded' AND d.visibility = 'private') OR ${storedBy(false)}))`;
+
+const RUNNER = `((${SOURCE_AND_COLLECTION} AND ${SHA256_ID})
+  OR (${COMMON_CRAWL_ID} AND ${STORED_BY_RUNNER}))`;
+
+const ORIGIN = `CASE
+  WHEN ${LEGACY} THEN 'commoncrawl, legacy scraper'
+  WHEN ${SOURCE_AND_COLLECTION} AND ${SHA256_ID} THEN split_part(d.crawl_id, '/', 1) || ', corpus run'
+  WHEN ${COMMON_CRAWL_ID} AND ${STORED_BY_RUNNER} THEN 'commoncrawl, corpus run'
+  ELSE 'neither'
+END`;
+
+const AMBIGUOUS = `
+WITH ambiguous AS (
+  SELECT d.id, CASE
+    WHEN ${COMMON_CRAWL_ID} THEN 'an uploaded private file in crawl ' || d.crawl_id
+      || ' that no corpus run capture stored'
+    WHEN ${SOURCE_AND_COLLECTION} THEN 'a ' || d.crawl_id || ' row whose id is not a SHA-256'
+    ELSE 'crawl_id ' || quote_literal(d.crawl_id)
+      || ' is neither a Common Crawl crawl nor a corpus run source and collection'
+  END AS reason
+  FROM documents d
+  WHERE NOT ${LEGACY} AND NOT ${RUNNER}
+)
+SELECT (SELECT count(*) FROM ambiguous)::int AS count,
+       COALESCE((SELECT string_agg(id || ': ' || reason, E'\\n' ORDER BY id) FROM (
+         SELECT id, reason FROM ambiguous ORDER BY id LIMIT ${SAMPLE}
+       ) s), '') AS sample
+`;
+
+const SOURCES = `
+SELECT origin, count(*)::int AS documents,
+       count(*) FILTER (WHERE status = 'uploaded' AND visibility = 'public')::int AS public
+FROM (SELECT ${ORIGIN} AS origin, d.status, d.visibility FROM documents d) o
+GROUP BY origin
+ORDER BY origin
+`;
+
+const PUBLIC = `
+SELECT count(*) FILTER (WHERE status = 'uploaded')::int AS uploaded,
+       count(*) FILTER (WHERE status <> 'uploaded')::int AS other
+FROM documents WHERE visibility = 'public'
+`;
+
+const hashOf = (row: string) =>
+  `COALESCE(sum(('x' || substr(md5(${row}::text), 1, 15))::bit(60)::bigint), 0)::text`;
+
+const runnerState = (removalsBefore: string) => `
+SELECT 1 AS n, 'corpus run''s documents' AS part, count(*)::int AS rows, ${hashOf("d")} AS hash
+FROM documents d WHERE ${RUNNER}
+UNION ALL
+SELECT 2, 'corpus run''s captures', count(*)::int, ${hashOf("c")}
+FROM captures c WHERE c.locator IS NOT NULL
+UNION ALL
+SELECT 3, 'corpus run''s collections', count(*)::int, ${hashOf("s")} FROM source_collections s
+UNION ALL
+SELECT 4, 'removals already recorded', count(*)::int, ${hashOf("r")}
+FROM removals r WHERE r.id <= ${removalsBefore}
+ORDER BY n
+`;
+
 const precedence = (row: string) => `CASE ${row}.outcome
   WHEN 'removed' THEN 6 WHEN 'stored' THEN 5 WHEN 'duplicate' THEN 4
   WHEN 'interrupted' THEN 3
@@ -85,8 +188,16 @@ interface Tables {
 }
 
 const REAL: Tables = { captures: "captures", removals: "removals" };
-const SHADOW: Tables = { captures: "pg_temp.captures", removals: "pg_temp.removals" };
+const SHADOW: Tables = {
+  captures: "pg_temp.backfill_captures",
+  removals: "pg_temp.backfill_removals",
+};
 const COMMON_CRAWL = "source = 'commoncrawl'";
+
+const CAPTURE_COLUMNS = `id, source, collection, item_key, outcome, failure_reason, error_detail,
+  document_id, sha256, source_url, provenance_url, original_filename, file_size_bytes, expected,
+  license, publishable, locator, captured_at, first_attempted_at, last_attempted_at, attempts`;
+const REMOVAL_COLUMNS = "id, match, source, value, reason, removed_at";
 
 const writeCaptures = ({ captures }: Tables) => `
 WITH planned AS (
@@ -111,6 +222,14 @@ winners AS (
   FROM candidates
   ORDER BY collection, item_key, document_id, precedence DESC, first_attempted_at NULLS LAST, legacy_id
 ),
+yielded AS (
+  SELECT w.legacy_id FROM winners w
+  WHERE EXISTS (
+    SELECT FROM ${captures} e
+    WHERE e.source = w.source AND e.collection = w.collection AND e.item_key = w.item_key
+      AND e.document_id IS NOT DISTINCT FROM w.document_id AND e.locator IS NOT NULL
+  )
+),
 written AS (
   INSERT INTO ${captures} AS existing (
     source, collection, item_key, source_url, outcome, failure_reason, error_detail,
@@ -127,10 +246,11 @@ written AS (
     original_filename = EXCLUDED.original_filename, file_size_bytes = EXCLUDED.file_size_bytes,
     first_attempted_at = EXCLUDED.first_attempted_at,
     last_attempted_at = EXCLUDED.last_attempted_at, attempts = EXCLUDED.attempts
-  WHERE ${precedence("EXCLUDED")} > ${precedence("existing")}
-     OR (${precedence("EXCLUDED")} = ${precedence("existing")}
-         AND COALESCE(EXCLUDED.first_attempted_at, 'infinity')
-             < COALESCE(existing.first_attempted_at, 'infinity'))
+  WHERE existing.locator IS NULL
+    AND (${precedence("EXCLUDED")} > ${precedence("existing")}
+         OR (${precedence("EXCLUDED")} = ${precedence("existing")}
+             AND COALESCE(EXCLUDED.first_attempted_at, 'infinity')
+                 < COALESCE(existing.first_attempted_at, 'infinity')))
   RETURNING collection, item_key, document_id, xmax = 0 AS inserted
 ),
 kept AS (
@@ -140,6 +260,7 @@ kept AS (
 )
 SELECT (SELECT count(*) FROM written WHERE inserted)::int AS inserted,
        (SELECT count(*) FROM written WHERE NOT inserted)::int AS replaced,
+       (SELECT count(*) FROM yielded)::int AS yielded,
        (SELECT COALESCE(jsonb_object_agg(outcome, n), '{}') FROM (
           SELECT outcome, count(*)::int AS n FROM candidates
           WHERE legacy_id NOT IN (SELECT legacy_id FROM kept)
@@ -147,12 +268,12 @@ SELECT (SELECT count(*) FROM written WHERE inserted)::int AS inserted,
         ) m) AS merged
 `;
 
+const LEGACY_REMOVED = `SELECT d.id, d.source_url, d.served_sha256, d.removal_reason, d.removed_at
+  FROM documents d WHERE d.status = 'removed' AND ${LEGACY}`;
+
 const writeRemovals = ({ removals }: Tables) => `
-WITH removed AS (
-  SELECT id, source_url, served_sha256, removal_reason, removed_at FROM documents
-  WHERE id > $1 AND id <= $2 AND status = 'removed'
-)
-INSERT INTO ${removals} AS existing (match, value, reason, removed_at)
+WITH removed AS (${LEGACY_REMOVED})
+INSERT INTO ${removals} (match, value, reason, removed_at)
 SELECT DISTINCT ON (match, value) match, value, removal_reason, removed_at
 FROM (
   SELECT 'url' AS match, source_url AS value, removal_reason, removed_at, id FROM removed
@@ -163,9 +284,7 @@ FROM (
   WHERE served_sha256 IS NOT NULL
 ) named
 ORDER BY match, value, removed_at, id
-ON CONFLICT (match, source, value) DO UPDATE SET
-  reason = EXCLUDED.reason, removed_at = EXCLUDED.removed_at
-WHERE EXCLUDED.removed_at < existing.removed_at
+ON CONFLICT (match, source, value) DO NOTHING
 `;
 
 const WRITE_QUARANTINE_REASONS = `
@@ -183,76 +302,82 @@ WHERE d.id = v.id AND d.canonical_id IS DISTINCT FROM v.value
 const SETTLED_OUTCOMES = "('stored', 'duplicate', 'removed')";
 
 const LEGACY_SETTLED = `(
-  status IN ('uploaded', 'removed')
-  OR (status = 'duplicate' AND error_message IS DISTINCT FROM '${CROSS_CRAWL}')
-  OR (status = 'failed' AND error_message IN (${quoted(QUARANTINE_LIST)}))
+  d.status IN ('uploaded', 'removed')
+  OR (d.status = 'duplicate' AND d.error_message IS DISTINCT FROM '${CROSS_CRAWL}')
+  OR (d.status = 'failed' AND d.error_message IN (${quoted(QUARANTINE_LIST)}))
 )`;
 
-export const SET_COMPARISONS = [
+export const LEGACY_CAPTURES = `
+SELECT d.crawl_id AS collection, d.source_url,
+       CASE WHEN ${LEGACY_SETTLED} THEN 'stored'
+            WHEN d.status = 'failed' AND d.id LIKE 'failed-infra-%' THEN 'interrupted'
+            WHEN d.status = 'failed' THEN 'failed'
+            ELSE 'skipped' END AS outcome,
+       d.is_valid_docx IS NOT FALSE AS retryable
+FROM documents d WHERE ${LEGACY}`;
+
+const commonCrawlCaptures = (captures: string, runnerOnly: boolean) => `
+SELECT c.collection, c.source_url, c.outcome, r.retryable
+FROM ${captures} c LEFT JOIN failure_reasons r ON r.code = c.failure_reason
+WHERE c.${COMMON_CRAWL}${runnerOnly ? " AND c.locator IS NOT NULL" : ""}`;
+
+const byUrl = (captures: string, having: string) => `
+SELECT md5(source_url) AS k, min(source_url) AS url FROM (${captures}) x
+WHERE source_url IS NOT NULL
+GROUP BY md5(source_url)
+HAVING ${having}`;
+
+export const CAPTURE_SETS = [
   {
     name: "processed URLs",
-    legacy: `SELECT md5(source_url) AS k, source_url AS url FROM documents
-      WHERE ${LEGACY_SETTLED} OR (status = 'failed' AND source_url NOT IN (
-        SELECT source_url FROM documents WHERE status = 'failed' AND id LIKE 'failed-infra-%'
-      ))`,
-    captures: ({ captures }: Tables) => `SELECT encode(url_hash, 'hex') AS k, min(source_url) AS url
-      FROM ${captures}
-      WHERE ${COMMON_CRAWL}
-      GROUP BY url_hash
-      HAVING bool_or(outcome IN ${SETTLED_OUTCOMES})
-          OR (bool_or(outcome = 'failed') AND NOT bool_or(outcome = 'interrupted'))`,
+    of: (captures: string) =>
+      byUrl(
+        captures,
+        `bool_or(outcome IN ${SETTLED_OUTCOMES})
+         OR (bool_or(outcome = 'failed') AND NOT bool_or(outcome = 'interrupted'))`,
+      ),
   },
   {
     name: "processed URLs with --retry-failed",
-    legacy: `SELECT md5(source_url) AS k, source_url AS url FROM documents WHERE ${LEGACY_SETTLED}`,
-    captures: ({ captures }: Tables) => `SELECT encode(url_hash, 'hex') AS k, min(source_url) AS url
-      FROM ${captures}
-      WHERE ${COMMON_CRAWL}
-      GROUP BY url_hash
-      HAVING bool_or(outcome IN ${SETTLED_OUTCOMES})`,
+    of: (captures: string) => byUrl(captures, `bool_or(outcome IN ${SETTLED_OUTCOMES})`),
   },
   {
     name: "permanently failed URLs with --retry-failed",
-    legacy: `SELECT md5(source_url) AS k, source_url AS url FROM documents
-      WHERE status = 'failed'
-      GROUP BY source_url
-      HAVING bool_and(is_valid_docx IS FALSE)
-      EXCEPT
-      SELECT md5(source_url), source_url FROM documents WHERE ${LEGACY_SETTLED}`,
-    captures: ({
-      captures,
-    }: Tables) => `SELECT encode(c.url_hash, 'hex') AS k, min(c.source_url) AS url
-      FROM ${captures} c LEFT JOIN failure_reasons r ON r.code = c.failure_reason
-      WHERE c.${COMMON_CRAWL}
-      GROUP BY c.url_hash
-      HAVING NOT bool_or(c.outcome IN ${SETTLED_OUTCOMES})
-         AND bool_or(c.outcome IN ('failed', 'interrupted'))
-         AND bool_and(c.outcome NOT IN ('failed', 'interrupted') OR NOT r.retryable)`,
-  },
-  {
-    name: "removed URLs",
-    legacy: `SELECT source_url AS k, source_url AS url FROM documents WHERE status = 'removed'`,
-    captures: ({ removals }: Tables) =>
-      `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'url'`,
-  },
-  {
-    name: "removed content",
-    legacy: `SELECT id AS k, id AS url FROM documents
-      WHERE status = 'removed' AND id ~ '^[0-9a-f]{64}$'
-      UNION ALL
-      SELECT served_sha256, served_sha256 FROM documents
-      WHERE status = 'removed' AND served_sha256 IS NOT NULL`,
-    captures: ({ removals }: Tables) =>
-      `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'content'`,
+    of: (captures: string) =>
+      byUrl(
+        captures,
+        `NOT bool_or(outcome IN ${SETTLED_OUTCOMES})
+         AND bool_or(outcome IN ('failed', 'interrupted'))
+         AND bool_and(outcome NOT IN ('failed', 'interrupted') OR NOT retryable)`,
+      ),
   },
   {
     name: "crawl and URL pairs",
-    legacy: `SELECT crawl_id || ' ' || source_url AS k, crawl_id || ' ' || source_url AS url
-      FROM documents`,
-    captures: ({ captures }: Tables) => `SELECT collection || ' ' || source_url AS k,
+    of: (captures: string) => `SELECT collection || ' ' || source_url AS k,
       collection || ' ' || source_url AS url
-      FROM ${captures}
-      WHERE ${COMMON_CRAWL}`,
+      FROM (${captures}) x WHERE source_url IS NOT NULL`,
+  },
+];
+
+const removedSets = ({ removals }: Tables, removalsBefore: string) => [
+  {
+    name: "removed URLs",
+    old: `SELECT value AS k, value AS url FROM removals
+      WHERE match = 'url' AND id <= ${removalsBefore}
+      UNION ALL
+      SELECT source_url, source_url FROM (${LEGACY_REMOVED}) r`,
+    new: `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'url'`,
+  },
+  {
+    name: "removed content",
+    old: `SELECT value AS k, value AS url FROM removals
+      WHERE match = 'content' AND id <= ${removalsBefore}
+      UNION ALL
+      SELECT id, id FROM (${LEGACY_REMOVED}) r WHERE id ~ '^[0-9a-f]{64}$'
+      UNION ALL
+      SELECT served_sha256, served_sha256 FROM (${LEGACY_REMOVED}) r
+      WHERE served_sha256 IS NOT NULL`,
+    new: `SELECT value AS k, value AS url FROM ${removals} WHERE match = 'content'`,
   },
 ];
 
@@ -284,33 +409,99 @@ SELECT (SELECT count(*) FROM old)::int AS old,
 
 const SAMPLED = { count: integer, sample: text };
 
-const unlinkedDocuments = ({ captures }: Tables) => `
-WITH unlinked AS (
-  SELECT d.id FROM documents d
-  WHERE d.id ~ '^[0-9a-f]{64}$'
-    AND (d.status IN ('uploaded', 'removed', 'quarantined', 'retired')
-         OR (d.status = 'duplicate' AND d.error_message IS DISTINCT FROM '${CROSS_CRAWL}')
-         OR (d.status = 'failed' AND d.error_message IN (${quoted(QUARANTINE_LIST)})))
-    AND NOT EXISTS (SELECT FROM ${captures} c WHERE c.document_id = d.id)
-)
-SELECT (SELECT count(*) FROM unlinked)::int AS count,
-       COALESCE((SELECT string_agg(id, E'\\n' ORDER BY id) FROM (
-         SELECT id FROM unlinked ORDER BY id LIMIT ${SAMPLE}
+const sampledQuery = (found: string, column: string) => `
+WITH found AS MATERIALIZED (${found})
+SELECT (SELECT count(*) FROM found)::int AS count,
+       COALESCE((SELECT string_agg(${column}, E'\\n' ORDER BY ${column}) FROM (
+         SELECT ${column} FROM found ORDER BY ${column} LIMIT ${SAMPLE}
        ) s), '') AS sample
 `;
 
-const sharedKeys = ({ captures }: Tables) => `
-WITH shared AS (
-  SELECT collection || ' ' || min(source_url) AS key FROM ${captures}
-  WHERE ${COMMON_CRAWL}
-  GROUP BY collection, item_key
-  HAVING count(*) FILTER (WHERE outcome = 'stored') > 1
+const unlinkedDocuments = ({ captures }: Tables) =>
+  sampledQuery(
+    `SELECT d.id FROM documents d
+     WHERE ${SHA256_ID}
+       AND (d.status IN ('uploaded', 'removed', 'quarantined', 'retired')
+            OR (d.status = 'duplicate' AND d.error_message IS DISTINCT FROM '${CROSS_CRAWL}')
+            OR (d.status = 'failed' AND d.error_message IN (${quoted(QUARANTINE_LIST)})))
+       AND ${LEGACY}
+       AND NOT EXISTS (SELECT FROM ${captures} c WHERE c.document_id = d.id)`,
+    "id",
+  );
+
+const sharedKeys = ({ captures }: Tables) =>
+  sampledQuery(
+    `SELECT collection || ' ' || min(source_url) AS key FROM ${captures}
+     WHERE ${COMMON_CRAWL}
+     GROUP BY collection, item_key
+     HAVING count(*) FILTER (WHERE outcome = 'stored') > 1`,
+    "key",
+  );
+
+const MADE_PRIVATE = { uploaded: integer, other: integer, sample: text };
+
+const madePrivate = ({ captures, removals }: Tables, removalsBefore: string) => {
+  const covered = (c: string) => `EXISTS (
+    SELECT FROM ${removals} r
+    WHERE (r.match = 'url' AND r.url_hash = ${c}.url_hash AND r.value = ${c}.source_url)
+       OR (r.match = 'item' AND r.source = ${c}.source AND r.value = ${c}.item_key)
+  )`;
+  const contentRemoved = `EXISTS (
+    SELECT FROM ${removals} r
+    WHERE r.match = 'content' AND r.source IS NULL AND r.value IN (d.id, d.served_sha256)
+  )`;
+  return `
+WITH every_capture AS NOT MATERIALIZED (
+  SELECT document_id, source, item_key, source_url, url_hash, outcome, publishable
+  FROM ${captures} WHERE ${COMMON_CRAWL}
+  UNION ALL
+  SELECT document_id, source, item_key, source_url, url_hash, outcome, publishable
+  FROM captures WHERE source <> 'commoncrawl'
+),
+added AS MATERIALIZED (SELECT * FROM ${removals} WHERE id > ${removalsBefore}),
+touched AS (
+  SELECT document_id AS id FROM ${captures}
+  WHERE ${COMMON_CRAWL} AND locator IS NULL AND document_id IS NOT NULL
+  UNION
+  SELECT d.id FROM added r JOIN documents d ON d.id = r.value WHERE r.match = 'content'
+  UNION
+  SELECT d.id FROM added r JOIN documents d ON d.served_sha256 = r.value
+  WHERE r.match = 'content'
+  UNION
+  SELECT c.document_id FROM added r
+  JOIN every_capture c ON c.url_hash = r.url_hash AND c.source_url = r.value
+  WHERE r.match = 'url' AND c.document_id IS NOT NULL
+  UNION
+  SELECT c.document_id FROM added r
+  JOIN every_capture c ON c.source = r.source AND c.item_key = r.value
+  WHERE r.match = 'item' AND c.document_id IS NOT NULL
+),
+found AS MATERIALIZED (
+  SELECT d.id, d.status FROM documents d JOIN touched t ON t.id = d.id
+  WHERE d.visibility = 'public'
+    AND NOT (
+      d.status = 'uploaded' AND NOT ${contentRemoved}
+      AND EXISTS (
+        SELECT FROM every_capture c
+        WHERE c.document_id = d.id AND c.publishable AND c.outcome IN ('stored', 'duplicate')
+          AND NOT ${covered("c")}
+      )
+    )
+    AND (
+      ${contentRemoved}
+      OR (
+        EXISTS (SELECT FROM every_capture s WHERE s.document_id = d.id AND s.outcome = 'stored')
+        AND EXISTS (SELECT FROM every_capture c WHERE c.document_id = d.id AND ${covered("c")})
+      )
+    )
 )
-SELECT (SELECT count(*) FROM shared)::int AS count,
-       COALESCE((SELECT string_agg(key, E'\\n' ORDER BY key) FROM (
-         SELECT key FROM shared ORDER BY key LIMIT ${SAMPLE}
+SELECT (SELECT count(*) FROM found WHERE status = 'uploaded')::int AS uploaded,
+       (SELECT count(*) FROM found WHERE status <> 'uploaded')::int AS other,
+       COALESCE((SELECT string_agg(status || ' ' || id, E'\\n' ORDER BY status DESC, id) FROM (
+         SELECT status, id FROM found ORDER BY status DESC, id LIMIT ${SAMPLE}
        ) s), '') AS sample
 `;
+};
 
 const lines = (joined: string) => (joined === "" ? [] : joined.split("\n"));
 
@@ -382,7 +573,6 @@ function tally(result: BackfillResult, row: LegacyRow, mapping: LegacyMapping) {
 async function writeBatch(
   sql: SQL,
   apply: boolean,
-  range: { after: string; last: string },
   mappings: LegacyMapping[],
   result: BackfillResult,
 ) {
@@ -402,14 +592,14 @@ async function writeBatch(
     if (!apply) await tx`SET TRANSACTION READ ONLY`;
     const [written] = rows(
       "write captures",
-      { inserted: integer, replaced: integer, merged: anything },
+      { inserted: integer, replaced: integer, yielded: integer, merged: anything },
       await tx.unsafe(writeCaptures(tables), [JSON.stringify(planned)]),
     );
     if (!written) throw new Error("Writing captures returned no row");
     result.inserted += written.inserted;
     result.replaced += written.replaced;
+    result.yielded += written.yielded;
     for (const [outcome, n] of countsOf(written.merged)) bump(result.merged, outcome, n);
-    await tx.unsafe(writeRemovals(tables), [range.after, range.last]);
     if (!apply) return;
     if (quarantine.length > 0) {
       await tx.unsafe(WRITE_QUARANTINE_REASONS, [JSON.stringify(quarantine)]);
@@ -418,17 +608,27 @@ async function writeBatch(
   });
 }
 
-async function compareSets(sql: SQL, tables: Tables): Promise<SetComparison[]> {
+async function compareSets(
+  sql: SQL,
+  tables: Tables,
+  removalsBefore: string,
+): Promise<SetComparison[]> {
+  const before = `${LEGACY_CAPTURES}\nUNION ALL${commonCrawlCaptures(REAL.captures, true)}`;
+  const after = commonCrawlCaptures(tables.captures, false);
+  const sets = [
+    ...CAPTURE_SETS.map(({ name, of }) => ({ name, old: of(before), new: of(after) })),
+    ...removedSets(tables, removalsBefore),
+  ];
   const comparisons: SetComparison[] = [];
-  for (const { name, legacy, captures } of SET_COMPARISONS) {
+  for (const set of sets) {
     const [row] = rows(
-      `compare ${name}`,
+      `compare ${set.name}`,
       COMPARISON,
-      await sql.unsafe(compare(legacy, captures(tables))),
+      await sql.unsafe(compare(set.old, set.new)),
     );
-    if (!row) throw new Error(`Comparing ${name} returned no row`);
+    if (!row) throw new Error(`Comparing ${set.name} returned no row`);
     comparisons.push({
-      name,
+      name: set.name,
       old: row.old,
       new: row.new,
       onlyOld: row.only_old,
@@ -446,10 +646,30 @@ async function sampled(sql: SQL, query: string, name: string) {
   return { count: row.count, sample: lines(row.sample) };
 }
 
+async function publicCounts(sql: SQL): Promise<PublicCounts> {
+  const [row] = rows(
+    "public documents",
+    { uploaded: integer, other: integer },
+    await sql.unsafe(PUBLIC),
+  );
+  if (!row) throw new Error("Counting public documents returned no row");
+  return row;
+}
+
+async function fingerprint(sql: SQL, removalsBefore: string): Promise<Fingerprint[]> {
+  return rows(
+    "corpus run's rows",
+    { part: text, rows: integer, hash: text },
+    await sql.unsafe(runnerState(removalsBefore)),
+  );
+}
+
 function emptyResult(): BackfillResult {
   return {
+    scanned: 0,
     rows: 0,
     lastId: null,
+    sources: [],
     classes: new Map(),
     crosstab: new Map(),
     conflicts: new Map(),
@@ -458,67 +678,140 @@ function emptyResult(): BackfillResult {
     unexpected: { count: 0, sample: [] },
     inserted: 0,
     replaced: 0,
+    yielded: 0,
     merged: new Map(),
+    removals: 0,
     quarantineReasons: 0,
     canonicalIds: 0,
     comparisons: [],
     unlinkedDocuments: { count: 0, sample: [] },
     sharedKeys: { count: 0, sample: [] },
+    publicBefore: { uploaded: 0, other: 0 },
+    publicAfter: { uploaded: 0, other: 0 },
+    madePrivate: { uploaded: 0, other: 0, sample: [] },
+    runnerBefore: [],
+    runnerAfter: [],
   };
 }
 
 async function shadowTables(sql: SQL) {
-  await sql.unsafe(`CREATE TEMP TABLE captures (LIKE ${REAL.captures} INCLUDING ALL)`);
-  await sql.unsafe(`CREATE TEMP TABLE removals (LIKE ${REAL.removals} INCLUDING ALL)`);
+  for (const [shadow, real, columns, where] of [
+    [SHADOW.captures, REAL.captures, CAPTURE_COLUMNS, `WHERE ${COMMON_CRAWL}`],
+    [SHADOW.removals, REAL.removals, REMOVAL_COLUMNS, ""],
+  ] as const) {
+    const name = shadow.replace("pg_temp.", "");
+    await sql.unsafe(`CREATE TEMP TABLE ${name} (LIKE ${real} INCLUDING ALL)`);
+    await sql.unsafe(
+      `INSERT INTO ${shadow} (${columns}) OVERRIDING SYSTEM VALUE
+       SELECT ${columns} FROM ${real} ${where}`,
+    );
+    const [last] = rows(
+      `last ${real} id`,
+      { id: text },
+      await sql.unsafe(`SELECT (COALESCE(max(id), 0) + 1)::text AS id FROM ${real}`),
+    );
+    await sql.unsafe(`ALTER TABLE ${shadow} ALTER COLUMN id RESTART WITH ${last?.id ?? "1"}`);
+  }
+}
+
+async function refuseAmbiguous(sql: SQL) {
+  const ambiguous = await sampled(sql, AMBIGUOUS, "ambiguous documents");
+  if (ambiguous.count === 0) return;
+  throw new Error(
+    `${ambiguous.count} documents are neither the legacy scraper's nor corpus run's, ` +
+      `so the backfill cannot tell whether to map them:\n  ${ambiguous.sample.join("\n  ")}`,
+  );
 }
 
 export async function backfillCaptures(
   sql: SQL,
   { apply, batchSize, after = "", log }: BackfillOptions,
 ): Promise<BackfillResult> {
-  const [other] = rows(
-    "documents of other sources",
-    { id: text, crawl_id: text },
-    await sql`SELECT id, crawl_id FROM documents WHERE crawl_id LIKE '%/%' LIMIT 1`,
-  );
-  if (other) {
-    throw new Error(
-      `documents ${other.id} came from ${other.crawl_id}, not a Common Crawl crawl: ` +
-        "the backfill reads documents only from before corpus run stored any file",
-    );
-  }
-  if (!apply) await shadowTables(sql);
+  await refuseAmbiguous(sql);
   const result = emptyResult();
+  const [last] = rows(
+    "last removal",
+    { id: text },
+    await sql`SELECT COALESCE(max(id), 0)::text AS id FROM removals`,
+  );
+  const removalsBefore = last?.id ?? "0";
+  if (!/^\d+$/.test(removalsBefore)) {
+    throw new Error(`removals id ${removalsBefore} is not a number`);
+  }
+  await sql.begin(async (tx) => {
+    await tx`SET TRANSACTION READ ONLY`;
+    result.sources = rows(
+      "documents by source",
+      { origin: text, documents: integer, public: integer },
+      await tx.unsafe(SOURCES),
+    );
+    result.publicBefore = await publicCounts(tx);
+    result.runnerBefore = await fingerprint(tx, removalsBefore);
+  });
+  if (!apply) await shadowTables(sql);
   let cursor = after;
   for (let batch = 1; ; batch++) {
-    const legacy = rows(
-      "legacy documents",
-      LEGACY_ROW,
-      await sql`
-        SELECT id, status, error_message, is_valid_docx FROM documents
-        WHERE id > ${cursor} ORDER BY id LIMIT ${batchSize}
-      `,
+    const read = rows(
+      "documents",
+      { ...LEGACY_ROW, legacy: boolean },
+      await sql.unsafe(
+        `SELECT d.id, d.status, d.error_message, d.is_valid_docx, ${LEGACY} AS legacy
+         FROM documents d WHERE d.id > $1 ORDER BY d.id LIMIT $2`,
+        [cursor, batchSize],
+      ),
     );
-    const last = legacy.at(-1);
-    if (!last) break;
+    const lastRow = read.at(-1);
+    if (!lastRow) break;
+    const legacy = read.filter((row) => row.legacy);
     const states = await namedStates(sql, legacy);
     const mappings = legacy.map((row) => {
       const mapping = mapLegacyRow(row, (id) => states.get(id) ?? "missing");
       tally(result, row, mapping);
       return mapping;
     });
-    await writeBatch(sql, apply, { after: cursor, last: last.id }, mappings, result);
+    await writeBatch(sql, apply, mappings, result);
+    result.scanned += read.length;
     result.rows += legacy.length;
-    result.lastId = last.id;
-    cursor = last.id;
-    if (batch % PROGRESS_EVERY === 0) log(`  ${result.rows} documents read, up to id ${cursor}`);
+    result.lastId = lastRow.id;
+    cursor = lastRow.id;
+    if (batch % PROGRESS_EVERY === 0) log(`  ${result.scanned} documents read, up to id ${cursor}`);
   }
   const tables = apply ? REAL : SHADOW;
+  await sql.begin(async (tx) => {
+    if (!apply) await tx`SET TRANSACTION READ ONLY`;
+    const written: unknown = await tx.unsafe(writeRemovals(tables));
+    if (
+      typeof written !== "object" ||
+      written === null ||
+      !("count" in written) ||
+      typeof written.count !== "number"
+    ) {
+      throw new Error("Writing removals did not report a row count");
+    }
+    result.removals = written.count;
+  });
+  if (!apply) await sql.unsafe(`ANALYZE ${SHADOW.captures}, ${SHADOW.removals}`);
   return sql.begin(async (tx) => {
     await tx`SET TRANSACTION READ ONLY`;
-    result.comparisons = await compareSets(tx, tables);
+    result.comparisons = await compareSets(tx, tables, removalsBefore);
     result.unlinkedDocuments = await sampled(tx, unlinkedDocuments(tables), "unlinked documents");
     result.sharedKeys = await sampled(tx, sharedKeys(tables), "crawl and URL pairs with files");
+    if (apply) {
+      result.publicAfter = await publicCounts(tx);
+    } else {
+      const [predicted] = rows(
+        "documents made private",
+        MADE_PRIVATE,
+        await tx.unsafe(madePrivate(tables, removalsBefore)),
+      );
+      if (!predicted) throw new Error("Predicting the documents made private returned no row");
+      result.madePrivate = { ...predicted, sample: lines(predicted.sample) };
+      result.publicAfter = {
+        uploaded: result.publicBefore.uploaded - predicted.uploaded,
+        other: result.publicBefore.other - predicted.other,
+      };
+    }
+    result.runnerAfter = await fingerprint(tx, removalsBefore);
     return result;
   });
 }
@@ -527,7 +820,16 @@ const pad = (value: string | number, width: number) => String(value).padEnd(widt
 const sorted = (counts: Map<string, number>) =>
   [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 
+function changedParts(result: BackfillResult): string[] {
+  const before = new Map(result.runnerBefore.map((f) => [f.part, f]));
+  return result.runnerAfter.flatMap((after) => {
+    const was = before.get(after.part);
+    return was?.rows === after.rows && was.hash === after.hash ? [] : [after.part];
+  });
+}
+
 export function mismatches(result: BackfillResult): string[] {
+  const { publicBefore, publicAfter } = result;
   return [
     ...result.comparisons.flatMap((c) =>
       c.onlyOld + c.onlyNew > 0
@@ -537,6 +839,12 @@ export function mismatches(result: BackfillResult): string[] {
     ...(result.unlinkedDocuments.count > 0
       ? [`${result.unlinkedDocuments.count} documents with a file have no capture`]
       : []),
+    ...(publicBefore.uploaded === publicAfter.uploaded
+      ? []
+      : [
+          `public uploaded documents: ${publicBefore.uploaded} before, ${publicAfter.uploaded} after`,
+        ]),
+    ...changedParts(result).map((part) => `${part} changed`),
   ];
 }
 
@@ -545,7 +853,15 @@ export function reportLines(result: BackfillResult, apply: boolean): string[] {
   const section = (title: string) => out.push("", title);
   const samples = (items: string[]) => out.push(...items.map((s) => `      ${s}`));
 
-  section(`Documents read: ${result.rows}${result.lastId ? `, up to id ${result.lastId}` : ""}`);
+  section("Documents by source: all, then public and uploaded");
+  for (const { origin, documents, public: published } of result.sources) {
+    out.push(`  ${pad(documents, 9)} ${pad(published, 9)} ${origin}`);
+  }
+
+  section(
+    `Legacy scraper documents read: ${result.rows} of ${result.scanned}` +
+      `${result.lastId ? `, up to id ${result.lastId}` : ""}`,
+  );
   for (const [rowClass, n] of sorted(result.classes)) out.push(`  ${pad(n, 9)} ${rowClass}`);
   if (result.unexpected.count > 0) {
     out.push(
@@ -585,8 +901,10 @@ export function reportLines(result: BackfillResult, apply: boolean): string[] {
       : "Collapsed into another row's capture",
   );
   for (const [outcome, n] of sorted(result.merged)) out.push(`  ${pad(n, 9)} ${outcome}`);
+  out.push(`  ${result.yielded} left to corpus run's capture of the same item and document`);
   out.push(`  ${result.replaced} captures replaced by a later row of higher rank`);
   out.push(`  ${result.inserted} captures ${apply ? "written" : "planned"}`);
+  out.push(`  ${result.removals} removals ${apply ? "written" : "planned"}`);
   out.push(`  ${result.sharedKeys.count} crawl and URL pairs stored more than one file`);
   samples(result.sharedKeys.sample);
 
@@ -612,5 +930,26 @@ export function reportLines(result: BackfillResult, apply: boolean): string[] {
   }
   out.push(`  documents with a file but no capture: ${result.unlinkedDocuments.count}`);
   samples(result.unlinkedDocuments.sample);
+
+  const { publicBefore, publicAfter } = result;
+  out.push(
+    `  ${pad("public uploaded documents", 46)} ${pad(publicBefore.uploaded, 9)} ` +
+      `${pad(publicAfter.uploaded, 9)} ` +
+      (publicBefore.uploaded === publicAfter.uploaded ? "equal" : "DIFFERENT"),
+  );
+  out.push(
+    `  ${pad("public documents of other statuses", 46)} ${pad(publicBefore.other, 9)} ` +
+      `${pad(publicAfter.other, 9)} ` +
+      (publicBefore.other === publicAfter.other ? "equal" : "made private by removals"),
+  );
+  samples(result.madePrivate.sample);
+  const changed = new Set(changedParts(result));
+  const was = new Map(result.runnerBefore.map((f) => [f.part, f.rows]));
+  for (const { part, rows: n } of result.runnerAfter) {
+    out.push(
+      `  ${pad(part, 46)} ${pad(was.get(part) ?? 0, 9)} ${pad(n, 9)} ` +
+        (changed.has(part) ? "CHANGED" : "equal"),
+    );
+  }
   return out;
 }

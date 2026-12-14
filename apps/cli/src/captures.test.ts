@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
+import { postgresCaptureStore } from "@docx-corpus/scraper";
 import { createDb } from "@docx-corpus/shared";
 import { rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { backfillCaptures, SET_COMPARISONS } from "./commands/capture-backfill";
+import { backfillCaptures, CAPTURE_SETS, LEGACY_CAPTURES } from "./commands/capture-backfill";
 import { runCaptures } from "./commands/captures";
 import { runWithPsql } from "./commands/db";
 
@@ -15,6 +16,7 @@ const REPORT_RECORDING = new URL("expect/captures-dry-run.txt", import.meta.url)
 
 const h = (n: number) => n.toString(16).padStart(64, "0");
 const u = (n: number) => `https://u${n}.example/file.docx`;
+const md5 = (value: string) => new Bun.CryptoHasher("md5").update(value).digest("hex");
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
 
 const FILE_A = h(1);
@@ -25,6 +27,20 @@ const NOT_UPLOADED = h(5);
 const LEGACY_INVALID = h(6);
 const RETIRED = h(7);
 const REMOVED = h(8);
+const ZENODO_PUBLIC = h(50);
+const ZENODO_PRIVATE = h(51);
+const DATAVERSE_REMOVED = h(52);
+const CC_RUNNER = h(53);
+const RUNNER_REMOVED_AT = at(300);
+const cdx = (n: number) => ({
+  v: 1,
+  filename: `crawl-data/w${n}.warc.gz`,
+  offset: n,
+  length: 100,
+  digest: "A".repeat(32),
+  mime: "application/zip",
+  status: "200",
+});
 
 interface Fixture {
   id: string;
@@ -251,6 +267,18 @@ const BACK_TO_021 = `
   DROP TABLE failure_reasons;
 `;
 
+const RUNNER_STATE = `
+  SELECT 'document ' || row_to_json(d)::text COLLATE "C" AS line FROM documents d
+  WHERE d.crawl_id LIKE '%/%' OR d.id = '${CC_RUNNER}'
+  UNION ALL
+  SELECT 'capture ' || row_to_json(c)::text FROM captures c WHERE c.locator IS NOT NULL
+  UNION ALL
+  SELECT 'removal ' || row_to_json(r)::text FROM removals r WHERE r.reason LIKE 'Runner %'
+  UNION ALL
+  SELECT 'collection ' || row_to_json(s)::text FROM source_collections s
+  ORDER BY line
+`;
+
 const DUMP = `
   SELECT 'capture ' || array_to_string(ARRAY[source, collection, source_url, outcome,
          failure_reason, document_id, sha256, error_detail, attempts::text,
@@ -284,6 +312,15 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       databaseUrl: () => legacyUrl,
       log: (line) => output.push(line),
     });
+  const runnerState = async () =>
+    rows("runner state", { line: text }, await db.unsafe(RUNNER_STATE))
+      .map((r) => r.line)
+      .join("\n");
+  let runnerRemovals = "0";
+  const deleteBackfilled = async () => {
+    await db`DELETE FROM captures WHERE locator IS NULL`;
+    await db`DELETE FROM removals WHERE id > ${runnerRemovals}`;
+  };
   const dump = async () =>
     rows("dump", { line: text }, await db.unsafe(DUMP))
       .map((r) => r.line)
@@ -326,6 +363,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       "023_failure_reasons.sql",
       "024_captures.sql",
       "025_source_captures.sql",
+      "026_document_visibility.sql",
     ]) {
       await runWithPsql(legacyUrl, join(repoDb, "migrations", file));
     }
@@ -340,11 +378,11 @@ describe.skipIf(!url)("corpus captures backfill", () => {
   test("the legacy sets it compares are the ones the scraper loads", async () => {
     const client = await createDb(legacyUrl);
     const legacy = async (index: number) => {
-      const comparison = SET_COMPARISONS[index];
-      if (!comparison) throw new Error(`no comparison ${index}`);
+      const set = CAPTURE_SETS[index];
+      if (!set) throw new Error(`no set ${index}`);
       const found = await db<
         { k: string }[]
-      >`SELECT DISTINCT k FROM (${db.unsafe(comparison.legacy)}) s`;
+      >`SELECT DISTINCT k FROM (${db.unsafe(set.of(LEGACY_CAPTURES))}) s`;
       return new Set(found.map((r) => r.k));
     };
     try {
@@ -361,16 +399,104 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     }
   });
 
+  test("corpus run writes rows, captures, removals and collections of its own", async () => {
+    const store = postgresCaptureStore(legacyUrl, { max: 1 });
+    const client = await createDb(legacyUrl);
+    const write = (
+      source: "zenodo" | "dataverse" | "commoncrawl",
+      collection: string,
+      itemKey: string,
+      sourceUrl: string,
+      fields: { outcome: "stored" | "duplicate" | "failed"; documentId?: string },
+      publishable = true,
+    ) =>
+      store.recordCaptures([
+        {
+          source,
+          collection,
+          itemKey,
+          sourceUrl,
+          publishable,
+          locator: source === "commoncrawl" ? cdx(itemKey.length) : { v: 1, record: itemKey },
+          ...fields,
+          ...(fields.outcome === "failed" ? { failureReason: "warc_forbidden" } : {}),
+          ...(fields.documentId === undefined ? {} : { sha256: fields.documentId, sizeBytes: 10 }),
+        },
+      ]);
+    const stored = async (
+      source: "zenodo" | "dataverse" | "commoncrawl",
+      collection: string,
+      id: string,
+      sourceUrl: string,
+      publishable = true,
+    ) => {
+      expect(await store.insertDocument({ id, source, collection, sourceUrl, sizeBytes: 10 })).toBe(
+        true,
+      );
+      await write(
+        source,
+        collection,
+        sourceUrl,
+        sourceUrl,
+        { outcome: "stored", documentId: id },
+        publishable,
+      );
+    };
+    try {
+      await stored("zenodo", "records", ZENODO_PUBLIC, "https://zenodo.example/1");
+      await stored("zenodo", "records", ZENODO_PRIVATE, "https://zenodo.example/2", false);
+      await write("zenodo", "records", "z3", "https://zenodo.example/3", { outcome: "failed" });
+      await stored("dataverse", "dv", DATAVERSE_REMOVED, "https://dataverse.example/1");
+      await stored("commoncrawl", "C4", CC_RUNNER, u(60));
+      await write("commoncrawl", "C2", md5(u(8)), u(8), {
+        outcome: "duplicate",
+        documentId: FILE_A,
+      });
+      await write("commoncrawl", "C1", md5(u(61)), u(61), { outcome: "failed" });
+      await store.saveCursor("zenodo", "records", 1, "page-2");
+      await store.completeCollection("dataverse", "dv", 1);
+      await client.markRemoved([DATAVERSE_REMOVED], "Runner takedown", {
+        urls: ["https://dataverse.example/1", u(16)],
+        items: [{ source: "dataverse", itemKey: "https://dataverse.example/1" }],
+        content: [DATAVERSE_REMOVED],
+      });
+    } finally {
+      await client.close();
+      await store.close();
+    }
+    await db`UPDATE removals SET removed_at = ${RUNNER_REMOVED_AT}`;
+    await db`UPDATE documents SET removed_at = ${RUNNER_REMOVED_AT} WHERE id = ${DATAVERSE_REMOVED}`;
+    const [last] = rows(
+      "last removal",
+      { id: text },
+      await db`SELECT max(id)::text AS id FROM removals`,
+    );
+    runnerRemovals = last?.id ?? "0";
+    const visibility = await db<{ id: string; visibility: string }[]>`
+      SELECT id, visibility FROM documents WHERE crawl_id LIKE '%/%' OR id = ${CC_RUNNER} ORDER BY id
+    `;
+    expect(visibility).toEqual([
+      { id: ZENODO_PUBLIC, visibility: "public" },
+      { id: ZENODO_PRIVATE, visibility: "private" },
+      { id: DATAVERSE_REMOVED, visibility: "private" },
+      { id: CC_RUNNER, visibility: "public" },
+    ]);
+  });
+
   test("a dry run reports every set equal and writes nothing", async () => {
+    const runner = await runnerState();
     output = [];
     await backfill(["--dry-run", "--batch-size", "4"]);
     const report = `${output.join("\n")}\n`;
     if (process.env.UPDATE_EXPECT === "1") await Bun.write(REPORT_RECORDING, report);
     else expect(report).toBe(await Bun.file(REPORT_RECORDING).text());
-    expect(await dump()).toBe("");
+    expect(await db`SELECT FROM captures WHERE locator IS NULL`).toHaveLength(0);
+    expect(await db`SELECT FROM removals WHERE id > ${runnerRemovals}`).toHaveLength(0);
+    expect(await runnerState()).toBe(runner);
   });
 
   test("--apply records every row, keeps both files of one crawl and URL, and matches the dry run", async () => {
+    const runner = await runnerState();
     output = [];
     await backfill(["--apply", "--batch-size", "2"]);
     const recorded = await dump();
@@ -388,36 +514,39 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     `;
     expect(byCrawl.map((r) => r.document_id)).toEqual([FILE_B, FILE_B2]);
     expect(
-      await db`SELECT FROM captures WHERE source <> 'commoncrawl' OR item_key <> md5(source_url)`,
+      await db`SELECT FROM captures
+               WHERE locator IS NULL AND (source <> 'commoncrawl' OR item_key <> md5(source_url))`,
     ).toHaveLength(0);
     expect(output).toContain("  1 crawl and URL pairs stored more than one file");
+    expect(output).toContain("  1 left to corpus run's capture of the same item and document");
+    expect(await runnerState()).toBe(runner);
 
-    await db`DELETE FROM captures`;
-    await db`DELETE FROM removals`;
+    await deleteBackfilled();
     output = [];
     await backfill(["--apply"]);
     expect(await dump()).toBe(recorded);
+    expect(await runnerState()).toBe(runner);
   });
 
   test("records a removed file by its id and by the bytes served in its place", async () => {
     const before = await dump();
     await db`UPDATE documents SET served_sha256 = ${h(9)} WHERE id = ${REMOVED}`;
     try {
-      await db`DELETE FROM removals`;
+      await deleteBackfilled();
       const result = await backfillCaptures(db, { apply: true, batchSize: 100, log: () => {} });
       expect(result.comparisons.find((c) => c.name === "removed content")).toMatchObject({
-        old: 2,
-        new: 2,
+        old: 3,
+        new: 3,
         onlyOld: 0,
         onlyNew: 0,
       });
       const content = await db<{ value: string }[]>`
         SELECT value FROM removals WHERE match = 'content' ORDER BY value
       `;
-      expect(content.map((r) => r.value)).toEqual([REMOVED, h(9)]);
+      expect(content.map((r) => r.value)).toEqual([REMOVED, h(9), DATAVERSE_REMOVED]);
     } finally {
       await db`UPDATE documents SET served_sha256 = ${REMOVED} WHERE id = ${REMOVED}`;
-      await db`DELETE FROM removals`;
+      await deleteBackfilled();
       await backfill(["--apply"]);
     }
     expect(await dump()).toBe(before);
@@ -425,6 +554,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
 
   test("a second --apply writes nothing", async () => {
     const before = await dump();
+    const runner = await runnerState();
     const result = await backfillCaptures(db, {
       apply: true,
       batchSize: 3,
@@ -442,12 +572,13 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       "Not written: already recorded, or collapsed into another row's capture",
     );
     expect(output).toContain("  0 captures written");
+    expect(output).toContain("  0 removals written");
+    expect(await runnerState()).toBe(runner);
   });
 
   test("an --apply stopped partway and resumed with --after writes what one run writes", async () => {
     const recorded = await dump();
-    await db`DELETE FROM captures`;
-    await db`DELETE FROM removals`;
+    await deleteBackfilled();
     const stop = new Error("stopped");
     let cursor = "";
     await expect(
@@ -506,15 +637,55 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     await db`DELETE FROM documents WHERE id = 'odd-1'`;
   });
 
-  test("refuses to run once corpus run has stored a file from another source", async () => {
+  test("stops before writing, naming them, at rows neither the legacy scraper's nor corpus run's", async () => {
+    const before = await dump();
     await db`
-      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
-      VALUES (${h(70)}, 'https://zenodo.example/1', 'zenodo/records', 'uploaded', ${h(70)})
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, visibility)
+      VALUES (${h(70)}, ${u(70)}, 'C1', 'uploaded', ${h(70)}, 'private'),
+             ('dup-70', ${u(71)}, 'zenodo/records', 'duplicate', NULL, 'public'),
+             ('failed-70', ${u(72)}, 'not a crawl', 'failed', NULL, 'public')
     `;
     try {
-      await expect(backfill([])).rejects.toThrow("came from zenodo/records");
+      await expect(backfill(["--apply"])).rejects.toThrow(
+        "3 documents are neither the legacy scraper's nor corpus run's, " +
+          "so the backfill cannot tell whether to map them:\n" +
+          `  ${h(70)}: an uploaded private file in crawl C1 that no corpus run capture stored\n` +
+          "  dup-70: a zenodo/records row whose id is not a SHA-256\n" +
+          "  failed-70: crawl_id 'not a crawl' is neither a Common Crawl crawl " +
+          "nor a corpus run source and collection",
+      );
+      expect(await dump()).toBe(before);
     } finally {
-      await db`DELETE FROM documents WHERE id = ${h(70)}`;
+      await db`DELETE FROM documents WHERE id IN (${h(70)}, 'dup-70', 'failed-70')`;
+    }
+  });
+
+  test("a dry run fails when a removal already recorded would make a public document private", async () => {
+    await db`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+      VALUES (${h(73)}, ${u(73)}, 'C1', 'uploaded', ${h(73)})
+    `;
+    await db`INSERT INTO removals (match, value, reason) VALUES ('url', ${u(73)}, 'Runner takedown')`;
+    try {
+      output = [];
+      await expect(backfill([])).rejects.toThrow(
+        "captures do not reproduce documents:\n  public uploaded documents: ",
+      );
+      expect(output).toContain(`      uploaded ${h(73)}`);
+      expect(await db`SELECT FROM captures WHERE document_id = ${h(73)}`).toHaveLength(0);
+
+      await expect(backfill(["--apply"])).rejects.toThrow("public uploaded documents: ");
+      const [flipped] = await db<{ visibility: string }[]>`
+        SELECT visibility FROM documents WHERE id = ${h(73)}
+      `;
+      expect(flipped?.visibility).toBe("private");
+      output = [];
+      await backfill(["--apply"]);
+      expect(output).toContain("  0 captures written");
+    } finally {
+      await db`DELETE FROM captures WHERE document_id = ${h(73)}`;
+      await db`DELETE FROM removals WHERE value = ${u(73)}`;
+      await db`DELETE FROM documents WHERE id = ${h(73)}`;
     }
   });
 

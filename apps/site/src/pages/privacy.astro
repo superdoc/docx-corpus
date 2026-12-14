@@ -43,7 +43,7 @@ const help = 'mailto:help@docxcorp.us';
           <p>Without a key, you can download 100 Word files a day, and previews on Browse count too unless you're signed in with a key. To count them, the download server hashes your IP address with a secret that changes every UTC day and stores only the hash and a count. For an IPv6 address, it hashes only the first 64 bits, the network rather than the device.</p>
           <p>It also records whether the request came from a browser, curl or wget, Python, Node or another client. It doesn't store the full user agent.</p>
           <p>Shortly after each UTC day ends, the hashes are deleted. Only daily totals remain: downloads, distinct clients, how many clients went over set thresholds and downloads by kind of client.</p>
-          <p>Downloads with a key, with a signed manifest link or from a preview while you're signed in with a key, are counted per key and don't use your IP address.</p>
+          <p>Downloads with a key, with a signed manifest link or from a preview while you're signed in with a key, are counted per key and don't use your IP address. If Browse can't get or use a signed link for a preview within five seconds, or a network error stops it, the preview and its Download button fall back to the plain link, which counts against your IP address like any download without a key.</p>
         </div>
       </section>
 

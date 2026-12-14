@@ -247,6 +247,30 @@ describe("the PMC source", () => {
     expect([...(await loadRemovals(index)).entries()]).toEqual([["PMC100.1", DATE]]);
   });
 
+  test("is not ready, and removes nothing, when a new inventory looks partial", async () => {
+    const index = memoryIndex();
+    const first = await setup({
+      index,
+      now: Date.parse("2026-12-06T12:00:00Z"),
+      server: { inventories: { [OLD]: EARLIER } },
+    });
+    await prepared(first);
+    const partial = LATEST.slice(0, 10);
+    const second = await setup({
+      index,
+      server: { inventories: { [OLD]: EARLIER, [DATE]: partial } },
+    });
+    expect(await second.adapter.prepare?.("oa", second.ctx)).toEqual({
+      ready: false,
+      reason:
+        `the ${DATE} inventory lists 10 article versions, under 90% of the 12 in ${OLD}, ` +
+        "so it looks partial",
+    });
+    expect(index.files.has(`${DATE}/manifest.json`)).toBe(false);
+    expect(index.files.has(removedName(DATE))).toBe(false);
+    expect(await loadRemovals(index)).toEqual(new Map());
+  });
+
   test("lets the runner record files of removed article versions as removed", async () => {
     const run = await prepared();
     const store = memoryCaptureStore();

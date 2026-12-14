@@ -10,6 +10,7 @@ import type { ObjectFetchOptions } from "../../fetchers/object";
 import type { SourceContext } from "../types";
 import {
   INVENTORY_DATE,
+  InventoryError,
   type InventoryFile,
   inventoryTime,
   latestInventory,
@@ -25,6 +26,7 @@ import {
 export const INDEX_PREFIX = "pmc-index/v1/";
 export const HEAD = "head.json";
 const DAY_MS = 24 * 60 * 60_000;
+export const MIN_SHARE = 0.9;
 const LINE = /^PMC([1-9]\d{0,8})((?: [1-9]\d{0,4})+)$/;
 
 export interface PmcIndex {
@@ -281,6 +283,13 @@ export async function prepareSnapshot(
     unreadable += readRows(await readInventoryFile(file, ctx, fetch), list);
   }
   const keys = list.sorted();
+  const previous = current !== null && current.inventory_date < date ? current : null;
+  if (previous !== null && keys.length < previous.versions * MIN_SHARE) {
+    throw new InventoryError(
+      `the ${date} inventory lists ${keys.length} article versions, under ${MIN_SHARE * 100}% ` +
+        `of the ${previous.versions} in ${previous.inventory_date}, so it looks partial`,
+    );
+  }
   let shards = 0;
   let articles = 0;
   let batch: ArticleVersions[] = [];
@@ -297,7 +306,6 @@ export async function prepareSnapshot(
     if (batch.length >= shardSize) await flush();
   }
   await flush();
-  const previous = current !== null && current.inventory_date < date ? current : null;
   const removed = previous === null ? [] : removedVersions(await versionsOf(index, previous), keys);
   await index.write(removedName(date), encodeRemoved(removed));
   const snapshot: Snapshot = {

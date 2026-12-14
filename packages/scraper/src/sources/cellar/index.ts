@@ -18,6 +18,7 @@ import { selectPage, type SparqlOptions } from "./sparql";
 export type { CellarLocator } from "./catalog";
 
 export const HOST = "publications.europa.eu";
+export const SPARQL_TIMEOUT_MS = 10 * 60_000;
 
 export interface CellarOptions {
   now?: () => Date;
@@ -43,7 +44,7 @@ export function cellarAdapter({
   fetch: fetchOptions = {},
 }: CellarOptions = {}): SourceAdapter<CellarLocator> {
   const sparqlOptions: SparqlOptions = {
-    timeoutMs: 90_000,
+    timeoutMs: SPARQL_TIMEOUT_MS,
     attempts: 6,
     minLimit: 25,
     sleep: realSleep,

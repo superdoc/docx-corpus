@@ -14,7 +14,7 @@ import {
   fixtureRows,
   missingItemBody,
 } from "./fake-cellar";
-import { type CellarOptions, cellarAdapter, HOST } from "./index";
+import { type CellarOptions, cellarAdapter, HOST, SPARQL_TIMEOUT_MS } from "./index";
 import { recordingStorage } from "../../test-storage";
 
 const NOW = new Date("2023-07-15T12:00:00Z");
@@ -91,6 +91,10 @@ describe("the Cellar source", () => {
     expect(findSource("cellar")?.status).toBe("ready");
     expect(cellarAdapter().pacing).toEqual({ [HOST]: { rps: 1 } });
     expect(cellarAdapter().limits?.maxDownloadBytes).toBe(100 * 1024 * 1024);
+  });
+
+  test("gives a catalogue query the minutes the endpoint takes to scan a partition", () => {
+    expect(SPARQL_TIMEOUT_MS).toBeGreaterThanOrEqual(5 * 60_000);
   });
 
   test("pages through every partition in item order, with a cursor after each page", async () => {

@@ -64,12 +64,16 @@ describe("the in-memory capture store", () => {
       write("failed", { collection: "2025-12", failureReason: "invalid_not_zip" }),
       write("failed", { collection: "2025-11" }),
       write("skipped", { collection: "2025-10", itemKey: "other" }),
+      write("interrupted", { collection: "2025-09", itemKey: "other" }),
+      write("skipped", { collection: "2025-08", itemKey: "other" }),
     ]);
     expect([...store.captures.values()].map((c) => [c.collection, c.outcome, c.attempts])).toEqual([
       ["2026-01", "stored", 3],
       ["2025-12", "failed", 1],
       ["2025-11", "failed", 1],
       ["2025-10", "skipped", 0],
+      ["2025-09", "interrupted", 1],
+      ["2025-08", "skipped", 0],
     ]);
     const prior = await store.priorCaptures("pmc", "2026-01", ["k", "other", "none"]);
     expect(Object.fromEntries(prior.here)).toEqual({
@@ -77,7 +81,7 @@ describe("the in-memory capture store", () => {
     });
     expect(Object.fromEntries(prior.elsewhere)).toEqual({
       k: { outcome: "failed", retryable: false },
-      other: { outcome: "skipped", retryable: false },
+      other: { outcome: "interrupted", retryable: true },
     });
     expect((await store.priorCaptures("zenodo", "2026-01", ["k"])).here.size).toBe(0);
   });

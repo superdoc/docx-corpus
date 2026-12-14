@@ -20,7 +20,61 @@ const items: FakeItem[] = [
 describe("the source contract", () => {
   describeSourceContract(fakeSource({ collections: { "2026-01": items } }).entry, () => ({
     context: context(),
+    fetchSample: items.length,
   }));
+
+  test("is not met by a source that lists no collections", async () => {
+    const { entry } = fakeSource({ collections: {} });
+    expect(await checkSourceContract(entry, { context: context() })).toEqual([
+      "collections() listed no collection",
+    ]);
+  });
+
+  test("is not met by a spaced collection, an empty item key, a stray candidate or an unknown failure code", async () => {
+    const { adapter } = fakeSource({
+      collections: {
+        "c 1": [
+          { itemKey: "", fails: "warc_network" },
+          { itemKey: "b", fails: "warc_network" },
+        ],
+      },
+    });
+    const broken = defineSource({
+      ...adapter,
+      async *enumerate(collection, cursor, ctx) {
+        for await (const page of adapter.enumerate(collection, cursor, ctx)) {
+          yield {
+            ...page,
+            candidates: page.candidates.map((c) =>
+              c.itemKey === "b"
+                ? {
+                    ...c,
+                    collection: "elsewhere",
+                    locator: Object.assign({ ...c.locator }, { v: 0 }),
+                  }
+                : c,
+            ),
+          };
+        }
+      },
+      open: (ctx) => {
+        const fetcher = adapter.open(ctx);
+        return {
+          ...fetcher,
+          fetch: async (candidate, signal) =>
+            Object.assign(await fetcher.fetch(candidate, signal), { reason: "made_up" }),
+        };
+      },
+    });
+    expect(await checkSourceContract(broken, { context: context(), fetchSample: 1 })).toEqual([
+      'collection "c 1" is not 1-200 non-space characters',
+      "a candidate has an empty itemKey",
+      "b says collection elsewhere, not c 1",
+      "b: locator.v must be a positive integer",
+      "b: parseLocator does not read back the locator saved as JSON",
+      ": made_up is not a failure_reasons code",
+    ]);
+  });
 
   test("is not met by an adapter that names a collection nothing lives in", async () => {
     const { entry } = fakeSource({ collections: { empty: [] } });

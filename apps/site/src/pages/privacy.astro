@@ -40,10 +40,10 @@ const help = 'mailto:help@docxcorp.us';
       <section aria-labelledby="downloads-title">
         <h2 id="downloads-title">Downloads without a key</h2>
         <div class="copy">
-          <p>Without a key, you can download 100 Word files a day, and previews on Browse count too. To count them, the download server hashes your IP address with a secret that changes every UTC day and stores only the hash and a count. For an IPv6 address, it hashes only the first 64 bits, the network rather than the device.</p>
+          <p>Without a key, you can download 100 Word files a day, and previews on Browse count too unless you're signed in with a key. To count them, the download server hashes your IP address with a secret that changes every UTC day and stores only the hash and a count. For an IPv6 address, it hashes only the first 64 bits, the network rather than the device.</p>
           <p>It also records whether the request came from a browser, curl or wget, Python, Node or another client. It doesn't store the full user agent.</p>
           <p>Shortly after each UTC day ends, the hashes are deleted. Only daily totals remain: downloads, distinct clients, how many clients went over set thresholds and downloads by kind of client.</p>
-          <p>Downloads with a key, or with a signed manifest link, are counted per key and don't use your IP address.</p>
+          <p>Downloads with a key, with a signed manifest link or from a preview while you're signed in with a key, are counted per key and don't use your IP address. If Browse can't get or use a signed link for a preview within five seconds, or a network error stops it, the preview and its Download button fall back to the plain link, which counts against your IP address like any download without a key.</p>
         </div>
       </section>
 
@@ -51,6 +51,7 @@ const help = 'mailto:help@docxcorp.us';
         <h2 id="account-title">Your account and keys</h2>
         <div class="copy">
           <p>Clerk handles sign-in on <a href={routes.keys()}>Download keys</a>. You can sign in with a code sent to your email or with GitHub or Google. Clerk keeps your email address and sets cookies on docxcorp.us to keep you signed in. With GitHub or Google, Clerk asks that service for your email address and basic profile, including your name and profile picture.</p>
+          <p>When you're signed in and open a preview on <a href={routes.browse()}>Browse</a>, the page loads Clerk to confirm your sign-in and asks the download server for a link to that document signed with your newest active key. The preview, and the Download button next to it, then count against that key. The link works until the end of the next UTC day.</p>
           <p>We use your name to fill in the form, and your picture or initials on the account button in the header. Your browser saves the button's initials and picture link with an expiry of at most 7 days, sooner if your sign-in session ends first. After that the site stops using them. It deletes them when you sign out, or the next time you open a docxcorp.us page after they expire; until then they stay in your browser's storage.</p>
           <p>Before your first key, we ask what you're building. The docx-corpus database then stores:</p>
           <ul>

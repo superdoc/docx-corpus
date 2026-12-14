@@ -1,5 +1,11 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
-import { displayPrefix, generateKey, hashKey } from "@docx-corpus/shared/download-keys";
+import {
+  displayPrefix,
+  generateKey,
+  hashKey,
+  signDocumentQuery,
+} from "@docx-corpus/shared/download-keys";
+import { documentUrl } from "@docx-corpus/shared/storage/keys";
 import {
   type Account,
   type AccountAnswers,
@@ -19,11 +25,20 @@ export interface KeysApiDeps {
   lookupUser: (userId: string) => Promise<ClerkUser>;
   accounts?: AccountStore;
   keyAccess: Pick<KeyAccess, "forget">;
+  signingKey?: Promise<CryptoKey>;
+  now: () => Date;
 }
 
 const MAX_BODY_BYTES = 4096;
 const LIMITS = { name: 200, company: 200, building_note: 500 } as const;
 const KEY_PATH = /^\/keys\/api\/keys\/(?:dxc_)?([0-9a-f]{12})$/;
+const PREVIEW_PATH = /^\/keys\/api\/preview\/([^/]*)$/;
+const DOCUMENT_ID = /^[0-9a-f]{64}$/;
+const DAY_SECONDS = 24 * 60 * 60;
+
+export function previewExpiry(now: Date): number {
+  return (Math.floor(now.getTime() / 1000 / DAY_SECONDS) + 2) * DAY_SECONDS;
+}
 
 class BadRequest extends Error {
   constructor(
@@ -176,6 +191,22 @@ export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promis
           : error(`You can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first.`, 409);
       }
       return json({ key, ...keyJson(result.key) }, 201);
+    }
+
+    const previewId = PREVIEW_PATH.exec(pathname)?.[1];
+    if (previewId !== undefined) {
+      if (method !== "GET") return error("Method not allowed", 405, { Allow: "GET" });
+      if (!DOCUMENT_ID.test(previewId)) return error("Not a document id", 400);
+      if (!deps.signingKey) return error("Previews with a key aren't available right now", 503);
+      const kid = await accounts.activeKey(userId);
+      if (!kid) return error("Create a key at https://docxcorp.us/keys first", 409);
+      const query = await signDocumentQuery(
+        await deps.signingKey,
+        previewId,
+        previewExpiry(deps.now()),
+        kid,
+      );
+      return json({ url: `${documentUrl(previewId)}?${query}` });
     }
 
     const prefix = KEY_PATH.exec(pathname)?.[1];

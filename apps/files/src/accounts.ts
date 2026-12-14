@@ -41,6 +41,7 @@ export type CreateKeyResult =
 export interface AccountStore {
   account(userId: string): Promise<Account | null>;
   keys(userId: string): Promise<KeySummary[]>;
+  activeKey(userId: string): Promise<string | null>;
   saveAccount(userId: string, email: string, answers: AccountAnswers): Promise<Account>;
   createKey(userId: string, prefix: string, keyHash: string): Promise<CreateKeyResult>;
   revokeKey(userId: string, prefix: string): Promise<{ keyHash: string } | null>;
@@ -114,6 +115,15 @@ export function createAccountStore(query: QueryFn, transaction: TransactionFn): 
         [userId],
       );
       return rows.map(toKey);
+    },
+
+    async activeKey(userId) {
+      const [row] = await query(
+        `SELECT prefix FROM download_keys WHERE clerk_user_id = $1 AND revoked_at IS NULL
+         ORDER BY created_at DESC, prefix LIMIT 1`,
+        [userId],
+      );
+      return row ? text(row, "prefix") : null;
     },
 
     async saveAccount(userId, email, answers) {

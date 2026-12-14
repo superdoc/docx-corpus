@@ -150,6 +150,8 @@ export default {
       };
     });
     const keys = keyAccessFor(env);
+    const signingKey = signingKeyFor(env);
+    const now = () => new Date();
     return handleRequest(request, {
       bucket: env.DOCUMENTS,
       meter,
@@ -158,7 +160,7 @@ export default {
         record: (prefix, day) =>
           env.KEY_USAGE.get(env.KEY_USAGE.idFromName(prefix)).record(prefix, day),
       },
-      signingKey: signingKeyFor(env),
+      signingKey,
       keysApi: (apiRequest) => {
         const clerk =
           env.CLERK_SECRET_KEY && env.CLERK_PUBLISHABLE_KEY
@@ -180,11 +182,13 @@ export default {
               )
             : undefined,
           keyAccess: keys,
+          signingKey,
+          now,
         });
       },
       anonymousLimit: anonymousLimit(env.ANON_DAILY_LIMIT),
       usageToken: env.USAGE_TOKEN,
-      now: () => new Date(),
+      now,
       waitUntil: (promise) => ctx.waitUntil(promise),
     });
   },

@@ -55,9 +55,15 @@ export function isTransientStoreError(err: unknown): boolean {
   );
 }
 
+const SERIALIZED_CODE = /\b(E[A-Z_]{3,})\b/g;
+
 export function isTransientStagingFailure(error: string, httpStatus?: number): boolean {
   const name = /^R2 upload failed: (\w+): /.exec(error)?.[1];
-  return isTransientStoreError({ name, message: error, $metadata: { httpStatusCode: httpStatus } });
+  const codes = [...error.matchAll(SERIALIZED_CODE)].map((match) => match[1]);
+  return (
+    codes.some((code) => code !== undefined && TRANSIENT_CODES.has(code)) ||
+    isTransientStoreError({ name, message: error, $metadata: { httpStatusCode: httpStatus } })
+  );
 }
 
 export interface StoreRetryOptions {

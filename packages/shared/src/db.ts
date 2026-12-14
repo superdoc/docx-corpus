@@ -292,7 +292,7 @@ export interface FailedExtraction {
 
 export interface ExtractionTarget {
   extractor: string;
-  errors?: readonly string[];
+  errorPatterns?: readonly string[];
 }
 
 export interface SourceItem {
@@ -418,7 +418,7 @@ export interface DbClient {
   ): Promise<{ id: string }[]>;
   getUnextractedDocuments(limit?: number): Promise<{ id: string }[]>;
   getDocumentsWithExtractionErrors(
-    errors: readonly string[],
+    errorPatterns: readonly string[],
     limit?: number,
   ): Promise<{ id: string }[]>;
 
@@ -1005,16 +1005,16 @@ export async function createDb(
       });
     },
 
-    async countExtractionTargets({ extractor, errors }) {
+    async countExtractionTargets({ extractor, errorPatterns }) {
       const [row] = rows(
         "countExtractionTargets",
         { count: integer },
-        errors
+        errorPatterns
           ? await sql`
               SELECT COUNT(*)::int AS count
               FROM extractions e JOIN documents d ON d.id = e.document_id
               WHERE e.extractor = ${extractor} AND e.status = 'error'
-                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
+                AND e.error LIKE ANY(${sql.array([...errorPatterns], "TEXT")}) AND d.status = 'uploaded'
             `
           : await sql`
               SELECT COUNT(*)::int AS count
@@ -1026,16 +1026,16 @@ export async function createDb(
       return row.count;
     },
 
-    async getExtractionTargets({ extractor, errors }, after, limit) {
+    async getExtractionTargets({ extractor, errorPatterns }, after, limit) {
       return rows(
         "getExtractionTargets",
         { id: text },
-        errors
+        errorPatterns
           ? await sql`
               SELECT e.document_id AS id
               FROM extractions e JOIN documents d ON d.id = e.document_id
               WHERE e.extractor = ${extractor} AND e.status = 'error' AND e.document_id > ${after}
-                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
+                AND e.error LIKE ANY(${sql.array([...errorPatterns], "TEXT")}) AND d.status = 'uploaded'
               ORDER BY e.document_id
               LIMIT ${limit}
             `
@@ -1066,8 +1066,8 @@ export async function createDb(
       );
     },
 
-    async getDocumentsWithExtractionErrors(errors: readonly string[], limit?: number) {
-      if (errors.length === 0) return [];
+    async getDocumentsWithExtractionErrors(errorPatterns: readonly string[], limit?: number) {
+      if (errorPatterns.length === 0) return [];
       return rows(
         "getDocumentsWithExtractionErrors",
         { id: text },
@@ -1075,7 +1075,7 @@ export async function createDb(
           SELECT id FROM documents
           WHERE ${sql.unsafe(STORED)}
             AND extracted_at IS NULL
-            AND extraction_error IN ${sql([...errors])}
+            AND extraction_error LIKE ANY(${sql.array([...errorPatterns], "TEXT")})
           ORDER BY uploaded_at ASC
           LIMIT ${limit ?? null}
         `,

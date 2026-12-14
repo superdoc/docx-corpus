@@ -55,4 +55,28 @@ describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
     ]);
     expect(await db.getDocumentsWithExtractionErrors([])).toEqual([]);
   });
+
+  test("storage selects documents whose file was missing or could not be read", async () => {
+    await insert("missing", "File not found: documents/missing.docx");
+    await insert("reset", "read ECONNRESET");
+    await insert("notzip", "Unreadable document: not a zip: File is not a zip file");
+    await insert("lookalike", "File not found");
+
+    expect(await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS.storage)).toEqual([
+      { id: "reset" },
+      { id: "missing" },
+    ]);
+  });
+
+  test("an exact error's % and _ match only themselves", async () => {
+    await insert("percent", "50% done");
+    await insert("anything", "50 done");
+    await insert("underscore", "a_b");
+    await insert("letter", "axb");
+
+    expect(await db.getDocumentsWithExtractionErrors(["50\\% done", "a\\_b"])).toEqual([
+      { id: "percent" },
+      { id: "underscore" },
+    ]);
+  });
 });

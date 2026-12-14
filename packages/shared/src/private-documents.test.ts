@@ -63,7 +63,7 @@ describe.skipIf(!url)("a private document", () => {
     `;
     await sql`UPDATE documents SET extraction_error = ${error} WHERE id IN (${PUBLIC}, ${PRIVATE})`;
     try {
-      const retry = { extractor: "docxir/9.9.9", errors: [error] };
+      const retry = { extractor: "docxir/9.9.9", errorPatterns: [error] };
       expect(await db.getExtractionTargets(retry, "", 10)).toEqual([
         { id: PUBLIC_TEXT },
         { id: PRIVATE_TEXT },

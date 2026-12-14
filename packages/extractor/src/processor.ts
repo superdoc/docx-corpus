@@ -245,7 +245,7 @@ export async function processDirectory(
       : undefined;
   const unshared =
     withheld > 0
-      ? `the database could not confirm that ${withheld} extracted document(s) are public, so their text was not left under extracted/; \`corpus publish --repair --apply\` publishes it`
+      ? `${withheld} document(s) may lack their text under extracted/, because the extractor could not confirm its publication; \`corpus publish --repair --apply\` publishes it`
       : undefined;
   if (unprocessed > 0 || fatal) {
     const reason = [fatal, kept, unshared].filter(Boolean).join("; ");
@@ -561,6 +561,8 @@ async function processBatch(
         maxDelayMs: CHECK_RETRY_CAP_MS,
       };
       const followPublication = async () => {
+        publication.withheld = true;
+        if (signal.aborted) return;
         clock.pause();
         try {
           const shared = await publishPublicKeys(
@@ -577,9 +579,12 @@ async function processBatch(
               },
             },
           );
-          if (shared.state === "unconfirmed") publication.withheld = true;
+          publication.withheld = shared.state === "unconfirmed";
         } catch (err) {
-          if (err instanceof PublicationLeak) fatal ??= `${doc.id}: ${err.message}`;
+          if (err instanceof PublicationLeak) {
+            publication.withheld = false;
+            fatal ??= `${doc.id}: ${err.message}; \`corpus publish --repair --apply\` withdraws what is left`;
+          }
           throw err;
         } finally {
           clock.resume();
@@ -637,7 +642,7 @@ async function processBatch(
     if (outcome.kind === "abandoned" ? publication.started : publication.unconfirmed) {
       unconfirmed++;
     }
-    if (publication.withheld) withheld++;
+    if (publication.withheld || (outcome.kind === "abandoned" && publication.started)) withheld++;
     return outcome;
   };
 

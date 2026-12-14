@@ -664,7 +664,60 @@ describe("publication", () => {
     const result = run(c, { startWorker: instant });
 
     await expect(result).rejects.toThrow(`a: could not delete extracted/a.json`);
+    await expect(result).rejects.toThrow("corpus publish --repair --apply");
     expect(c.rows.get("b")).toEqual({ extracted: false, error: null });
+  });
+
+  test("a copy to extracted/ that keeps failing leaves the document unprocessed and points at the repair", async () => {
+    const c = corpus({ a: "ok" });
+    const copy = c.storage.copy;
+    c.storage.copy = async (from, to) => {
+      if (to === "extracted/a.json") throw new Error("R2 is down");
+      return copy(from, to);
+    };
+
+    const result = run(c, { startWorker: instant });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
+    await expect(result).rejects.toThrow("corpus publish --repair --apply");
+    expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
+    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+  });
+
+  test("a record that lands after the document deadline is not published, and the run points at the repair", async () => {
+    const c = corpus({ a: "ok" });
+    const record = c.db.recordExtraction;
+    c.db.recordExtraction = async (extraction) => {
+      await Bun.sleep(150);
+      return record(extraction);
+    };
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+
+    await run(c, { startWorker: instant, timeouts: { documentMs: 50, settleMs: 2_000 } });
+
+    expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
+    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.published("a")).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("corpus publish --repair --apply"));
+  });
+
+  test("a record that lands after its attempt was abandoned publishes nothing in the background", async () => {
+    const c = corpus({ a: "ok" });
+    const record = c.db.recordExtraction;
+    let recorded: Promise<boolean> | undefined;
+    c.db.recordExtraction = (extraction) => {
+      recorded = Bun.sleep(300).then(() => record(extraction));
+      return recorded;
+    };
+
+    const result = run(c, { startWorker: instant, timeouts: { documentMs: 50, settleMs: 50 } });
+
+    await expect(result).rejects.toThrow("corpus publish --repair --apply");
+    await recorded;
+    await Bun.sleep(50);
+    expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
+    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.published("a")).toEqual([]);
   });
 
   test("an attempt abandoned while its record is in flight keeps the files and ends the run incomplete, pointing at the sweep", async () => {
@@ -675,6 +728,7 @@ describe("publication", () => {
 
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
     await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
+    await expect(result).rejects.toThrow("corpus publish --repair --apply");
     expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
     expect(c.published("a")).toEqual([]);
   });

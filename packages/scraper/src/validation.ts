@@ -82,7 +82,7 @@ export async function validateDocx(
   if (!names.has("[content_types].xml")) return invalid("invalid_no_content_types");
   if (
     ![...names].some((name) => /^word\/document[^/]*\.xml$/.test(name)) &&
-    !declaresWordMainPart({ data, view, entries: entries.entries, shift: entries.shift, names })
+    !declaresWordMainPart({ data, view, entries: entries.entries, shift: entries.shift })
   ) {
     return invalid("invalid_no_document");
   }
@@ -111,7 +111,6 @@ interface Package {
   view: DataView;
   entries: ZipEntry[];
   shift: number;
-  names: Set<string>;
 }
 
 function partName(uri: string): string {
@@ -128,8 +127,7 @@ function partName(uri: string): string {
   return segments.join("/").toLowerCase();
 }
 
-function readPart({ data, view, entries, shift }: Package, name: string): string | null {
-  const entry = entries.find((candidate) => partName(candidate.name) === name);
+function readPart({ data, view, shift }: Package, entry: ZipEntry | undefined): string | null {
   if (entry === undefined || entry.compressedSize > PACKAGE_PART_LIMIT) return null;
   const header = entry.localOffset + shift;
   if (header + 30 > data.length || view.getUint32(header, true) !== LOCAL_HEADER) return null;
@@ -162,8 +160,13 @@ function elements(xml: string, local: string): Map<string, string>[] {
 }
 
 function declaresWordMainPart(pkg: Package): boolean {
-  const relationships = readPart(pkg, "_rels/.rels");
-  const contentTypes = readPart(pkg, "[content_types].xml");
+  const parts = new Map<string, ZipEntry>();
+  for (const entry of pkg.entries) {
+    const name = partName(entry.name);
+    if (!parts.has(name)) parts.set(name, entry);
+  }
+  const relationships = readPart(pkg, parts.get("_rels/.rels"));
+  const contentTypes = readPart(pkg, parts.get("[content_types].xml"));
   if (relationships === null || contentTypes === null) return false;
   const overrides = new Map(
     elements(contentTypes, "Override").map((override) => [
@@ -171,16 +174,23 @@ function declaresWordMainPart(pkg: Package): boolean {
       override.get("ContentType") ?? "",
     ]),
   );
+  const defaults = new Map(
+    elements(contentTypes, "Default").map((fallback) => [
+      (fallback.get("Extension") ?? "").toLowerCase(),
+      fallback.get("ContentType") ?? "",
+    ]),
+  );
   return elements(relationships, "Relationship").some((relationship) => {
     if (!relationship.get("Type")?.endsWith("/officeDocument")) return false;
     if (relationship.get("TargetMode")?.toLowerCase() === "external") return false;
     const target = partName(relationship.get("Target") ?? "");
-    const type = overrides.get(target);
-    return (
-      pkg.names.has(target) &&
-      type !== undefined &&
-      WORD_MAIN_TYPES.some((main) => type.toLowerCase().endsWith(main.toLowerCase()))
-    );
+    if (!parts.has(target)) return false;
+    const type = (
+      overrides.get(target) ??
+      defaults.get(target.slice(target.lastIndexOf(".") + 1)) ??
+      ""
+    ).toLowerCase();
+    return WORD_MAIN_TYPES.some((main) => type.endsWith(main.toLowerCase()));
   });
 }
 

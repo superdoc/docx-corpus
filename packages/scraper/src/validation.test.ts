@@ -322,6 +322,31 @@ describe("validateDocx", () => {
     expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
   });
 
+  test("accepts a named Word part given by a backslashed, percent-encoded or upper-case target", async () => {
+    for (const { target, part, name } of [
+      { target: "CONTENT\\MAIN.XML", part: "/content/main.xml", name: "content/main.xml" },
+      { target: "My%20Document.xml", part: "/My%20Document.xml", name: "My Document.xml" },
+      { target: "my%20document.xml", part: "/my%20document.xml", name: "my%20document.xml" },
+    ]) {
+      const zip = buildZip([
+        { name: "[Content_Types].xml", data: contentTypesFor(part, WORD_MAIN) },
+        { name: "_rels/.rels", data: relationshipTo(target) },
+        { name, data: documentXml() },
+      ]);
+      expect(await validateDocx(zip)).toEqual({ isValid: true });
+    }
+  });
+
+  test("accepts a Strict officeDocument relationship and a Word type from a Default", async () => {
+    const strict = relationshipTo(
+      "document.xml",
+      'Type="http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"',
+    );
+    expect(await validateDocx(rootDocument(strict))).toEqual({ isValid: true });
+    const byDefault = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="${WORD_MAIN}"/></Types>`;
+    expect(await validateDocx(rootDocument(undefined, byDefault))).toEqual({ isValid: true });
+  });
+
   test("reads package parts with unterminated tags and long attribute runs in linear time", async () => {
     const filler = "<Override ".repeat(20_000) + `<Override ${"a".repeat(600_000)}>`;
     const contentTypes = contentTypesFor("/document.xml", WORD_MAIN).replace(

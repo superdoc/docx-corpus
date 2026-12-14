@@ -323,6 +323,8 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
       `;
       const byUrl = await db.getTakedownPlan({ ids: [], urls: [DUP_URL] });
       expect(byUrl.fileIds).toEqual([STORED]);
+      const byRow = await db.getTakedownPlan({ ids: ["dup-1"], urls: [] });
+      expect(byRow).toEqual(byUrl);
       const byDocument = await db.getTakedownPlan({ ids: [STORED], urls: [] });
       expect(byDocument.rows.map((r) => r.id)).toEqual([STORED, "dup-1"]);
       const byStale = await db.getTakedownPlan({ ids: [STALE], urls: [] });

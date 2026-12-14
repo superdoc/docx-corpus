@@ -65,6 +65,9 @@ seeds(id) AS (
   UNION ALL
   SELECT ${messageTarget("d")} FROM named d WHERE ${linkedOnlyByMessageUntilContract("d")}
   UNION ALL
+  SELECT lc.document_id FROM named d JOIN captures lc
+    ON lc.source = 'commoncrawl' AND lc.item_key = md5(d.source_url) AND lc.collection = d.crawl_id
+  UNION ALL
   SELECT unnest(ARRAY[c.document_id, c.sha256]) FROM captures c WHERE ${NAMED_CAPTURE}
   UNION ALL
   SELECT value FROM removals WHERE match = 'content' AND value = ANY($1::text[])

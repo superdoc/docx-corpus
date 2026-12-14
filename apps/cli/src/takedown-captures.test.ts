@@ -376,6 +376,40 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
       expect((await db.getTakedownPlan({ ids: [SECOND], urls: [] })).fileIds).toEqual([SECOND]);
     });
 
+    test("a preview of a takedown by one file's id lists the public files of the other and changes nothing", async () => {
+      const files = createMemoryStorage();
+      for (const id of [FIRST, SECOND, LATER]) {
+        await files.write(`documents/${id}.docx`, id);
+        await files.write(`extracted/${id}.txt`, id);
+      }
+      const state = async () => ({
+        documents: rows(
+          "documents",
+          { id: text, status: text, visibility: text },
+          await sql`SELECT id, status, visibility FROM documents ORDER BY id`,
+        ),
+        removals: await removals(),
+        captures: await outcomes(),
+        files: [...files.objects.keys()].sort(),
+      });
+      const before = await state();
+
+      const { deleted, output } = await takedown(["--id", FIRST], files);
+
+      expect(deleted).toEqual([]);
+      expect(await state()).toEqual(before);
+      const kept = output.indexOf(
+        "Public files of other documents it makes private, to keep privately (3):",
+      );
+      expect(output.slice(kept + 1)).toEqual([
+        `  documents/${SECOND}.docx`,
+        `  extracted/${SECOND}.txt`,
+        `  extracted/${SECOND}.json`,
+        "Public files of other documents it leaves unstored, to delete (0):",
+      ]);
+      expect(output.join("\n")).not.toContain(LATER);
+    });
+
     test("a takedown by one file's id withdraws the public files of the other, which its URL removal leaves private", async () => {
       const files = createMemoryStorage();
       for (const id of [FIRST, SECOND, LATER]) {

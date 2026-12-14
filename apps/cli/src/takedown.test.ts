@@ -34,6 +34,10 @@ function fakeDeps(
         calls.push(`mark ${ids.join(",")} (${reason}) ${removals?.urls.length ?? 0} URLs`);
         return { rows: ids.length, removals: 3, unpublished };
       },
+      previewRemoval: async (ids, reason) => {
+        calls.push(`preview ${ids.join(",")} (${reason})`);
+        return unpublished;
+      },
       getRemovedFileIds: async () => ["gone"],
       close: async () => {
         calls.push("close");
@@ -105,7 +109,7 @@ describe("corpus takedown", () => {
   test("by default prints the rows and files it would remove and changes nothing", async () => {
     const { deps, calls, output } = fakeDeps(plan, { r2: false });
     await runTakedown(["--id", "raw", "--reason", "Owner request"], deps);
-    expect(calls).toEqual(["close"]);
+    expect(calls).toEqual(["preview dup-1,raw (Owner request)", "close"]);
     for (const line of [
       `  raw  uploaded  ${URL_A}`,
       `  dup-1  duplicate  ${URL_B}`,
@@ -116,6 +120,29 @@ describe("corpus takedown", () => {
     ]) {
       expect(output).toContain(line);
     }
+  });
+
+  test("by default also lists the public files of other documents its removals would leave private", async () => {
+    const { deps, calls, output } = fakeDeps(plan, {
+      r2: false,
+      unpublished: [
+        { id: "clean", stored: true },
+        { id: "kept", stored: true },
+        { id: "failed", stored: false },
+      ],
+    });
+    await runTakedown(["--url", URL_A, "--reason", "Owner request"], deps);
+    expect(calls).toEqual(["preview dup-1,raw (Owner request)", "close"]);
+    expect(output.slice(output.indexOf(`  ${keys.at(-1)}`) + 1)).toEqual([
+      "Public files of other documents it makes private, to keep privately (3):",
+      "  documents/kept.docx",
+      "  extracted/kept.txt",
+      "  extracted/kept.json",
+      "Public files of other documents it leaves unstored, to delete (3):",
+      "  documents/failed.docx",
+      "  extracted/failed.txt",
+      "  extracted/failed.json",
+    ]);
   });
 
   test("with --delete marks every row removed, deletes the files, then rewrites the manifest", async () => {

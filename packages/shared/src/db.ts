@@ -1,4 +1,4 @@
-import { SQL } from "bun";
+import { SQL, type TransactionSQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
 import { STORED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
@@ -195,6 +195,12 @@ END`;
 
 const NO_REMOVALS: TakedownRemovals = { urls: [], items: [], content: [] };
 
+class RolledBack extends Error {
+  constructor(readonly unpublished: UnpublishedDocument[]) {
+    super("rolled back a preview");
+  }
+}
+
 interface DocumentRecord {
   id: string;
   source_url: string;
@@ -383,6 +389,11 @@ export interface DbClient {
     reason: string,
     removals?: TakedownRemovals,
   ): Promise<{ rows: number; removals: number; unpublished: UnpublishedDocument[] }>;
+  previewRemoval(
+    ids: readonly string[],
+    reason: string,
+    removals?: TakedownRemovals,
+  ): Promise<UnpublishedDocument[]>;
   getRemovedFileIds(): Promise<string[]>;
   isPublic(id: string): Promise<boolean>;
   publicationStates(fileIds: readonly string[]): Promise<Map<string, FileState>>;
@@ -493,6 +504,54 @@ export async function createDb(
       }
       throw err;
     }
+  };
+
+  const removeIn = async (
+    tx: TransactionSQL,
+    ids: readonly string[],
+    reason: string,
+    removals: TakedownRemovals,
+  ) => {
+    const idList = sql.array([...ids], "TEXT");
+    const named = [
+      removals.urls,
+      removals.items.map((i) => i.source),
+      removals.items.map((i) => i.itemKey),
+      removals.content,
+      [...ids],
+    ];
+    const covered = rows(
+      "markRemoved covered documents",
+      { id: text },
+      await tx.unsafe(COVERED_BY_REMOVALS, named),
+    ).map((row) => row.id);
+    const recorded: unknown = await tx.unsafe(RECORD_REMOVALS, [...named, reason]);
+    if (!hasCount(recorded)) throw new Error("INSERT INTO removals did not report a row count");
+    const changed: unknown = await tx`
+      UPDATE documents
+      SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
+      WHERE id = ANY(${idList}) AND status IS DISTINCT FROM 'removed'
+    `;
+    if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
+    await tx`DELETE FROM extractions WHERE document_id = ANY(${idList})`;
+    await tx`DELETE FROM labels WHERE document_id = ANY(${idList})`;
+    const unpublished = rows(
+      "markRemoved unpublished documents",
+      { id: text, state: oneOf(FILE_STATES) },
+      await tx`
+        WITH files(k) AS (
+          SELECT id FROM documents
+          WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+          UNION
+          SELECT served_sha256 FROM documents
+          WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+            AND served_sha256 IS NOT NULL
+        ),
+        states AS (SELECT k, ${sql.unsafe(FILE_STATE)} AS state FROM files)
+        SELECT k AS id, state FROM states WHERE state IN ('private', 'gone') ORDER BY k
+      `,
+    ).map((row) => ({ id: row.id, stored: row.state === "private" }));
+    return { rows: changed.count, removals: recorded.count, unpublished };
   };
 
   const client: DbClient = {
@@ -762,48 +821,20 @@ export async function createDb(
     },
 
     async markRemoved(ids, reason, removals = NO_REMOVALS) {
-      return sql.begin(async (tx) => {
-        const idList = sql.array([...ids], "TEXT");
-        const named = [
-          removals.urls,
-          removals.items.map((i) => i.source),
-          removals.items.map((i) => i.itemKey),
-          removals.content,
-          [...ids],
-        ];
-        const covered = rows(
-          "markRemoved covered documents",
-          { id: text },
-          await tx.unsafe(COVERED_BY_REMOVALS, named),
-        ).map((row) => row.id);
-        const recorded: unknown = await tx.unsafe(RECORD_REMOVALS, [...named, reason]);
-        if (!hasCount(recorded)) throw new Error("INSERT INTO removals did not report a row count");
-        const changed: unknown = await tx`
-          UPDATE documents
-          SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
-          WHERE id = ANY(${idList}) AND status IS DISTINCT FROM 'removed'
-        `;
-        if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
-        await tx`DELETE FROM extractions WHERE document_id = ANY(${idList})`;
-        await tx`DELETE FROM labels WHERE document_id = ANY(${idList})`;
-        const unpublished = rows(
-          "markRemoved unpublished documents",
-          { id: text, state: oneOf(FILE_STATES) },
-          await tx`
-            WITH files(k) AS (
-              SELECT id FROM documents
-              WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
-              UNION
-              SELECT served_sha256 FROM documents
-              WHERE id = ANY(${sql.array(covered, "TEXT")}) AND status IS DISTINCT FROM 'removed'
-                AND served_sha256 IS NOT NULL
-            ),
-            states AS (SELECT k, ${sql.unsafe(FILE_STATE)} AS state FROM files)
-            SELECT k AS id, state FROM states WHERE state IN ('private', 'gone') ORDER BY k
-          `,
-        ).map((row) => ({ id: row.id, stored: row.state === "private" }));
-        return { rows: changed.count, removals: recorded.count, unpublished };
-      });
+      return sql.begin((tx) => removeIn(tx, ids, reason, removals));
+    },
+
+    async previewRemoval(ids, reason, removals = NO_REMOVALS) {
+      try {
+        await sql.begin(async (tx) => {
+          await tx`SET LOCAL lock_timeout = '10s'`;
+          throw new RolledBack((await removeIn(tx, ids, reason, removals)).unpublished);
+        });
+      } catch (err) {
+        if (err instanceof RolledBack) return err.unpublished;
+        throw err;
+      }
+      throw new Error("previewRemoval did not roll back");
     },
 
     async isPublic(id) {

@@ -24,8 +24,9 @@
 --     backfill` copies them to the captures it writes for those rows.
 --
 -- Adding a nullable column without a default rewrites nothing. The checks are
--- added NOT VALID, which holds each table lock only briefly, then validated,
--- which scans the table without blocking reads or writes. Every statement
+-- added NOT VALID, which holds each table lock only briefly, then validated
+-- each in its own statement, outside the block that added them, which scans
+-- the table without blocking reads or writes. Every statement
 -- waits at most 5 seconds for a lock. Rerunning this file is safe.
 --
 -- Apply it before deploying the scraper that writes the columns: until then,
@@ -75,9 +76,15 @@ BEGIN
       EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I %s NOT VALID',
                      wanted[i][1], wanted[i][2], wanted[i][3]);
     END IF;
-    EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', wanted[i][1], wanted[i][2]);
   END LOOP;
 END
 $$;
+
+ALTER TABLE documents VALIDATE CONSTRAINT valid_repair;
+ALTER TABLE documents VALIDATE CONSTRAINT valid_fetched_sha256;
+ALTER TABLE documents VALIDATE CONSTRAINT document_repair_recorded;
+ALTER TABLE captures VALIDATE CONSTRAINT valid_capture_repair;
+ALTER TABLE captures VALIDATE CONSTRAINT valid_capture_fetched_sha256;
+ALTER TABLE captures VALIDATE CONSTRAINT capture_repair_recorded;
 
 RESET lock_timeout;

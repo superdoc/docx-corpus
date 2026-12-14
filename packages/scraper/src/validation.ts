@@ -92,12 +92,19 @@ async function bytesMissingFromEndRecord(
   data: Uint8Array,
   archive: ArchiveProfile,
 ): Promise<number | null> {
+  const short = shortEndRecord(data);
+  if (short === null) return null;
+  return (await checkArchive(short.whole, short.end, archive)).isValid ? short.missing : null;
+}
+
+function shortEndRecord(
+  data: Uint8Array,
+): { whole: Uint8Array; end: number; missing: number } | null {
   for (let missing = 1; missing <= MAX_PADDED_BYTES; missing++) {
     const end = data.length - END_LENGTH + missing;
-    if (viewOf(data).getUint32(end, true) !== END_OF_CENTRAL_DIRECTORY) continue;
+    if (end < 0 || viewOf(data).getUint32(end, true) !== END_OF_CENTRAL_DIRECTORY) continue;
     const whole = padded(data, missing);
-    if (!endRecordDescribesTheFile(whole, end)) continue;
-    if ((await checkArchive(whole, end, archive)).isValid) return missing;
+    if (endRecordDescribesTheFile(whole, end)) return { whole, end, missing };
   }
   return null;
 }
@@ -192,11 +199,14 @@ function directoryStartsTheFile(archive: Uint8Array, end: number): boolean {
 
 export function declaredInflatedBytes(data: Uint8Array): number | null {
   if (data.length < END_LENGTH) return null;
-  const served = declaredIn(data, findEndOfCentralDirectory(viewOf(data)));
   const located = locateArchive(data);
-  const kept = located === null ? null : declaredIn(data.subarray(0, located.length), located.end);
-  if (served === null) return kept;
-  return kept === null ? served : Math.max(served, kept);
+  const short = shortEndRecord(data);
+  const counts = [
+    declaredIn(data, findEndOfCentralDirectory(viewOf(data))),
+    located === null ? null : declaredIn(data.subarray(0, located.length), located.end),
+    short === null ? null : declaredIn(short.whole, short.end),
+  ].filter((count) => count !== null);
+  return counts.length === 0 ? null : Math.max(...counts);
 }
 
 function declaredIn(archive: Uint8Array, end: number): number | null {

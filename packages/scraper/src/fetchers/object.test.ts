@@ -326,6 +326,13 @@ describe("fetching a docx object", () => {
       reason: "invalid_inflate_limit",
       sizeBytes: bomb.length,
     });
+    const short = context(server([() => respond(bomb.subarray(0, -1))]).http, {
+      maxInflatedBytes: 50_000,
+    });
+    expect(await fetchDocxObject(URL_A, {}, short.ctx, noSleep)).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_inflate_limit",
+    });
     const tail = new TextEncoder().encode(`PK\x05\x06${"x".repeat(70_000)}`);
     const appended = new Uint8Array([...bomb, ...tail]);
     const trailing = context(server([() => respond(appended)]).http, {

@@ -706,6 +706,19 @@ describe("declaredInflatedBytes", () => {
     );
   });
 
+  test("reads the archive of a file 1 or 2 bytes short of its end record", () => {
+    const body = "s".repeat(3000);
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "word/document.xml", data: body },
+    ]);
+    for (const missing of [1, 2]) {
+      expect(declaredInflatedBytes(zip.subarray(0, -missing))).toBe(
+        encoder.encode(CONTENT_TYPES).length + body.length,
+      );
+    }
+  });
+
   test("is null for bytes with no readable central directory", () => {
     expect(declaredInflatedBytes(new Uint8Array(10))).toBeNull();
     expect(declaredInflatedBytes(encoder.encode("not a zip ".repeat(20)))).toBeNull();

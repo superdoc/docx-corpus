@@ -49,6 +49,7 @@ export type ExtractDb = Pick<
   | "checkExtraction"
   | "recordExtractionError"
   | "isPublic"
+  | "committedPublication"
 >;
 
 export interface Timeouts {
@@ -628,6 +629,7 @@ async function processBatch(
                 }
               },
             },
+            hashes,
           );
           publication.withheld = shared.state === "unconfirmed";
         } catch (err) {

@@ -87,7 +87,10 @@ Environment Variables
 `;
 
 type RepairStorage = Pick<Storage, "copy" | "delete"> & KeyListing;
-type RepairDb = Pick<DbClient, "isPublic" | "publicationStates" | "committedExtractions">;
+type RepairDb = Pick<
+  DbClient,
+  "isPublic" | "committedPublication" | "publicationStates" | "committedExtractions"
+>;
 
 export interface PublishDeps {
   openDb: () => Promise<RepairDb & Pick<DbClient, "close">>;
@@ -213,7 +216,11 @@ export async function repairPublication(
   };
   type Copy = KeyCopy & { kind: "published" | "stale" | "replaced" };
   const label = { published: "", stale: " (stale)", replaced: " (not the recorded extraction)" };
-  const republish = async (id: string, copies: Copy[]) => {
+  const republish = async (
+    id: string,
+    copies: Copy[],
+    extraction: ExtractionHashes | null = null,
+  ) => {
     for (const { to, kind } of copies) {
       log(`  ${kind === "published" ? "publish" : "republish"} ${to}${label[kind]}`);
     }
@@ -221,7 +228,12 @@ export async function repairPublication(
       for (const { kind } of copies) tally[kind]++;
       return;
     }
-    const outcome = await publish(id, copies, { db, storage, ...(retry ? { retry } : {}) });
+    const outcome = await publish(
+      id,
+      copies,
+      { db, storage, ...(retry ? { retry } : {}) },
+      extraction,
+    );
     if (outcome.state === "published") for (const { kind } of copies) tally[kind]++;
     else tally[outcome.state]++;
   };
@@ -306,7 +318,7 @@ export async function repairPublication(
       if (current?.etag === kept.get(from)?.etag) return [];
       return [{ from, to, kind: current ? "replaced" : "published" }];
     });
-    if (copies.length > 0) await republish(group.id, copies);
+    if (copies.length > 0) await republish(group.id, copies, committed);
   };
   const settle = async (prefix: string, groups: Group[]) => {
     const ids = groups.map((group) => group.id);

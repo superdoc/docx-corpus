@@ -494,6 +494,35 @@ export function postgresCaptureStore(
       );
     },
 
+    async committedPublication(id) {
+      return onPool((db) =>
+        db.begin(async (tx) => {
+          await tx`SET LOCAL lock_timeout = '10s'`;
+          const [document] = rows(
+            "publication to confirm",
+            {
+              status: text,
+              visibility: oneOf(VISIBILITIES),
+              text_sha256: nullable(text),
+              json_sha256: nullable(text),
+            },
+            await tx`
+              SELECT status, visibility,
+                     extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
+              FROM documents WHERE id = ${id} FOR SHARE
+            `,
+          );
+          return {
+            isPublic: document?.status === "uploaded" && document.visibility === "public",
+            extraction:
+              document?.text_sha256 && document.json_sha256
+                ? { text: document.text_sha256, json: document.json_sha256 }
+                : null,
+          };
+        }),
+      );
+    },
+
     async committedExtraction(id) {
       const [document] = rows(
         "committed extraction",

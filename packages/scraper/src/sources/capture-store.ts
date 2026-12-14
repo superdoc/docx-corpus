@@ -1,3 +1,4 @@
+import type { CommittedPublication } from "@docx-corpus/shared";
 import { FAILURE_REASONS } from "@docx-corpus/shared/failure-reasons";
 import type { ExtractionHashes, Visibility } from "@docx-corpus/shared/storage/keys";
 import type { CaptureFailure, Candidate, License, Locator, SourceId } from "./types";
@@ -130,6 +131,7 @@ export interface DocumentPromotions {
   promoteDocument(id: string): Promise<PromotionResult>;
   isPublic(id: string): Promise<boolean>;
   committedExtraction(id: string): Promise<ExtractionHashes | null>;
+  committedPublication(id: string): Promise<CommittedPublication>;
 }
 
 export interface StoredCapture extends CaptureWrite {
@@ -261,6 +263,9 @@ export function memoryCaptureStore(): MemoryCaptureStore {
     },
     async committedExtraction() {
       return null;
+    },
+    async committedPublication(id) {
+      return { isPublic: visibility.get(id) === "public", extraction: null };
     },
     async promoteDocument(id) {
       const seen = visibility.get(id);

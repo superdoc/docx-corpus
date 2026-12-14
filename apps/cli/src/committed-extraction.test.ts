@@ -73,6 +73,30 @@ const failingJsonWrites = (files: Storage): Storage => ({
   },
 });
 
+const pausedAt = <S extends Storage>(files: S, key: string) => {
+  let reach = () => {};
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let paused = false;
+  const storage: S = {
+    ...files,
+    copy: async (from, to) => {
+      if (to === key && !paused) {
+        paused = true;
+        reach();
+        await released;
+      }
+      return files.copy(from, to);
+    },
+  };
+  return { storage, reached, release };
+};
+
 const decode = (bytes: Uint8Array | undefined) =>
   bytes === undefined ? undefined : new TextDecoder().decode(bytes);
 
@@ -283,6 +307,28 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
     expect(await repair(files)).toEqual([]);
   });
 
+  test("a repair that republished the recorded JSON while a later extraction was published leaves the later pair public", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    await files.delete(`extracted/${ID}.json`);
+    const repairing = pausedAt(files, `extracted/${ID}.json`);
+
+    const repaired = runPublish(["--repair", "--apply"], {
+      openDb: () => createDb(url),
+      openStorage: () => repairing.storage,
+      log: () => {},
+    });
+    await repairing.reached;
+    await extract(2, files);
+    expect(publicPair(files)).toEqual(extraction(2));
+    repairing.release();
+    await repaired;
+
+    expect(await recordedExtractor()).toBe("fake/2");
+    expect(publicPair(files)).toEqual(extraction(2));
+    expect(await repair(files)).toEqual([]);
+  });
+
   test("the repair publishes nothing for a document extracted before its hashes were recorded, and leaves its public files", async () => {
     const files = await publicDocument();
     await extract(1, files);
@@ -348,7 +394,7 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
     };
     const source = defineSource(adapter);
 
-    const collect = async (files: MemoryStorage, collection: string) => {
+    const collect = async (files: Storage, collection: string) => {
       const store = postgresCaptureStore(url, { max: 2 });
       try {
         await runSource(source, {
@@ -419,6 +465,45 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
       expect(publicPair(files)).toEqual(extraction(1));
       expect(await repair(files)).toEqual([]);
       expect(await recoveryCommand(files)).toEqual([]);
+    });
+
+    test("that copied an earlier extraction's text, then its JSON after a later extraction was published, leaves the later pair public", async () => {
+      const files = createMemoryStorage();
+      await collect(files, "kept");
+      await extract(1, files);
+      const promotion = pausedAt(files, `extracted/${ID}.json`);
+
+      const promoting = collect(promotion.storage, "licensed");
+      await promotion.reached;
+      await extract(2, files);
+      expect(publicPair(files)).toEqual(extraction(2));
+      promotion.release();
+      await promoting;
+
+      expect(await recordedExtractor()).toBe("fake/2");
+      expect(publicPair(files)).toEqual(extraction(2));
+      expect(await repair(files)).toEqual([]);
+    });
+
+    test("that copied an earlier extraction while a later one was half published leaves the later pair public once both finish", async () => {
+      const files = createMemoryStorage();
+      await collect(files, "kept");
+      await extract(1, files);
+      const promotion = pausedAt(files, `documents/${ID}.docx`);
+      const extractor = pausedAt(files, `extracted/${ID}.json`);
+
+      const promoting = collect(promotion.storage, "licensed");
+      await promotion.reached;
+      const extracting = extract(2, extractor.storage);
+      await extractor.reached;
+      promotion.release();
+      await promoting;
+      extractor.release();
+      await extracting;
+
+      expect(await recordedExtractor()).toBe("fake/2");
+      expect(publicPair(files)).toEqual(extraction(2));
+      expect(await repair(files)).toEqual([]);
     });
 
     test("publishes no text or JSON of an extraction the database never recorded", async () => {

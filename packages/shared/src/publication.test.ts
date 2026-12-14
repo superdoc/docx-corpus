@@ -1,9 +1,20 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
 import { createDb, type DbClient } from "./db";
-import { publish, PublicationLeak, withdraw } from "./publication";
+import {
+  type CommittedPublication,
+  ExtractionChanged,
+  publish,
+  PublicationLeak,
+  withdraw,
+} from "./publication";
 import { createMemoryStorage, type MemoryStorage } from "./storage";
-import { documentKeys, promotionCopies } from "./storage/keys";
+import {
+  documentKeys,
+  type ExtractionHashes,
+  keptExtractionKeys,
+  promotionCopies,
+} from "./storage/keys";
 import { testDatabaseUrl } from "./test-database";
 
 const url = testDatabaseUrl() ?? "";
@@ -154,6 +165,110 @@ describe("publish, without a database", () => {
     });
     expect(outcome).toEqual({ state: "published", written: [] });
     expect(asked).toBe(1);
+  });
+});
+
+describe("publish, while the database records another extraction", () => {
+  const pair = (n: number): ExtractionHashes => ({
+    text: String(n).repeat(64),
+    json: String(n + 1).repeat(64),
+  });
+  const V1 = pair(1);
+  const V2 = pair(3);
+  const V3 = pair(5);
+  const PUBLIC = documentKeys(ID, "public");
+
+  async function keptPairs(...pairs: ExtractionHashes[]) {
+    const files = createMemoryStorage();
+    for (const extraction of pairs) {
+      const kept = keptExtractionKeys(ID, extraction);
+      await files.write(kept.text, kept.text);
+      await files.write(kept.json, kept.json);
+    }
+    return files;
+  }
+
+  const publicPair = (files: MemoryStorage) =>
+    [PUBLIC.text, PUBLIC.json].map((key) => {
+      const bytes = files.objects.get(key);
+      return bytes && new TextDecoder().decode(bytes);
+    });
+
+  const recorded = (answers: CommittedPublication[]) => {
+    let asked = 0;
+    return {
+      isPublic: async () => true,
+      committedPublication: async () =>
+        answers[Math.min(asked++, answers.length - 1)] ?? { isPublic: false, extraction: null },
+    };
+  };
+
+  test("copies the pair recorded at the confirmation when it is not the pair it copied, and deletes nothing", async () => {
+    const files = await keptPairs(V1, V2);
+    const deleted: string[] = [];
+    const outcome = await publish(
+      ID,
+      promotionCopies(ID, V1).slice(1),
+      {
+        db: recorded([
+          { isPublic: true, extraction: V2 },
+          { isPublic: true, extraction: V2 },
+        ]),
+        storage: {
+          ...files,
+          delete: async (key) => {
+            deleted.push(key);
+            return files.delete(key);
+          },
+        },
+      },
+      V1,
+    );
+    expect(outcome).toEqual({ state: "published", written: [PUBLIC.text, PUBLIC.json] });
+    expect(publicPair(files)).toEqual(Object.values(keptExtractionKeys(ID, V2)));
+    expect(deleted).toEqual([]);
+  });
+
+  test("deletes every file it wrote when the document stops being public after it copied a later pair", async () => {
+    const files = await keptPairs(V1, V2);
+    const outcome = await publish(
+      ID,
+      promotionCopies(ID, V1),
+      {
+        db: recorded([
+          { isPublic: true, extraction: V2 },
+          { isPublic: false, extraction: V2 },
+        ]),
+        storage: files,
+      },
+      V1,
+    );
+    expect(outcome.state).toBe("hidden");
+    expect(publicPair(files)).toEqual([undefined, undefined]);
+    expect(files.objects.has(PUBLIC.document)).toBe(false);
+  });
+
+  test("stops with ExtractionChanged, leaving its files, when the recorded pair keeps changing", async () => {
+    const files = await keptPairs(V1, V2, V3);
+    let asked = 0;
+    const failed = await publish(
+      ID,
+      promotionCopies(ID, V1).slice(1),
+      {
+        db: {
+          isPublic: async () => true,
+          committedPublication: async () => ({
+            isPublic: true,
+            extraction: asked++ % 2 === 0 ? V2 : V3,
+          }),
+        },
+        storage: files,
+      },
+      V1,
+    ).catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(ExtractionChanged);
+    expect(String(failed)).toContain("corpus publish --repair --apply");
+    expect(publicPair(files)).toEqual(Object.values(keptExtractionKeys(ID, V3)));
   });
 });
 

@@ -4,6 +4,7 @@ import { STORED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
+import type { CommittedPublication } from "./publication";
 import type { ExtractionHashes } from "./storage/keys";
 
 const DOCUMENT_STATUSES = [
@@ -409,6 +410,7 @@ export interface DbClient {
   ): Promise<UnpublishedDocument[]>;
   getRemovedFileIds(): Promise<string[]>;
   isPublic(id: string): Promise<boolean>;
+  committedPublication(id: string): Promise<CommittedPublication>;
   publicationStates(fileIds: readonly string[]): Promise<Map<string, FileState>>;
   committedExtractions(ids: readonly string[]): Promise<Map<string, ExtractionHashes>>;
 
@@ -879,6 +881,33 @@ export async function createDb(
           await tx`SELECT status, visibility FROM documents WHERE id = ${id} FOR SHARE`,
         );
         return doc?.status === "uploaded" && doc.visibility === "public";
+      });
+    },
+
+    async committedPublication(id) {
+      return sql.begin(async (tx) => {
+        await tx`SET LOCAL lock_timeout = '10s'`;
+        const [doc] = rows(
+          "committedPublication document",
+          {
+            status: nullable(oneOf(DOCUMENT_STATUSES)),
+            visibility: text,
+            text_sha256: nullable(text),
+            json_sha256: nullable(text),
+          },
+          await tx`
+            SELECT status, visibility,
+                   extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
+            FROM documents WHERE id = ${id} FOR SHARE
+          `,
+        );
+        return {
+          isPublic: doc?.status === "uploaded" && doc.visibility === "public",
+          extraction:
+            doc?.text_sha256 && doc.json_sha256
+              ? { text: doc.text_sha256, json: doc.json_sha256 }
+              : null,
+        };
       });
     },
 

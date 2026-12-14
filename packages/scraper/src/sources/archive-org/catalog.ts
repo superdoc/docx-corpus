@@ -109,7 +109,7 @@ function canonicalLicense(licenseurl: string): { id: string; url: string } | nul
 export function licenseOf(licenseurl: string | null, attribution: string | null): License {
   const credit = attribution === null ? {} : { attribution };
   if (licenseurl === null) return { id: null, ...credit };
-  const known = canonicalLicense(licenseurl);
+  const known = /[\s,]/.test(licenseurl) ? null : canonicalLicense(licenseurl);
   if (known !== null) return { ...known, ...credit };
   return /^https?:\/\//i.test(licenseurl)
     ? { id: null, url: licenseurl, ...credit }

@@ -227,7 +227,9 @@ describe("the archive.org source", () => {
           ? new Response(null, { status: 503, headers: { "Retry-After": "40" } })
           : at === 1
             ? Response.json(["not", "an", "item"])
-            : undefined,
+            : at === 2
+              ? Response.json({ error: "busy" })
+              : undefined,
     });
     expect((await enumerateAll(run)).flatMap((page) => page.keys)).toEqual(CC_KEYS);
     expect(run.clock()).toBeGreaterThanOrEqual(60_000);
@@ -240,6 +242,9 @@ describe("the archive.org source", () => {
     const refused = setup({ onScrape: () => new Response(null, { status: 400 }) });
     await expect(enumerateAll(refused)).rejects.toThrow("answered HTTP 400");
     expect(refused.fake.scrapes).toHaveLength(1);
+    const erring = setup({ onMetadata: () => Response.json({ error: "busy" }) });
+    await expect(enumerateAll(erring)).rejects.toThrow('reported an error: "busy"');
+    expect(erring.fake.gets).toHaveLength(6);
     const gone = setup({ onMetadata: () => new Response(null, { status: 403 }) });
     await expect(enumerateAll(gone)).rejects.toThrow("answered HTTP 403");
   });

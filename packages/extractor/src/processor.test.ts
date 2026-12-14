@@ -533,38 +533,35 @@ describe("worker crashes", () => {
 });
 
 describe("malformed responses", () => {
-  test.each(["incomplete"])(
-    "an %s response replaces the worker, retries once, then records the protocol error",
-    async (behavior) => {
-      const c = corpus({ a: behavior, b: "ok" });
-      const extracts: { worker: number; doc: string }[] = [];
-      let starts = 0;
-      const startWorker = async (): Promise<ExtractionWorker> => {
-        const id = ++starts;
-        const worker = await fakePython();
-        return {
-          extractor: worker.extractor,
-          extract: async (path) => {
-            extracts.push({ worker: id, doc: path.split("/").pop() ?? path });
-            return worker.extract(path);
-          },
-          stop: () => worker.stop(),
-        };
+  test("an incomplete response replaces the worker, retries once, then records the protocol error", async () => {
+    const c = corpus({ a: "incomplete", b: "ok" });
+    const extracts: { worker: number; doc: string }[] = [];
+    let starts = 0;
+    const startWorker = async (): Promise<ExtractionWorker> => {
+      const id = ++starts;
+      const worker = await fakePython();
+      return {
+        extractor: worker.extractor,
+        extract: async (path) => {
+          extracts.push({ worker: id, doc: path.split("/").pop() ?? path });
+          return worker.extract(path);
+        },
+        stop: () => worker.stop(),
       };
+    };
 
-      await run(c, { startWorker });
+    await run(c, { startWorker });
 
-      expect(extracts).toEqual([
-        { worker: 1, doc: "a.docx" },
-        { worker: 2, doc: "a.docx" },
-        { worker: 3, doc: "b.docx" },
-      ]);
-      expect(c.rows.get("a")).toEqual({ extracted: false, error: MALFORMED_RESPONSE });
-      expect(c.outputs("a")).toEqual([]);
-      expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
-      expect(c.outputs("b")).toEqual(["extracted/b.txt", "extracted/b.json"]);
-    },
-  );
+    expect(extracts).toEqual([
+      { worker: 1, doc: "a.docx" },
+      { worker: 2, doc: "a.docx" },
+      { worker: 3, doc: "b.docx" },
+    ]);
+    expect(c.rows.get("a")).toEqual({ extracted: false, error: MALFORMED_RESPONSE });
+    expect(c.outputs("a")).toEqual([]);
+    expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
+    expect(c.outputs("b")).toEqual(["extracted/b.txt", "extracted/b.json"]);
+  });
 
   test("a document error from the extractor is recorded without retrying", async () => {
     const c = corpus({ a: "fail", b: "ok" });

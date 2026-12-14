@@ -30,6 +30,7 @@ import type { Config } from "./config";
 import { isAuthError, r2AuthError } from "./fatal-errors";
 import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
+import { sleep } from "./retry";
 import { type FetchedRecord, httpsSource, SourceError, type WarcSource } from "./source";
 import {
   createStoreGuard,
@@ -479,6 +480,7 @@ export async function scrape(
       keyValue("Permanent", `${permanentFailures.size} failed URLs will not be retried`);
     }
 
+    const storeSleep = deps.storeRetry?.sleep ?? sleep;
     const storeGuard = createStoreGuard({
       onPause: (ms, failures) => {
         clearLines(progressLines);
@@ -489,6 +491,9 @@ export async function scrape(
         );
       },
       ...deps.storeRetry,
+      sleep: async (ms) => {
+        await stop.race(storeSleep(ms));
+      },
     });
 
     const totalStats = {

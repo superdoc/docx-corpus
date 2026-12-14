@@ -327,6 +327,41 @@ describe("scrape", () => {
         true,
       ]);
     });
+
+    test("a stop ends a pause, records the paused record and stops cleanly", async () => {
+      let stop = () => {};
+      const { deps, calls: seen } = fakeDeps({
+        onStopSignal: (handler) => {
+          stop = handler;
+          return () => {};
+        },
+        streamCdx,
+        storeRetry: {
+          breakerThreshold: 2,
+          breakerPauseMs: 60_000,
+          sleep: (ms) => {
+            if (ms < 30_000) return Promise.resolve();
+            stop();
+            return new Promise(() => {});
+          },
+        },
+        createSource: docxSource(async () => {
+          throw r2Internal();
+        }),
+      });
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      let err: unknown;
+      try {
+        err = await scrape(options, deps).catch((e: unknown) => e);
+      } finally {
+        errors.mockRestore();
+      }
+      expect(err).toBeInstanceOf(ScrapeInterrupted);
+      expect(String(err)).toContain("Records in flight finished and were recorded");
+      expect(seen.outcomes.map((o) => o.source_url)).toEqual(urls);
+      expect(seen.outcomes.every((o) => o.id.startsWith("failed-infra-"))).toBe(true);
+      expect(seen.manifest).toBe(0);
+    });
   });
 
   test.skipIf(!testDatabaseUrl()).each(["save", "source"])(

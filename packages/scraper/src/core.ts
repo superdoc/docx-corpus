@@ -33,7 +33,7 @@ export {
   parseWarcRecord,
   type WarcResult,
   warcRange,
-} from "./commoncrawl/warc-record";
+} from "./warc/record";
 export { type Admission, type Congestion, createAdmission } from "./admission";
 export { backoffDelay, jitteredBackoff, sleep } from "./retry";
 export {
@@ -41,6 +41,10 @@ export {
   computeHash,
   type DocxCheck,
   INVALID_DOCX,
+  COMMON_CRAWL,
+  declaredInflatedBytes,
+  GENERIC_ARCHIVE,
   inspectDocx,
+  type ArchiveProfile,
   validateDocx,
 } from "./validation";

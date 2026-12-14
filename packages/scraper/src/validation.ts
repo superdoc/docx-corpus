@@ -5,6 +5,18 @@ export { INVALID_DOCX };
 
 export const COMMON_CRAWL_TRUNCATION_BYTES = 5 * 1024 * 1024;
 
+export interface ArchiveProfile {
+  name: string;
+  truncationCapBytes?: number;
+}
+
+export const GENERIC_ARCHIVE: ArchiveProfile = { name: "the archive" };
+
+export const COMMON_CRAWL: ArchiveProfile = {
+  name: "Common Crawl",
+  truncationCapBytes: COMMON_CRAWL_TRUNCATION_BYTES,
+};
+
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
@@ -37,7 +49,10 @@ const invalid = (code: InvalidDocx, detail = ""): ValidationResult => ({
   error: INVALID_DOCX[code] + detail,
 });
 
-export async function validateDocx(data: Uint8Array): Promise<ValidationResult> {
+export async function validateDocx(
+  data: Uint8Array,
+  { archive = GENERIC_ARCHIVE }: { archive?: ArchiveProfile } = {},
+): Promise<ValidationResult> {
   if (data.length < 100) return invalid("invalid_too_small");
 
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -46,9 +61,7 @@ export async function validateDocx(data: Uint8Array): Promise<ValidationResult> 
   const end = findEndOfCentralDirectory(view);
   if (end === -1) {
     return invalid(
-      data.length === COMMON_CRAWL_TRUNCATION_BYTES
-        ? "invalid_truncated_at_cap"
-        : "invalid_truncated",
+      data.length === archive.truncationCapBytes ? "invalid_truncated_at_cap" : "invalid_truncated",
     );
   }
   const archiveEnd = end + END_LENGTH + view.getUint16(end + 20, true);
@@ -78,6 +91,21 @@ export async function validateDocx(data: Uint8Array): Promise<ValidationResult> 
     }
   }
   return { isValid: true };
+}
+
+export function declaredInflatedBytes(data: Uint8Array): number | null {
+  if (data.length < END_LENGTH) return null;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const end = findEndOfCentralDirectory(view);
+  if (end === -1) return null;
+  try {
+    return readCentralDirectory(data, view, end).entries.reduce(
+      (sum, entry) => sum + entry.uncompressedSize,
+      0,
+    );
+  } catch {
+    return null;
+  }
 }
 
 function findEndOfCentralDirectory(view: DataView): number {
@@ -238,17 +266,20 @@ export type DocxCheck =
 
 export async function inspectDocx(
   content: Uint8Array,
-  { warcTruncated }: { warcTruncated?: string } = {},
+  {
+    warcTruncated,
+    archive = GENERIC_ARCHIVE,
+  }: { warcTruncated?: string; archive?: ArchiveProfile } = {},
 ): Promise<DocxCheck> {
   if (warcTruncated !== undefined) {
     return {
       valid: false,
       sizeBytes: content.length,
       code: "invalid_warc_truncated",
-      error: `File is truncated: Common Crawl cut the record short (WARC-Truncated: ${warcTruncated})`,
+      error: `File is truncated: ${archive.name} cut the record short (WARC-Truncated: ${warcTruncated})`,
     };
   }
-  const validation = await validateDocx(content);
+  const validation = await validateDocx(content, { archive });
   if (!validation.isValid) {
     const { code, error } = validation;
     return { valid: false, sizeBytes: content.length, code, error };

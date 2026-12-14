@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { failureReasonOf, type InvalidDocx } from "@docx-corpus/shared/failure-reasons";
 import { buildZip, CONTENT_TYPES, docxBytes, docxEntries, documentXml } from "./test-zip";
 import {
+  COMMON_CRAWL,
   COMMON_CRAWL_TRUNCATION_BYTES,
   computeHash,
+  declaredInflatedBytes,
   INVALID_DOCX,
   inspectDocx,
   validateDocx,
@@ -157,10 +159,13 @@ describe("validateDocx", () => {
   test("names Common Crawl's 5 MiB limit when a file that size has no end of central directory", async () => {
     const data = new Uint8Array(COMMON_CRAWL_TRUNCATION_BYTES);
     data.set(docxBytes().subarray(0, 200), 0);
-    expect(await validateDocx(data)).toEqual(rejected("invalid_truncated_at_cap"));
-    expect(await validateDocx(data.subarray(0, data.length - 1))).toEqual(
-      rejected("invalid_truncated"),
+    expect(await validateDocx(data, { archive: COMMON_CRAWL })).toEqual(
+      rejected("invalid_truncated_at_cap"),
     );
+    expect(
+      await validateDocx(data.subarray(0, data.length - 1), { archive: COMMON_CRAWL }),
+    ).toEqual(rejected("invalid_truncated"));
+    expect(await validateDocx(data)).toEqual(rejected("invalid_truncated"));
   });
 
   test("rejects bytes after the end of the archive", async () => {
@@ -250,7 +255,10 @@ describe("validateDocx", () => {
 
 describe("inspectDocx", () => {
   test("rejects a record Common Crawl marked truncated, even when the zip reads", async () => {
-    const check = await inspectDocx(docxBytes(), { warcTruncated: "length" });
+    const check = await inspectDocx(docxBytes(), {
+      warcTruncated: "length",
+      archive: COMMON_CRAWL,
+    });
     expect(check).toEqual({
       valid: false,
       sizeBytes: docxBytes().length,
@@ -259,6 +267,13 @@ describe("inspectDocx", () => {
     });
     if (check.valid) throw new Error("expected the record to be rejected");
     expect(failureReasonOf(check.error, false)).toBe("invalid_warc_truncated");
+  });
+
+  test("names no archive when the caller does not say which one cut the record", async () => {
+    expect(await inspectDocx(docxBytes(), { warcTruncated: "time" })).toMatchObject({
+      code: "invalid_warc_truncated",
+      error: "File is truncated: the archive cut the record short (WARC-Truncated: time)",
+    });
   });
 
   test("hashes a valid docx", async () => {
@@ -287,5 +302,38 @@ describe("computeHash", () => {
     expect(await computeHash(new Uint8Array(0))).toBe(
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     );
+  });
+});
+
+describe("declaredInflatedBytes", () => {
+  test("sums what the central directory says the entries inflate to", () => {
+    const body = "x".repeat(10_000);
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "word/document.xml", data: body },
+    ]);
+    expect(declaredInflatedBytes(zip)).toBe(encoder.encode(CONTENT_TYPES).length + body.length);
+  });
+
+  test("reads the 64-bit sizes of zip64 entries", () => {
+    const body = "y".repeat(5000);
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES, zip64: true },
+      { name: "word/document.xml", data: body, zip64: true },
+    ]);
+    expect(declaredInflatedBytes(zip)).toBe(encoder.encode(CONTENT_TYPES).length + body.length);
+  });
+
+  test("is null for bytes with no readable central directory", () => {
+    expect(declaredInflatedBytes(new Uint8Array(10))).toBeNull();
+    expect(declaredInflatedBytes(encoder.encode("not a zip ".repeat(20)))).toBeNull();
+  });
+
+  test("is null when the end record points at a central directory that does not parse", () => {
+    const zip = docxBytes();
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const end = zip.length - 22;
+    view.setUint32(view.getUint32(end + 16, true), 0, true);
+    expect(declaredInflatedBytes(zip)).toBeNull();
   });
 });

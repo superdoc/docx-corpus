@@ -1,159 +1,29 @@
-import { createRateLimiter, isSlowDown, type RateLimiter } from "../rate-limiter";
-import { backoffDelay, sleep as realSleep } from "../retry";
+import { type FetchOptions, fetchWarcRange, WarcRefusing } from "../warc/range";
+import type { WarcResult } from "../warc/record";
 import type { CdxRecord } from "./cdx-filter-protocol";
-import { decodeWarcBytes, parseWarcRecord, type WarcResult, warcRange } from "./warc-record";
+
+export { type Fetch, type FetchOptions, HttpError } from "../warc/range";
 
 const WARC_BASE_URL = "https://data.commoncrawl.org";
-const USER_AGENT = "docx-corpus (https://github.com/superdoc/docx-corpus)";
 
-export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-
-export interface FetchOptions {
-  timeoutMs?: number;
-  maxRetries?: number;
-  maxSlowDownRetries?: number;
-  slowDownBudgetMs?: number;
-  maxBackoffMs?: number;
-  rateLimiter?: RateLimiter;
-  onError?: (status: number, url: string, message: string) => void;
-  fetch?: Fetch;
-  sleep?: (ms: number) => Promise<void>;
-}
-
-export class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "HttpError";
-  }
-}
-
-export class CommonCrawlRefusing extends Error {
-  constructor(
-    public status: number,
-    budgetMs: number,
-  ) {
-    super(
-      `Common Crawl kept refusing WARC requests (last HTTP ${status}) for ` +
-        `${Math.round(budgetMs / 60_000)} minutes with no successful fetch, so the scrape stopped. ` +
-        "Rerun later to retry these records.",
-    );
+export class CommonCrawlRefusing extends WarcRefusing {
+  constructor(status: number, budgetMs: number) {
+    super(status, budgetMs, "Common Crawl");
     this.name = "CommonCrawlRefusing";
   }
 }
 
-const STATUS_TEXT: Record<number, string> = {
-  403: "Forbidden",
-  429: "Too Many Requests",
-  503: "Service Unavailable",
-};
-
-type Attempt =
-  | { kind: "ok"; bytes: Uint8Array }
-  | { kind: "status"; status: number; statusText: string }
-  | { kind: "error"; error: unknown };
-
-async function attemptFetch(
-  url: string,
-  range: string,
-  timeoutMs: number,
-  fetchFn: Fetch,
-): Promise<Attempt> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(
-    () => controller.abort(new Error(`WARC fetch timed out after ${timeoutMs} ms`)),
-    timeoutMs,
-  );
-  try {
-    const response = await fetchFn(url, {
-      headers: { Range: range, "User-Agent": USER_AGENT },
-      signal: controller.signal,
-    });
-    if (response.ok) return { kind: "ok", bytes: new Uint8Array(await response.arrayBuffer()) };
-    await response.body?.cancel().catch(() => {});
-    return { kind: "status", status: response.status, statusText: response.statusText };
-  } catch (error) {
-    return { kind: "error", error: controller.signal.aborted ? controller.signal.reason : error };
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-const isTransient = (status: number) => status >= 500;
-
-const unsharedLimiter = (sleep: (ms: number) => Promise<void>) =>
-  createRateLimiter({ initialRps: 1000, minRps: 1000, maxRps: 1000, firstPauseMs: 0, sleep });
-
-export async function fetchWarcRecord(
+export function fetchWarcRecord(
   record: CdxRecord,
   options: FetchOptions = {},
 ): Promise<WarcResult> {
-  const {
-    timeoutMs = 45000,
-    maxRetries = 10,
-    maxSlowDownRetries = 20,
-    slowDownBudgetMs = 30 * 60_000,
-    maxBackoffMs = 60000,
-    onError,
-    fetch: fetchFn = fetch,
-    sleep = realSleep,
-  } = options;
-  const limiter = options.rateLimiter ?? unsharedLimiter(sleep);
-
-  const range = warcRange(record.offset, record.length);
-  const url = `${WARC_BASE_URL}/${record.filename}`;
-  let slowDowns = 0;
-  let failures = 0;
-
-  const stopIfRefused = (): number => {
-    const slow = limiter.slowDown();
-    if (slow === undefined) return slowDownBudgetMs;
-    if (slow.forMs >= slowDownBudgetMs) {
-      throw new CommonCrawlRefusing(slow.status, slowDownBudgetMs);
-    }
-    return slowDownBudgetMs - slow.forMs;
-  };
-
-  for (;;) {
-    await limiter.acquire(slowDownBudgetMs);
-    stopIfRefused();
-    const attempt = await attemptFetch(url, range, timeoutMs, fetchFn);
-
-    if (attempt.kind === "ok") {
-      limiter.reportSuccess();
-      try {
-        return parseWarcRecord(decodeWarcBytes(attempt.bytes));
-      } catch (error) {
-        if (failures === maxRetries) throw error;
-        await sleep(backoffDelay(failures++, maxBackoffMs));
-        continue;
-      }
-    }
-
-    if (attempt.kind === "status" && isSlowDown(attempt.status)) {
-      const { status } = attempt;
-      limiter.reportError(status);
-      onError?.(status, record.url, `${status} ${STATUS_TEXT[status]} - slowing down`);
-      const left = stopIfRefused();
-      if (slowDowns === maxSlowDownRetries) {
-        throw new HttpError(status, `WARC fetch HTTP ${status} after ${slowDowns + 1} attempts`);
-      }
-      await sleep(Math.min(backoffDelay(slowDowns++, maxBackoffMs), left));
-      continue;
-    }
-
-    if (attempt.kind === "status") {
-      const { status, statusText } = attempt;
-      onError?.(status, record.url, `${status} ${statusText}`);
-      const failed = new HttpError(status, `WARC fetch failed: ${status} ${statusText}`);
-      if (!isTransient(status)) throw failed;
-      limiter.reportError(status);
-      if (failures === maxRetries) throw failed;
-    } else if (failures === maxRetries) {
-      throw attempt.error;
-    }
-    await sleep(backoffDelay(failures++, maxBackoffMs));
-  }
+  return fetchWarcRange(
+    {
+      url: `${WARC_BASE_URL}/${record.filename}`,
+      offset: record.offset,
+      length: record.length,
+      itemUrl: record.url,
+    },
+    { ...options, refusing: (status, budgetMs) => new CommonCrawlRefusing(status, budgetMs) },
+  );
 }

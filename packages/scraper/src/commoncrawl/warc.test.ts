@@ -1,207 +1,9 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { CdxRecord } from "./cdx-filter-protocol";
 import { CommonCrawlRefusing, type Fetch, fetchWarcRecord } from "./warc";
-import { decodeWarcBytes, findPattern, parseWarcRecord, warcRange } from "./warc-record";
-import { originalFilename } from "../filename";
 import { createRateLimiter, type RateLimiter } from "../rate-limiter";
 
-describe("findPattern", () => {
-  test("finds pattern at start of data", () => {
-    const data = new Uint8Array([1, 2, 3, 4, 5]);
-    expect(findPattern(data, [1, 2])).toBe(0);
-  });
-
-  test("finds pattern in middle of data", () => {
-    const data = new Uint8Array([1, 2, 3, 4, 5]);
-    expect(findPattern(data, [3, 4])).toBe(2);
-  });
-
-  test("finds pattern at end of data", () => {
-    const data = new Uint8Array([1, 2, 3, 4, 5]);
-    expect(findPattern(data, [4, 5])).toBe(3);
-  });
-
-  test("returns -1 when pattern not found", () => {
-    const data = new Uint8Array([1, 2, 3, 4, 5]);
-    expect(findPattern(data, [6, 7])).toBe(-1);
-  });
-
-  test("returns -1 for empty data", () => {
-    const data = new Uint8Array([]);
-    expect(findPattern(data, [1, 2])).toBe(-1);
-  });
-
-  test("finds single-byte pattern", () => {
-    const data = new Uint8Array([1, 2, 3]);
-    expect(findPattern(data, [2])).toBe(1);
-  });
-
-  test("finds CRLF CRLF pattern", () => {
-    const data = new Uint8Array([65, 13, 10, 13, 10, 66]);
-    expect(findPattern(data, [13, 10, 13, 10])).toBe(1);
-  });
-
-  test("handles pattern longer than data", () => {
-    const data = new Uint8Array([1, 2]);
-    expect(findPattern(data, [1, 2, 3, 4])).toBe(-1);
-  });
-});
-
-describe("warcRange", () => {
-  test("covers length bytes starting at offset, inclusive of the last byte", () => {
-    expect(warcRange(1000, 500)).toBe("bytes=1000-1499");
-    expect(warcRange(0, 1)).toBe("bytes=0-0");
-  });
-
-  test("handles offsets beyond 32 bits", () => {
-    expect(warcRange(5368709120, 2048)).toBe("bytes=5368709120-5368711167");
-  });
-
-  test.each([
-    [-1, 10],
-    [10, 0],
-    [1.5, 10],
-    [10, Number.NaN],
-    [Number.POSITIVE_INFINITY, 10],
-    [2 ** 53, 10],
-  ])("rejects offset %p and length %p", (offset, length) => {
-    expect(() => warcRange(offset, length)).toThrow("Invalid WARC byte range");
-  });
-});
-
-describe("decodeWarcBytes", () => {
-  test("gunzips a gzip member and passes other bytes through", () => {
-    const raw = new TextEncoder().encode("WARC/1.0\r\n");
-    expect(decodeWarcBytes(Bun.gzipSync(raw))).toEqual(raw);
-    expect(decodeWarcBytes(raw)).toEqual(raw);
-  });
-});
-
-const CRLF2 = new Uint8Array([13, 10, 13, 10]);
-
-function bytes(...parts: (string | Uint8Array)[]): Uint8Array {
-  const encoded = parts.map((p) => (typeof p === "string" ? new TextEncoder().encode(p) : p));
-  const result = new Uint8Array(encoded.reduce((sum, p) => sum + p.length, 0));
-  let offset = 0;
-  for (const part of encoded) {
-    result.set(part, offset);
-    offset += part.length;
-  }
-  return result;
-}
-
-function warcRecord(
-  httpHeader: string | Uint8Array,
-  body: string | Uint8Array,
-  terminator = false,
-) {
-  const block = bytes(httpHeader, body);
-  return bytes(
-    `WARC/1.0\r\nWARC-Type: response\r\nContent-Length: ${block.length}\r\n\r\n`,
-    block,
-    terminator ? CRLF2 : new Uint8Array(),
-  );
-}
-
-const text = (data: Uint8Array) => new TextDecoder().decode(data);
-
-describe("parseWarcRecord", () => {
-  test("returns the HTTP body", () => {
-    const result = parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "hello"));
-    expect(text(result.content)).toBe("hello");
-    expect(result.contentLength).toBe(5);
-  });
-
-  test("returns the HTTP Content-Disposition header", () => {
-    const header = 'HTTP/1.1 200 OK\r\ncontent-disposition: attachment; filename="a.docx"\r\n\r\n';
-    expect(parseWarcRecord(warcRecord(header, "x")).contentDisposition).toBe(
-      'attachment; filename="a.docx"',
-    );
-    expect(
-      parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "x")).contentDisposition,
-    ).toBeUndefined();
-  });
-
-  test("keeps an ISO-8859-1 file name in Content-Disposition", () => {
-    const header = bytes(
-      'HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename="caf',
-      new Uint8Array([0xe9]),
-      '.docx"\r\n\r\n',
-    );
-    const result = parseWarcRecord(warcRecord(header, "x"));
-    expect(result.contentDisposition).toBe('attachment; filename="café.docx"');
-    expect(originalFilename("https://example.com/other.docx", result.contentDisposition)).toBe(
-      "café.docx",
-    );
-  });
-
-  test("handles binary body content", () => {
-    const binaryBody = new Uint8Array([0x00, 0xff, 0x50, 0x4b, 0x03, 0x04]);
-    const result = parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", binaryBody));
-    expect(result.content).toEqual(binaryBody);
-  });
-
-  test("handles empty body", () => {
-    const result = parseWarcRecord(warcRecord("HTTP/1.1 200 OK\r\n\r\n", ""));
-    expect(result.contentLength).toBe(0);
-  });
-
-  test("returns the WARC-Truncated reason when Common Crawl cut the record short", () => {
-    const record = warcRecord("HTTP/1.1 200 OK\r\n\r\n", "partial");
-    const marked = bytes(
-      "WARC/1.0\r\nWARC-Truncated: length\r\n",
-      record.subarray("WARC/1.0\r\n".length),
-    );
-    expect(parseWarcRecord(marked).truncated).toBe("length");
-    expect(parseWarcRecord(record).truncated).toBeUndefined();
-  });
-
-  test("throws when WARC header separator missing", () => {
-    expect(() => parseWarcRecord(bytes("WARC/1.0\r\nWARC-Type: response\r\n"))).toThrow(
-      "Invalid WARC record: no WARC header separator found",
-    );
-  });
-
-  test("throws when HTTP header separator missing", () => {
-    const data = bytes("WARC/1.0\r\nWARC-Type: response\r\n", CRLF2, "HTTP/1.1 200 OK\r\n");
-    expect(() => parseWarcRecord(data)).toThrow(
-      "Invalid WARC record: no HTTP header separator found",
-    );
-  });
-
-  test("respects HTTP Content-Length and excludes WARC record terminator", () => {
-    const data = warcRecord("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", "hello", true);
-    expect(text(parseWarcRecord(data).content)).toBe("hello");
-  });
-
-  test("reads HTTP Content-Length case-insensitively", () => {
-    const data = warcRecord("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n", "hello+extra");
-    expect(text(parseWarcRecord(data).content)).toBe("hello");
-  });
-
-  test("WARC Content-Length alone excludes record terminator (no HTTP Content-Length)", () => {
-    const data = warcRecord("HTTP/1.1 200 OK\r\n\r\n", "no-http-clen", true);
-    expect(text(parseWarcRecord(data).content)).toBe("no-http-clen");
-  });
-
-  test("falls back to slicing to end when no Content-Length present at all", () => {
-    const data = bytes(
-      "WARC/1.0\r\nWARC-Type: response\r\n\r\n",
-      "HTTP/1.1 200 OK\r\n\r\n",
-      "no-clen-anywhere",
-    );
-    expect(text(parseWarcRecord(data).content)).toBe("no-clen-anywhere");
-  });
-
-  test("falls back when Content-Length exceeds available data", () => {
-    const data = bytes(
-      "WARC/1.0\r\nWARC-Type: response\r\n\r\n",
-      "HTTP/1.1 200 OK\r\nContent-Length: 9999999\r\n\r\n",
-      "short",
-    );
-    expect(text(parseWarcRecord(data).content)).toBe("short");
-  });
-});
+import { text, warcRecord } from "../warc/test-record";
 
 describe("fetchWarcRecord", () => {
   const record: CdxRecord = {
@@ -228,6 +30,45 @@ describe("fetchWarcRecord", () => {
     const result = await fetchWarcRecord(record, { maxBackoffMs: 1 });
     expect(text(result.content)).toBe("hello");
     expect(unavailable.bodyUsed).toBe(true);
+  });
+
+  test("asks data.commoncrawl.org for the record's byte range with the corpus User-Agent", async () => {
+    const seen: { url: string; headers: Headers }[] = [];
+    const archived = Bun.gzipSync(new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", "hello")));
+    const fetch: Fetch = async (url, init) => {
+      seen.push({ url, headers: new Headers(init.headers) });
+      return new Response(archived, { status: 206 });
+    };
+    await fetchWarcRecord({ ...record, offset: 10 }, { fetch });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe(
+      "https://data.commoncrawl.org/crawl-data/CC-MAIN-2025-01/warc/a.warc.gz",
+    );
+    expect(seen[0]?.headers.get("range")).toBe("bytes=10-109");
+    expect(seen[0]?.headers.get("user-agent")).toBe(
+      "docx-corpus (https://github.com/superdoc/docx-corpus)",
+    );
+  });
+
+  test("stops with the Common Crawl refusal, whatever refusal the caller passes", async () => {
+    const reported: string[] = [];
+    const err = await fetchWarcRecord(record, {
+      fetch: async () => new Response("refused", { status: 503 }),
+      slowDownBudgetMs: 0,
+      refusing: () => new Error("other archive"),
+      onError: (status, url, message) => reported.push(`${status} ${url} ${message}`),
+    }).catch((e: unknown) => e);
+    if (!(err instanceof CommonCrawlRefusing))
+      throw new Error(`expected a refusal, got ${String(err)}`);
+    expect(err.name).toBe("CommonCrawlRefusing");
+    expect(err.status).toBe(503);
+    expect(err.message).toBe(
+      "Common Crawl kept refusing WARC requests (last HTTP 503) for 0 minutes with no successful " +
+        "fetch, so the scrape stopped. Rerun later to retry these records.",
+    );
+    expect(reported).toEqual([
+      "503 https://example.com/a.docx 503 Service Unavailable - slowing down",
+    ]);
   });
 });
 

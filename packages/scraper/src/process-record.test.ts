@@ -3,7 +3,7 @@ import { createDb, type DbClient, type Storage } from "@docx-corpus/shared";
 import { SQL } from "bun";
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, HttpError } from "./commoncrawl/warc";
-import type { WarcResult } from "./commoncrawl/warc-record";
+import type { WarcResult } from "./warc/record";
 import type { Config } from "./config";
 import { createRateLimiter } from "./rate-limiter";
 import { type ProcessContext, processRecord } from "./scraper";

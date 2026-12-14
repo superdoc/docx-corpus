@@ -12,6 +12,7 @@ import {
   type Congestion,
   createAdmission,
   decodeWarcBytes,
+  COMMON_CRAWL,
   inspectDocx,
   isThrottleError,
   jitteredBackoff,
@@ -216,7 +217,7 @@ async function stageRecord(
     };
   }
 
-  const check = await inspectDocx(content, { warcTruncated: truncated });
+  const check = await inspectDocx(content, { warcTruncated: truncated, archive: COMMON_CRAWL });
   if (!check.valid) {
     return {
       url,

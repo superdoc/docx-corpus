@@ -5,6 +5,7 @@ import type {
 } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { CATALOG, UPLOADED } from "@docx-corpus/shared/document-sets";
+import { COMMON_CRAWL, DOCUMENT_SOURCE_SQL } from "@docx-corpus/shared/document-source";
 import {
   bearerToken,
   hashKey,
@@ -67,6 +68,11 @@ interface DocumentRow {
   language: string;
   word_count: number | null;
   classification_confidence: number | null;
+  source: string;
+  provenance_url: string | null;
+  license: string | null;
+  license_url: string | null;
+  attribution: string | null;
 }
 
 interface HeroRow {
@@ -86,6 +92,10 @@ function isNumberOrNull(value: unknown): value is number | null {
 function isFacet<Id extends string>(isId: (value: unknown) => value is Id) {
   return (value: unknown): value is Facet<Id> =>
     isRecord(value) && isId(value.id) && typeof value.count === "number";
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
 }
 
 function isLanguageFacet(value: unknown): value is LanguageFacet {
@@ -115,7 +125,12 @@ function isDocumentRow(value: unknown): value is DocumentRow {
     (value.document_topic === null || isTopic(value.document_topic)) &&
     typeof value.language === "string" &&
     isNumberOrNull(value.word_count) &&
-    isNumberOrNull(value.classification_confidence)
+    isNumberOrNull(value.classification_confidence) &&
+    typeof value.source === "string" &&
+    isStringOrNull(value.provenance_url) &&
+    isStringOrNull(value.license) &&
+    isStringOrNull(value.license_url) &&
+    isStringOrNull(value.attribution)
   );
 }
 
@@ -174,6 +189,7 @@ const LANG_NAMES: Record<string, string> = {
 const CACHE_CONTROL = "public, max-age=3600";
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
 const LANG_PATTERN = new RegExp(`^(?:[a-z]{2}|${UNKNOWN_LANGUAGE})$`);
+const SOURCE_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 const MAX_PAGE = 100_000;
 const MAX_LIMIT = 100;
 const MANIFEST_MAX_URLS = 2_000_000;
@@ -209,6 +225,7 @@ interface Filters {
   type?: DocumentType;
   topic?: Topic;
   lang?: string;
+  source?: string;
   minConfidence?: number;
 }
 
@@ -255,6 +272,14 @@ function parseFilters(params: URLSearchParams): Filters {
       throw new InvalidParameter("lang", `a two-letter ISO 639-1 code or "${UNKNOWN_LANGUAGE}"`);
     }
     filters.lang = lang;
+  }
+
+  const source = params.get("source");
+  if (source) {
+    if (!SOURCE_PATTERN.test(source)) {
+      throw new InvalidParameter("source", `a source ID such as "${COMMON_CRAWL}"`);
+    }
+    filters.source = source;
   }
 
   const minConfidence = params.get("min_confidence");
@@ -460,7 +485,7 @@ async function handleStats(query: QueryFn): Promise<Response> {
 
 function buildFilters(
   filters: Filters,
-  exclude?: "type" | "topic" | "lang",
+  exclude?: "type" | "topic" | "lang" | "source",
 ): { where: string; params: unknown[]; paramIndex: number } {
   const conditions: string[] = [CATALOG];
   const params: unknown[] = [];
@@ -471,6 +496,9 @@ function buildFilters(
     conditions.push(`document_topic = ${bind(filters.topic)}`);
   }
   if (filters.lang && exclude !== "lang") conditions.push(languageCodeIsSql(filters.lang, bind));
+  if (filters.source && exclude !== "source") {
+    conditions.push(`${DOCUMENT_SOURCE_SQL} = ${bind(filters.source)}`);
+  }
   if (filters.minConfidence) {
     conditions.push(`classification_confidence >= ${bind(filters.minConfidence)}`);
   }
@@ -488,16 +516,35 @@ async function handleDocuments(
   const typeFacet = buildFilters(filters, "type");
   const topicFacet = buildFilters(filters, "topic");
   const langFacet = buildFilters(filters, "lang");
+  const sourceFacet = buildFilters(filters, "source");
 
-  const [countResult, rows, typeCounts, topicCounts, langCounts] = await Promise.all([
+  const [countResult, rows, typeCounts, topicCounts, langCounts, sourceCounts] = await Promise.all([
     query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
     query(
-      `SELECT id, served_sha256 AS sha256, original_filename AS filename, document_type,
-              document_topic, ${LANGUAGE_CODE_SQL} AS language, word_count,
-              classification_confidence
-       FROM documents WHERE ${where}
-       ORDER BY classification_confidence DESC NULLS LAST, id
-       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
+      `SELECT d.id, d.sha256, d.filename, d.document_type, d.document_topic, d.language,
+              d.word_count, d.classification_confidence, d.source,
+              CASE WHEN d.source = '${COMMON_CRAWL}' THEN NULL ELSE c.provenance_url END
+                AS provenance_url,
+              c.license ->> 'id' AS license, c.license ->> 'url' AS license_url,
+              c.license ->> 'attribution' AS attribution
+       FROM (
+         SELECT id, served_sha256 AS sha256, original_filename AS filename, document_type,
+                document_topic, ${LANGUAGE_CODE_SQL} AS language, word_count,
+                classification_confidence, ${DOCUMENT_SOURCE_SQL} AS source
+         FROM documents WHERE ${where}
+         ORDER BY classification_confidence DESC NULLS LAST, id
+         LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
+       ) AS d
+       LEFT JOIN LATERAL (
+         SELECT captures.provenance_url, captures.license
+         FROM captures
+         WHERE captures.document_id = d.id AND captures.source = d.source
+           AND captures.publishable AND captures.outcome IN ('stored', 'duplicate')
+         ORDER BY (captures.license ->> 'id') IS NULL, captures.captured_at DESC NULLS LAST,
+                  captures.id
+         LIMIT 1
+       ) AS c ON true
+       ORDER BY d.classification_confidence DESC NULLS LAST, d.id`,
       [...params, limit, offset],
     ),
     query(
@@ -518,6 +565,12 @@ async function handleDocuments(
        GROUP BY 1 ORDER BY count DESC, code LIMIT 20`,
       langFacet.params,
     ),
+    query(
+      `SELECT ${DOCUMENT_SOURCE_SQL} AS id, COUNT(*)::int AS count
+       FROM documents WHERE ${sourceFacet.where}
+       GROUP BY 1 ORDER BY count DESC, id`,
+      sourceFacet.params,
+    ),
   ]);
 
   const [countRow] = countResult;
@@ -531,6 +584,11 @@ async function handleDocuments(
     language: r.language,
     word_count: r.word_count,
     confidence: r.classification_confidence,
+    source: r.source,
+    provenance_url: r.provenance_url,
+    license: r.license,
+    license_url: r.license_url,
+    attribution: r.attribution,
   }));
 
   const languages = checkRows(langCounts, isLanguageFacet, "language facet");
@@ -552,6 +610,10 @@ async function handleDocuments(
       count: l.count,
       percentage: percentage(l.count, langTotal),
     })),
+    sources: checkRows(sourceCounts, isFacet(isString), "source facet").map((s) => ({
+      id: s.id,
+      count: s.count,
+    })),
   };
 
   return json(
@@ -565,6 +627,7 @@ function manifestFilename(filters: Filters): string {
   if (filters.type) parts.push(filters.type);
   if (filters.topic) parts.push(filters.topic);
   if (filters.lang) parts.push(filters.lang);
+  if (filters.source) parts.push(filters.source);
   return `${parts.join("-")}-manifest.txt`;
 }
 

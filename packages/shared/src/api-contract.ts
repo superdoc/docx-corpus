@@ -48,12 +48,23 @@ export interface DocumentSummary {
   language: string;
   word_count: number | null;
   confidence: number | null;
+  source: string;
+  provenance_url: string | null;
+  license: string | null;
+  license_url: string | null;
+  attribution: string | null;
+}
+
+export interface SourceFacet {
+  id: string;
+  count: number;
 }
 
 export interface DocumentFacets {
   types: TaxonomyFacet[];
   topics: TaxonomyFacet[];
   languages: LanguageFacet[];
+  sources: SourceFacet[];
 }
 
 export interface DocumentsResponse {

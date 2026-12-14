@@ -10,6 +10,7 @@ import {
   verifyDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
 import { parseDocumentsPage, parseStats } from "@docx-corpus/site/browse-api";
+import { DOCUMENT_SOURCE_SQL } from "@docx-corpus/shared/document-source";
 import { SQL } from "bun";
 import { type HandlerDeps, handleRequest, type ResponseCache, type Row } from "./handler";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
@@ -106,6 +107,11 @@ describe("query parameter validation", () => {
     ["/manifest?type=legal%22%3B%20x%3D", "type"],
     ["/manifest?topic=__proto__", "topic"],
     ["/manifest?lang=EN", "lang"],
+    ["/documents?source=Dataverse", "source"],
+    ["/documents?source=common%20crawl", "source"],
+    ["/documents?source=dataverse%2Fharvard", "source"],
+    [`/documents?source=${"a".repeat(41)}`, "source"],
+    ["/manifest?source=1dataverse", "source"],
   ];
 
   for (const [path, parameter] of invalid) {
@@ -147,12 +153,36 @@ describe("query parameter validation", () => {
   test("valid filters and pagination reach the query as typed parameters", async () => {
     const { query, calls } = fakeQuery();
     const res = await handleRequest(
-      request("/documents?type=legal&topic=general&lang=en&min_confidence=0.8&page=3&limit=10"),
+      request(
+        "/documents?type=legal&topic=general&lang=en&source=dataverse&min_confidence=0.8&page=3&limit=10",
+      ),
       deps({ query }),
     );
     expect(res.status).toBe(200);
     const list = calls.find((c) => c.text.includes("OFFSET"));
-    expect(list?.params).toEqual(["legal", "general", "en", 0.8, 10, 20]);
+    expect(list?.params).toEqual(["legal", "general", "en", "dataverse", 0.8, 10, 20]);
+    expect(list?.text).toContain(`${DOCUMENT_SOURCE_SQL} = $4`);
+  });
+
+  test("the sources facet counts every source the other filters allow", async () => {
+    const { query, calls } = fakeQuery((text) =>
+      text.includes(`${DOCUMENT_SOURCE_SQL} AS id`)
+        ? [
+            { id: "commoncrawl", count: 5 },
+            { id: "dataverse", count: 2 },
+          ]
+        : [],
+    );
+    const res = await handleRequest(
+      request("/documents?type=legal&source=dataverse"),
+      deps({ query }),
+    );
+    const facet = calls.find((c) => c.text.includes(`${DOCUMENT_SOURCE_SQL} AS id`));
+    expect(facet?.params).toEqual(["legal"]);
+    expect(record((await jsonBody(res)).facets).sources).toEqual([
+      { id: "commoncrawl", count: 5 },
+      { id: "dataverse", count: 2 },
+    ]);
   });
 });
 
@@ -195,12 +225,19 @@ describe("CORS", () => {
 describe("/manifest", () => {
   test("names the file after validated filters", async () => {
     const res = await handleRequest(
-      request("/manifest?type=legal&topic=general&lang=en&min_confidence=0.8"),
+      request("/manifest?type=legal&topic=general&lang=en&source=dataverse&min_confidence=0.8"),
       deps(),
     );
     expect(res.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="docx-corpus-legal-general-en-manifest.txt"',
+      'attachment; filename="docx-corpus-legal-general-en-dataverse-manifest.txt"',
     );
+  });
+
+  test("filters by source", async () => {
+    const { query, calls } = fakeQuery();
+    await (await handleRequest(request("/manifest?source=dataverse"), deps({ query }))).text();
+    expect(calls[0]?.text).toContain(`${DOCUMENT_SOURCE_SQL} = $1`);
+    expect(calls[0]?.params).toEqual(["dataverse", "", 50_000]);
   });
 
   test("streams every ID as an R2 URL line, paging past the driver's response limit", async () => {
@@ -647,6 +684,7 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
         ...records(facets.types).map(select("type", "id")),
         ...records(facets.topics).map(select("topic", "id")),
         ...languages,
+        ...records(facets.sources).map(select("source", "id")),
       ];
       for (const { name, value, count } of selections) {
         const query = `${name}=${value}&limit=100`;
@@ -701,6 +739,69 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
       }
     } finally {
       await sql`DELETE FROM documents WHERE crawl_id = 'pmc/c1'`;
+    }
+  });
+
+  test("/documents gives each document's source and the license its source declared", async () => {
+    const legacy = "1".repeat(64);
+    const dataverse = "2".repeat(64);
+    const crawled = "3".repeat(64);
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, document_type, language,
+                             classification_confidence, served_sha256) VALUES
+        (${legacy}, 'https://f.example/1.docx', 'CC-MAIN-2024-10', 'uploaded', 'reports', 'en', 0.4, ${legacy}),
+        (${dataverse}, 'https://f.example/2.docx', 'dataverse/harvard', 'uploaded', 'reports', 'en', 0.3, ${dataverse}),
+        (${crawled}, 'https://f.example/3.docx', 'CC-MAIN-2024-10', 'uploaded', 'reports', 'en', 0.2, ${crawled})
+    `;
+    await sql`
+      INSERT INTO captures (source, collection, item_key, outcome, document_id, sha256,
+                            provenance_url, license, publishable, captured_at) VALUES
+        ('dataverse', 'harvard', 'doi:10.1/a', 'stored', ${dataverse}, ${dataverse},
+         'https://dataverse.example/a',
+         '{"id": "CC-BY-4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "attribution": "A. Author"}',
+         true, '2024-01-01'),
+        ('dataverse', 'harvard', 'doi:10.1/b', 'duplicate', ${dataverse}, ${dataverse},
+         'https://dataverse.example/b', '{"id": null}', true, '2025-01-01'),
+        ('dataverse', 'harvard', 'doi:10.1/c', 'duplicate', ${dataverse}, ${dataverse},
+         'https://dataverse.example/c', '{"id": "MIT"}', false, '2025-06-01'),
+        ('commoncrawl', 'CC-MAIN-2024-10', 'item-3', 'stored', ${crawled}, ${crawled},
+         'https://f.example/page', '{"id": null}', true, '2024-03-01')
+    `;
+    try {
+      const body = await jsonBody(await get("/documents?type=reports"));
+      const fields = records(body.documents).map((d) => [
+        d.id,
+        d.source,
+        d.provenance_url,
+        d.license,
+        d.license_url,
+        d.attribution,
+      ]);
+      expect(fields).toEqual([
+        [legacy, "commoncrawl", null, null, null, null],
+        [
+          dataverse,
+          "dataverse",
+          "https://dataverse.example/a",
+          "CC-BY-4.0",
+          "https://creativecommons.org/licenses/by/4.0/",
+          "A. Author",
+        ],
+        [crawled, "commoncrawl", null, null, null, null],
+      ]);
+      expect(record(body.facets).sources).toEqual([
+        { id: "commoncrawl", count: 2 },
+        { id: "dataverse", count: 1 },
+      ]);
+      const filtered = await jsonBody(await get("/documents?source=dataverse"));
+      expect(records(filtered.documents).map((d) => d.id)).toEqual([dataverse]);
+      expect(await (await get("/manifest?source=dataverse")).text()).toBe(
+        `https://docxcorp.us/documents/${dataverse}.docx\n`,
+      );
+    } finally {
+      const ids = [legacy, dataverse, crawled];
+      await sql`DELETE FROM captures WHERE document_id IN ${sql(ids)}`;
+      await sql`DELETE FROM documents WHERE id IN ${sql(ids)}`;
     }
   });
 

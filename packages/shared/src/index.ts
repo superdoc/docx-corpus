@@ -34,6 +34,7 @@ export {
   DEFAULT_PUBLICATION_RETRY,
   type ExtractionCheck,
   ExtractionChanged,
+  ExtractionMissing,
   type Publication,
   type PublicationCheck,
   PublicationLeak,

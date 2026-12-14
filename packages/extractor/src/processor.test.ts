@@ -476,6 +476,28 @@ describe("publication", () => {
     expect(c.failures).toEqual([]);
   });
 
+  test("the time a check takes is not counted against the document, and the attempt gets no more than its own time after it", async () => {
+    const c = corpus({ a: "ok" });
+    const checks = lostReply(c, 2);
+    const checkExtraction = c.db.checkExtraction;
+    c.db.checkExtraction = async (data) => {
+      c.rows.delete("a");
+      await checkExtraction(data);
+      return "gone";
+    };
+    c.storage.delete = () => new Promise(() => {});
+
+    const started = Date.now();
+    const result = run(c, {
+      startWorker: instant,
+      timeouts: { documentMs: 50, settleMs: 50, checkRetryMs: 40, checkMs: 5_000 },
+    });
+
+    await expect(result).rejects.toMatchObject({ unprocessed: 1 });
+    expect(checks()).toBe(3);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
   test("a record the database rejects as invalid is still recorded as an error when the check cannot answer", async () => {
     const c = corpus({ a: "ok" });
     c.db.recordExtraction = async () => {

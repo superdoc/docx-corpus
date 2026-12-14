@@ -307,7 +307,8 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined
 
 interface Deadline {
   expired: Promise<undefined>;
-  extend(ms: number): void;
+  pause(): void;
+  resume(): void;
   clear(): void;
 }
 
@@ -316,26 +317,34 @@ function deadline(ms: number): Deadline {
   const expired = new Promise<undefined>((resolve) => {
     expire = () => resolve(undefined);
   });
-  let end = Date.now() + ms;
+  let remaining = ms;
+  let since = Date.now();
+  let state: "running" | "paused" | "done" = "running";
   let timer: ReturnType<typeof setTimeout> | undefined;
   const arm = () => {
+    since = Date.now();
     timer = setTimeout(() => {
-      timer = undefined;
+      state = "done";
       expire();
-    }, end - Date.now());
+    }, remaining);
   };
   arm();
   return {
     expired,
-    extend(by) {
-      if (timer === undefined) return;
+    pause() {
+      if (state !== "running") return;
       clearTimeout(timer);
-      end += by;
+      remaining -= Date.now() - since;
+      state = "paused";
+    },
+    resume() {
+      if (state !== "paused") return;
+      state = "running";
       arm();
     },
     clear() {
       clearTimeout(timer);
-      timer = undefined;
+      state = "done";
     },
   };
 }
@@ -444,21 +453,25 @@ async function processBatch(
     signal: AbortSignal,
     clock: Deadline,
   ): Promise<"recorded" | "uploaded" | "gone" | undefined> => {
-    clock.extend(timeouts.checkMs);
-    const giveUp = Date.now() + timeouts.checkMs;
-    for (let delay = timeouts.checkRetryMs; ; delay = Math.min(delay * 2, CHECK_RETRY_CAP_MS)) {
-      const state = await within(
-        db.checkExtraction(extraction).catch((err: unknown) => {
-          if (verbose) {
-            writeErrorLine(`  Could not check ${extraction.document_id}: ${errorMessage(err)}`);
-          }
-          return undefined;
-        }),
-        Math.max(giveUp - Date.now(), 0),
-      );
-      if (state) return state;
-      if (signal.aborted || Date.now() + delay >= giveUp) return undefined;
-      await Bun.sleep(delay);
+    clock.pause();
+    try {
+      const giveUp = Date.now() + timeouts.checkMs;
+      for (let delay = timeouts.checkRetryMs; ; delay = Math.min(delay * 2, CHECK_RETRY_CAP_MS)) {
+        const state = await within(
+          db.checkExtraction(extraction).catch((err: unknown) => {
+            if (verbose) {
+              writeErrorLine(`  Could not check ${extraction.document_id}: ${errorMessage(err)}`);
+            }
+            return undefined;
+          }),
+          Math.max(giveUp - Date.now(), 0),
+        );
+        if (state) return state;
+        if (signal.aborted || Date.now() + delay >= giveUp) return undefined;
+        await Bun.sleep(delay);
+      }
+    } finally {
+      clock.resume();
     }
   };
 

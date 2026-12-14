@@ -191,6 +191,7 @@ function outcomeOf(fetched: FetchedRecord): FetchOutcome {
       kind: "docx",
       sha256: fetched.sha256,
       sizeBytes: fetched.sizeBytes,
+      ...(fetched.repair === undefined ? {} : { repair: fetched.repair }),
       ...disposition,
       save: (key) => fetched.save(key),
       discard: () => fetched.discard(),

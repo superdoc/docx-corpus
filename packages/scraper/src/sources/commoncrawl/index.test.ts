@@ -5,6 +5,7 @@ import type { CdxRecord } from "../../commoncrawl/cdx-filter-protocol";
 import { fetchWarcRecord } from "../../commoncrawl/warc";
 import { httpsSource } from "../../source";
 import { docxBytes } from "../../test-zip";
+import { computeHash } from "../../validation";
 import { warcRecord } from "../../warc/test-record";
 import { memoryCaptureStore } from "../capture-store";
 import { type ContextOptions, createSourceContext } from "../context";
@@ -20,6 +21,10 @@ const BODIES: Record<string, Uint8Array | number> = {
   "docx.warc.gz": docxBytes("hello"),
   "named.warc.gz": docxBytes("named"),
   "other.warc.gz": docxBytes("other"),
+  "footer.warc.gz": new Uint8Array([
+    ...docxBytes("footer"),
+    ...new TextEncoder().encode("\n<!-- page generated -->"),
+  ]),
   "notzip.warc.gz": new TextEncoder().encode("<html>not a docx</html>".repeat(10)),
   "notzip2.warc.gz": new TextEncoder().encode("<html>not a docx</html>".repeat(10)),
   "missing.warc.gz": 404,
@@ -372,6 +377,16 @@ describe("the Common Crawl adapter", () => {
     expect(await fetchOne("https://a.example/8", "named.warc.gz")).toMatchObject({
       kind: "docx",
       contentDisposition: 'attachment; filename="report.docx"',
+    });
+  });
+
+  test("passes on a trim of bytes after the archive, with the trimmed file's hash and size", async () => {
+    const clean = docxBytes("footer");
+    expect(await fetchOne("https://a.example/9", "footer.warc.gz")).toMatchObject({
+      kind: "docx",
+      sha256: await computeHash(clean),
+      sizeBytes: clean.length,
+      repair: { kind: "trimmed_appended_bytes", bytes: "\n<!-- page generated -->".length },
     });
   });
 

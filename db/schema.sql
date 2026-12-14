@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS documents (
     publishing_sources TEXT[],                         -- sources of the publishing captures, plus commoncrawl for a legacy Common Crawl row until its stored capture is recorded; NULL until a capture is (migration 033)
     extracted_text_sha256 TEXT,                        -- SHA-256 of the last successful extraction's text, the only text extracted/{id}.txt may serve; NULL before migration 034
     extracted_json_sha256 TEXT,                        -- SHA-256 of that extraction's JSON, the only JSON extracted/{id}.json may serve (migration 034)
+    repair TEXT,                                       -- how corpus scrape repaired the bytes it fetched before storing or matching them (migration 035): trimmed_appended_bytes or padded_end_record; NULL when stored as fetched
+    repair_bytes INTEGER,                              -- bytes the repair cut after the zip archive, or added to complete its end record
+    fetched_sha256 TEXT,                               -- SHA-256 of the bytes as fetched, before the repair
 
     -- retired: a copy of the bytes canonical_id serves, out of the catalog (migrations 024, 032); quarantined replaces failed once the scraper writes it
     CONSTRAINT valid_status CHECK (
@@ -107,6 +110,12 @@ CREATE TABLE IF NOT EXISTS documents (
     CONSTRAINT retirement_recorded CHECK (status <> 'retired' OR canonical_id IS NOT NULL),
     CONSTRAINT canonical_is_another_document CHECK (canonical_id <> id),
     CONSTRAINT valid_visibility CHECK (visibility IN ('public', 'private')),
+    CONSTRAINT valid_repair CHECK (repair IN ('trimmed_appended_bytes', 'padded_end_record')),
+    CONSTRAINT valid_fetched_sha256 CHECK (fetched_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT document_repair_recorded CHECK (
+      (repair IS NULL) = (repair_bytes IS NULL) AND (repair IS NULL) = (fetched_sha256 IS NULL)
+      AND COALESCE(repair_bytes > 0 AND (repair <> 'padded_end_record' OR repair_bytes <= 2), true)
+    ),
     CONSTRAINT removal_recorded CHECK (
       status <> 'removed' OR (removed_at IS NOT NULL AND removal_reason IS NOT NULL)
     ),
@@ -165,7 +174,7 @@ CREATE TABLE IF NOT EXISTS captures (
     failure_reason TEXT CONSTRAINT captures_failure_reason_fkey REFERENCES failure_reasons(code),
     error_detail TEXT,                                 -- the failure's message, the removal's reason, or a legacy message naming a document that is gone
     document_id TEXT CONSTRAINT captures_document_id_fkey REFERENCES documents(id),
-    sha256 TEXT,                                       -- SHA-256 of the bytes fetched, when known
+    sha256 TEXT,                                       -- SHA-256 of the bytes kept, when known: as fetched, or after the repair
     source_url TEXT,                                   -- where the bytes were fetched from
     url_hash BYTEA GENERATED ALWAYS AS (decode(md5(source_url), 'hex')) STORED,
     provenance_url TEXT,                               -- the page that describes the item, when the source has one
@@ -182,6 +191,9 @@ CREATE TABLE IF NOT EXISTS captures (
     first_attempted_at TIMESTAMPTZ,
     last_attempted_at TIMESTAMPTZ,
     attempts INTEGER NOT NULL DEFAULT 0,               -- 0 for skipped, which is never fetched
+    repair TEXT,                                       -- how the bytes fetched were repaired before storing or matching them (migration 035): trimmed_appended_bytes or padded_end_record; NULL when stored as fetched
+    repair_bytes BIGINT,                               -- bytes the repair cut after the zip archive, or added to complete its end record
+    fetched_sha256 TEXT,                               -- SHA-256 of the bytes as fetched, before the repair
     CONSTRAINT one_capture_per_document
       UNIQUE NULLS NOT DISTINCT (source, collection, item_key, document_id),
     CONSTRAINT valid_capture_source CHECK (source ~ '^[a-z][a-z0-9-]{0,39}$'),
@@ -220,7 +232,13 @@ CREATE TABLE IF NOT EXISTS captures (
       )
     ),
     CONSTRAINT valid_cdx_digest CHECK (cdx_digest ~ '^[A-Z2-7]{32}$'),
-    CONSTRAINT valid_capture_counts CHECK (LEAST(file_size_bytes, attempts) >= 0)
+    CONSTRAINT valid_capture_counts CHECK (LEAST(file_size_bytes, attempts) >= 0),
+    CONSTRAINT valid_capture_repair CHECK (repair IN ('trimmed_appended_bytes', 'padded_end_record')),
+    CONSTRAINT valid_capture_fetched_sha256 CHECK (fetched_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT capture_repair_recorded CHECK (
+      (repair IS NULL) = (repair_bytes IS NULL) AND (repair IS NULL) = (fetched_sha256 IS NULL)
+      AND COALESCE(repair_bytes > 0 AND (repair <> 'padded_end_record' OR repair_bytes <= 2), true)
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_captures_url_hash ON captures (url_hash);

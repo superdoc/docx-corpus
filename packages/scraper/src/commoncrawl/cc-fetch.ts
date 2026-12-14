@@ -181,22 +181,24 @@ export function toFetchedRecord(result: CcFetchResult, staging: Staging): Fetche
       return { kind: "invalid", sizeBytes, error, contentDisposition };
     }
     case "exists": {
-      const { sha256, sizeBytes, contentDisposition } = result;
+      const { sha256, sizeBytes, repair, contentDisposition } = result;
       return {
         kind: "docx",
         sha256,
         sizeBytes,
+        ...(repair === undefined ? {} : { repair }),
         contentDisposition,
         save: async () => false,
         discard: async () => {},
       };
     }
     case "staged": {
-      const { sha256, sizeBytes, stagingKey, contentDisposition } = result;
+      const { sha256, sizeBytes, repair, stagingKey, contentDisposition } = result;
       return {
         kind: "docx",
         sha256,
         sizeBytes,
+        ...(repair === undefined ? {} : { repair }),
         contentDisposition,
         save: (key = documentKey(sha256)) => staging.promote(stagingKey, key),
         discard: () => staging.drop(stagingKey),

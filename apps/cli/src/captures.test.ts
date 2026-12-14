@@ -299,7 +299,8 @@ const BACK_TO_021 = `
   ALTER TABLE documents DROP COLUMN publishing_sources;
   DROP TABLE captures, removals, source_collections;
   DROP INDEX idx_documents_canonical_id;
-  ALTER TABLE documents DROP COLUMN quarantine_reason, DROP COLUMN canonical_id;
+  ALTER TABLE documents DROP COLUMN quarantine_reason, DROP COLUMN canonical_id,
+    DROP COLUMN repair, DROP COLUMN repair_bytes, DROP COLUMN fetched_sha256;
   ALTER TABLE documents DROP CONSTRAINT valid_status, DROP CONSTRAINT extracted_or_failed,
     ADD CONSTRAINT valid_status CHECK (status IN ('uploaded', 'failed', 'duplicate', 'removed'));
   DROP TABLE failure_reasons;
@@ -406,6 +407,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       "026_document_visibility.sql",
       "030_refused_again_reasons.sql",
       "033_publishing_sources.sql",
+      "035_repaired_files.sql",
     ]) {
       await runWithPsql(legacyUrl, join(repoDb, "migrations", file));
     }
@@ -643,6 +645,28 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       expect(content.map((r) => r.value)).toEqual([REMOVED, h(9), DATAVERSE_REMOVED]);
     } finally {
       await db`UPDATE documents SET served_sha256 = ${REMOVED} WHERE id = ${REMOVED}`;
+      await deleteBackfilled();
+      await backfill(["--apply"]);
+    }
+    expect(await dump()).toBe(before);
+  });
+
+  test("copies a scrape's repair, its byte count and the fetched hash, to the capture", async () => {
+    const before = await dump();
+    await db`UPDATE documents
+             SET repair = 'trimmed_appended_bytes', repair_bytes = 4, fetched_sha256 = ${h(10)}
+             WHERE id = ${FILE_A}`;
+    try {
+      await deleteBackfilled();
+      await backfill(["--apply"]);
+      expect(
+        await db<{ repair: string; repair_bytes: number; fetched_sha256: string }[]>`
+          SELECT repair, repair_bytes::int, fetched_sha256 FROM captures
+          WHERE document_id = ${FILE_A} AND source_url = ${u(1)}`,
+      ).toEqual([{ repair: "trimmed_appended_bytes", repair_bytes: 4, fetched_sha256: h(10) }]);
+    } finally {
+      await db`UPDATE documents SET repair = NULL, repair_bytes = NULL, fetched_sha256 = NULL
+               WHERE id = ${FILE_A}`;
       await deleteBackfilled();
       await backfill(["--apply"]);
     }

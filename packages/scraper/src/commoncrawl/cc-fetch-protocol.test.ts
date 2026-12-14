@@ -44,11 +44,15 @@ describe("throttleCount", () => {
 
 const SHA = "0123456789abcdef".repeat(4);
 const STAGED = `incoming/${SHA}/2f1c7e0a-4b7d-4c1e-9f3a-8d2b6c5e4a10.docx`;
+const FETCHED = "f".repeat(64);
 
 const WIRE_RESULTS = {
   staged: `{"url":"https://a.example/x.docx","status":"staged","sha256":"${SHA}","sizeBytes":1234,"stagingKey":"${STAGED}","contentDisposition":"attachment; filename=\\"x.docx\\""}`,
   "staged without a Content-Disposition": `{"url":"https://a.example/x.docx","status":"staged","sha256":"${SHA}","sizeBytes":1234,"stagingKey":"${STAGED}"}`,
   exists: `{"url":"https://a.example/x.docx","status":"exists","sha256":"${SHA}","sizeBytes":1234}`,
+  "staged after a trim": `{"url":"https://a.example/x.docx","status":"staged","sha256":"${SHA}","sizeBytes":1234,"repair":{"kind":"trimmed_appended_bytes","bytes":4,"fetchedSha256":"${FETCHED}"},"stagingKey":"${STAGED}"}`,
+  "staged after padding": `{"url":"https://a.example/x.docx","status":"staged","sha256":"${SHA}","sizeBytes":1234,"repair":{"kind":"padded_end_record","bytes":1,"fetchedSha256":"${FETCHED}"},"stagingKey":"${STAGED}"}`,
+  "exists after a trim": `{"url":"https://a.example/x.docx","status":"exists","sha256":"${SHA}","sizeBytes":1234,"repair":{"kind":"trimmed_appended_bytes","bytes":4,"fetchedSha256":"${FETCHED}"}}`,
   invalid: `{"url":"https://a.example/x.docx","status":"invalid","sizeBytes":22,"error":"File too small to be valid docx","contentDisposition":"inline"}`,
   "invalid and empty": `{"url":"https://a.example/x.docx","status":"invalid","sizeBytes":0,"error":"Not a docx"}`,
   fetch_failed: `{"url":"https://a.example/x.docx","status":"fetch_failed","error":"S3 GetObject failed after 1 attempts: NoSuchKey: The specified key does not exist."}`,
@@ -134,6 +138,27 @@ describe("parseCcFetchResult", () => {
       "stagingKey",
     ],
     ["an exists result with no sha256", { url: "u", status: "exists", sizeBytes: 1 }, "sha256"],
+    ["a repair that is not an object", { ...staged, repair: 4 }, "repair"],
+    [
+      "a repair of an unknown kind",
+      { ...staged, repair: { kind: "rewritten", bytes: 4, fetchedSha256: SHA } },
+      "repair",
+    ],
+    [
+      "padding of more than 2 bytes",
+      { ...staged, repair: { kind: "padded_end_record", bytes: 3, fetchedSha256: SHA } },
+      "repair",
+    ],
+    [
+      "a repair that trimmed nothing",
+      { ...staged, repair: { kind: "trimmed_appended_bytes", bytes: 0, fetchedSha256: SHA } },
+      "repair",
+    ],
+    [
+      "a repair with no fetched sha256",
+      { ...staged, repair: { kind: "trimmed_appended_bytes", bytes: 4, fetchedSha256: "abc" } },
+      "repair",
+    ],
     [
       "a result with a non-string Content-Disposition",
       { ...staged, contentDisposition: 1 },

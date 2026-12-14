@@ -122,12 +122,13 @@ export function fakeSource({
               sizeBytes: check.sizeBytes,
             };
           }
-          const { bytes } = item;
+          const { content } = check;
           return {
             kind: "docx",
             sha256: check.sha256,
             sizeBytes: check.sizeBytes,
-            save: (key) => ctx.storage.writeIfNotExists(key, bytes),
+            ...(check.repair === undefined ? {} : { repair: check.repair }),
+            save: (key) => ctx.storage.writeIfNotExists(key, content),
             discard: async () => {},
           };
         },

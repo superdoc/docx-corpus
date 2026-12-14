@@ -275,8 +275,8 @@ async function collectionRun<L extends Locator>(
       case "docx":
         break;
     }
-    const { sha256, sizeBytes } = outcome;
-    const found = { ...row, sha256, sizeBytes };
+    const { sha256, sizeBytes, repair } = outcome;
+    const found = { ...row, sha256, sizeBytes, ...(repair === undefined ? {} : { repair }) };
     const unrecorded = (err: unknown): CaptureWrite => {
       if (!isTransientDbError(err)) throw err;
       const detail = err instanceof Error ? err.message : String(err);

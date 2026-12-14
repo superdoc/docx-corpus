@@ -31,7 +31,13 @@ import { isAuthError, r2AuthError } from "./fatal-errors";
 import { originalFilename } from "./filename";
 import { createRateLimiter, type RateLimiter } from "./rate-limiter";
 import { sleep } from "./retry";
-import { type FetchedRecord, httpsSource, SourceError, type WarcSource } from "./source";
+import {
+  type FetchedRecord,
+  httpsSource,
+  SourceError,
+  StoreInterrupted,
+  type WarcSource,
+} from "./source";
 import {
   createStoreGuard,
   isTransientStoreError,
@@ -75,8 +81,9 @@ export async function processRecord(record: CdxRecord, ctx: ProcessContext) {
     });
   } catch (err) {
     if (err instanceof ConfigError) throw err;
+    const interrupted = err instanceof SourceError || err instanceof StoreInterrupted;
     await db.recordOutcome({
-      id: err instanceof SourceError ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
+      id: interrupted ? `${INTERRUPTED_PREFIX}${scopedId}` : `failed-${scopedId}`,
       source_url: record.url,
       crawl_id: crawlId,
       original_filename: originalFilename(record.url),

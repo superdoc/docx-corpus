@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   createStoreGuard,
+  isTransientStagingFailure,
   isTransientStoreError,
   STORE_ATTEMPTS,
   STORE_BREAKER_MAX_PAUSE_MS,
@@ -48,6 +49,33 @@ describe("a transient store error", () => {
       "clock skew": false,
       plain: false,
       string: false,
+    });
+  });
+});
+
+describe("a transient R2 failure the cc-fetch Lambda reports", () => {
+  test("is read from its error text and HTTP status, never auth or a missing bucket", () => {
+    const cases: [string, string, number | undefined][] = [
+      ["internal", "R2 upload failed: InternalError: We encountered an internal error.", 500],
+      ["bad gateway", "R2 upload failed: Unknown: UnknownError", 502],
+      ["hang up", "R2 upload failed: socket hang up", undefined],
+      ["timeout", "R2 upload failed: TimeoutError: The operation timed out.", undefined],
+      ["forbidden", "R2 upload failed: Forbidden: UnknownError", 403],
+      ["bad key", "R2 upload failed: InvalidAccessKeyId: The key does not exist", undefined],
+      ["no bucket", "R2 upload failed: NoSuchBucket: The bucket does not exist.", 404],
+    ];
+    expect(
+      Object.fromEntries(
+        cases.map(([name, error, status]) => [name, isTransientStagingFailure(error, status)]),
+      ),
+    ).toEqual({
+      internal: true,
+      "bad gateway": true,
+      "hang up": true,
+      timeout: true,
+      forbidden: false,
+      "bad key": false,
+      "no bucket": false,
     });
   });
 });

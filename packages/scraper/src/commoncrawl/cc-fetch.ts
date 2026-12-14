@@ -9,7 +9,8 @@ import {
 import { type Admission, type Congestion, createAdmission } from "../admission";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { isAuthError, lambdaAuthError, lambdaConfigError, r2AuthError } from "../fatal-errors";
-import { type FetchedRecord, SourceError, type WarcSource } from "../source";
+import { type FetchedRecord, SourceError, StoreInterrupted, type WarcSource } from "../source";
+import { isTransientStagingFailure } from "../store-retry";
 import {
   CC_FETCH_FUNCTION,
   CC_FETCH_MAX_RECORDS,
@@ -138,19 +139,31 @@ export function r2StagingFor(r2: R2Config): Staging {
   );
 }
 
-function storageFailure(error: string): Error {
+type FailedResult = Extract<CcFetchResult, { status: "fetch_failed" | "storage_failed" }>;
+
+const isStagingFailure = (result: FailedResult) =>
+  result.status === "storage_failed" || result.error.startsWith("R2 upload failed:");
+
+const isTransientStaging = (result: CcFetchResult | MalformedCcFetchResult) =>
+  !(result instanceof MalformedCcFetchResult) &&
+  (result.status === "storage_failed" || result.status === "fetch_failed") &&
+  isStagingFailure(result) &&
+  isTransientStagingFailure(result.error, result.httpStatus);
+
+function storageFailure({ error, httpStatus }: FailedResult): Error {
   if (isAuthError(error)) {
     return r2AuthError(error, `the ${CC_FETCH_FUNCTION} Lambda's upload to incoming/`);
   }
+  if (isTransientStagingFailure(error, httpStatus)) return new StoreInterrupted(error);
   return new SourceError(error);
 }
 
 export function toFetchedRecord(result: CcFetchResult, staging: Staging): FetchedRecord {
   switch (result.status) {
     case "storage_failed":
-      throw storageFailure(result.error);
+      throw storageFailure(result);
     case "fetch_failed":
-      if (result.error.startsWith("R2 upload failed:")) throw storageFailure(result.error);
+      if (isStagingFailure(result)) throw storageFailure(result);
       throw new Error(`WARC fetch via Lambda failed: ${result.error}`);
     case "invalid": {
       const { sizeBytes, error, contentDisposition } = result;
@@ -195,7 +208,7 @@ export function congestionOf(
       result.status === "fetch_failed" &&
       isThrottleError(result.error),
   );
-  if (throttledFailure) return "overloaded";
+  if (throttledFailure || results.some(isTransientStaging)) return "overloaded";
   return throttles > 0 ? "congested" : "clear";
 }
 

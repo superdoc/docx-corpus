@@ -52,6 +52,11 @@ export function isTransientStoreError(err: unknown): boolean {
   );
 }
 
+export function isTransientStagingFailure(error: string, httpStatus?: number): boolean {
+  const name = /^R2 upload failed: (\w+): /.exec(error)?.[1];
+  return isTransientStoreError({ name, message: error, $metadata: { httpStatusCode: httpStatus } });
+}
+
 export interface StoreRetryOptions {
   attempts?: number;
   baseMs?: number;

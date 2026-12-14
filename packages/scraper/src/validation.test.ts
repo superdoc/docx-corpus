@@ -357,8 +357,9 @@ describe("validateDocx", () => {
   test("accepts a named Word part given by a backslashed, percent-encoded or upper-case target", async () => {
     for (const { target, part, name } of [
       { target: "CONTENT\\MAIN.XML", part: "/content/main.xml", name: "content/main.xml" },
-      { target: "My%20Document.xml", part: "/My%20Document.xml", name: "My Document.xml" },
-      { target: "my%20document.xml", part: "/my%20document.xml", name: "my%20document.xml" },
+      { target: "My%20Document.xml", part: "/My%20Document.xml", name: "my%20document.xml" },
+      { target: "A&amp;B.xml", part: "/A&amp;B.xml", name: "A&B.xml" },
+      { target: "&#x41;&#66;.xml", part: "/AB.xml", name: "ab.xml" },
     ]) {
       const zip = buildZip([
         { name: "[Content_Types].xml", data: contentTypesFor(part, WORD_MAIN) },
@@ -367,6 +368,51 @@ describe("validateDocx", () => {
       ]);
       expect(await validateDocx(zip)).toEqual({ isValid: true });
     }
+  });
+
+  test("rejects a percent-encoded target whose zip entry holds the decoded name", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: contentTypesFor("/My%20Document.xml", WORD_MAIN) },
+      { name: "_rels/.rels", data: relationshipTo("My%20Document.xml") },
+      { name: "My Document.xml", data: documentXml() },
+    ]);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+  });
+
+  test("ignores relationships and overrides inside comments", async () => {
+    const commented = (xml: string) =>
+      xml
+        .replace(/<(Relationship|Override) /, "<!--<$1 ")
+        .replace(/\/>(<\/(?:Relationships|Types)>)$/, "/>-->$1");
+    const relationships = relationshipTo("document.xml");
+    const contentTypes = contentTypesFor("/document.xml", WORD_MAIN);
+    for (const { rels, types } of [
+      { rels: commented(relationships), types: contentTypes },
+      { rels: relationships, types: commented(contentTypes) },
+      {
+        rels: relationships.replace("<Relationship ", "<!-- unterminated <Relationship "),
+        types: contentTypes,
+      },
+    ]) {
+      const zip = buildZip([
+        { name: "[Content_Types].xml", data: types },
+        { name: "_rels/.rels", data: rels },
+        { name: "document.xml", data: documentXml() },
+      ]);
+      expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+    }
+    const kept = buildZip([
+      {
+        name: "[Content_Types].xml",
+        data: contentTypes.replace("<Override ", "<!-- note --><Override "),
+      },
+      {
+        name: "_rels/.rels",
+        data: relationships.replace("<Relationship ", "<!-- a --><!-- b --><Relationship "),
+      },
+      { name: "document.xml", data: documentXml() },
+    ]);
+    expect(await validateDocx(kept)).toEqual({ isValid: true });
   });
 
   test("accepts a Strict officeDocument relationship and a Word type from a Default", async () => {

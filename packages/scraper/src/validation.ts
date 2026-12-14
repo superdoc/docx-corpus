@@ -114,12 +114,8 @@ interface Package {
 }
 
 function partName(uri: string): string {
-  let decoded = uri;
-  try {
-    decoded = decodeURIComponent(uri);
-  } catch {}
   const segments: string[] = [];
-  for (const segment of decoded.replaceAll("\\", "/").split("/")) {
+  for (const segment of uri.replaceAll("\\", "/").split("/")) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") segments.pop();
     else segments.push(segment);
@@ -147,13 +143,38 @@ function readPart({ data, view, shift }: Package, entry: ZipEntry | undefined): 
   }
 }
 
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function unescapeXml(value: string): string {
+  return value.replace(
+    /&(?:#x([\da-fA-F]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos));/g,
+    (whole: string, hex?: string, dec?: string, name?: string) => {
+      if (name !== undefined) return ENTITIES[name] ?? whole;
+      const code = hex === undefined ? Number(dec) : Number.parseInt(hex, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    },
+  );
+}
+
+function withoutComments(xml: string): string {
+  let out = "";
+  let at = 0;
+  for (let open = xml.indexOf("<!--"); open !== -1; open = xml.indexOf("<!--", at)) {
+    out += xml.slice(at, open);
+    const close = xml.indexOf("-->", open + 4);
+    if (close === -1) return out;
+    at = close + 3;
+  }
+  return out + xml.slice(at);
+}
+
 function elements(xml: string, local: string): Map<string, string>[] {
   const tag = new RegExp(`<(?:[\\w.-]+:)?${local}\\b[^<>]*>`, "g");
-  return [...xml.matchAll(tag)].map(
+  return [...withoutComments(xml).matchAll(tag)].map(
     ([element]) =>
       new Map(
         [...element.matchAll(/(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
-          ([, attribute = "", double, single]) => [attribute, double ?? single ?? ""],
+          ([, attribute = "", double, single]) => [attribute, unescapeXml(double ?? single ?? "")],
         ),
       ),
   );

@@ -1,9 +1,9 @@
-import { isTransientDbError } from "@docx-corpus/shared";
 import {
+  isTransientDbError,
   publish,
   type PublicationRetry,
   type PublicationState,
-} from "@docx-corpus/shared/publication";
+} from "@docx-corpus/shared";
 import { documentKeys, promotionCopies } from "@docx-corpus/shared/storage/keys";
 import { createDbGuard, guardCaptureStore, guardPromotions } from "../db-retry";
 import { originalFilename } from "../filename";

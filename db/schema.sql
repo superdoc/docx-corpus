@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS documents (
       CONSTRAINT documents_canonical_id_fkey REFERENCES documents(id),
     visibility TEXT NOT NULL DEFAULT 'public',         -- private: kept only under R2's private/ prefix, listed and served nowhere (migration 026)
 
-    -- quarantined and retired replace failed and duplicate once the scraper and classifier write them (migration 024)
+    -- retired: a copy of the bytes canonical_id serves, out of the catalog (migrations 024, 032); quarantined replaces failed once the scraper writes it
     CONSTRAINT valid_status CHECK (
       status IN ('uploaded', 'failed', 'duplicate', 'removed', 'quarantined', 'retired')
     ),

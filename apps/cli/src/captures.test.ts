@@ -11,6 +11,7 @@ import {
   LEGACY,
   LEGACY_CAPTURES,
   LEGACY_DOCUMENT_ID,
+  mismatches,
 } from "./commands/capture-backfill";
 import { mapLegacyRow } from "./commands/capture-mapping";
 import { runCaptures } from "./commands/captures";
@@ -611,6 +612,34 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     expect(output).toContain("  0 captures written");
     expect(output).toContain("  0 removals written");
     expect(await runnerState()).toBe(runner);
+  });
+
+  test("a retired copy settles its URL, for the scraper and the parity check, as a stored capture of its own file", async () => {
+    const before = await dump();
+    const copy = h(80);
+    await db`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, canonical_id,
+                             discovered_at)
+      VALUES (${copy}, ${u(80)}, 'C2', 'retired', ${copy}, ${FILE_A}, ${at(950)})
+    `;
+    const client = await createDb(legacyUrl);
+    try {
+      expect((await client.getProcessedUrlHashes({ excludeFailed: true })).has(md5(u(80)))).toBe(
+        true,
+      );
+      const result = await backfillCaptures(db, { apply: true, batchSize: 100, log: () => {} });
+      expect(mismatches(result)).toEqual([]);
+      expect(
+        await db<
+          { outcome: string; document_id: string }[]
+        >`SELECT outcome, document_id FROM captures WHERE source_url = ${u(80)}`,
+      ).toEqual([{ outcome: "stored", document_id: copy }]);
+    } finally {
+      await client.close();
+      await db`DELETE FROM captures WHERE document_id = ${copy}`;
+      await db`DELETE FROM documents WHERE id = ${copy}`;
+    }
+    expect(await dump()).toBe(before);
   });
 
   test("an --apply stopped partway and resumed with --after writes what one run writes", async () => {

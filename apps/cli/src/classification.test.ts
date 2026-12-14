@@ -98,18 +98,18 @@ describe.skipIf(!url)("getClassificationStats", () => {
       extraction_error?: string;
       document_type?: string;
       classification_model?: string;
-      status?: "uploaded" | "duplicate";
+      status?: "uploaded" | "duplicate" | "retired";
     },
   ) {
     await sql`
       INSERT INTO documents (
         id, source_url, crawl_id, status, extracted_at, word_count, char_count, extraction_error,
-        document_type, classification_model
+        document_type, classification_model, canonical_id
       ) VALUES (
         ${id}, ${`https://example.com/${id}.docx`}, 'CC-MAIN-TEST', ${fields.status ?? "uploaded"},
         ${fields.extracted ? new Date() : null}, ${fields.word_count ?? null},
         ${fields.char_count ?? null}, ${fields.extraction_error ?? null}, ${fields.document_type ?? null},
-        ${fields.classification_model ?? null}
+        ${fields.classification_model ?? null}, ${fields.status === "retired" ? "classified" : null}
       )
     `;
   }
@@ -142,6 +142,15 @@ describe.skipIf(!url)("getClassificationStats", () => {
       document_type: "legal",
       classification_model: "xlm-roberta-base-2.0.0",
       status: "duplicate",
+    });
+    await insert("retired-copy", { extracted: true, word_count: 40, status: "retired" });
+    await insert("retired-copy-no-text", { extracted: true, word_count: 0, status: "retired" });
+    await insert("retired-copy-classified", {
+      extracted: true,
+      word_count: 40,
+      document_type: "legal",
+      classification_model: "xlm-roberta-base-2.0.0",
+      status: "retired",
     });
 
     expect(await db.getClassificationStats()).toEqual({

@@ -28,6 +28,7 @@ const INVALID = h(2);
 const STORED = h(3);
 const ELSEWHERE = h(4);
 const CROSS_CRAWL = h(5);
+const RETIRED = h(6);
 
 const FIXTURE: [string, string, string, string, string | null, boolean | null][] = [
   [
@@ -73,6 +74,15 @@ const FIXTURE: [string, string, string, string, string | null, boolean | null][]
     `duplicate content of ${STORED}`,
     null,
   ],
+  [
+    dup(u("retired-elsewhere"), CRAWL),
+    u("retired-elsewhere"),
+    CRAWL,
+    "duplicate",
+    `duplicate content of ${NEVER_STORED}`,
+    null,
+  ],
+  [RETIRED, u("retired-elsewhere"), OTHER, "retired", null, true],
   [dup(u("cross-crawl"), CRAWL), u("stored"), CRAWL, "duplicate", "cross-crawl duplicate", null],
   [CROSS_CRAWL, u("cross-crawl-named"), OLD, "duplicate", "cross-crawl duplicate", null],
   [
@@ -137,9 +147,10 @@ describe.skipIf(!url)("corpus db requeue-duplicates", () => {
     db = new SQL({ url: databaseUrl, max: 1 });
     for (const [id, sourceUrl, crawlId, status, message, valid] of FIXTURE) {
       await db`
-        INSERT INTO documents (id, source_url, crawl_id, status, error_message, is_valid_docx, served_sha256)
+        INSERT INTO documents (id, source_url, crawl_id, status, error_message, is_valid_docx,
+                               served_sha256, canonical_id)
         VALUES (${id}, ${sourceUrl}, ${crawlId}, ${status}, ${message}, ${valid},
-                ${/^[0-9a-f]{64}$/.test(id) ? id : null})
+                ${/^[0-9a-f]{64}$/.test(id) ? id : null}, ${status === "retired" ? STORED : null})
       `;
     }
     const sql = new SQL({ url: databaseUrl, max: 1 });

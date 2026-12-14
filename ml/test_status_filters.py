@@ -1,6 +1,6 @@
 """
 stdlib unittest tests that sample.py and evaluate.py read only published
-documents: not removed, duplicate, failed or private ones. They run only when
+documents: not removed, duplicate, retired, failed or private ones. They run only when
 TEST_DATABASE_URL is set, each in a scratch schema built from db/schema.sql.
 
 Run with:
@@ -32,6 +32,7 @@ UNPUBLISHED = {
     "removed": "b" * 64,
     "duplicate": "c" * 64,
     "failed": "d" * 64,
+    "retired": "f" * 64,
     "uploaded": PRIVATE,
 }
 
@@ -62,14 +63,15 @@ class StatusFilterTests(unittest.TestCase):
                         id, served_sha256, source_url, crawl_id, status, error_message,
                         removed_at, removal_reason, extracted_at, word_count, language,
                         document_type, document_topic, classification_confidence,
-                        classification_model, visibility
+                        classification_model, visibility, canonical_id
                     ) VALUES (
                         %s, %s, %s, 'CC-MAIN-TEST', %s,
                         CASE %s WHEN 'failed'
                           THEN 'stored file is truncated: no end of central directory' END,
                         CASE %s WHEN 'removed' THEN NOW() END,
                         CASE %s WHEN 'removed' THEN 'test' END,
-                        NOW(), 120, 'en', 'legal', 'general', 0.9, 'test-model', %s
+                        NOW(), 120, 'en', 'legal', 'general', 0.9, 'test-model', %s,
+                        CASE %s WHEN 'retired' THEN %s END
                     )
                     """,
                     (
@@ -81,6 +83,8 @@ class StatusFilterTests(unittest.TestCase):
                         status,
                         status,
                         visibility,
+                        status,
+                        PUBLISHED,
                     ),
                 )
         patched = mock.patch.dict(

@@ -352,6 +352,10 @@ describe.skipIf(!url)("extractions", () => {
         ('quarantined', 'https://example.com/6.docx', 'CC-TEST', 'failed',
          'stored file is truncated: no end of central directory', NULL, NULL, NULL, 'bad')
     `;
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, canonical_id, extracted_at)
+      VALUES ('retired', 'https://example.com/7.docx', 'CC-TEST', 'retired', 'extracted', now())
+    `;
     expect(await db.getExtractionStats()).toEqual({ extracted: 1, pending: 2, errors: 1 });
   });
 });

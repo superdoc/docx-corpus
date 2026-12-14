@@ -305,7 +305,7 @@ WHERE d.id = v.id AND d.canonical_id IS DISTINCT FROM v.value
 const SETTLED_OUTCOMES = "('stored', 'duplicate', 'removed')";
 
 const LEGACY_SETTLED = `(
-  d.status IN ('uploaded', 'removed')
+  d.status IN ('uploaded', 'removed', 'retired')
   OR (d.status = 'duplicate' AND d.error_message IS DISTINCT FROM '${CROSS_CRAWL}')
   OR (d.status = 'failed' AND d.error_message IN (${quoted(QUARANTINE_LIST)}))
 )`;

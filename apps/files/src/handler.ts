@@ -57,7 +57,7 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:3000",
 ]);
 const CACHE_CONTROL = "max-age=14400";
-const IMMUTABLE = "public, max-age=604800, immutable";
+const IMMUTABLE = "private, max-age=604800, immutable";
 
 export async function handleRequest(request: Request, deps: HandlerDeps): Promise<Response> {
   const url = new URL(request.url);

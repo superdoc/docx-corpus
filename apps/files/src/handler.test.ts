@@ -26,7 +26,7 @@ const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 const ETAG = '"7fd8c7cd419ffdf57b6703bf4e542f72"';
 const UPLOADED = new Date("2026-06-12T20:01:45.123Z");
 const LAST_MODIFIED = "Fri, 12 Jun 2026 20:01:45 GMT";
-const IMMUTABLE = "public, max-age=604800, immutable";
+const IMMUTABLE = "private, max-age=604800, immutable";
 const SHORT = "max-age=14400";
 const BYTES = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
 

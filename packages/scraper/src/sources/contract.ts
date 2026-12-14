@@ -137,12 +137,15 @@ async function adapterProblems<L extends Locator>(
   if (!Number.isSafeInteger(fetcher.concurrency) || fetcher.concurrency < 1) {
     problems.push("the fetcher's concurrency must be a positive integer");
   }
-  for (const candidate of pages.flatMap((page) => page.candidates).slice(0, fetchSample)) {
-    const outcome = await fetcher.fetch(candidate, ctx.signal);
-    problems.push(...outcomeProblems(candidate.itemKey, outcome));
-    if (outcome.kind === "docx") await outcome.discard();
+  try {
+    for (const candidate of pages.flatMap((page) => page.candidates).slice(0, fetchSample)) {
+      const outcome = await fetcher.fetch(candidate, ctx.signal);
+      problems.push(...outcomeProblems(candidate.itemKey, outcome));
+      if (outcome.kind === "docx") await outcome.discard();
+    }
+  } finally {
+    fetcher.stop?.();
   }
-  fetcher.stop?.();
   return problems;
 }
 

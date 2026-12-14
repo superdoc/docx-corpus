@@ -133,6 +133,17 @@ describe("the source contract", () => {
     ]);
   });
 
+  test("stops the fetcher when a fetch throws", async () => {
+    const { adapter } = fakeSource({ collections: { c: [{ itemKey: "a", halts: "blocked" }] } });
+    let stops = 0;
+    const halting = defineSource({
+      ...adapter,
+      open: (ctx) => ({ ...adapter.open(ctx), stop: () => stops++ }),
+    });
+    await expect(checkSourceContract(halting, { context: context() })).rejects.toThrow("blocked");
+    expect(stops).toBe(1);
+  });
+
   test("prepares a collection before enumerating it and stops when it is not ready", async () => {
     const { adapter } = fakeSource({ collections: { c: items } });
     const calls: string[] = [];

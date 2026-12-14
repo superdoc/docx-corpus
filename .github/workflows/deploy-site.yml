@@ -9,6 +9,7 @@ on:
       - "apps/site/**"
       - "packages/shared/src/api-contract.ts"
       - "packages/shared/src/document-sets.ts"
+      - "packages/shared/src/document-source.ts"
       - "packages/shared/src/language.ts"
       - "packages/shared/src/taxonomy.ts"
       - "packages/shared/src/is-record.ts"

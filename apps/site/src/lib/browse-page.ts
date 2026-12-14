@@ -1,5 +1,6 @@
 import {
   apiBase,
+  type BrowseDocument,
   browseApi,
   type Facets,
   type Filters,
@@ -12,12 +13,15 @@ import {
 import {
   activeFiltersHtml,
   confidenceLabel,
+  documentName,
   fmt,
   languageStripHtml,
   messageRowHtml,
   paginationHtml,
+  previewMetaHtml,
   SKELETON_BAR,
   SKELETON_CELL,
+  sourceFilterHtml,
   tableHtml,
   taxonomyGridHtml,
 } from "./browse-render";
@@ -159,14 +163,20 @@ function renderPreview(blob: Blob, name: string, loading: HTMLElement): void {
   }
 }
 
-function openPreview(docId: string, filename: string): void {
+function openPreview(doc: BrowseDocument): void {
   track("document_preview_opened");
-  const name = filename || "unknown.docx";
+  const docId = doc.id;
+  const name = documentName(doc);
   const token = ++previewToken;
   const loading = element("preview-loading");
   const fetchUrl = (url: string, init?: RequestInit) => fetch(url, init);
 
-  element("preview-title").textContent = name;
+  const title = element("preview-title");
+  title.textContent = name;
+  title.title = name;
+  element("preview-meta").innerHTML = previewMetaHtml(doc);
+  element("preview-credit").hidden = !doc.attribution;
+  element("preview-credit-text").textContent = doc.attribution ?? "";
   loading.style.display = "flex";
   loading.textContent = "Loading preview…";
   element("preview-container").innerHTML = "";
@@ -249,6 +259,7 @@ function onClick(
 function domView(actions: BrowseActions): BrowseView {
   const tbody = element("doc-tbody");
   const pager = element("pagination");
+  const shown = new Map<string, BrowseDocument>();
 
   return {
     showSkeletons() {
@@ -273,9 +284,12 @@ function domView(actions: BrowseActions): BrowseView {
     showDocuments(result) {
       element("explore-count").textContent = `${fmt(result.total)} results`;
       tbody.innerHTML = tableHtml(result.documents);
+      shown.clear();
+      for (const doc of result.documents) shown.set(doc.id, doc);
       onClick(tbody, ".doc-link[data-doc-id]", (link, event) => {
         event.preventDefault();
-        openPreview(link.dataset.docId ?? "", link.dataset.docName ?? "");
+        const doc = shown.get(link.dataset.docId ?? "");
+        if (doc) openPreview(doc);
       });
       pager.innerHTML = paginationHtml(result.total, result.page);
       onClick(pager, ".pg-btn[data-page]", (button) => {
@@ -314,6 +328,14 @@ function domView(actions: BrowseActions): BrowseView {
           scrollToExplore();
         });
       }
+    },
+    showSources(sources, active) {
+      const filter = element("source-filter");
+      filter.innerHTML = sourceFilterHtml(sources, active);
+      filter.hidden = filter.innerHTML === "";
+      onClick(filter, "[data-source]", (option) => {
+        actions.toggle("source", option.dataset.source ?? "");
+      });
     },
   };
 }

@@ -3,15 +3,16 @@ import type {
   DocumentsResponse,
   DocumentSummary,
   LanguageFacet,
+  SourceFacet,
   TaxonomyFacet,
 } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 
-export type { LanguageFacet, TaxonomyFacet };
+export type { LanguageFacet, SourceFacet, TaxonomyFacet };
 
 export const PAGE_SIZE = 25;
 
-export const FILTER_KEYS = ["type", "topic", "lang"] as const;
+export const FILTER_KEYS = ["type", "topic", "lang", "source"] as const;
 export type FilterKey = (typeof FILTER_KEYS)[number];
 export type ClearKey = FilterKey | "minConf";
 
@@ -27,6 +28,7 @@ export interface Filters {
   type: string;
   topic: string;
   lang: string;
+  source: string;
   minConf: number;
 }
 
@@ -34,12 +36,22 @@ export type Facets = Omit<DocumentFacets, "sources">;
 
 export type BrowseDocument = Pick<
   DocumentSummary,
-  "id" | "filename" | "type" | "topic" | "language" | "confidence"
+  | "id"
+  | "filename"
+  | "type"
+  | "topic"
+  | "language"
+  | "confidence"
+  | "source"
+  | "provenance_url"
+  | "license"
+  | "license_url"
+  | "attribution"
 >;
 
 export interface DocumentsPage extends Pick<DocumentsResponse, "total" | "page"> {
   documents: BrowseDocument[];
-  facets: Facets;
+  facets: DocumentFacets;
 }
 
 export interface BrowseApi {
@@ -62,6 +74,7 @@ export function filtersFromSearch(search: string): Filters {
     type: params.get("type") || "",
     topic: params.get("topic") || "",
     lang: params.get("lang") || "",
+    source: params.get("source") || "",
     minConf: minConfidence(params.get("min_confidence")),
   };
 }
@@ -118,6 +131,10 @@ function isLanguageFacet(value: unknown): value is LanguageFacet {
   );
 }
 
+function isSourceFacet(value: unknown): value is SourceFacet {
+  return isRecord(value) && typeof value.id === "string" && typeof value.count === "number";
+}
+
 function isBrowseDocument(value: unknown): value is BrowseDocument {
   return (
     isRecord(value) &&
@@ -126,7 +143,12 @@ function isBrowseDocument(value: unknown): value is BrowseDocument {
     typeof value.type === "string" &&
     isStringOrNull(value.topic) &&
     typeof value.language === "string" &&
-    isNumberOrNull(value.confidence)
+    isNumberOrNull(value.confidence) &&
+    typeof value.source === "string" &&
+    isStringOrNull(value.provenance_url) &&
+    isStringOrNull(value.license) &&
+    isStringOrNull(value.license_url) &&
+    isStringOrNull(value.attribution)
   );
 }
 
@@ -151,14 +173,22 @@ export function parseStats(value: unknown): Facets {
 }
 
 export function parseDocumentsPage(value: unknown): DocumentsPage {
-  if (!isRecord(value) || typeof value.total !== "number" || typeof value.page !== "number") {
+  if (
+    !isRecord(value) ||
+    typeof value.total !== "number" ||
+    typeof value.page !== "number" ||
+    !isRecord(value.facets)
+  ) {
     throw new Error("The API sent documents this page does not understand");
   }
   return {
     documents: listOf(value.documents, isBrowseDocument, "documents"),
     total: value.total,
     page: value.page,
-    facets: facetsFrom(value.facets, "document facets"),
+    facets: {
+      ...facetsFrom(value.facets, "document facets"),
+      sources: listOf(value.facets.sources, isSourceFacet, "document facets sources"),
+    },
   };
 }
 

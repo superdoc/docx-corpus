@@ -1,6 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
-import { COMMON_CRAWL, crawlIdOf, DOCUMENT_SOURCE_SQL } from "./document-source";
+import {
+  COMMON_CRAWL,
+  crawlIdOf,
+  DOCUMENT_SOURCE_SQL,
+  licenseText,
+  sourceName,
+} from "./document-source";
 import { testDatabaseUrl } from "./test-database";
 
 const CAPTURES: [string, string][] = [
@@ -17,6 +23,44 @@ test("crawlIdOf keeps Common Crawl's bare crawl ID and prefixes every other sour
     "archive-org/opensource/sub/collection",
     "eot/2024",
   ]);
+});
+
+test("sourceName names every source and falls back to an unknown source's ID", () => {
+  const ids = [COMMON_CRAWL, "eot", "cellar", "zenodo", "archive-org", "dataverse", "pmc"];
+  expect([...ids, "figshare", "new-source", "constructor"].map(sourceName)).toEqual([
+    "Common Crawl",
+    "End of Term Web Archive",
+    "EU Publications Office",
+    "Zenodo",
+    "archive.org",
+    "Dataverse",
+    "PubMed Central",
+    "Figshare",
+    "new-source",
+    "constructor",
+  ]);
+});
+
+test("licenseText makes SPDX licenses readable and keeps expression operators", () => {
+  const licenses: [string | null, string][] = [
+    [null, "No license recorded"],
+    ["", "No license recorded"],
+    ["LicenseRef-US-Gov-PD", "US Government work"],
+    ["LicenseRef-EU-Reuse-2011-833", "EU reuse notice"],
+    ["CC-BY-4.0", "CC BY 4.0"],
+    ["CC-BY-SA-4.0", "CC BY-SA 4.0"],
+    ["CC-BY-NC-ND-3.0", "CC BY-NC-ND 3.0"],
+    ["CC-BY-3.0-US", "CC BY 3.0 US"],
+    ["CC0-1.0", "CC0 1.0"],
+    ["CC-PDDC", "CC public domain"],
+    ["MIT", "MIT"],
+    ["LicenseRef-Other", "LicenseRef-Other"],
+    ["CC-BY-4.0 AND MIT", "CC BY 4.0 AND MIT"],
+    ["(CC0-1.0 OR Apache-2.0) AND GPL-2.0+", "(CC0 1.0 OR Apache-2.0) AND GPL-2.0+"],
+  ];
+  expect(licenses.map(([license]) => licenseText(license))).toEqual(
+    licenses.map(([, text]) => text),
+  );
 });
 
 describe.skipIf(!testDatabaseUrl())("DOCUMENT_SOURCE_SQL", () => {

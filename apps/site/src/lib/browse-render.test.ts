@@ -11,7 +11,9 @@ import {
   languageStripHtml,
   pagination,
   paginationHtml,
+  previewMetaHtml,
   rowHtml,
+  sourceFilterHtml,
   tableHtml,
   taxonomyGridHtml,
   truncHash,
@@ -24,6 +26,21 @@ const DOC: BrowseDocument = {
   topic: null,
   language: "",
   confidence: 0.65,
+  source: "commoncrawl",
+  provenance_url: null,
+  license: null,
+  license_url: null,
+  attribution: null,
+};
+
+const LICENSED: BrowseDocument = {
+  ...DOC,
+  filename: "grant.docx",
+  source: "dataverse",
+  provenance_url: "https://dataverse.example/record?id=1&v=2",
+  license: "CC-BY-4.0 AND MIT",
+  license_url: "https://creativecommons.org/licenses/by/4.0/",
+  attribution: "A. Author, Example Dataverse",
 };
 
 test("confidence formats with two decimals and a colour band", () => {
@@ -57,9 +74,64 @@ test("document rows escape filenames and fall back for missing fields", () => {
   expect(row).not.toContain("<b>");
   expect(row).toContain('<td class="mono">—</td>');
   expect(row).toContain('class="mono conf-y"');
-  expect(rowHtml({ ...DOC, filename: null })).toContain('data-doc-name="unknown.docx"');
+  expect(rowHtml({ ...DOC, filename: null })).toContain('<div class="fname">unknown.docx</div>');
   expect(tableHtml([])).toContain("No documents found");
   expect(rowHtml({ ...DOC, id: "<script>x</script>" })).not.toContain("<script>");
+});
+
+test("a row's second line names its source, its license and its hash", () => {
+  expect(rowHtml(DOC)).toContain(
+    '<div class="fhash">Common Crawl · <span class="license-none">No license recorded</span> · 01234567...cdef</div>',
+  );
+  expect(rowHtml(LICENSED)).toContain(
+    '<div class="fhash">Dataverse · CC BY 4.0 AND MIT · 01234567...cdef</div>',
+  );
+  const hostile = rowHtml({ ...DOC, source: "<i>src</i>", license: "<b>MIT</b>" });
+  expect(hostile).toContain("&lt;i&gt;src&lt;/i&gt; · &lt;b&gt;MIT&lt;/b&gt;");
+  expect(hostile).not.toContain("<i>");
+  expect(hostile).not.toContain("<b>");
+});
+
+test("the preview names the source and links the license and the original record", () => {
+  expect(previewMetaHtml(DOC)).toBe(
+    'Common Crawl · <span class="license-none">No license recorded</span>',
+  );
+  expect(previewMetaHtml(LICENSED)).toBe(
+    'Dataverse · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0 AND MIT</a> · <a href="https://dataverse.example/record?id=1&amp;v=2" target="_blank" rel="noopener">Original record ↗</a>',
+  );
+  expect(previewMetaHtml({ ...LICENSED, license_url: null, provenance_url: null })).toBe(
+    "Dataverse · CC BY 4.0 AND MIT",
+  );
+});
+
+test("the preview links only web URLs and escapes what it shows", () => {
+  const html = previewMetaHtml({
+    ...LICENSED,
+    source: '"><script>',
+    license: "<b>MIT</b>",
+    license_url: "javascript:alert(1)",
+    provenance_url: "not a url",
+  });
+  expect(html).toBe("&quot;&gt;&lt;script&gt; · &lt;b&gt;MIT&lt;/b&gt;");
+});
+
+test("the source filter appears only when there are at least two sources to choose from", () => {
+  expect(sourceFilterHtml([], "")).toBe("");
+  expect(sourceFilterHtml([{ id: "commoncrawl", count: 1200 }], "")).toBe("");
+  const html = sourceFilterHtml(
+    [
+      { id: "commoncrawl", count: 1200 },
+      { id: "<x>", count: 3 },
+    ],
+    "<x>",
+  );
+  expect(html).toContain(
+    '<button type="button" class="source-option" aria-pressed="false" data-source="commoncrawl">Common Crawl <span class="source-count">1,200</span></button>',
+  );
+  expect(html).toContain(
+    '<button type="button" class="source-option active" aria-pressed="true" data-source="&lt;x&gt;">&lt;x&gt; <span class="source-count">3</span></button>',
+  );
+  expect(html).not.toContain("<x>");
 });
 
 test("pagination shows five pages around the current one and a jump to the last", () => {
@@ -85,16 +157,26 @@ test("pagination shows five pages around the current one and a jump to the last"
 });
 
 test("active filters render as removable pills", () => {
-  const html = activeFiltersHtml({ type: "legal", topic: "", lang: "en", minConf: 0.6 });
+  const none = { type: "", topic: "", lang: "", source: "", minConf: 0 };
+  const html = activeFiltersHtml({
+    ...none,
+    type: "legal",
+    lang: "en",
+    source: "eot",
+    minConf: 0.6,
+  });
   expect(html.match(/data-clear="(\w+)"/g)).toEqual([
     'data-clear="type"',
     'data-clear="lang"',
+    'data-clear="source"',
     'data-clear="minConf"',
   ]);
-  expect(activeFiltersHtml({ type: "", topic: "finance", lang: "", minConf: 0 })).toContain(
+  expect(activeFiltersHtml({ ...none, topic: "finance" })).toContain(
     'topic: finance <button data-clear="topic">',
   );
-  expect(activeFiltersHtml({ type: "", topic: "", lang: "", minConf: 0 })).toBe("");
+  expect(html).toContain('source: End of Term Web Archive <button data-clear="source">');
+  expect(activeFiltersHtml({ ...none, source: "<x>" })).toContain("source: &lt;x&gt; <button");
+  expect(activeFiltersHtml(none)).toBe("");
 });
 
 test("taxonomy bars scale against the largest facet and mark the active one", () => {

@@ -1,8 +1,10 @@
+import { licenseText, sourceName } from "@docx-corpus/shared/document-source";
 import {
   type BrowseDocument,
   type Filters,
   type LanguageFacet,
   PAGE_SIZE,
+  type SourceFacet,
   type TaxonomyFacet,
 } from "./browse-api";
 
@@ -43,10 +45,34 @@ export function documentName(doc: BrowseDocument): string {
   return doc.filename || "unknown.docx";
 }
 
+function licenseHtml(license: string | null): string {
+  const text = escHtml(licenseText(license));
+  return license ? text : `<span class="license-none">${text}</span>`;
+}
+
+function webUrl(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function newTabLink(href: string, html: string): string {
+  return `<a href="${escHtml(href)}" target="_blank" rel="noopener">${html}</a>`;
+}
+
 export function rowHtml(doc: BrowseDocument): string {
   const name = documentName(doc);
+  const meta = [
+    escHtml(sourceName(doc.source)),
+    licenseHtml(doc.license),
+    escHtml(truncHash(doc.id)),
+  ];
   return `<tr>
-      <td><a href="#" class="doc-link" data-doc-id="${escHtml(doc.id)}" data-doc-name="${escHtml(name)}"><div class="fname">${escHtml(name)}</div><div class="fhash">${escHtml(truncHash(doc.id))}</div></a></td>
+      <td><a href="#" class="doc-link" data-doc-id="${escHtml(doc.id)}"><div class="fname">${escHtml(name)}</div><div class="fhash">${meta.join(" · ")}</div></a></td>
       <td><span class="label label-type">${escHtml(doc.type)}</span></td>
       <td><span class="label label-topic">${escHtml(doc.topic)}</span></td>
       <td class="mono">${escHtml(doc.language || "—")}</td>
@@ -118,10 +144,34 @@ export function activeFiltersHtml(filters: Filters): string {
   if (filters.lang) {
     html += `<span class="filter-pill">lang: ${escHtml(filters.lang)} <button data-clear="lang">&times;</button></span>`;
   }
+  if (filters.source) {
+    html += `<span class="filter-pill">source: ${escHtml(sourceName(filters.source))} <button data-clear="source">&times;</button></span>`;
+  }
   if (filters.minConf > 0) {
     html += `<span class="filter-pill">conf &ge; ${filters.minConf} <button data-clear="minConf">&times;</button></span>`;
   }
   return html;
+}
+
+export function sourceFilterHtml(sources: SourceFacet[], active: string): string {
+  if (sources.length < 2) return "";
+  const options = sources.map((facet) => {
+    const selected = facet.id === active;
+    return `<button type="button" class="source-option${selected ? " active" : ""}" aria-pressed="${selected}" data-source="${escHtml(facet.id)}">${escHtml(sourceName(facet.id))} <span class="source-count">${fmt(facet.count)}</span></button>`;
+  });
+  return `<span class="source-filter-label">Source:</span>${options.join("")}`;
+}
+
+export function previewMetaHtml(doc: BrowseDocument): string {
+  const licenseUrl = doc.license ? webUrl(doc.license_url) : null;
+  const license = licenseHtml(doc.license);
+  const parts = [
+    escHtml(sourceName(doc.source)),
+    licenseUrl ? newTabLink(licenseUrl, license) : license,
+  ];
+  const record = webUrl(doc.provenance_url);
+  if (record) parts.push(newTabLink(record, "Original record ↗"));
+  return parts.join(" · ");
 }
 
 export function confidenceLabel(minConf: number): string {

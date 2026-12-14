@@ -1,14 +1,19 @@
 import { expect, test } from "bun:test";
+import type { DocumentFacets } from "@docx-corpus/shared/api-contract";
 import type { BrowseApi, DocumentsPage, Facets, Filters } from "./browse-api.ts";
 import { type BrowseView, type FilterChange, createBrowse } from "./browse.ts";
 
-const NONE: Filters = { type: "", topic: "", lang: "", minConf: 0 };
+const NONE: Filters = { type: "", topic: "", lang: "", source: "", minConf: 0 };
 
-function facets(count: number): Facets {
+function facets(count: number): DocumentFacets {
   return {
     types: [{ id: "legal", label: "Legal", count }],
     topics: [{ id: "finance", label: "Finance", count }],
     languages: [{ code: "en", name: "English", count, percentage: 100 }],
+    sources: [
+      { id: "commoncrawl", count },
+      { id: "dataverse", count: 1 },
+    ],
   };
 }
 
@@ -54,6 +59,8 @@ function recordingView() {
         calls.push("facets");
         shownFacets.push(shown);
       },
+      showSources: (sources, active) =>
+        calls.push(`sources ${sources.map((s) => s.id).join(",")} active=${active}`),
     };
   };
   return { view, calls, shownFacets };
@@ -71,6 +78,7 @@ test("start draws skeletons, loads the first page and shows its facets", async (
     `filters ${JSON.stringify({ ...NONE, type: "legal" })}`,
     "documents 30",
     "facets",
+    "sources commoncrawl,dataverse active=",
   ]);
   expect(view.shownFacets).toEqual([FILTERED]);
 });
@@ -269,5 +277,23 @@ test("confidence is reported once the slider settles, and again when its pill cl
   expect(changes).toEqual([
     { filter: "min_confidence", value: "0.7", selected: true },
     { filter: "min_confidence", value: "0.7", selected: false },
+  ]);
+});
+
+test("choosing a source refetches with it, marks it active and reports the change like any filter", async () => {
+  const { api, requests } = fakeApi(Promise.resolve(null), async () => page(30));
+  const view = recordingView();
+  const changes: FilterChange[] = [];
+  const browse = createBrowse(api, view.view, NONE, (change) => changes.push(change));
+  await browse.start();
+  browse.toggle("source", "dataverse");
+  await Bun.sleep(0);
+  expect(requests.at(-1)).toEqual({ filters: { ...NONE, source: "dataverse" }, page: 1 });
+  expect(view.calls.at(-1)).toBe("sources commoncrawl,dataverse active=dataverse");
+  browse.clear("source");
+  expect(browse.filters()).toEqual(NONE);
+  expect(changes).toEqual([
+    { filter: "source", value: "dataverse", selected: true },
+    { filter: "source", value: "dataverse", selected: false },
   ]);
 });

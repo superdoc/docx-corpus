@@ -84,7 +84,11 @@ describe("running a source", () => {
       sourceUrl: "https://x.example/files/a.docx",
       filename: "a.docx",
     });
-    expect(store.captures.get(JSON.stringify(["pmc", "c1", "a"]))?.publishable).toBe(true);
+    expect(store.captures.get(JSON.stringify(["pmc", "c1", "a"]))).toMatchObject({
+      publishable: true,
+      license: { id: "CC-BY-4.0" },
+      sourceUrl: "https://x.example/files/a.docx",
+    });
     expect(store.captures.get(JSON.stringify(["pmc", "c1", "b"]))?.publishable).toBe(false);
     expect((await run())[0]?.status).toBe("done-before");
   });

@@ -19,6 +19,7 @@ import {
 import { UNKNOWN_LANGUAGE } from "@docx-corpus/shared/language";
 import { SQL } from "bun";
 import {
+  documentKey,
   documentKeys,
   extractedJsonKey,
   extractedTextKey,
@@ -80,7 +81,7 @@ export const RETRYABLE_ERRORS = {
     timeoutMessage(DOCUMENT_TIME_LIMIT_SECONDS),
     timeoutMessage(DEFAULT_TIMEOUTS.documentMs / 1000),
   ].map(exactly),
-  storage: [`${exactly(FILE_NOT_FOUND)}%`, exactly("read ECONNRESET")],
+  storage: [`${exactly(FILE_NOT_FOUND)}${documentKey("%")}`, exactly("read ECONNRESET")],
 } satisfies Record<string, readonly string[]>;
 
 export type RetryKind = keyof typeof RETRYABLE_ERRORS;

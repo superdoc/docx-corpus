@@ -229,7 +229,7 @@ describe("extraction", () => {
     expect(c.files.get(`extracted/${id}.txt`)).toEqual(c.files.get(`private/extracted/${id}.txt`));
   });
 
-  test("a document whose file storage fails to return is left unrecorded for the next run", async () => {
+  test("a document whose file cannot be read from storage is left unrecorded for the next run", async () => {
     const c = corpus({ a: "ok", b: "ok" });
     const read = c.storage.read;
     c.storage.read = async (key) => {

@@ -35,10 +35,10 @@ extractions table records each document's latest extraction: the extractor's
 name and version, its counts, language and facets, or its error. The documents
 table keeps the counts, language and extractor of the last successful one. A
 document whose extraction fails is recorded with its error and skipped by later
-runs. A document whose file storage fails to return is left unrecorded, so the
-next run tries it again. If the Python worker crashes, the document is retried
-once on a fresh worker; if no worker can start, the run stops. The command
-exits non-zero when any document was left unprocessed.
+runs. A document whose file could not be read from storage is left
+unrecorded, so the next run tries it again. If the Python worker crashes, the
+document is retried once on a fresh worker; if no worker can start, the run
+stops. The command exits non-zero when any document was left unprocessed.
 
 The workers are forked from one Python server that loads the language models
 once, so they share them: a worker costs tens of megabytes, not a gigabyte, and
@@ -74,8 +74,8 @@ Options
                             timeout  docxir took longer than 20s, or the worker
                                      did not answer within 30s
                             storage  the file was in neither documents/ nor
-                                     private/documents/, or reading it failed,
-                                     which earlier versions recorded as an error
+                                     private/documents/, or an earlier version
+                                     recorded a read reset (ECONNRESET)
   --watch                 Run again 30 minutes after each run ends, until stopped.
                           Cannot be combined with --retry-errors
   --verbose, -v           Show detailed progress

@@ -61,6 +61,7 @@ describe.skipIf(!url)("getDocumentsWithExtractionErrors", () => {
     await insert("reset", "read ECONNRESET");
     await insert("notzip", "Unreadable document: not a zip: File is not a zip file");
     await insert("lookalike", "File not found");
+    await insert("tempfile", "File not found: /tmp/docx-extract-x/tempfile.docx");
 
     expect(await db.getDocumentsWithExtractionErrors(RETRYABLE_ERRORS.storage)).toEqual([
       { id: "reset" },

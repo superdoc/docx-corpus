@@ -17,6 +17,7 @@ dependencies = [
 classify = [
     "accelerate>=1.0.0",
     "anthropic>=0.39.0",
+    "boto3>=1.35.0",
     "datasets>=3.0.0",
     "numpy>=1.26.0",
     "scikit-learn>=1.5.0",

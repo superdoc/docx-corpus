@@ -3,9 +3,14 @@
 Apply trained classifiers to the full corpus.
 
 Loads the trained models and classifies all unclassified documents.
-Fetches text from R2, runs inference, records every label in labels and
+Reads text from the R2 bucket, including documents kept only privately
+(ml/stored_text.py), runs inference, records every label in labels and
 makes it the document's current label in documents (ml/label_store.py).
 Supports resume — already-classified documents are skipped.
+
+Needs DATABASE_URL and CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+R2_SECRET_ACCESS_KEY and R2_BUCKET_NAME. --modal runs take them from the
+docx-db and docx-r2-read Modal secrets.
 
 Usage:
     # Local classification
@@ -28,13 +33,10 @@ import torch
 from tqdm import tqdm
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-from common import (
-    fetch_texts,
-    get_db_connection,
-    save_labels_to_db,
-)
+from common import get_db_connection, save_labels_to_db
 from document_sets import UPLOADED
 from label_store import COMPAT_TAXONOMY_VERSION, Labeler, sha256_json
+from stored_text import TextStore
 
 DEFAULT_BATCH_SIZE = 128
 DEFAULT_MAX_LENGTH = 512
@@ -253,6 +255,7 @@ def classify_batch(
 
 def process_batch(
     docs,
+    store: TextStore,
     type_tokenizer,
     type_model,
     topic_tokenizer,
@@ -261,17 +264,10 @@ def process_batch(
     max_chars,
     device,
 ) -> tuple[list[dict], dict[str, str]]:
-    """Process a batch: fetch texts and classify; returns labels and errors by document id."""
-    texts, errors = fetch_texts([d["id"] for d in docs], max_chars=max_chars)
-    valid_docs = []
-    valid_texts = []
-    for doc in docs:
-        text = texts.get(doc["id"])
-        if text:
-            valid_docs.append(doc)
-            valid_texts.append(text)
-        elif text is not None:
-            errors[doc["id"]] = "extracted text is empty"
+    """Process a batch: read texts and classify; returns labels and errors by document id."""
+    texts, errors = store.fetch_texts([d["id"] for d in docs], max_chars=max_chars)
+    valid_docs = [doc for doc in docs if doc["id"] in texts]
+    valid_texts = [texts[doc["id"]] for doc in valid_docs]
     if not valid_texts:
         return [], errors
     type_results = classify_batch(valid_texts, type_tokenizer, type_model, max_length, device)
@@ -311,6 +307,11 @@ def run_local(args):
             train_config = json.load(f)
     labeler = classifier_labeler(train_config, args.max_length, args.max_chars)
     check_taxonomy(labeler)
+    try:
+        store = TextStore.from_env()
+    except ValueError as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
 
     if torch.cuda.is_available():
         device = torch.device("cuda")
@@ -355,6 +356,7 @@ def run_local(args):
         batch_docs = docs[i : i + fetch_batch_size]
         labels, errors = process_batch(
             batch_docs,
+            store,
             type_tokenizer,
             type_model,
             topic_tokenizer,
@@ -403,11 +405,13 @@ def run_modal(args):
     app = modal.App("docx-classifier-inference")
     inference_image = (
         modal.Image.debian_slim(python_version="3.11")
-        .pip_install("torch", "transformers", "numpy", "psycopg2-binary")
-        .add_local_python_source("label_store")
+        .pip_install("torch", "transformers", "numpy", "psycopg2-binary", "boto3")
+        .add_local_python_source("label_store", "stored_text")
     )
     model_volume = modal.Volume.from_name("classifier-models")
     db_secret = modal.Secret.from_name("docx-db")
+    # Read-only access to the bucket, where every document's text is read.
+    r2_secret = modal.Secret.from_name("docx-r2-read")
 
     gpu_map = {"t4": "T4", "a10g": "a10g", "l4": "l4", "a100": "a100"}
     gpu = gpu_map.get(args.gpu.lower(), args.gpu)
@@ -431,7 +435,7 @@ def run_modal(args):
         gpu=gpu,
         timeout=7200,
         volumes={"/models": model_volume},
-        secrets=[db_secret],
+        secrets=[db_secret, r2_secret],
         serialized=True,
     )
     def classify_chunk(
@@ -444,36 +448,13 @@ def run_modal(args):
     ) -> dict:
         import os
         import time
-        import urllib.request
-        from concurrent.futures import ThreadPoolExecutor
 
         import psycopg2
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         import label_store
-
-        TEXT_BASE_URL = "https://docxcorp.us/extracted"
-
-        def fetch_text(did, mc=2000):
-            url = f"{TEXT_BASE_URL}/{did}.txt"
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "docx-classifier/2.0"})
-                with urllib.request.urlopen(req, timeout=15) as r:
-                    text = r.read().decode("utf-8")[:mc]
-                return text, None if text else "extracted text is empty"
-            except Exception as e:
-                return "", f"{url}: {type(e).__name__}: {e}"
-
-        def fetch_parallel(ids, mc):
-            res, errs = {}, {}
-            with ThreadPoolExecutor(max_workers=50) as ex:
-                for did, (txt, err) in ex.map(lambda d: (d, fetch_text(d, mc)), ids):
-                    if err:
-                        errs[did] = err
-                    else:
-                        res[did] = txt
-            return res, errs
+        import stored_text
 
         def save_batch(labels, labeler):
             conn = psycopg2.connect(os.environ["DATABASE_URL"])
@@ -485,6 +466,7 @@ def run_modal(args):
             finally:
                 conn.close()
 
+        store = stored_text.TextStore.from_env(max_connections=50)
         model_volume.reload()
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
@@ -531,7 +513,7 @@ def run_modal(args):
 
         for i in range(0, len(doc_ids), 100):
             batch = doc_ids[i : i + 100]
-            texts, errs = fetch_parallel(batch, max_chars)
+            texts, errs = store.fetch_texts(batch, max_chars, max_workers=50)
             total_errors += len(errs)
             error_examples.extend(f"{did}: {err}" for did, err in errs.items())
             del error_examples[ERROR_EXAMPLES:]

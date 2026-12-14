@@ -179,17 +179,28 @@ def fake_classify(texts, tokenizer, model, max_length, device):
     return [(model, 0.9) for _ in texts]
 
 
+class FakeStore(classify.TextStore):
+    def __init__(self, texts, errors):
+        super().__init__(None, "corpus")
+        self.result = (texts, errors)
+
+    def fetch_texts(self, doc_ids, max_chars=2000, max_workers=20):
+        return self.result
+
+
 class ProcessBatchTests(unittest.TestCase):
     def run_batch(self, texts, errors):
         docs = [{"id": doc_id} for doc_id in ["a", "b", "c"]]
-        with (
-            mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
-            mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
-        ):
-            return classify.process_batch(docs, None, "legal", None, "finance", 512, 2000, None)
+        store = FakeStore(texts, errors)
+        with mock.patch.object(classify, "classify_batch", side_effect=fake_classify):
+            return classify.process_batch(
+                docs, store, None, "legal", None, "finance", 512, 2000, None
+            )
 
-    def test_documents_whose_text_failed_or_was_empty_are_errors_not_labels(self):
-        labels, errors = self.run_batch({"a": "A lease.", "c": ""}, {"b": "HTTP Error 404"})
+    def test_documents_whose_text_failed_are_errors_not_labels(self):
+        labels, errors = self.run_batch(
+            {"a": "A lease."}, {"b": "TextNotFound", "c": "extracted text is empty"}
+        )
         self.assertEqual(
             labels,
             [
@@ -203,7 +214,7 @@ class ProcessBatchTests(unittest.TestCase):
                 }
             ],
         )
-        self.assertEqual(errors, {"b": "HTTP Error 404", "c": "extracted text is empty"})
+        self.assertEqual(errors, {"b": "TextNotFound", "c": "extracted text is empty"})
 
     def test_a_batch_where_every_fetch_failed_has_no_labels(self):
         labels, errors = self.run_batch({}, {"a": "x", "b": "y", "c": "z"})
@@ -252,7 +263,9 @@ class RunLocalTests(unittest.TestCase):
                 mock.patch.object(classify, "load_classifier", return_value=(None, "label")),
                 mock.patch.object(classify, "get_classification_stats", return_value=stats),
                 mock.patch.object(classify, "get_unclassified_documents", return_value=docs),
-                mock.patch.object(classify, "fetch_texts", return_value=(texts, errors)),
+                mock.patch.object(
+                    classify.TextStore, "from_env", return_value=FakeStore(texts, errors)
+                ),
                 mock.patch.object(classify, "classify_batch", side_effect=fake_classify),
                 mock.patch.object(
                     classify, "save_labels_to_db", side_effect=lambda rows, *_, **__: len(rows)
@@ -281,6 +294,22 @@ class RunLocalTests(unittest.TestCase):
         code, saved, _ = self.run_local({"a": "A", "b": "B", "c": "C"}, {})
         self.assertEqual(code, 0)
         self.assertEqual(saved, ["a", "b", "c"])
+
+    def test_a_run_without_r2_credentials_exits_1_before_loading_models(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("R2_", "CLOUDFLARE_"))}
+        args = argparse.Namespace(models_dir="m", max_length=512, max_chars=2000)
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(classify.os.path, "exists", return_value=True),
+            mock.patch.object(classify, "open", mock.mock_open(read_data="{}"), create=True),
+            mock.patch.object(classify, "load_classifier") as load,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            classify.run_local(args)
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn("R2_ACCESS_KEY_ID", out.getvalue())
+        load.assert_not_called()
 
 
 class TextHandler(BaseHTTPRequestHandler):

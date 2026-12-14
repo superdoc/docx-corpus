@@ -11,14 +11,15 @@ import {
   isSettled,
   type PriorCapture,
 } from "./capture-store";
-import type {
-  Candidate,
-  FetchOutcome,
-  Locator,
-  ReadySource,
-  SourceAdapter,
-  SourceContext,
-  SourceStorage,
+import {
+  type Candidate,
+  type FetchOutcome,
+  type Locator,
+  type Page,
+  type ReadySource,
+  type SourceAdapter,
+  type SourceContext,
+  type SourceStorage,
 } from "./types";
 
 export interface RunOptions {
@@ -271,13 +272,24 @@ async function collectionRun<L extends Locator>(
     tally[write.outcome]++;
   };
 
+  let pages: AsyncIterator<Page<L>> | undefined;
   try {
     await fetcher.preflight?.();
-    for await (const page of adapter.enumerate(
-      collection,
-      sameVersion ? state.cursor : null,
-      ctx,
-    )) {
+    pages = adapter
+      .enumerate(collection, sameVersion ? state.cursor : null, ctx)
+      [Symbol.asyncIterator]();
+    for (;;) {
+      let next: IteratorResult<Page<L>>;
+      try {
+        next = await pages.next();
+      } catch (err) {
+        if (ctx.signal.aborted && err === ctx.signal.reason) {
+          return { collection, status: "stopped", tally };
+        }
+        throw err;
+      }
+      if (next.done) break;
+      const page = next.value;
       const candidates = [...page.candidates];
       const prior = await store.priorCaptures(
         adapter.id,
@@ -340,6 +352,7 @@ async function collectionRun<L extends Locator>(
     }
   } finally {
     fetcher.stop?.();
+    await pages?.return?.();
   }
   if ((await store.interruptedCount(adapter.id, collection)) > 0) {
     await store.saveCursor(adapter.id, collection, version, null);

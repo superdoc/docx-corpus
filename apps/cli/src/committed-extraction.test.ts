@@ -345,11 +345,18 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
     await files.delete(`extracted/${ID}.json`);
 
     expect(await repair(files)).toEqual([
+      `  missing extracted/${ID}.json: no recorded extraction to publish it from`,
       `  leave extracted/${ID}.txt: no recorded extraction to check private/extracted/${ID}.txt against`,
       `  leave extracted/${ID}.json: no recorded extraction to check private/extracted/${ID}.json against`,
     ]);
+    const [command] = await recoveryCommand(files);
+    expect(command).toBe(`corpus extract --ids ${ID}`);
     await repair(files, "--apply");
     expect(publicPair(files)).toEqual({ txt: extraction(1).txt, json: undefined });
+
+    await runRecovery(command, files);
+    expect(publicPair(files)).toEqual(extraction(1));
+    expect(await repair(files)).toEqual([]);
   });
 
   describe("a promotion", () => {

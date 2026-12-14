@@ -8,6 +8,7 @@ import {
   type ListedKey,
   loadDatabaseUrl,
   loadR2Config,
+  type OwedFiles,
   publish,
   type PublicationRetry,
   type Storage,
@@ -22,6 +23,8 @@ import {
   PRIVATE_PREFIX,
 } from "@docx-corpus/shared/storage/keys";
 import { parseFlags } from "../flags";
+
+const IDS_PER_COMMAND = 500;
 
 const HELP = `
 corpus publish - Make the public files in R2 match the database
@@ -68,6 +71,21 @@ each document's files with the database:
   command, which extracts it again with the installed extractor and publishes
   its text and JSON.
 
+It reads the database in the same id order, beside the listings, so a file
+missing from every listing is found too:
+
+  a public document with no documents/{id}.docx and no private copy to
+  publish is named as lost;
+  a document with a successful extraction is named in a
+  \`corpus extract --ids\` command when it is public, has no recorded hashes
+  and misses its public text or JSON, or when its recorded text or JSON is
+  missing from private/extracted/;
+  a private document with a successful extraction and no recorded hashes,
+  which \`corpus extract --unrecorded\` also covers, is named in one too.
+
+Each \`corpus extract --ids\` command names at most ${IDS_PER_COMMAND} documents. The
+summary ends with the number of findings; 0 means no check found anything.
+
 A file named by the SHA-256 a public document serves, the corrected bytes of
 a legacy Common Crawl document, stays public.
 
@@ -89,7 +107,11 @@ Environment Variables
 type RepairStorage = Pick<Storage, "copy" | "delete"> & KeyListing;
 type RepairDb = Pick<
   DbClient,
-  "isPublic" | "committedPublication" | "publicationStates" | "committedExtractions"
+  | "isPublic"
+  | "committedPublication"
+  | "publicationStates"
+  | "committedExtractions"
+  | "documentsOwingFiles"
 >;
 
 export interface PublishDeps {
@@ -111,14 +133,21 @@ const defaultDeps: PublishDeps = {
 };
 
 const ID = "([0-9a-f]{64})";
-const PREFIXES = [
+const PREFIXES: {
+  prefix: string;
+  owing: OwedFiles;
+  published: RegExp;
+  kept: RegExp;
+}[] = [
   {
     prefix: "documents/",
+    owing: "documents",
     published: new RegExp(`^documents/${ID}\\.docx$`),
     kept: new RegExp(`^private/documents/${ID}\\.docx$`),
   },
   {
     prefix: "extracted/",
+    owing: "extracted",
     published: new RegExp(`^extracted/${ID}\\.(?:txt|json)$`),
     kept: new RegExp(`^private/extracted/${ID}(?:/[0-9a-f]{64})?\\.(?:txt|json)$`),
   },
@@ -127,6 +156,7 @@ const BATCH = 1000;
 
 interface Group {
   id: string;
+  owed: boolean;
   published: ListedKey[];
   kept: ListedKey[];
 }
@@ -139,6 +169,8 @@ export interface RepairTally {
   missing: number;
   unverified: number;
   unextracted: string[];
+  lost: string[];
+  unrecorded: string[];
   unconfirmed: number;
   hidden: number;
   skipped: number;
@@ -175,18 +207,56 @@ function documentFiles(
   return { peek, take };
 }
 
+async function* owedIds(db: RepairDb, files: OwedFiles, pageSize: number) {
+  let after = "";
+  for (;;) {
+    const ids = await db.documentsOwingFiles(files, after, pageSize);
+    for (const id of ids) {
+      if (id <= after) {
+        throw new Error(
+          `the database ordered ${id} after ${after}, not in the order R2 lists keys`,
+        );
+      }
+      after = id;
+      yield id;
+    }
+    if (ids.length < pageSize) return;
+  }
+}
+
 async function* grouped(
   storage: KeyListing,
-  { prefix, published, kept }: (typeof PREFIXES)[number],
+  db: RepairDb,
+  { prefix, owing, published, kept }: (typeof PREFIXES)[number],
+  pageSize: number,
   onSkip: (key: string) => void,
 ): AsyncGenerator<Group> {
   const publicFiles = documentFiles(storage.list(prefix), published, onSkip);
   const keptFiles = documentFiles(storage.list(`${PRIVATE_PREFIX}${prefix}`), kept, onSkip);
+  const owed = owedIds(db, owing, pageSize);
+  let owedHead: string | null | undefined;
+  const peekOwed = async () => {
+    if (owedHead === undefined) {
+      const step = await owed.next();
+      owedHead = step.done ? null : step.value;
+    }
+    return owedHead;
+  };
   for (;;) {
-    const [a, b] = await Promise.all([publicFiles.peek(), keptFiles.peek()]);
-    const id = a && b ? (a.id < b.id ? a.id : b.id) : (a ?? b)?.id;
+    const [a, b, c] = await Promise.all([publicFiles.peek(), keptFiles.peek(), peekOwed()]);
+    const id = [a?.id, b?.id, c ?? undefined].reduce<string | undefined>(
+      (low, next) => (next !== undefined && (low === undefined || next < low) ? next : low),
+      undefined,
+    );
     if (id === undefined) return;
-    yield { id, published: await publicFiles.take(id), kept: await keptFiles.take(id) };
+    const isOwed = c === id;
+    if (isOwed) owedHead = undefined;
+    yield {
+      id,
+      owed: isOwed,
+      published: await publicFiles.take(id),
+      kept: await keptFiles.take(id),
+    };
   }
 }
 
@@ -210,6 +280,8 @@ export async function repairPublication(
     missing: 0,
     unverified: 0,
     unextracted: [],
+    lost: [],
+    unrecorded: [],
     unconfirmed: 0,
     hidden: 0,
     skipped: 0,
@@ -263,9 +335,16 @@ export async function repairPublication(
       await withdraw(file, state, kept, true);
       return;
     }
+    if (state !== "public") return;
     const source = kept.get(documentKeys(group.id, "private").document);
-    if (state !== "public" || !source) return;
     const to = documentKeys(group.id, "public").document;
+    if (!source) {
+      if (!file && group.owed) {
+        log(`  lost ${to}: nothing under private/documents/ to publish it from`);
+        tally.lost.push(group.id);
+      }
+      return;
+    }
     if (!file) await republish(group.id, [{ from: source.key, to, kind: "published" }]);
     else if (file.modified < source.modified) {
       await republish(group.id, [{ from: source.key, to, kind: "stale" }]);
@@ -280,18 +359,37 @@ export async function repairPublication(
     const kept = new Map(group.kept.map((file) => [file.key, file]));
     const recorded = committed && keptExtractionKeys(group.id, committed);
     const missing = recorded ? [recorded.text, recorded.json].filter((key) => !kept.has(key)) : [];
+    const reportMissing = () => {
+      for (const key of missing) {
+        log(`  missing ${key}: the recorded extraction, so ${group.id} is left as it is`);
+        tally.missing++;
+      }
+      tally.unextracted.push(group.id);
+    };
     if (state === "private" || state === "gone") {
       const keepCopy = !recorded || missing.length > 0;
       for (const file of group.published) await withdraw(file, state, kept, keepCopy);
+      if (state === "private" && group.owed) {
+        if (!recorded) {
+          log(`  unrecorded ${group.id}: extracted while private, and no text and JSON recorded`);
+          tally.unrecorded.push(group.id);
+        } else if (missing.length > 0) reportMissing();
+      }
       return;
     }
     if (state !== "public") return;
     const { text, json } = documentKeys(group.id, "public");
     if (!recorded) {
-      if (!published.has(text) && !published.has(json)) {
+      const absent = [text, json].filter((key) => !published.has(key));
+      if (absent.length === 2) {
         log(`  unextracted ${group.id}: no recorded extraction to publish its text and JSON from`);
         tally.unextracted.push(group.id);
         return;
+      }
+      if (absent.length > 0 && group.owed) {
+        for (const key of absent)
+          log(`  missing ${key}: no recorded extraction to publish it from`);
+        tally.unextracted.push(group.id);
       }
       for (const to of [text, json]) {
         const legacy = kept.get(`${PRIVATE_PREFIX}${to}`);
@@ -303,11 +401,7 @@ export async function repairPublication(
       return;
     }
     if (missing.length > 0) {
-      for (const key of missing) {
-        log(`  missing ${key}: the recorded extraction, so ${group.id} is left as it is`);
-        tally.missing++;
-      }
-      tally.unextracted.push(group.id);
+      reportMissing();
       return;
     }
     const copies = [
@@ -338,7 +432,7 @@ export async function repairPublication(
   };
   for (const listing of PREFIXES) {
     let batch: Group[] = [];
-    for await (const group of grouped(storage, listing, skip)) {
+    for await (const group of grouped(storage, db, listing, batchSize, skip)) {
       batch.push(group);
       if (batch.length >= batchSize) {
         await settle(listing.prefix, batch);
@@ -348,6 +442,25 @@ export async function repairPublication(
     if (batch.length > 0) await settle(listing.prefix, batch);
   }
   return tally;
+}
+
+const findings = (tally: RepairTally): number =>
+  tally.withdrawn +
+  tally.published +
+  tally.stale +
+  tally.replaced +
+  tally.hidden +
+  tally.unconfirmed +
+  tally.lost.length +
+  tally.unextracted.length +
+  tally.unrecorded.length;
+
+function extractCommands(ids: readonly string[]): string[] {
+  const commands: string[] = [];
+  for (let i = 0; i < ids.length; i += IDS_PER_COMMAND) {
+    commands.push(`corpus extract --ids ${ids.slice(i, i + IDS_PER_COMMAND).join(",")}`);
+  }
+  return commands;
 }
 
 export async function runPublish(args: string[], deps: PublishDeps = defaultDeps) {
@@ -380,21 +493,32 @@ export async function runPublish(args: string[], deps: PublishDeps = defaultDeps
     log(
       `${flags.apply ? "Replaced" : "Would replace"} ${tally.replaced} public extracted files that are not the recorded extraction.`,
     );
+    log(
+      `${tally.lost.length} public documents have no DOCX under documents/ or private/documents/ to publish.`,
+    );
+    log(
+      `${tally.unextracted.length} documents with a successful extraction miss text or JSON that has no recorded copy to publish.`,
+    );
     if (tally.missing > 0) {
       log(
-        `${tally.missing} recorded extracted files are missing from private/extracted/, so their documents were left as they are.`,
+        `${tally.missing} of those are recorded extracted files missing from private/extracted/, so their documents were left as they are.`,
       );
+    }
+    if (tally.unextracted.length > 0) {
+      log("This extracts them again with the installed extractor, and publishes what is public:");
+      for (const command of extractCommands(tally.unextracted)) log(command);
+    }
+    log(
+      `${tally.unrecorded.length} private documents have a successful extraction and no recorded text and JSON.`,
+    );
+    if (tally.unrecorded.length > 0) {
+      log("This extracts them again with the installed extractor and records them:");
+      for (const command of extractCommands(tally.unrecorded)) log(command);
     }
     if (tally.unverified > 0) {
       log(
         `Left alone ${tally.unverified} extracted files of public documents extracted before the database recorded their hashes.`,
       );
-    }
-    if (tally.unextracted.length > 0) {
-      log(
-        `${tally.unextracted.length} public documents have no recorded text and JSON to publish. This extracts them again with the installed extractor and publishes them:`,
-      );
-      log(`corpus extract --ids ${tally.unextracted.join(",")}`);
     }
     if (tally.hidden > 0) log(`${tally.hidden} documents stopped being public meanwhile.`);
     if (tally.unconfirmed > 0) {
@@ -403,6 +527,12 @@ export async function runPublish(args: string[], deps: PublishDeps = defaultDeps
       );
     }
     if (tally.skipped > 0) log(`Left alone ${tally.skipped} keys that name no document file.`);
+    const found = findings(tally);
+    log(
+      found === 0
+        ? "0 findings: no file to withdraw, publish, republish or replace, no missing file and no unrecorded extraction."
+        : `${found} findings. A repair reports 0 only when the checks for withdrawals, publications, missing files and unrecorded extractions all find nothing.`,
+    );
   } finally {
     await db.close();
   }

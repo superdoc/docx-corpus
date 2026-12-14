@@ -154,7 +154,6 @@ FROM ${RECORDSET}
 WHERE c.id = w.id
 `;
 
-
 export function postgresCaptureStore(
   databaseUrl: string,
   { max = 4 }: { max?: number } = {},

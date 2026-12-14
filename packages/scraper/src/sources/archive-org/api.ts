@@ -169,8 +169,10 @@ export function itemMetadata(
   return askUntil<unknown>(metadataUrl(identifier), ctx, options, (reply) => {
     if (reply.kind === "retry") return { retry: reply.detail };
     if (reply.kind === "too_large") return { value: null };
-    return isRecord(reply.body)
+    if (!isRecord(reply.body)) return { retry: "the reply is not an item's metadata" };
+    const { error } = reply.body;
+    return error === undefined
       ? { value: reply.body }
-      : { retry: "the reply is not an item's metadata" };
+      : { retry: `archive.org reported an error: ${JSON.stringify(error).slice(0, 200)}` };
   });
 }

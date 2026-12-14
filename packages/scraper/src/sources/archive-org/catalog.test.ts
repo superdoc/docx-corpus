@@ -76,6 +76,8 @@ describe("licenses", () => {
       "https://creativecomops.org/publicdomain/zero/1.0/",
       "http://mfma.treasury.gov.za",
       "https://creativecommons.org/licenses/by/4.0/, https://creativecommons.org/licenses/by-nc/4.0/",
+      "https://creativecommons.org/licenses/by/4.0/?ref=chooser, https://creativecommons.org/licenses/by-nc/4.0/",
+      "https://creativecommons.org/licenses/by/4.0/ https://creativecommons.org/licenses/by-nc/4.0/",
     ]) {
       const license = licenseOf(url, null);
       expect(license.id).toBeNull();
@@ -106,6 +108,11 @@ describe("licenses", () => {
     expect(licenseUrlOf(["a", "a"])).toBe("a");
     expect(licenseUrlOf(["a", "", "b"])).toBe("a, b");
     expect(licenseUrlOf([])).toBeNull();
+    const twoLicenses = licenseUrlOf([
+      "https://creativecommons.org/licenses/by/4.0/?ref=chooser",
+      "https://creativecommons.org/licenses/by-nc/4.0/",
+    ]);
+    expect(licenseOf(twoLicenses, null).id).toBeNull();
     expect(licenseUrlOf(7)).toBeNull();
   });
 

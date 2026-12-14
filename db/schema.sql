@@ -8,7 +8,7 @@
 -- file already contains what each does.
 
 -- Why a capture failed, one row per code in FAILURE_REASONS of
--- packages/shared/src/failure-reasons.ts (migration 023).
+-- packages/shared/src/failure-reasons.ts (migrations 023 and 025).
 CREATE TABLE IF NOT EXISTS failure_reasons (
     code TEXT PRIMARY KEY,
     category TEXT NOT NULL,                            -- fetch | invalid | infra | legacy
@@ -45,7 +45,10 @@ INSERT INTO failure_reasons (code, category, retryable, description) VALUES
   ('stored_excess_bytes', 'legacy', true, 'A stored file has unexpected bytes after the zip archive (migration 014)'),
   ('legacy_not_uploaded', 'legacy', true, 'A valid docx a backfill found was never uploaded'),
   ('legacy_unclassified_valid', 'legacy', true, 'A failure message no other code matches, on content not known to be invalid'),
-  ('legacy_unclassified_invalid', 'legacy', false, 'A failure message no other code matches, on content known to be invalid')
+  ('legacy_unclassified_invalid', 'legacy', false, 'A failure message no other code matches, on content known to be invalid'),
+  ('invalid_too_large', 'invalid', false, 'File is larger than the source''s download limit'),
+  ('invalid_inflate_limit', 'invalid', false, 'File inflates past the decompression limit'),
+  ('checksum_mismatch', 'fetch', true, 'File does not match the size or checksum the source published')
 ON CONFLICT (code) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS documents (
@@ -133,51 +136,73 @@ CREATE INDEX IF NOT EXISTS idx_documents_type_topic ON documents(document_type, 
 CREATE INDEX IF NOT EXISTS idx_documents_served_sha256 ON documents(served_sha256) WHERE served_sha256 IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_documents_canonical_id ON documents(canonical_id) WHERE canonical_id IS NOT NULL;
 
--- What each crawl's capture of a URL came to (migration 024): one row per crawl,
--- URL and stored document, and at most one row without a document per crawl and
--- URL. `corpus captures backfill` fills it from documents.
+-- What each source's capture of an item came to (migration 025): one row per
+-- source, collection, item and stored document, and at most one row without a
+-- document per item. For Common Crawl the collection is the crawl ID and the
+-- item key md5(source_url) in hex. The runner's PostgresCaptureStore writes
+-- it, and `corpus captures backfill` fills it from documents.
 CREATE TABLE IF NOT EXISTS captures (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    crawl_id TEXT NOT NULL,
-    source_url TEXT NOT NULL,
-    url_hash BYTEA NOT NULL GENERATED ALWAYS AS (decode(md5(source_url), 'hex')) STORED,
-    outcome TEXT NOT NULL,                             -- settled: stored, duplicate, digest_match, removed
+    source TEXT NOT NULL,                              -- a SOURCE_IDS id of packages/scraper/src/sources/types.ts
+    collection TEXT NOT NULL,                          -- for Common Crawl, the crawl ID
+    item_key TEXT NOT NULL,                            -- the adapter's key for the item within its source
+    outcome TEXT NOT NULL,                             -- CAPTURE_OUTCOMES; settled: stored, duplicate, removed
     failure_reason TEXT CONSTRAINT captures_failure_reason_fkey REFERENCES failure_reasons(code),
-    error_detail TEXT,                                 -- the failure's message, or a legacy message naming a document that is gone
+    error_detail TEXT,                                 -- the failure's message, the removal's reason, or a legacy message naming a document that is gone
     document_id TEXT CONSTRAINT captures_document_id_fkey REFERENCES documents(id),
     sha256 TEXT,                                       -- SHA-256 of the bytes fetched, when known
+    source_url TEXT,                                   -- where the bytes were fetched from
+    url_hash BYTEA GENERATED ALWAYS AS (decode(md5(source_url), 'hex')) STORED,
+    provenance_url TEXT,                               -- the page that describes the item, when the source has one
     original_filename TEXT,
     file_size_bytes BIGINT,
-    warc_filename TEXT,
-    warc_offset BIGINT,
-    warc_length BIGINT,
-    cdx_digest TEXT,
-    mime TEXT,
-    mime_detected TEXT,
-    captured_at TIMESTAMPTZ,                           -- Common Crawl's capture time; NULL for crawls filtered before it was kept
+    expected JSONB,                                    -- the size and checksum the source published
+    license JSONB,                                     -- the license the source declared: id, url, attribution
+    publishable BOOLEAN NOT NULL,                      -- whether the adapter lets this capture's file be published
+    locator JSONB,                                     -- how to fetch the item again; NULL for captures backfilled from documents
+    cdx_digest TEXT GENERATED ALWAYS AS (
+      CASE WHEN source = 'commoncrawl' THEN locator ->> 'digest' END
+    ) STORED,
+    captured_at TIMESTAMPTZ,                           -- when the source captured the item, such as Common Crawl's capture time
     first_attempted_at TIMESTAMPTZ,
     last_attempted_at TIMESTAMPTZ,
-    attempts INTEGER NOT NULL DEFAULT 0,               -- 0 for seen_url, which is never fetched
-    CONSTRAINT one_capture_per_document UNIQUE NULLS NOT DISTINCT (crawl_id, url_hash, document_id),
+    attempts INTEGER NOT NULL DEFAULT 0,               -- 0 for skipped, which is never fetched
+    CONSTRAINT one_capture_per_document
+      UNIQUE NULLS NOT DISTINCT (source, collection, item_key, document_id),
+    CONSTRAINT valid_capture_source CHECK (source ~ '^[a-z][a-z0-9-]{0,39}$'),
+    CONSTRAINT valid_capture_collection CHECK (collection ~ '^\S{1,200}$'),
+    CONSTRAINT valid_capture_item_key CHECK (item_key <> ''),
     CONSTRAINT valid_capture_outcome CHECK (outcome IN (
-      'seen_url', 'failed', 'interrupted', 'stored', 'duplicate', 'digest_match', 'removed'
+      'skipped', 'failed', 'interrupted', 'stored', 'duplicate', 'removed'
     )),
     CONSTRAINT failure_has_reason CHECK (
       (outcome IN ('failed', 'interrupted')) = (failure_reason IS NOT NULL)
     ),
     CONSTRAINT stored_has_document CHECK (
-      outcome NOT IN ('stored', 'digest_match') OR document_id IS NOT NULL
+      outcome <> 'stored' OR (document_id IS NOT NULL AND sha256 = document_id)
     ),
     CONSTRAINT unsettled_has_no_document CHECK (
-      outcome IN ('stored', 'duplicate', 'digest_match', 'removed') OR document_id IS NULL
+      outcome IN ('stored', 'duplicate', 'removed') OR document_id IS NULL
     ),
     CONSTRAINT capture_of_a_stored_id CHECK (document_id ~ '^[0-9a-f]{64}$'),
     CONSTRAINT valid_capture_sha256 CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT valid_capture_expected CHECK (jsonb_typeof(expected) = 'object'),
+    CONSTRAINT valid_capture_license CHECK (jsonb_typeof(license) = 'object'),
+    CONSTRAINT valid_capture_locator CHECK (
+      locator IS NULL OR COALESCE(
+        jsonb_typeof(locator) = 'object' AND jsonb_typeof(locator -> 'v') = 'number', false
+      )
+    ),
+    CONSTRAINT whole_warc_locator CHECK (
+      source <> 'commoncrawl' OR locator IS NULL OR COALESCE(
+        jsonb_typeof(locator -> 'filename') = 'string'
+        AND jsonb_typeof(locator -> 'offset') = 'number'
+        AND jsonb_typeof(locator -> 'length') = 'number'
+        AND cdx_digest IS NOT NULL, false
+      )
+    ),
     CONSTRAINT valid_cdx_digest CHECK (cdx_digest ~ '^[A-Z2-7]{32}$'),
-    CONSTRAINT whole_warc_locator CHECK (num_nulls(warc_filename, warc_offset, warc_length) IN (0, 3)),
-    CONSTRAINT valid_capture_counts CHECK (
-      LEAST(file_size_bytes, warc_offset, warc_length, attempts) >= 0
-    )
+    CONSTRAINT valid_capture_counts CHECK (LEAST(file_size_bytes, attempts) >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_captures_url_hash ON captures (url_hash);
@@ -185,15 +210,67 @@ CREATE INDEX IF NOT EXISTS idx_captures_document_id
   ON captures USING hash (document_id) WHERE document_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_captures_cdx_digest
   ON captures USING hash (cdx_digest) WHERE cdx_digest IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_captures_sha256
+  ON captures USING hash (sha256) WHERE sha256 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_captures_source_item ON captures (source, item_key);
+CREATE INDEX IF NOT EXISTS idx_captures_interrupted
+  ON captures (source, collection) WHERE outcome = 'interrupted';
 
--- Every URL a takedown named; later crawls refuse it (migration 024).
-CREATE TABLE IF NOT EXISTS removed_urls (
-    source_url TEXT PRIMARY KEY,
-    url_hash BYTEA NOT NULL GENERATED ALWAYS AS (decode(md5(source_url), 'hex')) STORED,
+-- Every takedown, which later runs refuse (migration 025): of content by its
+-- SHA-256, of a URL in any source, or of one source's item.
+CREATE TABLE IF NOT EXISTS removals (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    match TEXT NOT NULL,                               -- content | url | item
+    source TEXT,                                       -- the item's source; NULL for content and URLs
+    value TEXT NOT NULL,                               -- the SHA-256, the URL or the item key
+    url_hash BYTEA GENERATED ALWAYS AS (
+      CASE WHEN match = 'url' THEN decode(md5(value), 'hex') END
+    ) STORED,
     reason TEXT NOT NULL,                              -- as documents.removal_reason: why, never who asked
-    removed_at TIMESTAMPTZ NOT NULL,
-    CONSTRAINT short_removed_url_reason CHECK (char_length(reason) <= 200)
+    removed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT one_removal UNIQUE NULLS NOT DISTINCT (match, source, value),
+    CONSTRAINT valid_removal_match CHECK (match IN ('content', 'url', 'item')),
+    CONSTRAINT item_removal_names_its_source CHECK ((match = 'item') = (source IS NOT NULL)),
+    CONSTRAINT content_removal_is_a_sha256 CHECK (match <> 'content' OR value ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT short_removal_reason CHECK (char_length(reason) <= 200)
 );
+
+CREATE INDEX IF NOT EXISTS idx_removals_url_hash ON removals (url_hash) WHERE url_hash IS NOT NULL;
+
+-- Where each source's collection stands (migration 025): the enumerator
+-- version that walked it, the cursor to resume from, and when it completed.
+CREATE TABLE IF NOT EXISTS source_collections (
+    source TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    cursor TEXT,
+    completed_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (source, collection),
+    CONSTRAINT positive_enumerator_version CHECK (version >= 1),
+    CONSTRAINT completed_has_no_cursor CHECK (completed_at IS NULL OR cursor IS NULL)
+);
+
+-- The uploaded documents that may be published (migration 025): at least one
+-- stored or duplicate capture of the file is publishable and none of its
+-- content, URL or item was taken down. No reader uses it yet; a document
+-- without captures, as every one is until the backfill runs, is not in it.
+CREATE OR REPLACE VIEW publishable_documents AS
+SELECT d.id FROM documents d
+WHERE d.status = 'uploaded'
+  AND NOT EXISTS (
+    SELECT FROM removals r
+    WHERE r.match = 'content' AND r.source IS NULL AND r.value IN (d.id, d.served_sha256)
+  )
+  AND EXISTS (
+    SELECT FROM captures c
+    WHERE c.document_id = d.id AND c.publishable AND c.outcome IN ('stored', 'duplicate')
+      AND NOT EXISTS (
+        SELECT FROM removals r
+        WHERE (r.match = 'url' AND r.url_hash = c.url_hash AND r.value = c.source_url)
+           OR (r.match = 'item' AND r.source = c.source AND r.value = c.item_key)
+      )
+  );
 
 -- Each uploaded document's latest extraction, written by `corpus extract`, which
 -- also copies the counts, language and extractor to documents. Facets are NULL

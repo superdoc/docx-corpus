@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { isFailureReason } from "@docx-corpus/shared/failure-reasons";
 import {
   type Candidate,
-  CODES_AWAITING_MIGRATION,
   type FetchOutcome,
   isSourceId,
   type Locator,
@@ -55,8 +54,6 @@ const keysOf = <L extends Locator>(pages: { candidates: Candidate<L>[] }[]) =>
   pages.flatMap((page) => page.candidates.map((c) => c.itemKey));
 
 function outcomeProblems(itemKey: string, outcome: FetchOutcome): string[] {
-  const known = (reason: string) =>
-    isFailureReason(reason) || CODES_AWAITING_MIGRATION.some((code) => code === reason);
   switch (outcome.kind) {
     case "docx":
       return SHA256.test(outcome.sha256) && outcome.sizeBytes > 0
@@ -64,10 +61,10 @@ function outcomeProblems(itemKey: string, outcome: FetchOutcome): string[] {
         : [`${itemKey}: a docx outcome needs a lowercase SHA-256 and a size`];
     case "invalid":
     case "failed":
-    case "interrupted":
-      return known(outcome.reason)
-        ? []
-        : [`${itemKey}: ${outcome.reason} is not a failure_reasons code`];
+    case "interrupted": {
+      const reason: string = outcome.reason;
+      return isFailureReason(reason) ? [] : [`${itemKey}: ${reason} is not a failure_reasons code`];
+    }
   }
 }
 

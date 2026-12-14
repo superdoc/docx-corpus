@@ -39,7 +39,7 @@ describe("mapLegacyRow", () => {
       outcome: "stored",
       document: FILE,
     });
-    expect(map(row(FILE, "duplicate", "cross-crawl duplicate")).outcome).toBe("seen_url");
+    expect(map(row(FILE, "duplicate", "cross-crawl duplicate")).outcome).toBe("skipped");
   });
 
   test("a file already quarantined or retired keeps its stored capture", () => {

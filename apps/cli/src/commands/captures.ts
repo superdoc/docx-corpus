@@ -4,18 +4,19 @@ import { parseFlags } from "../flags";
 import { backfillCaptures, mismatches, reportLines } from "./capture-backfill";
 
 const HELP = `
-corpus captures backfill - Fill captures and removed_urls from documents
+corpus captures backfill - Fill captures and removals from documents
 
 Usage
   corpus captures backfill [--dry-run | --apply] [--batch-size <n>] [--after <id>]
 
-Reads documents in id order and records each row as a capture (migration 024):
-uploaded rows and files kept out of the catalog as stored, dup- rows as
-duplicates of the document they name, cross-crawl duplicates as seen_url,
+Reads documents in id order and records each row as a Common Crawl capture
+(migration 025), with the crawl as its collection and md5(source_url) as its
+item key: uploaded rows and files kept out of the catalog as stored, dup- rows
+as duplicates of the document they name, cross-crawl duplicates as skipped,
 failed- rows as failed with a code from failure_reasons, failed-infra- rows as
 interrupted, and removed rows as removed. A crawl and URL keeps one capture per
 stored file and one for everything else, the highest ranked. Every removed
-URL goes into removed_urls. It also sets documents.quarantine_reason on files
+URL goes into removals. It also sets documents.quarantine_reason on files
 migration 014 took out of the catalog and documents.canonical_id on retired
 copies; it changes no status.
 
@@ -35,7 +36,7 @@ and classification while it runs, and until the scraper writes captures.
 
 Options
   --dry-run           Report without writing (default)
-  --apply             Write captures, removed_urls and the documents columns
+  --apply             Write captures, removals and the documents columns
   --batch-size <n>    Documents per batch (default 10000)
   --after <id>        Start after this id, to resume a stopped --apply
   --help, -h          Show this help

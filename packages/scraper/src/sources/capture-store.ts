@@ -1,13 +1,16 @@
-import { FAILURE_REASONS, isFailureReason } from "@docx-corpus/shared/failure-reasons";
+import { FAILURE_REASONS } from "@docx-corpus/shared/failure-reasons";
 import type { CaptureFailure, Candidate, License, Locator, SourceId } from "./types";
 
-export type CaptureOutcome =
-  | "skipped"
-  | "failed"
-  | "interrupted"
-  | "stored"
-  | "duplicate"
-  | "removed";
+export const CAPTURE_OUTCOMES = [
+  "skipped",
+  "failed",
+  "interrupted",
+  "stored",
+  "duplicate",
+  "removed",
+] as const;
+
+export type CaptureOutcome = (typeof CAPTURE_OUTCOMES)[number];
 
 export const CAPTURE_RANK: Readonly<Record<CaptureOutcome, number>> = {
   skipped: 0,
@@ -24,8 +27,7 @@ export const isSettled = (outcome: CaptureOutcome): boolean =>
   CAPTURE_RANK[outcome] === SETTLED_RANK;
 
 export function isRetryableFailure(code: CaptureFailure): boolean {
-  if (isFailureReason(code)) return FAILURE_REASONS[code].retryable;
-  return code === "checksum_mismatch";
+  return FAILURE_REASONS[code].retryable;
 }
 
 export function replaces(next: CaptureOutcome, current: CaptureOutcome): boolean {

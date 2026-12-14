@@ -264,6 +264,14 @@ describe("validateDocx", () => {
     ]);
     expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
   });
+
+  test("rejects a document part nested deeper than word/, even written with backslashes", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: CONTENT_TYPES },
+      { name: "word\\glossary\\document.xml", data: documentXml() },
+    ]);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+  });
 });
 
 describe("inspectDocx", () => {

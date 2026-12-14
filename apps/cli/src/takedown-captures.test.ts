@@ -117,6 +117,9 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
         },
         modified: async (key) => files?.modified(key) ?? null,
         copy: async (from, to) => files?.copy(from, to) ?? true,
+        async *list(prefix) {
+          if (files) yield* files.list(prefix);
+        },
       }),
       publishManifest: async () => 0,
       log: (line) => output.push(line),
@@ -416,6 +419,7 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
         await files.write(`documents/${id}.docx`, id);
         await files.write(`extracted/${id}.txt`, id);
       }
+      await files.write(`private/extracted/${FIRST}/${"9".repeat(64)}.txt`, FIRST);
 
       const { output } = await takedown(["--id", FIRST, "--delete"], files);
 

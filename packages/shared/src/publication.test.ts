@@ -3,7 +3,7 @@ import { SQL } from "bun";
 import { createDb, type DbClient } from "./db";
 import { publish, PublicationLeak, withdraw } from "./publication";
 import { createMemoryStorage, type MemoryStorage } from "./storage";
-import { promotionCopies } from "./storage/keys";
+import { documentKeys, promotionCopies } from "./storage/keys";
 import { testDatabaseUrl } from "./test-database";
 
 const url = testDatabaseUrl() ?? "";
@@ -14,16 +14,15 @@ const keysOf = (files: MemoryStorage) => [...files.objects.keys()].sort();
 
 async function keptFiles() {
   const files = createMemoryStorage();
-  for (const { from } of promotionCopies(ID)) await files.write(from, from);
+  for (const { from } of COPIES) await files.write(from, from);
   return files;
 }
 
-const PRIVATE_KEYS = promotionCopies(ID)
-  .map(({ from }) => from)
-  .sort();
-const PUBLIC_KEYS = promotionCopies(ID)
-  .map(({ to }) => to)
-  .sort();
+const COPIES = promotionCopies(ID, { text: "1".repeat(64), json: "2".repeat(64) });
+const PRIVATE_KEYS = COPIES.map(({ from }) => from).sort();
+const PUBLIC_KEYS = COPIES.map(({ to }) => to).sort();
+const LEGACY = documentKeys(ID, "private");
+const LEGACY_KEYS = [LEGACY.document, LEGACY.json, LEGACY.text];
 
 describe("publish, without a database", () => {
   test("refuses a copy to a private key", async () => {
@@ -38,7 +37,7 @@ describe("publish, without a database", () => {
 
   test("writes nothing while the database cannot say the document is public", async () => {
     const files = await keptFiles();
-    const outcome = await publish(ID, promotionCopies(ID), {
+    const outcome = await publish(ID, COPIES, {
       db: {
         isPublic: async () => {
           throw new Error("connection refused");
@@ -54,7 +53,7 @@ describe("publish, without a database", () => {
   test("deletes what it wrote when the confirmation never answers", async () => {
     const files = await keptFiles();
     let asked = 0;
-    const outcome = await publish(ID, promotionCopies(ID), {
+    const outcome = await publish(ID, COPIES, {
       db: {
         isPublic: async () => {
           asked++;
@@ -74,7 +73,7 @@ describe("publish, without a database", () => {
   test("gives up on a confirmation that hangs and deletes what it wrote", async () => {
     const files = await keptFiles();
     let asked = 0;
-    const outcome = await publish(ID, promotionCopies(ID), {
+    const outcome = await publish(ID, COPIES, {
       db: {
         isPublic: () => (asked++ === 0 ? Promise.resolve(true) : new Promise(() => {})),
       },
@@ -88,7 +87,7 @@ describe("publish, without a database", () => {
   test("checks a copy that failed, and deletes it when the document is no longer public", async () => {
     const files = await keptFiles();
     let asked = 0;
-    const outcome = await publish(ID, promotionCopies(ID), {
+    const outcome = await publish(ID, COPIES, {
       db: { isPublic: async () => asked++ === 0 },
       storage: {
         ...files,
@@ -111,7 +110,7 @@ describe("publish, without a database", () => {
   test("rethrows a failed copy once the document is confirmed public, keeping what it wrote", async () => {
     const files = await keptFiles();
     await expect(
-      publish(ID, promotionCopies(ID), {
+      publish(ID, COPIES, {
         db: { isPublic: async () => true },
         storage: {
           ...files,
@@ -128,7 +127,7 @@ describe("publish, without a database", () => {
   test("names the keys it could not delete", async () => {
     const files = await keptFiles();
     let asked = 0;
-    const failed = await publish(ID, promotionCopies(ID), {
+    const failed = await publish(ID, COPIES, {
       db: { isPublic: async () => asked++ === 0 },
       storage: {
         ...files,
@@ -144,7 +143,7 @@ describe("publish, without a database", () => {
 
   test("copies nothing it has no private copy of, and so has nothing to confirm", async () => {
     let asked = 0;
-    const outcome = await publish(ID, promotionCopies(ID), {
+    const outcome = await publish(ID, COPIES, {
       db: {
         isPublic: async () => {
           asked++;
@@ -161,19 +160,19 @@ describe("publish, without a database", () => {
 describe("withdraw", () => {
   test("keeps a private copy of a document still stored, then deletes its public files", async () => {
     const files = createMemoryStorage();
-    for (const { to } of promotionCopies(ID)) await files.write(to, to);
+    for (const { to } of COPIES) await files.write(to, to);
     await files.write(`private/extracted/${ID}.txt`, "kept");
     await withdraw(ID, files, { keepPrivately: true });
-    expect(keysOf(files)).toEqual(PRIVATE_KEYS);
+    expect(keysOf(files)).toEqual(LEGACY_KEYS);
     expect(new TextDecoder().decode(files.objects.get(`private/extracted/${ID}.txt`))).toBe("kept");
   });
 
   test("keeps the public file privately when it is newer than the private copy", async () => {
     const files = createMemoryStorage();
     await files.write(`private/extracted/${ID}.json`, "stale");
-    for (const { to } of promotionCopies(ID)) await files.write(to, to);
+    for (const { to } of COPIES) await files.write(to, to);
     await withdraw(ID, files, { keepPrivately: true });
-    expect(keysOf(files)).toEqual(PRIVATE_KEYS);
+    expect(keysOf(files)).toEqual(LEGACY_KEYS);
     expect(new TextDecoder().decode(files.objects.get(`private/extracted/${ID}.json`))).toBe(
       `extracted/${ID}.json`,
     );
@@ -198,7 +197,7 @@ describe("withdraw", () => {
 
   test("only deletes the public files of a document no longer stored", async () => {
     const files = createMemoryStorage();
-    for (const { to } of promotionCopies(ID)) await files.write(to, to);
+    for (const { to } of COPIES) await files.write(to, to);
     await withdraw(ID, files, { keepPrivately: false });
     expect(keysOf(files)).toEqual([]);
   });
@@ -229,7 +228,7 @@ describe.skipIf(!url)("publish against PostgreSQL", () => {
 
   test("publishes the files of a public document", async () => {
     const files = await keptFiles();
-    const outcome = await publish(ID, promotionCopies(ID), { db, storage: files });
+    const outcome = await publish(ID, COPIES, { db, storage: files });
     expect(outcome.state).toBe("published");
     expect(keysOf(files)).toEqual([...PUBLIC_KEYS, ...PRIVATE_KEYS].sort());
   });
@@ -237,14 +236,14 @@ describe.skipIf(!url)("publish against PostgreSQL", () => {
   test("writes nothing for a private document", async () => {
     await sql`UPDATE documents SET visibility = 'private'`;
     const files = await keptFiles();
-    expect((await publish(ID, promotionCopies(ID), { db, storage: files })).state).toBe("hidden");
+    expect((await publish(ID, COPIES, { db, storage: files })).state).toBe("hidden");
     expect(keysOf(files)).toEqual(PRIVATE_KEYS);
   });
 
   test("a takedown that commits between the authorization and the copy leaves no public file", async () => {
     const files = await keptFiles();
     let raced = false;
-    const outcome = await publish(ID, promotionCopies(ID), {
+    const outcome = await publish(ID, COPIES, {
       db,
       storage: {
         ...files,
@@ -252,7 +251,7 @@ describe.skipIf(!url)("publish against PostgreSQL", () => {
           if (!raced) {
             raced = true;
             await takedown();
-            for (const { to: key } of promotionCopies(ID)) await files.delete(key);
+            for (const { to: key } of COPIES) await files.delete(key);
           }
           return files.copy(from, to);
         },
@@ -280,7 +279,7 @@ describe.skipIf(!url)("publish against PostgreSQL", () => {
         await held;
       });
       let asked = 0;
-      const publishing = publish(ID, promotionCopies(ID), {
+      const publishing = publish(ID, COPIES, {
         db: {
           isPublic: async (id) => {
             asked++;

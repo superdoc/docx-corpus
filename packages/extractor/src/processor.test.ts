@@ -51,6 +51,9 @@ function matchesAny(patterns: readonly string[], error: string): boolean {
   return patterns.some((pattern) => like(pattern, 0, 0));
 }
 
+const named = (key: string) =>
+  key.replace(/^(private\/extracted\/[^/]+\/)[0-9a-f]{64}\./, "$1{sha256}.");
+
 function corpus(docs: Record<string, string>, errors: Record<string, string> = {}) {
   const rows = new Map<string, Row>(
     Object.keys(docs).map((id) => [id, { extracted: false, error: errors[id] ?? null }]),
@@ -113,7 +116,7 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
     },
   };
   const outputs = (id: string) =>
-    [`private/extracted/${id}.txt`, `private/extracted/${id}.json`].filter((key) => files.has(key));
+    [...files.keys()].filter((key) => key.startsWith(`private/extracted/${id}/`)).map(named);
   const published = (id: string) =>
     [`extracted/${id}.txt`, `extracted/${id}.json`].filter((key) => files.has(key));
   const keep = (id: string) => {
@@ -190,16 +193,16 @@ describe("extraction", () => {
     await run(c, { startWorker: fakePython });
 
     expect(c.extractions.map((e) => e.document_id).sort()).toEqual([kept, published]);
-    expect([...c.files.keys()].sort()).toEqual([
+    expect([...c.files.keys()].map(named).sort()).toEqual([
       `documents/${published}.docx`,
       `extracted/${published}.json`,
       `extracted/${published}.txt`,
       `private/documents/${kept}.docx`,
       `private/documents/${published}.docx`,
-      `private/extracted/${kept}.json`,
-      `private/extracted/${kept}.txt`,
-      `private/extracted/${published}.json`,
-      `private/extracted/${published}.txt`,
+      `private/extracted/${kept}/{sha256}.json`,
+      `private/extracted/${kept}/{sha256}.txt`,
+      `private/extracted/${published}/{sha256}.json`,
+      `private/extracted/${published}/{sha256}.txt`,
     ]);
   });
 
@@ -218,15 +221,18 @@ describe("extraction", () => {
 
     await run(c, { startWorker: fakePython });
 
-    expect([...c.files.keys()].sort()).toEqual([
+    expect([...c.files.keys()].map(named).sort()).toEqual([
       `documents/${id}.docx`,
       `extracted/${id}.json`,
       `extracted/${id}.txt`,
       `private/documents/${id}.docx`,
-      `private/extracted/${id}.json`,
-      `private/extracted/${id}.txt`,
+      `private/extracted/${id}/{sha256}.json`,
+      `private/extracted/${id}/{sha256}.txt`,
     ]);
-    expect(c.files.get(`extracted/${id}.txt`)).toEqual(c.files.get(`private/extracted/${id}.txt`));
+    const [recorded] = c.extractions;
+    expect(c.files.get(`extracted/${id}.txt`)).toEqual(
+      c.files.get(`private/extracted/${id}/${recorded?.text_sha256}.txt`),
+    );
   });
 
   test("a document whose file cannot be read from storage is left unrecorded for the next run", async () => {
@@ -261,10 +267,16 @@ describe("extraction", () => {
 
     await run(c, { startWorker: fakePython });
 
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
     expect(
-      c.extractions.map((e) => ({ ...e, extracted_at: Date.parse(e.extracted_at) > 0 })),
+      c.extractions.map(({ text_sha256: _text, json_sha256: _json, ...e }) => ({
+        ...e,
+        extracted_at: Date.parse(e.extracted_at) > 0,
+      })),
     ).toEqual([
       {
         document_id: "a",
@@ -294,6 +306,15 @@ describe("extraction", () => {
         doc_props: { title: "Doc" },
       },
     ]);
+    const [recorded] = c.extractions;
+    for (const [hash, key] of [
+      [recorded?.text_sha256, `private/extracted/a/${recorded?.text_sha256}.txt`],
+      [recorded?.json_sha256, `private/extracted/a/${recorded?.json_sha256}.json`],
+    ]) {
+      const content = c.files.get(key ?? "");
+      expect(content).toBeDefined();
+      expect(new Bun.CryptoHasher("sha256").update(content ?? "").digest("hex")).toBe(hash ?? "");
+    }
   });
 
   test("an undetected language is recorded as unknown, not as a language", async () => {
@@ -396,7 +417,7 @@ describe("publication", () => {
 
     await expect(run(c, { startWorker: instant })).rejects.toMatchObject({ unprocessed: 1 });
 
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt"]);
+    expect(c.outputs("a")).toEqual(["private/extracted/a/{sha256}.txt"]);
     expect(c.published("a")).toEqual([]);
     expect(c.failures).toEqual([]);
   });
@@ -415,7 +436,7 @@ describe("publication", () => {
 
     await expect(run(c, { startWorker: instant })).rejects.toMatchObject({ unprocessed: 1 });
 
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt"]);
+    expect(c.outputs("a")).toEqual(["private/extracted/a/{sha256}.txt"]);
     expect(c.published("a")).toEqual([]);
     expect(c.extractions).toEqual([]);
     expect(c.failures).toEqual([]);
@@ -437,7 +458,7 @@ describe("publication", () => {
     const write = c.storage.write;
     c.storage.write = async (key, content) => {
       await write(key, content);
-      if (key === "private/extracted/a.txt") await Bun.sleep(200);
+      if (named(key) === "private/extracted/a/{sha256}.txt") await Bun.sleep(200);
     };
     const usedAfterStop: string[] = [];
     const startWorker = async (): Promise<ExtractionWorker> => {
@@ -460,7 +481,7 @@ describe("publication", () => {
     });
 
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 2 });
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt"]);
+    expect(c.outputs("a")).toEqual(["private/extracted/a/{sha256}.txt"]);
     expect(c.published("a")).toEqual([]);
     expect(c.failures).toEqual([]);
     expect(c.rows.get("b")).toEqual({ extracted: true, error: null });
@@ -476,7 +497,10 @@ describe("publication", () => {
     const result = run(c, { startWorker: instant });
 
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
     expect(c.failures).toEqual([]);
   });
@@ -493,7 +517,10 @@ describe("publication", () => {
     await run(c, { startWorker: instant });
 
     expect(c.failures.map((f) => f.error)).toEqual(["violates check constraint"]);
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
   });
 
@@ -507,7 +534,10 @@ describe("publication", () => {
 
     await run(c, { startWorker: instant });
 
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
     expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
     expect(c.failures).toEqual([]);
@@ -539,7 +569,10 @@ describe("publication", () => {
     });
 
     expect(checks()).toBe(4);
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual(["extracted/a.txt", "extracted/a.json"]);
     expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
     expect(c.failures).toEqual([]);
@@ -559,7 +592,10 @@ describe("publication", () => {
     await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
     await expect(result).rejects.toThrow("corpus publish --repair --apply");
     expect(checks()).toBeGreaterThan(1);
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
     expect(c.failures).toEqual([]);
   });
@@ -573,7 +609,10 @@ describe("publication", () => {
       run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 100 } }),
     ).rejects.toMatchObject({ unprocessed: 1 });
 
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
   });
 
@@ -635,7 +674,10 @@ describe("publication", () => {
     await run(c, { startWorker: instant, timeouts: { checkRetryMs: 10, checkMs: 50 } });
 
     expect(c.failures.map((f) => f.error)).toEqual(["violates check constraint"]);
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
     expect(errors).toHaveBeenCalledWith(
       expect.stringContaining("corpus takedown --sweep --delete"),
@@ -661,7 +703,10 @@ describe("publication", () => {
 
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
     await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
   });
 
@@ -679,7 +724,10 @@ describe("publication", () => {
 
     expect(asked).toBeGreaterThan(2);
     expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("corpus publish --repair --apply"));
   });
@@ -746,7 +794,10 @@ describe("publication", () => {
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
     await expect(result).rejects.toThrow("corpus publish --repair --apply");
     expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
   });
 
   test("a record that lands after the document deadline is not published, and the run points at the repair", async () => {
@@ -761,7 +812,10 @@ describe("publication", () => {
     await run(c, { startWorker: instant, timeouts: { documentMs: 50, settleMs: 2_000 } });
 
     expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("corpus publish --repair --apply"));
   });
@@ -781,7 +835,10 @@ describe("publication", () => {
     await recorded;
     await Bun.sleep(50);
     expect(c.rows.get("a")).toEqual({ extracted: true, error: null });
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
   });
 
@@ -794,7 +851,10 @@ describe("publication", () => {
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
     await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
     await expect(result).rejects.toThrow("corpus publish --repair --apply");
-    expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
+    expect(c.outputs("a")).toEqual([
+      "private/extracted/a/{sha256}.txt",
+      "private/extracted/a/{sha256}.json",
+    ]);
     expect(c.published("a")).toEqual([]);
   });
 });

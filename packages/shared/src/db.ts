@@ -4,6 +4,7 @@ import { STORED } from "./document-sets";
 import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
+import type { ExtractionHashes } from "./storage/keys";
 
 const DOCUMENT_STATUSES = [
   "uploaded",
@@ -281,6 +282,8 @@ export interface SuccessfulExtraction {
   language_confidence: number | null;
   facets: ExtractionFacets;
   doc_props: Record<string, string> | null;
+  text_sha256: string;
+  json_sha256: string;
 }
 
 export interface FailedExtraction {
@@ -404,6 +407,7 @@ export interface DbClient {
   getRemovedFileIds(): Promise<string[]>;
   isPublic(id: string): Promise<boolean>;
   publicationStates(fileIds: readonly string[]): Promise<Map<string, FileState>>;
+  committedExtractions(ids: readonly string[]): Promise<Map<string, ExtractionHashes>>;
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
   checkExtraction(
@@ -887,6 +891,21 @@ export async function createDb(
       return new Map(found.map((row) => [row.id, row.state]));
     },
 
+    async committedExtractions(ids) {
+      const found = rows(
+        "committedExtractions",
+        { id: text, text_sha256: text, json_sha256: text },
+        await sql`
+          SELECT id, extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
+          FROM documents
+          WHERE id = ANY(${sql.array([...ids], "TEXT")}) AND extracted_text_sha256 IS NOT NULL
+        `,
+      );
+      return new Map(
+        found.map((row) => [row.id, { text: row.text_sha256, json: row.json_sha256 }]),
+      );
+    },
+
     async getRemovedFileIds() {
       const removed = rows(
         "getRemovedFileIds",
@@ -954,7 +973,9 @@ export async function createDb(
             language = ${e.language ?? UNKNOWN_LANGUAGE},
             language_confidence = ${e.language_confidence ?? 0},
             extractor = ${e.extractor},
-            extraction_error = NULL
+            extraction_error = NULL,
+            extracted_text_sha256 = ${e.text_sha256},
+            extracted_json_sha256 = ${e.json_sha256}
           WHERE id = ${e.document_id}
         `;
         return true;

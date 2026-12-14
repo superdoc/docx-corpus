@@ -6,6 +6,8 @@ import {
   everyDocumentKey,
   extractedJsonKey,
   extractedTextKey,
+  keptExtractionKeys,
+  keptExtractionPrefix,
   PRIVATE_PREFIX,
   promotionCopies,
   publicUrl,
@@ -46,11 +48,23 @@ test("a private key has no public URL", () => {
   expect(documentUrl(ID)).toBe(`https://docxcorp.us/documents/${ID}.docx`);
 });
 
-test("promotion copies each private file to its public key", () => {
-  expect(promotionCopies(ID)).toEqual([
+test("promotion copies the private document, and the recorded extraction's text and JSON, to their public keys", () => {
+  const text = "1".repeat(64);
+  const json = "2".repeat(64);
+  expect(promotionCopies(ID, { text, json })).toEqual([
     { from: `private/documents/${ID}.docx`, to: `documents/${ID}.docx` },
-    { from: `private/extracted/${ID}.txt`, to: `extracted/${ID}.txt` },
-    { from: `private/extracted/${ID}.json`, to: `extracted/${ID}.json` },
+    { from: `private/extracted/${ID}/${text}.txt`, to: `extracted/${ID}.txt` },
+    { from: `private/extracted/${ID}/${json}.json`, to: `extracted/${ID}.json` },
+  ]);
+  expect(keptExtractionKeys(ID, { text, json })).toEqual({
+    text: `${keptExtractionPrefix(ID)}${text}.txt`,
+    json: `${keptExtractionPrefix(ID)}${json}.json`,
+  });
+});
+
+test("promotion copies only the document when no extraction is recorded", () => {
+  expect(promotionCopies(ID, null)).toEqual([
+    { from: `private/documents/${ID}.docx`, to: `documents/${ID}.docx` },
   ]);
 });
 

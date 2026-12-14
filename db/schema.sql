@@ -96,6 +96,8 @@ CREATE TABLE IF NOT EXISTS documents (
       CONSTRAINT documents_canonical_id_fkey REFERENCES documents(id),
     visibility TEXT NOT NULL DEFAULT 'public',         -- private: kept only under R2's private/ prefix, listed and served nowhere (migration 026)
     publishing_sources TEXT[],                         -- sources of the publishing captures, plus commoncrawl for a legacy Common Crawl row until its stored capture is recorded; NULL until a capture is (migration 033)
+    extracted_text_sha256 TEXT,                        -- SHA-256 of the last successful extraction's text, the only text extracted/{id}.txt may serve; NULL before migration 034
+    extracted_json_sha256 TEXT,                        -- SHA-256 of that extraction's JSON, the only JSON extracted/{id}.json may serve (migration 034)
 
     -- retired: a copy of the bytes canonical_id serves, out of the catalog (migrations 024, 032); quarantined replaces failed once the scraper writes it
     CONSTRAINT valid_status CHECK (
@@ -112,6 +114,12 @@ CREATE TABLE IF NOT EXISTS documents (
     CONSTRAINT valid_served_sha256 CHECK (served_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT served_sha256_recorded CHECK (served_sha256 IS NOT NULL OR id !~ '^[0-9a-f]{64}$'),
     CONSTRAINT extracted_or_failed CHECK (extracted_at IS NULL OR extraction_error IS NULL),
+    CONSTRAINT valid_extracted_files CHECK (
+      (extracted_text_sha256 IS NULL) = (extracted_json_sha256 IS NULL)
+      AND (extracted_text_sha256 IS NULL OR extracted_at IS NOT NULL)
+      AND extracted_text_sha256 ~ '^[0-9a-f]{64}$'
+      AND extracted_json_sha256 ~ '^[0-9a-f]{64}$'
+    ),
     -- The IDs in ml/taxonomy.json (see migration 011).
     CONSTRAINT valid_document_type CHECK (
       document_type IS NULL OR document_type IN (

@@ -15,6 +15,7 @@ export interface Storage {
 export interface ListedKey {
   key: string;
   modified: number;
+  etag: string;
 }
 
 export interface KeyListing {

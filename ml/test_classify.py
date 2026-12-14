@@ -186,7 +186,8 @@ class FakePrivateStore(classify.PrivateTextStore):
         self.errors = errors or {}
         self.asked: list[str] = []
 
-    def fetch_texts(self, doc_ids, max_chars=2000, max_workers=20):
+    def fetch_texts(self, docs, max_chars=2000, max_workers=20):
+        doc_ids = [doc_id for doc_id, _ in docs]
         self.asked.extend(doc_ids)
         return (
             {d: self.texts[d][:max_chars] for d in doc_ids if d in self.texts},
@@ -451,11 +452,20 @@ class PendingDocumentsTests(unittest.TestCase):
         with self.conn.cursor() as cur:
             cur.execute("DELETE FROM documents WHERE id IN %s", (tuple(self.IDS),))
 
-    def test_private_documents_are_pending_with_their_visibility(self):
+    def test_private_documents_are_pending_with_their_visibility_and_recorded_text(self):
+        private = "8" * 64
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "UPDATE documents SET extracted_text_sha256 = %s, extracted_json_sha256 = %s"
+                " WHERE id = %s",
+                ("1" * 64, "2" * 64, private),
+            )
         with mock.patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
             docs = classify.get_unclassified_documents()
-        pending = {d["id"]: d["visibility"] for d in docs if d["id"] in self.IDS}
-        self.assertEqual(pending, self.IDS)
+        pending = {
+            d["id"]: (d["visibility"], d["text_sha256"]) for d in docs if d["id"] in self.IDS
+        }
+        self.assertEqual(pending, {"7" * 64: ("public", None), private: ("private", "1" * 64)})
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not set")

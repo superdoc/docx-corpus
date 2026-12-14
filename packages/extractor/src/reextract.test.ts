@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,7 +10,7 @@ import {
   type Storage,
 } from "@docx-corpus/shared";
 import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
-import { everyDocumentKey } from "@docx-corpus/shared/storage/keys";
+import { everyDocumentKey, keptExtractionPrefix } from "@docx-corpus/shared/storage/keys";
 import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import {
@@ -99,6 +99,24 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
   const read = async (key: string) => {
     const bytes = await storage.read(key);
     return bytes === null ? null : new TextDecoder().decode(bytes);
+  };
+
+  const keptExtraction = async (id: string) => {
+    const names = await readdir(join(dir, keptExtractionPrefix(id))).catch(() => []);
+    return names.map((name) => `${keptExtractionPrefix(id)}${name}`);
+  };
+
+  const readKept = async (id: string, extension: "txt" | "json") => {
+    const key = (await keptExtraction(id)).find((k) => k.endsWith(`.${extension}`));
+    return key === undefined ? null : read(key);
+  };
+
+  const isKept = (key: string, id: string, extension: "txt" | "json") =>
+    key.startsWith(keptExtractionPrefix(id)) && key.endsWith(`.${extension}`);
+
+  const deleteFiles = async (id: string) => {
+    for (const key of everyDocumentKey(id)) await storage.delete(key);
+    for (const key of await keptExtraction(id)) await storage.delete(key);
   };
 
   const history = async () =>
@@ -199,13 +217,13 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
   const takeDown = async (id: string) => {
     await db.markRemoved([id], "Owner request");
-    for (const key of everyDocumentKey(id)) await storage.delete(key);
+    await deleteFiles(id);
   };
 
   const leftKeys = async (id: string) => {
     const left: string[] = [];
     for (const key of everyDocumentKey(id)) if (await storage.exists(key)) left.push(key);
-    return left;
+    return [...left, ...(await keptExtraction(id))];
   };
 
   test("a takedown after a private document is promoted and its extraction recorded leaves no public file", async () => {
@@ -277,7 +295,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const racing: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "private/extracted/a.txt" && !takedown) {
+        if (isKept(key, "a", "txt") && !takedown) {
           takedown = takeDown("a");
           await Bun.sleep(200);
         }
@@ -300,14 +318,14 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const dropping: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "private/extracted/a.txt" && !takedown) {
+        if (isKept(key, "a", "txt") && !takedown) {
           await sql`
             SELECT pg_terminate_backend(pid) FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()
           `;
           takedown = (async () => {
             await admin.markRemoved(["a"], "Owner request");
-            for (const k of everyDocumentKey("a")) await storage.delete(k);
+            await deleteFiles("a");
           })();
           await takedown;
         }
@@ -377,7 +395,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
 
     expect(await read("extracted/a.txt")).toBeNull();
     expect(await read("extracted/a.json")).toBeNull();
-    expect(await read("private/extracted/a.txt")).toBeNull();
+    expect(await readKept("a", "txt")).toBeNull();
     expect(printed).toContain("Processed: 0 success, 0 errors");
   });
 
@@ -388,14 +406,14 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const failing: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "private/extracted/a.json") throw new Error("storage unavailable");
+        if (isKept(key, "a", "json")) throw new Error("storage unavailable");
         await storage.write(key, content);
       },
     };
 
     const result = await run({ storage: failing }).catch((err: unknown) => err);
 
-    expect(await read("private/extracted/a.txt")).toEndWith("/a.docx");
+    expect(await readKept("a", "txt")).toEndWith("/a.docx");
     expect(await read("extracted/a.txt")).toBe("docling text");
     expect(await read("extracted/a.json")).toBe("docling json");
     expect(await db.countExtractionTargets({ extractor: "fake/1" })).toBe(1);
@@ -416,7 +434,7 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     const failing: Storage = {
       ...storage,
       write: async (key, content) => {
-        if (key === "private/extracted/a.json") throw new Error("storage unavailable");
+        if (isKept(key, "a", "json")) throw new Error("storage unavailable");
         await takeDown("a");
         await storage.write(key, content);
       },

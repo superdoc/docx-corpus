@@ -115,15 +115,16 @@ describe.skipIf(!url)("corpus publish --repair", () => {
       `  publish documents/${PUBLIC}.docx`,
       `  withdraw documents/${KEPT}.docx (private)`,
       `  withdraw documents/${REMOVED}.docx (gone)`,
-      `  withdraw documents/${STRAY}.docx (gone)`,
       "  skip documents/readme.txt: not a document file",
+      `  withdraw documents/${STRAY}.docx (gone)`,
+      `  leave extracted/${PUBLIC}.txt: no recorded extraction to check private/extracted/${PUBLIC}.txt against`,
       `  withdraw extracted/${KEPT}.json (private)`,
     ]);
     expect(output).toContain("Would withdraw 6 public files of documents that are not public.");
     expect(output).toContain("Would publish 1 private files of public documents.");
   });
 
-  test("republishes a public file older than its private copy and keeps the newer copy of what it withdraws", async () => {
+  test("keeps the newer copy of what it withdraws, and leaves the extracted files of a document with no recorded extraction", async () => {
     const files = createMemoryStorage();
     await files.write(`extracted/${PUBLIC}.json`, "old json");
     await files.write(`private/extracted/${PUBLIC}.txt`, "new text");
@@ -135,27 +136,29 @@ describe.skipIf(!url)("corpus publish --repair", () => {
     await files.write(`private/extracted/${KEPT}.json`, "current json");
 
     const dryRun = await repair(files, []);
+    const left = `  leave extracted/${PUBLIC}.json: no recorded extraction to check private/extracted/${PUBLIC}.json against`;
     expect(dryRun.filter((line) => line.startsWith("  "))).toEqual([
-      `  republish extracted/${PUBLIC}.json (stale)`,
+      left,
       `  withdraw extracted/${KEPT}.json (private)`,
       `  withdraw extracted/${KEPT}.txt (private)`,
     ]);
-    expect(dryRun).toContain("Would republish 1 public files older than their private copies.");
+    expect(dryRun).toContain(
+      "Left alone 1 extracted files of public documents extracted before the database recorded their hashes; extract them again to publish them.",
+    );
 
-    const applied = await repair(files, ["--apply"]);
-    expect(applied).toContain("Republished 1 public files older than their private copies.");
+    await repair(files, ["--apply"]);
     const contents = Object.fromEntries(
       [...files.objects].map(([key, bytes]) => [key, new TextDecoder().decode(bytes)]),
     );
     expect(contents).toEqual({
-      [`extracted/${PUBLIC}.json`]: "new json",
+      [`extracted/${PUBLIC}.json`]: "old json",
       [`extracted/${PUBLIC}.txt`]: "new text",
       [`private/extracted/${PUBLIC}.json`]: "new json",
       [`private/extracted/${PUBLIC}.txt`]: "new text",
       [`private/extracted/${KEPT}.json`]: "current json",
       [`private/extracted/${KEPT}.txt`]: "current text",
     });
-    expect((await repair(files, [])).filter((line) => line.startsWith("  "))).toEqual([]);
+    expect((await repair(files, [])).filter((line) => line.startsWith("  "))).toEqual([left]);
   });
 
   test("with --apply publishes what a public document is missing and withdraws the rest", async () => {

@@ -291,10 +291,7 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(calls).toEqual([
         `write private/documents/${keptId}.docx`,
         `write private/documents/${openId}.docx`,
-        ...["documents/{id}.docx", "extracted/{id}.txt", "extracted/{id}.json"].map((key) => {
-          const to = key.replace("{id}", openId);
-          return `copy private/${to} ${to}`;
-        }),
+        `copy private/documents/${openId}.docx documents/${openId}.docx`,
       ]);
       expect(await store.promoteDocument(keptId)).toBe("unpublishable");
       expect(await store.promoteDocument(openId)).toBe("public");
@@ -306,17 +303,12 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
         ].sort(),
       );
 
-      await files.write(`private/extracted/${keptId}.txt`, "kept text");
+      await files.write(`private/extracted/${keptId}.txt`, "unrecorded text");
       await files.write(`private/extracted/${keptId}.json`, "{}");
       calls.length = 0;
       const [run] = await runSource(fake.entry, { store, context, collections: ["c3"] });
       expect(run?.tally).toMatchObject({ stored: 0, duplicate: 1 });
-      expect(calls).toEqual(
-        ["documents/{id}.docx", "extracted/{id}.txt", "extracted/{id}.json"].map((key) => {
-          const to = key.replace("{id}", keptId);
-          return `copy private/${to} ${to}`;
-        }),
-      );
+      expect(calls).toEqual([`copy private/documents/${keptId}.docx documents/${keptId}.docx`]);
       expect(files.objects.get(`documents/${keptId}.docx`)).toEqual(kept);
       expect(files.objects.get(`private/documents/${keptId}.docx`)).toEqual(kept);
       expect(await store.pendingPromotions(10)).toEqual([]);

@@ -23,7 +23,7 @@ import {
   documentKeys,
   extractedJsonKey,
   extractedTextKey,
-  promotionCopies,
+  keptExtractionKeys,
 } from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
@@ -293,6 +293,9 @@ class PublicationFailed extends Error {}
 
 class StoredFileUnreadable extends Error {}
 
+const sha256 = (content: string): string =>
+  new Bun.CryptoHasher("sha256").update(content).digest("hex");
+
 async function readStored(storage: Storage, id: string): Promise<Uint8Array> {
   const published = documentKeys(id, "public");
   let content: Uint8Array | null;
@@ -546,6 +549,8 @@ async function processBatch(
       }
 
       const detected = result.language && result.language !== UNKNOWN_LANGUAGE;
+      const json = JSON.stringify(result.extraction);
+      const hashes = { text: sha256(result.text), json: sha256(json) };
       const extraction: SuccessfulExtraction = {
         document_id: doc.id,
         extractor: worker.extractor,
@@ -560,8 +565,10 @@ async function processBatch(
         language_confidence: detected ? result.languageConfidence : null,
         facets: facetColumns(result),
         doc_props: result.docProps,
+        text_sha256: hashes.text,
+        json_sha256: hashes.json,
       };
-      const kept = documentKeys(doc.id, "private");
+      const kept = keptExtractionKeys(doc.id, hashes);
       const unpublish = async () => {
         const deleted = await Promise.allSettled([
           storage.delete(kept.text),
@@ -583,7 +590,10 @@ async function processBatch(
         try {
           const shared = await publishPublicKeys(
             doc.id,
-            promotionCopies(doc.id).filter(({ from }) => from !== kept.document),
+            [
+              { from: kept.text, to: extractedTextKey(doc.id) },
+              { from: kept.json, to: extractedJsonKey(doc.id) },
+            ],
             {
               db,
               storage,
@@ -612,7 +622,7 @@ async function processBatch(
         try {
           await storage.write(kept.text, result.text);
           guard();
-          await storage.write(kept.json, JSON.stringify(result.extraction));
+          await storage.write(kept.json, json);
           guard();
           recording = true;
           if (await db.recordExtraction(extraction)) {

@@ -1,0 +1,342 @@
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { type ExtractConfig, processDirectory } from "@docx-corpus/extractor";
+import {
+  createSourceContext,
+  defineSource,
+  postgresCaptureStore,
+  runSource,
+  type SourceAdapter,
+} from "@docx-corpus/scraper";
+import {
+  createDb,
+  createMemoryStorage,
+  type DbClient,
+  type MemoryStorage,
+  type Storage,
+} from "@docx-corpus/shared";
+import { rows, text } from "@docx-corpus/shared/rows";
+import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { SQL } from "bun";
+import { runPublish } from "./commands/publish";
+
+const url = testDatabaseUrl() ?? "";
+const ID = "a".repeat(64);
+const FACETS = {
+  hasTrackedChanges: false,
+  hasMergedCells: false,
+  hasNestedTables: false,
+  hasContentControls: false,
+  hasFields: false,
+  hasTextBoxes: false,
+  hasFootnotes: false,
+  hasComments: false,
+  hasRtl: false,
+  hasEquations: false,
+  isProtected: false,
+};
+
+const extraction = (version: number) => ({
+  txt: `text of extraction ${version}`,
+  json: JSON.stringify({ version }),
+});
+
+const extractor = (version: number): NonNullable<ExtractConfig["startWorker"]> => {
+  const name = `fake/${version}`;
+  return async () => ({
+    extractor: name,
+    extract: async () => ({
+      success: true,
+      text: extraction(version).txt,
+      wordCount: 4,
+      charCount: 22,
+      tableCount: 0,
+      imageCount: 0,
+      pageCount: 1,
+      sectionCount: 1,
+      language: "en",
+      languageConfidence: 0.9,
+      extraction: { version },
+      facets: FACETS,
+      docProps: {},
+      extractor: name,
+    }),
+    stop: async () => {},
+  });
+};
+
+const failingJsonWrites = (files: Storage): Storage => ({
+  ...files,
+  write: async (key, content) => {
+    if (key.endsWith(".json")) throw new Error("R2 timed out");
+    await files.write(key, content);
+  },
+});
+
+const decode = (bytes: Uint8Array | undefined) =>
+  bytes === undefined ? undefined : new TextDecoder().decode(bytes);
+
+const publicPair = (files: MemoryStorage) => ({
+  txt: decode(files.objects.get(`extracted/${ID}.txt`)),
+  json: decode(files.objects.get(`extracted/${ID}.json`)),
+});
+
+describe.skipIf(!url)("the public text and JSON are the extraction the database recorded", () => {
+  let sql: SQL;
+  let db: DbClient;
+  let quiet: { mockRestore(): void }[] = [];
+
+  beforeEach(async () => {
+    quiet = [
+      spyOn(process.stdout, "write").mockImplementation(() => true),
+      spyOn(process.stderr, "write").mockImplementation(() => true),
+      spyOn(console, "log").mockImplementation(() => {}),
+      spyOn(console, "error").mockImplementation(() => {}),
+    ];
+    db ??= await createDb(url);
+    sql ??= new SQL({ url });
+    await sql`DELETE FROM captures`;
+    await sql`DELETE FROM removals`;
+    await sql`DELETE FROM source_collections`;
+    await sql`DELETE FROM documents`;
+  });
+
+  afterEach(() => {
+    for (const spy of quiet) spy.mockRestore();
+  });
+
+  afterAll(async () => {
+    await sql?.unsafe("DELETE FROM captures; DELETE FROM source_collections");
+    await db?.close();
+    await sql?.close();
+  });
+
+  const publicDocument = async () => {
+    await sql`
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, visibility)
+      VALUES (${ID}, 'https://x.example/a.docx', 'pmc/oa', 'uploaded', ${ID}, 'public')
+    `;
+    const files = createMemoryStorage();
+    await files.write(`documents/${ID}.docx`, "docx");
+    return files;
+  };
+
+  const extract = (
+    version: number,
+    storage: Storage,
+    { recordExtraction }: Partial<Pick<DbClient, "recordExtraction">> = {},
+  ) =>
+    processDirectory({
+      db: recordExtraction ? { ...db, recordExtraction } : db,
+      storage,
+      workers: 1,
+      startWorker: extractor(version),
+      ...(version > 1 ? { reextract: `fake/${version}` } : {}),
+      timeouts: { checkMs: 2_000 },
+    }).catch(() => {});
+
+  const refusedRecord = async () => {
+    throw new Error("connection reset before the commit");
+  };
+
+  const repair = async (files: MemoryStorage, ...args: string[]) => {
+    const output: string[] = [];
+    await runPublish(["--repair", ...args], {
+      openDb: () => createDb(url),
+      openStorage: () => files,
+      log: (line) => output.push(line),
+    });
+    return output.filter((line) => line.startsWith("  "));
+  };
+
+  const recordedExtractor = async () =>
+    rows(
+      "recorded extraction",
+      { extractor: text },
+      await sql`SELECT extractor FROM extractions WHERE document_id = ${ID}`,
+    )[0]?.extractor;
+
+  test("a run whose JSON write fails after its text write leaves the recorded pair public, and the repair keeps it", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    expect(publicPair(files)).toEqual(extraction(1));
+
+    await extract(2, failingJsonWrites(files));
+    expect(await recordedExtractor()).toBe("fake/1");
+
+    await repair(files, "--apply");
+    expect(publicPair(files)).toEqual(extraction(1));
+    expect(await repair(files)).toEqual([]);
+  });
+
+  test("a run whose record the database never commits leaves the recorded pair public, and the repair keeps it", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+
+    await extract(2, files, { recordExtraction: refusedRecord });
+    expect(await recordedExtractor()).toBe("fake/1");
+
+    await repair(files, "--apply");
+    expect(publicPair(files)).toEqual(extraction(1));
+    expect(await repair(files)).toEqual([]);
+  });
+
+  test("the repair replaces a public text or JSON that is not the recorded extraction, then finds nothing to do", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    await files.write(`extracted/${ID}.json`, JSON.stringify({ version: 2 }));
+    await files.delete(`extracted/${ID}.txt`);
+
+    expect(await repair(files)).toEqual([
+      `  publish extracted/${ID}.txt`,
+      `  republish extracted/${ID}.json (not the recorded extraction)`,
+    ]);
+    await repair(files, "--apply");
+    expect(publicPair(files)).toEqual(extraction(1));
+    expect(await repair(files)).toEqual([]);
+  });
+
+  test("the repair names a recorded file missing from private/extracted/ and publishes neither file of that document", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    const recordedJson = [...files.objects.keys()].find(
+      (key) => key.startsWith(`private/extracted/${ID}/`) && key.endsWith(".json"),
+    );
+    await files.delete(recordedJson ?? "");
+    await files.delete(`extracted/${ID}.txt`);
+
+    expect(await repair(files, "--apply")).toEqual([
+      `  missing ${recordedJson}: the recorded extraction, so ${ID} is left as it is`,
+    ]);
+    expect(publicPair(files)).toEqual({ txt: undefined, json: extraction(1).json });
+  });
+
+  test("the repair withdraws the public text and JSON of a document made private, whose recorded pair stays kept", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    await sql`UPDATE documents SET visibility = 'private' WHERE id = ${ID}`;
+    const kept = [...files.objects.keys()].filter((key) => key.startsWith("private/")).sort();
+
+    expect(await repair(files, "--apply")).toEqual([
+      `  withdraw documents/${ID}.docx (private)`,
+      `  withdraw extracted/${ID}.json (private)`,
+      `  withdraw extracted/${ID}.txt (private)`,
+    ]);
+    expect([...files.objects.keys()].sort()).toEqual([`private/documents/${ID}.docx`, ...kept]);
+  });
+
+  test("a later recorded extraction replaces both public files", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    await extract(2, files);
+    expect(await recordedExtractor()).toBe("fake/2");
+    expect(publicPair(files)).toEqual(extraction(2));
+    expect(await repair(files)).toEqual([]);
+  });
+
+  test("the repair publishes nothing for a document extracted before its hashes were recorded, and leaves its public files", async () => {
+    const files = await publicDocument();
+    await extract(1, files);
+    await sql`
+      UPDATE documents SET extracted_text_sha256 = NULL, extracted_json_sha256 = NULL
+      WHERE id = ${ID}
+    `;
+    const recorded = [...files.objects.keys()].filter((key) =>
+      key.startsWith("private/extracted/"),
+    );
+    for (const key of recorded) await files.delete(key);
+    await files.write(`private/extracted/${ID}.txt`, "unrecorded text");
+    await files.write(`private/extracted/${ID}.json`, JSON.stringify({ version: 1 }));
+    await files.delete(`extracted/${ID}.json`);
+
+    expect(await repair(files)).toEqual([
+      `  leave extracted/${ID}.txt: no recorded extraction to check private/extracted/${ID}.txt against`,
+      `  leave extracted/${ID}.json: no recorded extraction to check private/extracted/${ID}.json against`,
+    ]);
+    await repair(files, "--apply");
+    expect(publicPair(files)).toEqual({ txt: extraction(1).txt, json: undefined });
+  });
+
+  describe("a promotion", () => {
+    const collections: Record<string, { itemKey: string; licensed: boolean }> = {
+      kept: { itemKey: "kept", licensed: false },
+      licensed: { itemKey: "licensed", licensed: true },
+    };
+    const adapter: SourceAdapter<{ readonly v: 1 }> = {
+      id: "zenodo",
+      name: "Stub",
+      enumeratorVersion: 1,
+      urlSkip: "collection",
+      publishable: (candidate) => candidate.license !== undefined,
+      parseLocator: () => null,
+      collections: async () => Object.keys(collections),
+      async *enumerate(collection) {
+        const item = collections[collection];
+        if (!item) return;
+        yield {
+          candidates: [
+            {
+              collection,
+              itemKey: item.itemKey,
+              locator: { v: 1 },
+              sourceUrl: `https://x.example/${item.itemKey}.docx`,
+              ...(item.licensed ? { license: { id: "CC0-1.0" } } : {}),
+            },
+          ],
+          cursor: null,
+        };
+      },
+      open: (ctx) => ({
+        concurrency: 1,
+        fetch: async () => ({
+          kind: "docx",
+          sha256: ID,
+          sizeBytes: 10,
+          save: (key) => ctx.storage.writeIfNotExists(key, new Uint8Array(10)),
+          discard: async () => {},
+        }),
+      }),
+    };
+    const source = defineSource(adapter);
+
+    const collect = async (files: MemoryStorage, collection: string) => {
+      const store = postgresCaptureStore(url, { max: 2 });
+      try {
+        await runSource(source, {
+          store,
+          context: createSourceContext({ env: {}, storage: files }),
+          collections: [collection],
+        });
+      } finally {
+        await store.close();
+      }
+    };
+
+    test("publishes the recorded text and JSON, not those of a later run that failed between its writes", async () => {
+      const files = createMemoryStorage();
+      await collect(files, "kept");
+      await extract(1, files);
+      await extract(2, failingJsonWrites(files));
+      expect(publicPair(files)).toEqual({ txt: undefined, json: undefined });
+
+      await collect(files, "licensed");
+
+      expect(await db.isPublic(ID)).toBe(true);
+      expect(publicPair(files)).toEqual(extraction(1));
+      expect(await repair(files)).toEqual([]);
+    });
+
+    test("publishes no text or JSON of an extraction the database never recorded", async () => {
+      const files = createMemoryStorage();
+      await collect(files, "kept");
+      await extract(1, files, { recordExtraction: refusedRecord });
+
+      await collect(files, "licensed");
+
+      expect(await db.isPublic(ID)).toBe(true);
+      expect(files.objects.has(`documents/${ID}.docx`)).toBe(true);
+      expect(publicPair(files)).toEqual({ txt: undefined, json: undefined });
+      await repair(files, "--apply");
+      expect(publicPair(files)).toEqual({ txt: undefined, json: undefined });
+    });
+  });
+});

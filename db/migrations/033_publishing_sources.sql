@@ -1,4 +1,4 @@
--- Migration 031: the sources that may publish each document
+-- Migration 033: the sources that may publish each document
 --
 -- A document is public when one of its captures may be published and was not
 -- taken down (migrations 025 and 026). Which source that capture came from is

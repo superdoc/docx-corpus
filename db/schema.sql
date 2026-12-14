@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS documents (
     canonical_id TEXT                                  -- a retired copy's kept document (migration 024)
       CONSTRAINT documents_canonical_id_fkey REFERENCES documents(id),
     visibility TEXT NOT NULL DEFAULT 'public',         -- private: kept only under R2's private/ prefix, listed and served nowhere (migration 026)
-    publishing_sources TEXT[],                         -- sources of the publishing captures, plus crawl_id's source until the stored capture is recorded; NULL until a capture is (migration 031)
+    publishing_sources TEXT[],                         -- sources of the publishing captures, plus crawl_id's source until the stored capture is recorded; NULL until a capture is (migration 033)
 
     -- retired: a copy of the bytes canonical_id serves, out of the catalog (migrations 024, 032); quarantined replaces failed once the scraper writes it
     CONSTRAINT valid_status CHECK (
@@ -261,7 +261,7 @@ CREATE TABLE IF NOT EXISTS source_collections (
     CONSTRAINT completed_has_no_cursor CHECK (completed_at IS NULL OR cursor IS NULL)
 );
 
--- The captures that may publish their document (migration 031): publishable,
+-- The captures that may publish their document (migration 033): publishable,
 -- stored or duplicate, and not taken down by a URL or item removal.
 CREATE OR REPLACE VIEW publishing_captures AS
 SELECT c.id, c.source, c.collection, c.item_key, c.document_id, c.provenance_url, c.license,
@@ -367,7 +367,7 @@ CREATE OR REPLACE TRIGGER unpublish_updated_captures
   FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_captures();
 
 -- Writing captures, or URL and item removals, sets publishing_sources on the
--- documents they cover (migration 031).
+-- documents they cover (migration 033).
 CREATE OR REPLACE FUNCTION refresh_publishing_sources(ids TEXT[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN

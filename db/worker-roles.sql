@@ -20,7 +20,7 @@
 -- api_role is the read-only DATABASE_URL of the docx-corpus-api Worker and of
 -- the site build: it reads documents, the capture and removal columns that
 -- choose a document's license and provenance, the publishing captures
--- (migration 031), the capture columns that name where a document was first
+-- (migration 033), the capture columns that name where a document was first
 -- found, and a key's prefix, hash and revocation time to sign manifests, and
 -- nothing about accounts. files_role is
 -- the docx-corpus-files Worker's FILES_DATABASE_URL: it records accounts and

@@ -5,7 +5,7 @@ import { runMigration } from "./run-migration";
 
 const url = testDatabaseUrl();
 const hex = (c: string) => c.repeat(64);
-const MIGRATION = "031_publishing_sources.sql";
+const MIGRATION = "033_publishing_sources.sql";
 const AT_030 = `
   DROP TRIGGER IF EXISTS refresh_inserted_capture_sources ON captures;
   DROP TRIGGER IF EXISTS refresh_updated_capture_sources ON captures;
@@ -35,7 +35,7 @@ const AT_030 = `
   ALTER TABLE documents DROP COLUMN IF EXISTS publishing_sources;
 `;
 
-describe.skipIf(!url)("031", () => {
+describe.skipIf(!url)("033", () => {
   let sql: SQL;
   const schema = `publishing_sources_${process.pid}`;
   const migrate = () => runMigration(databaseUrl(), schema, MIGRATION);

@@ -421,21 +421,76 @@ describe("running a source", () => {
       tally: { stored: 2 },
     });
     expect(await store.collectionState("pmc", "c1")).toMatchObject({ cursor: "2" });
+  });
 
-    const fresh = setup({ c1: items });
-    const halted = defineSource({
-      ...fresh.fake.adapter,
-      async *enumerate(collection, cursor, ctx) {
-        for await (const page of fresh.fake.adapter.enumerate(collection, cursor, ctx)) {
-          yield page;
-          fresh.controller.abort();
-          throw new SourceHalt("the archive is down");
-        }
-      },
-    });
+  test("fails the run when the listing fails for a reason other than a stop", async () => {
+    const items: FakeItem[] = Array.from({ length: 4 }, (_, i) => ({
+      itemKey: `k${i}`,
+      bytes: docxBytes(`k${i}`),
+    }));
+    const failing = (fail: (controller: AbortController) => void) => {
+      const { store, fake, controller, context } = setup({ c1: items });
+      const source = defineSource({
+        ...fake.adapter,
+        async *enumerate(collection, cursor, ctx) {
+          for await (const page of fake.adapter.enumerate(collection, cursor, ctx)) {
+            yield page;
+            fail(controller);
+          }
+        },
+      });
+      return runSource(source, { store, context });
+    };
     await expect(
-      runSource(halted, { store: fresh.store, context: fresh.context }),
+      failing(() => {
+        throw new Error("archive.org answered HTTP 404");
+      }),
+    ).rejects.toThrow("archive.org answered HTTP 404");
+    await expect(
+      failing((controller) => {
+        controller.abort();
+        throw new SourceHalt("the archive is down");
+      }),
     ).rejects.toBeInstanceOf(SourceHalt);
+  });
+
+  test("closes the listing when the run stops or fails partway through it", async () => {
+    const items: FakeItem[] = Array.from({ length: 4 }, (_, i) => ({
+      itemKey: `k${i}`,
+      bytes: docxBytes(`k${i}`),
+    }));
+    const tracked = (collection: FakeItem[], stopAt?: string) => {
+      const { store, fake, controller, context } = setup({ c1: collection });
+      let closed = false;
+      const source = defineSource({
+        ...fake.adapter,
+        async *enumerate(name, cursor, ctx) {
+          try {
+            yield* fake.adapter.enumerate(name, cursor, ctx);
+          } finally {
+            closed = true;
+          }
+        },
+        open: (ctx) => {
+          const fetcher = fake.adapter.open(ctx);
+          return {
+            concurrency: 1,
+            fetch: async (candidate, signal) => {
+              if (candidate.itemKey === stopAt) controller.abort();
+              return fetcher.fetch(candidate, signal);
+            },
+          };
+        },
+      });
+      return { run: () => runSource(source, { store, context }), closed: () => closed };
+    };
+    const stopping = tracked(items, "k0");
+    expect((await stopping.run())[0]?.status).toBe("stopped");
+    expect(stopping.closed()).toBe(true);
+
+    const halting = tracked([{ itemKey: "halt", halts: "the archive is down" }, ...items]);
+    await expect(halting.run()).rejects.toBeInstanceOf(SourceHalt);
+    expect(halting.closed()).toBe(true);
   });
 
   test("completes a collection stopped after its last page finished", async () => {

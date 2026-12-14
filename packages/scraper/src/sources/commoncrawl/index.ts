@@ -1,7 +1,6 @@
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { ConfigError, createR2Client, type R2Config } from "@docx-corpus/shared";
 import { failureReasonOf, reasonForHttpStatus } from "@docx-corpus/shared/failure-reasons";
-import { documentKey } from "@docx-corpus/shared/storage/keys";
 import {
   CDX_FILTERED_PREFIX,
   type CdxRecord,
@@ -197,14 +196,7 @@ function outcomeOf(fetched: FetchedRecord): FetchOutcome {
       sha256: fetched.sha256,
       sizeBytes: fetched.sizeBytes,
       ...disposition,
-      save: async (key) => {
-        if (key !== documentKey(fetched.sha256)) {
-          throw new Error(
-            `Common Crawl stores ${fetched.sha256} only at its public key, not ${key}`,
-          );
-        }
-        return fetched.save();
-      },
+      save: (key) => fetched.save(key),
       discard: () => fetched.discard(),
     };
   }

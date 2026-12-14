@@ -128,6 +128,7 @@ export interface CaptureStore {
 export interface DocumentPromotions {
   pendingPromotions(limit: number, after?: string): Promise<string[]>;
   promoteDocument(id: string): Promise<PromotionResult>;
+  isPublic(id: string): Promise<boolean>;
 }
 
 export interface StoredCapture extends CaptureWrite {
@@ -253,6 +254,9 @@ export function memoryCaptureStore(): MemoryCaptureStore {
         .map(([id]) => id)
         .sort()
         .slice(0, limit);
+    },
+    async isPublic(id) {
+      return visibility.get(id) === "public";
     },
     async promoteDocument(id) {
       const seen = visibility.get(id);

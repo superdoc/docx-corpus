@@ -513,7 +513,7 @@ export async function runPublish(args: string[], deps: PublishDeps = defaultDeps
     );
     if (tally.missing > 0) {
       log(
-        `${tally.missing} of those are recorded extracted files missing from private/extracted/, so their documents were left as they are.`,
+        `${tally.missing} of those are recorded extracted files missing from private/extracted/, so the public text and JSON of those documents may be incomplete or from different extractions until they are extracted again.`,
       );
     }
     if (tally.unextracted.length > 0) {

@@ -1,0 +1,104 @@
+{
+  "head": {
+    "vars": [
+      "item",
+      "work",
+      "lang",
+      "date",
+      "celex",
+      "rtypes",
+      "agents",
+      "size",
+      "sha1",
+      "name",
+      "modified"
+    ]
+  },
+  "results": {
+    "bindings": [
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/cellar/bb26d801-2972-4ae6-b504-159451553692.0012.07/DOC_1"
+        },
+        "work": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/cellar/bb26d801-2972-4ae6-b504-159451553692"
+        },
+        "lang": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/authority/language/CES"
+        },
+        "date": { "type": "literal", "value": "2009-12-02" },
+        "celex": { "type": "literal", "value": "52009DC0665" },
+        "rtypes": { "type": "literal", "value": "COMMUNIC" },
+        "agents": { "type": "literal", "value": "COM" },
+        "size": { "type": "literal", "value": "50658" },
+        "sha1": { "type": "literal", "value": "5136BF3A31286F0F7AD723E361CC00BB2333B6E2" },
+        "modified": { "type": "literal", "value": "2025-07-15T21:06:37.000+02:00" }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/cellar/1069c7d7-ff8e-11ed-a05c-01aa75ed71a1.0004.01/DOC_1"
+        },
+        "work": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/cellar/1069c7d7-ff8e-11ed-a05c-01aa75ed71a1"
+        },
+        "lang": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/authority/language/FRA"
+        },
+        "date": {
+          "type": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "value": "2023-06-02"
+        },
+        "rtypes": { "type": "literal", "value": "REPORT" },
+        "agents": { "type": "literal", "value": "COM GROW" }
+      },
+      {
+        "item": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/cellar/1069c7d7-ff8e-11ed-a05c-01aa75ed71a1.0006.01/DOC_1"
+        },
+        "work": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/cellar/1069c7d7-ff8e-11ed-a05c-01aa75ed71a1"
+        },
+        "lang": {
+          "type": "uri",
+          "value": "http://publications.europa.eu/resource/authority/language/ENG"
+        },
+        "date": {
+          "type": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "value": "2023-06-02"
+        },
+        "rtypes": { "type": "literal", "value": "REPORT" },
+        "agents": { "type": "literal", "value": "COM GROW" },
+        "size": {
+          "type": "typed-literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#unsignedLong",
+          "value": "61931"
+        },
+        "sha1": {
+          "type": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "value": "30ceed42512219be742b8b2234c05ea37bf670be"
+        },
+        "name": {
+          "type": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "value": "report_en.docx"
+        },
+        "modified": {
+          "type": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "value": "2025-06-04T14:30:29.000+02:00"
+        }
+      }
+    ]
+  }
+}

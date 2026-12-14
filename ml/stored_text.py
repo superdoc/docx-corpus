@@ -2,10 +2,13 @@
 Read documents' extracted text from the corpus bucket through the S3 API.
 
 A published document's text is at extracted/{id}.txt. A document whose license
-only lets the corpus keep it privately has its text at
-private/extracted/{id}.txt, a key that is never served
-(packages/shared/src/storage/private-keys.ts). Like `corpus extract`, a read
-tries the public key first and the private key only for SHA-256 ids.
+only lets the corpus keep it privately (documents.visibility = 'private',
+migration 026) has its text at private/extracted/{id}.txt, a key that is never
+served, and private keys need a SHA-256 id.
+
+A read tries the public key first and the private key only for SHA-256 ids,
+whatever documents.visibility says: text can still be under the public key
+when a document turns private, and both copies exist while one is promoted.
 
 Only GetObject is called, so a read-only token is enough.
 """

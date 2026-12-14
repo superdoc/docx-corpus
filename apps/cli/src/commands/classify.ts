@@ -44,9 +44,10 @@ Options
 
 Environment Variables
   The text, including text kept only privately, is read from the bucket;
-  nothing is written to it. --modal runs take these from the Modal secrets.
+  nothing is written to it. --modal runs take the R2 variables from the
+  docx-r2-read Modal secret, but DATABASE_URL is still needed locally.
   DATABASE_URL            PostgreSQL connection string (required)
-  CLOUDFLARE_ACCOUNT_ID   Cloudflare account ID (required)
+  CLOUDFLARE_ACCOUNT_ID   Cloudflare account ID (required unless R2_ENDPOINT is set)
   R2_ACCESS_KEY_ID        R2 access key; read-only is enough (required)
   R2_SECRET_ACCESS_KEY    R2 secret key (required)
   R2_BUCKET_NAME          R2 bucket (default: docx-corpus)

@@ -12,6 +12,7 @@ Set UPDATE_EXPECT=1 to rewrite the recordings, then read the diff before committ
 import difflib
 import json
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -58,6 +59,7 @@ DOCLING_KEYS = [
 
 
 TIME_LIMIT = "20"
+STARTUP_SECONDS = 300
 
 
 def legacy_merges():
@@ -178,18 +180,38 @@ def empty():
     return synthetic.write_docx(synthetic.doc(""))
 
 
+def read_lines(stream, count, timeout):
+    deadline = time.monotonic() + timeout
+    received = b""
+    while received.count(b"\n") < count:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+            raise TimeoutError(f"no {count} lines within {timeout}s, got {received!r}")
+        chunk = os.read(stream.fileno(), 4096)
+        if not chunk:
+            raise EOFError(f"stream closed before {count} lines, got {received!r}")
+        received += chunk
+    return received.splitlines()[:count]
+
+
 class Server:
     def __init__(self, time_limit=TIME_LIMIT):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(dir="/tmp")
         self.socket_path = os.path.join(self.dir.name, "pool.sock")
         self.proc = subprocess.Popen(
             [sys.executable, str(HERE / "extract_server.py"), time_limit, self.socket_path],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
         )
         assert self.proc.stdout is not None
-        self.signals = [json.loads(self.proc.stdout.readline()) for _ in range(2)]
+        try:
+            lines = read_lines(self.proc.stdout, 2, STARTUP_SECONDS)
+            self.signals = [json.loads(line) for line in lines]
+        except BaseException:
+            self.proc.kill()
+            self.proc.wait()
+            self.close()
+            raise
 
     def close(self):
         assert self.proc.stdin is not None and self.proc.stdout is not None
@@ -288,21 +310,31 @@ class ExtractServerTests(unittest.TestCase):
                 worker.close()
             server.close()
 
-    def test_the_server_exits_when_its_stdin_closes_and_its_workers_when_their_socket_does(self):
+    def test_a_worker_exits_when_its_socket_closes(self):
+        server = Server()
+        try:
+            worker = Worker(server)
+            pid = worker.hello["pid"]
+            worker.close()
+            for _ in range(100):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail(f"worker {pid} still runs after its socket closed")
+        finally:
+            server.close()
+
+    def test_the_server_exits_when_its_stdin_closes_while_a_worker_is_connected(self):
         server = Server()
         worker = Worker(server)
-        pid = worker.hello["pid"]
-        server.close()
-        self.assertIsNotNone(server.proc.returncode)
-        worker.close()
-        for _ in range(100):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.05)
-        else:
-            self.fail(f"worker {pid} still runs after its socket closed")
+        try:
+            server.close()
+            self.assertIsNotNone(server.proc.returncode)
+        finally:
+            worker.close()
 
     def test_extracted_json_keeps_the_docling_document_shape(self):
         for name in self.documents:

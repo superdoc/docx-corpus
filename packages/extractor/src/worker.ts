@@ -1,7 +1,6 @@
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const PYTHON_DIR = join(dirname(import.meta.path), "..", "python");
@@ -349,7 +348,7 @@ class PythonPool implements WorkerPool {
 
   private launch(signal?: AbortSignal): Promise<Server> {
     const launching = (async () => {
-      this.dir ??= mkdtemp(join(tmpdir(), "docx-extract-pool-"));
+      this.dir ??= mkdtemp("/tmp/docx-extract-pool-");
       const socketPath = join(await this.dir, `${++this.launched}.sock`);
       return Server.start(this.command, socketPath, signal);
     })();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MALFORMED_RESPONSE, pythonWorkerPool, WORKER_CRASHED, type WorkerPool } from "./worker";
@@ -95,6 +95,23 @@ test("a worker whose hello carries no usable process ID is not started", async (
     await expect(badPid.start()).rejects.toThrow("did not send its process ID");
   } finally {
     await badPid.stop();
+  }
+});
+
+test("a temporary directory too long for a socket path does not stop the server", async () => {
+  const long = join(dir, "t".repeat(100));
+  await mkdir(long);
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = long;
+  const server = pythonWorkerPool(["python3", SERVER]);
+  try {
+    const a = await server.start();
+    expect(await a.extract(await doc("a", "ok"))).toMatchObject({ success: true });
+    await a.stop();
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    await server.stop();
   }
 });
 

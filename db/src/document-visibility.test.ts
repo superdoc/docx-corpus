@@ -10,7 +10,10 @@ const AT_025 = `
   DELETE FROM removals;
   DELETE FROM captures;
   DROP TRIGGER IF EXISTS unpublish_removed_documents ON removals;
+  DROP TRIGGER IF EXISTS unpublish_removed_captures ON captures;
   DROP FUNCTION IF EXISTS unpublish_removed_documents();
+  DROP FUNCTION IF EXISTS unpublish_removed_captures();
+  DROP FUNCTION IF EXISTS unpublish_documents(TEXT[]);
   DROP INDEX IF EXISTS idx_documents_public_catalog;
   DROP INDEX IF EXISTS idx_documents_private;
   ALTER TABLE documents DROP COLUMN IF EXISTS visibility;
@@ -103,6 +106,21 @@ describe.skipIf(!url)("026", () => {
     expect(await validIndexes()).toEqual(["idx_documents_private", "idx_documents_public_catalog"]);
   });
 
+  test("a rerun replaces an index an interrupted concurrent build left invalid", async () => {
+    await migrate();
+    await sql`DROP INDEX idx_documents_private`;
+    await expect(
+      sql.unsafe("CREATE UNIQUE INDEX CONCURRENTLY idx_documents_private ON documents (crawl_id)"),
+    ).rejects.toThrow();
+    expect(await validIndexes()).toEqual(["idx_documents_public_catalog"]);
+    await migrate();
+    expect(await validIndexes()).toEqual(["idx_documents_private", "idx_documents_public_catalog"]);
+    const [index] = await sql<{ definition: string }[]>`
+      SELECT pg_get_indexdef(to_regclass('idx_documents_private')) AS definition
+    `;
+    expect(index?.definition).toContain("WHERE (visibility = 'private'::text)");
+  });
+
   describe("a removal", () => {
     const visibility = async () =>
       Object.fromEntries(
@@ -163,6 +181,68 @@ describe.skipIf(!url)("026", () => {
       await removal("item", "zenodo", "a");
       await removal("url", null, "https://p.example/none");
       expect(Object.values(await visibility())).toEqual(["public", "public", "public", "public"]);
+    });
+
+    test("of another source's copy leaves public a document whose own capture is not recorded", async () => {
+      await sql`
+        INSERT INTO captures (source, collection, item_key, outcome, document_id, publishable,
+                              source_url)
+        VALUES ('pmc', 'c1', 'copy', 'duplicate', ${hex("1")}, false, 'https://p.example/1')
+      `;
+      await removal("item", "pmc", "copy");
+      await removal("url", null, "https://p.example/1");
+      expect(await visibility()).toMatchObject({ [hex("1")]: "public" });
+    });
+
+    test("recorded before the capture it covers makes the document private", async () => {
+      await sql`
+        INSERT INTO documents (id, source_url, crawl_id, status, served_sha256) VALUES
+          (${hex("6")}, 'https://p.example/6', 'C1', 'uploaded', ${hex("6")})
+      `;
+      await removal("url", null, "https://p.example/6");
+      expect(await visibility()).toMatchObject({ [hex("6")]: "public" });
+      await capture(hex("6"), "f", true, "https://p.example/6");
+      expect(await visibility()).toMatchObject({ [hex("6")]: "private", [hex("3")]: "public" });
+    });
+
+    test("waits for a promotion in flight and still makes the document private", async () => {
+      const connect = async () => {
+        const db = new SQL({ url: databaseUrl(), max: 1 });
+        await db.unsafe(`SET search_path TO ${schema}`);
+        return db;
+      };
+      await sql`UPDATE documents SET visibility = 'private' WHERE id = ${hex("3")}`;
+      const promoter = await connect();
+      const remover = await connect();
+      try {
+        const [backend] = await remover<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        await promoter.unsafe("BEGIN");
+        await promoter`SELECT FROM documents WHERE id = ${hex("3")} FOR NO KEY UPDATE`;
+        expect(
+          await promoter`SELECT id FROM publishable_documents WHERE id = ${hex("3")}`,
+        ).toHaveLength(1);
+        await promoter`UPDATE documents SET visibility = 'public' WHERE id = ${hex("3")}`;
+        let settled = false;
+        const removing = remover`
+          INSERT INTO removals (match, source, value, reason) VALUES ('item', 'pmc', 'a', 'x')
+        `.finally(() => {
+          settled = true;
+        });
+        for (let polls = 0; !settled && polls < 250; polls++) {
+          const waiting = await sql<{ pid: number }[]>`
+            SELECT pid FROM pg_stat_activity
+            WHERE pid = ${backend?.pid ?? 0} AND wait_event_type = 'Lock'
+          `;
+          if (waiting.length > 0) break;
+          await Bun.sleep(20);
+        }
+        await promoter.unsafe("COMMIT");
+        await removing;
+        expect(await visibility()).toMatchObject({ [hex("3")]: "private" });
+      } finally {
+        await promoter.close();
+        await remover.close();
+      }
     });
   });
 });

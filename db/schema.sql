@@ -279,17 +279,43 @@ WHERE d.status = 'uploaded'
       )
   );
 
--- Inserting a removal makes every public document it covers private, unless
--- another capture still lets it be published (migration 026).
-CREATE OR REPLACE FUNCTION unpublish_removed_documents() RETURNS trigger
+-- Inserting a removal, or a capture a removal already covers, makes private
+-- every public document it covers that is no longer publishable (migration
+-- 026). A URL or item removal covers only a document with a stored capture,
+-- so a row whose own capture is not recorded yet stays public when another
+-- source's copy of it is removed.
+CREATE OR REPLACE FUNCTION unpublish_documents(ids TEXT[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
   UPDATE documents d SET visibility = 'private'
-  FROM (
-    SELECT d2.id FROM new_removals r JOIN documents d2 ON d2.id = r.value
+  WHERE d.id = ANY (ids) AND d.visibility = 'public'
+    AND NOT EXISTS (SELECT FROM publishable_documents p WHERE p.id = d.id)
+    AND (
+      EXISTS (
+        SELECT FROM removals r
+        WHERE r.match = 'content' AND r.source IS NULL AND r.value IN (d.id, d.served_sha256)
+      )
+      OR (
+        EXISTS (SELECT FROM captures s WHERE s.document_id = d.id AND s.outcome = 'stored')
+        AND EXISTS (
+          SELECT FROM captures c JOIN removals r
+            ON (r.match = 'url' AND r.url_hash = c.url_hash AND r.value = c.source_url)
+            OR (r.match = 'item' AND r.source = c.source AND r.value = c.item_key)
+          WHERE c.document_id = d.id
+        )
+      )
+    );
+END
+$$;
+
+CREATE OR REPLACE FUNCTION unpublish_removed_documents() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  covered TEXT[] := ARRAY(
+    SELECT d.id FROM new_removals r JOIN documents d ON d.id = r.value
     WHERE r.match = 'content'
     UNION
-    SELECT d2.id FROM new_removals r JOIN documents d2 ON d2.served_sha256 = r.value
+    SELECT d.id FROM new_removals r JOIN documents d ON d.served_sha256 = r.value
     WHERE r.match = 'content'
     UNION
     SELECT c.document_id FROM new_removals r
@@ -299,9 +325,20 @@ BEGIN
     SELECT c.document_id FROM new_removals r
     JOIN captures c ON c.source = r.source AND c.item_key = r.value
     WHERE r.match = 'item' AND c.document_id IS NOT NULL
-  ) covered
-  WHERE d.id = covered.id AND d.visibility = 'public'
-    AND NOT EXISTS (SELECT FROM publishable_documents p WHERE p.id = d.id);
+  );
+BEGIN
+  PERFORM FROM documents WHERE id = ANY (covered) ORDER BY id FOR NO KEY UPDATE;
+  PERFORM unpublish_documents(covered);
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION unpublish_removed_captures() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM unpublish_documents(ARRAY(
+    SELECT DISTINCT document_id FROM new_captures WHERE document_id IS NOT NULL
+  ));
   RETURN NULL;
 END
 $$;
@@ -309,6 +346,10 @@ $$;
 CREATE OR REPLACE TRIGGER unpublish_removed_documents
   AFTER INSERT ON removals REFERENCING NEW TABLE AS new_removals
   FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_documents();
+
+CREATE OR REPLACE TRIGGER unpublish_removed_captures
+  AFTER INSERT ON captures REFERENCING NEW TABLE AS new_captures
+  FOR EACH STATEMENT EXECUTE FUNCTION unpublish_removed_captures();
 
 -- Each uploaded document's latest extraction, written by `corpus extract`, which
 -- also copies the counts, language and extractor to documents. Facets are NULL

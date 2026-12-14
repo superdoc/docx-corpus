@@ -16,7 +16,10 @@ import { docxOutcome, fetchDocxObject } from "./fetchers/object";
 import { createRateLimiter } from "./rate-limiter";
 import { type ProcessContext, processRecord } from "./scraper";
 import { type FetchedRecord, SourceError, type WarcSource } from "./source";
-import { createSourceContext } from "./sources/context";
+import { contextFor, createSourceContext } from "./sources/context";
+import { candidateOf } from "./sources/dataverse/catalog";
+import { fakeDataverse, fixtureHits } from "./sources/dataverse/fake-dataverse";
+import { dataverseAdapter, HARVARD } from "./sources/dataverse/index";
 import type { DownloadLimits, FetchOutcome } from "./sources/types";
 import { buildZip, CONTENT_TYPES, docxBytes } from "./test-zip";
 
@@ -201,7 +204,38 @@ test.each(RUNNER_PATHS)(
   },
 );
 
+async function dataverseGuestbookFetch(): Promise<FetchOutcome> {
+  const entry = (await fixtureHits()).find((e) => e.hit["file_id"] === "2968911");
+  const candidate = entry && candidateOf(entry.hit, entry.license, HARVARD);
+  if (!candidate) throw new Error("no fixture candidate for 2968911");
+  const adapter = dataverseAdapter({ fetch: { sleep: async () => {} } });
+  const fake = fakeDataverse({ hits: [], guestbook: [candidate.itemKey] });
+  const ctx = contextFor(adapter, {
+    http: fake.http,
+    env: {},
+    storage: createMemoryStorage(),
+    pacer: { now: () => 0, sleep: async () => {} },
+  });
+  return adapter.open(ctx).fetch(candidate, new AbortController().signal);
+}
+
+const REFUSALS: [FailureReason, () => Promise<FetchOutcome>][] = [
+  ["access_guestbook_required", dataverseGuestbookFetch],
+];
+
+test.each(REFUSALS)(
+  "a source reports %s for a refusal no retry can pass, so it is not retryable",
+  async (code, fetch) => {
+    const outcome = await fetch();
+    expect(outcome.kind === "docx" ? null : outcome.reason).toBe(code);
+    expect(outcome.kind).toBe("failed");
+    expect(FAILURE_REASONS[code].retryable).toBe(false);
+  },
+);
+
 test("every code is tied to the path that writes it or to its old rows", () => {
-  const tied = new Set([...SCRAPER_PATHS, ...LEGACY, ...RUNNER_PATHS].map(([code]) => code));
+  const tied = new Set(
+    [...SCRAPER_PATHS, ...LEGACY, ...RUNNER_PATHS, ...REFUSALS].map(([code]) => code),
+  );
   expect<string[]>([...tied].sort()).toEqual(Object.keys(FAILURE_REASONS).sort());
 });

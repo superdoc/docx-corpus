@@ -98,6 +98,18 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await outcomeOf("k")).toEqual({ outcome: "failed", retryable: false });
     });
 
+    test("reads a refusal no retry can pass as not retryable, and a forbidden fetch as retryable", async () => {
+      await store.recordCaptures([
+        write("failed", { itemKey: "guestbook", failureReason: "access_guestbook_required" }),
+        write("failed", { itemKey: "forbidden", failureReason: "warc_forbidden" }),
+      ]);
+      const prior = await store.priorCaptures("pmc", "2026-01", ["guestbook", "forbidden"]);
+      expect(Object.fromEntries(prior.here)).toEqual({
+        guestbook: { outcome: "failed", retryable: false },
+        forbidden: { outcome: "failed", retryable: true },
+      });
+    });
+
     test("keeps the first settled outcome of an item when a second one is recorded", async () => {
       await store.insertDocument(document(hex("a")));
       await store.insertDocument(document(hex("b")));

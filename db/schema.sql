@@ -8,11 +8,11 @@
 -- file already contains what each does.
 
 -- Why a capture failed, one row per code in FAILURE_REASONS of
--- packages/shared/src/failure-reasons.ts (migrations 023 and 025).
+-- packages/shared/src/failure-reasons.ts (migrations 023, 025 and 028).
 CREATE TABLE IF NOT EXISTS failure_reasons (
     code TEXT PRIMARY KEY,
     category TEXT NOT NULL,                            -- fetch | invalid | infra | legacy
-    retryable BOOLEAN NOT NULL,                        -- false only for content that is not a docx, as is_valid_docx = false
+    retryable BOOLEAN NOT NULL,                        -- false for content that is not a docx, and for a refusal no retry can pass
     description TEXT NOT NULL,
     CONSTRAINT valid_failure_category CHECK (category IN ('fetch', 'invalid', 'infra', 'legacy'))
 );
@@ -48,7 +48,8 @@ INSERT INTO failure_reasons (code, category, retryable, description) VALUES
   ('legacy_unclassified_invalid', 'legacy', false, 'A failure message no other code matches, on content known to be invalid'),
   ('invalid_too_large', 'invalid', false, 'File is larger than the source''s download limit'),
   ('invalid_inflate_limit', 'invalid', false, 'File inflates past the decompression limit'),
-  ('checksum_mismatch', 'fetch', true, 'File does not match the size or checksum the source published')
+  ('checksum_mismatch', 'fetch', true, 'File does not match the size or checksum the source published'),
+  ('access_guestbook_required', 'fetch', false, 'The source requires a guestbook response before download, which the corpus does not submit')
 ON CONFLICT (code) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS documents (

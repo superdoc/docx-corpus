@@ -726,6 +726,36 @@ describe("publishing a file kept privately", () => {
     expect(keys()).toEqual([`private/documents/${id}.docx`]);
   });
 
+  test("stops at the first document the database never confirms and names the rest of the page for the repair", async () => {
+    const memory = memoryCaptureStore();
+    const files = createMemoryStorage();
+    const asked: string[] = [];
+    const store = {
+      ...memory,
+      isPublic: async (document: string) => {
+        asked.push(document);
+        throw new Error("connection lost");
+      },
+    };
+    const page = ["one", "two", "three"].map((name) => ({
+      itemKey: name,
+      bytes: docxBytes(name),
+      license: "CC0-1.0",
+    }));
+    const ids = page.map(({ bytes }) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex"));
+    const { entry } = fakeSource({ collections: { c1: page }, pageSize: 3 });
+    const failed = await runSource(entry, {
+      store,
+      context: createSourceContext({ env: {}, storage: files }),
+      publicationRetry: { giveUpMs: 20, firstDelayMs: 5, maxDelayMs: 5 },
+    }).catch((err: unknown) => err);
+    if (!(failed instanceof PublicationUnconfirmed)) throw failed;
+    expect([...failed.ids].sort()).toEqual([...ids].sort());
+    expect(asked.length).toBeGreaterThan(1);
+    expect([...new Set(asked)]).toEqual(failed.ids.slice(0, 1));
+    expect([...files.objects.keys()].every((key) => key.startsWith("private/"))).toBe(true);
+  });
+
   test("copies the private text over an older public one, since the extractor writes private text first", async () => {
     const { files, run } = harness();
     await run("c1");

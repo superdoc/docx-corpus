@@ -112,7 +112,6 @@ async function publishKept(
   ids: readonly string[],
   { storage, promotions, storeGuard, retry }: Publisher,
 ) {
-  const unconfirmed: string[] = [];
   for (const [i, id] of ids.entries()) {
     let state: PublicationState;
     try {
@@ -125,11 +124,10 @@ async function publishKept(
         ...(retry === undefined ? {} : { retry }),
       }));
     } catch (err) {
-      throw new PublicationFailed([...unconfirmed, ...ids.slice(i)], err);
+      throw new PublicationFailed(ids.slice(i), err);
     }
-    if (state === "unconfirmed") unconfirmed.push(id);
+    if (state === "unconfirmed") throw new PublicationUnconfirmed(ids.slice(i));
   }
-  if (unconfirmed.length > 0) throw new PublicationUnconfirmed(unconfirmed);
 }
 
 interface Promoter extends Publisher {

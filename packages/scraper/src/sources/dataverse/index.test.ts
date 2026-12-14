@@ -5,7 +5,7 @@ import { describeSourceContract } from "../contract";
 import { findSource } from "../registry";
 import { runSource } from "../runner";
 import { defineSource, type FetchOutcome } from "../types";
-import { candidateOf, OTHER_LICENSES, parseCursor } from "./catalog";
+import { candidateOf, parseCursor } from "./catalog";
 import {
   type FakeDataverseOptions,
   fakeDataverse,
@@ -49,6 +49,7 @@ const everything = [
   ...ordered("CC BY-NC 4.0"),
   ...ordered("Custom Terms"),
   ...ordered("MIT"),
+  ...ordered("ODbL 1.0"),
   ...ordered(null),
 ];
 
@@ -156,7 +157,11 @@ describe("the Dataverse source", () => {
       'license:"CC BY-ND 4.0"',
       'license:"Custom Terms"',
       'license:"MIT"',
-      '-license:("CC0 1.0" OR "CC BY 4.0" OR "CC BY-SA 4.0" OR "CC BY-NC 4.0" OR "CC BY-NC-SA 4.0" OR "CC BY-NC-ND 4.0" OR "CC BY-ND 4.0" OR "Custom Terms" OR "MIT")',
+      'license:"PDDL-1.0"',
+      'license:"ODC-By 1.0"',
+      'license:"ODbL 1.0"',
+      'license:"OGL UK 3.0"',
+      '-license:("CC0 1.0" OR "CC BY 4.0" OR "CC BY-SA 4.0" OR "CC BY-NC 4.0" OR "CC BY-NC-SA 4.0" OR "CC BY-NC-ND 4.0" OR "CC BY-ND 4.0" OR "Custom Terms" OR "MIT" OR "PDDL-1.0" OR "ODC-By 1.0" OR "ODbL 1.0" OR "OGL UK 3.0")',
     ]);
   });
 
@@ -183,12 +188,13 @@ describe("the Dataverse source", () => {
       { partition: "CC BY-NC 4.0", start: 0 },
       { partition: "CC BY-NC-SA 4.0", start: 0 },
       { partition: "MIT", start: 0 },
-      { partition: OTHER_LICENSES, start: 0 },
+      { partition: "PDDL-1.0", start: 0 },
+      { partition: "OGL UK 3.0", start: 0 },
       null,
     ]);
     expect(pages[2]?.keys).toEqual([]);
     expect(run.fake.searches.map((call) => call.start)).toEqual([
-      0, 2, 0, 2, 4, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+      0, 2, 0, 2, 4, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
   });
 
@@ -262,7 +268,7 @@ describe("the Dataverse source", () => {
     expect(run.ctx.pacer.hosts()).toEqual([HARVARD]);
   });
 
-  test("records stored files with their license, and publishes only CC0, CC BY, CC BY-SA and MIT", async () => {
+  test("records stored files with their license, and publishes only open licenses", async () => {
     const run = setup({}, { pageSize: 3 });
     const store = memoryCaptureStore();
     const [result] = await runSource(defineSource(run.adapter), { store, context: run.ctx });
@@ -286,6 +292,10 @@ describe("the Dataverse source", () => {
     });
     expect(byKey.get(SURVEY)?.detail).toContain("guestbook");
     expect(byKey.get("9000005")).toMatchObject({ publishable: true, license: { id: "MIT" } });
+    expect(byKey.get("9000006")).toMatchObject({
+      publishable: true,
+      license: { id: "ODbL-1.0", url: "https://opendatacommons.org/licenses/odbl/1-0/" },
+    });
     for (const key of ["9000001", "9000002", "2971594"]) {
       expect(byKey.get(key)).toMatchObject({ publishable: false, license: { id: null } });
     }

@@ -88,6 +88,26 @@ describe("licenses", () => {
     });
   });
 
+  test("map Harvard's open data license labels to SPDX ids", () => {
+    expect(licenseOf("PDDL-1.0", "cite me")).toEqual({
+      id: "PDDL-1.0",
+      url: "https://opendatacommons.org/licenses/pddl/1-0/",
+      attribution: "cite me",
+    });
+    expect(licenseOf("ODC-By 1.0", null)).toEqual({
+      id: "ODC-By-1.0",
+      url: "https://opendatacommons.org/licenses/by/1-0/",
+    });
+    expect(licenseOf("ODbL 1.0", null)).toEqual({
+      id: "ODbL-1.0",
+      url: "https://opendatacommons.org/licenses/odbl/1-0/",
+    });
+    expect(licenseOf("OGL UK 3.0", null)).toEqual({
+      id: "OGL-UK-3.0",
+      url: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    });
+  });
+
   test("leave custom terms, non-commercial, no-derivatives and unknown licenses without an id", () => {
     for (const label of [
       "Custom Terms",
@@ -96,6 +116,9 @@ describe("licenses", () => {
       "CC BY-NC-ND 4.0",
       "CC BY-ND 4.0",
       "MIT License",
+      "PDDL 1.0",
+      "ODbL",
+      "OGL UK 2.0",
       "CC BY",
       null,
     ]) {
@@ -103,11 +126,20 @@ describe("licenses", () => {
     }
   });
 
-  test("let the corpus publish only CC0, CC BY, CC BY-SA and MIT files", () => {
+  test("let the corpus publish only CC0, CC BY, CC BY-SA, MIT and open data license files", () => {
     const publishable = [...LICENSE_LABELS, null].filter((label) =>
       isPublishable(licenseOf(label, null)),
     );
-    expect(publishable).toEqual(["CC0 1.0", "CC BY 4.0", "CC BY-SA 4.0", "MIT"]);
+    expect(publishable).toEqual([
+      "CC0 1.0",
+      "CC BY 4.0",
+      "CC BY-SA 4.0",
+      "MIT",
+      "PDDL-1.0",
+      "ODC-By 1.0",
+      "ODbL 1.0",
+      "OGL UK 3.0",
+    ]);
     expect(isPublishable(undefined)).toBe(false);
     expect(isPublishable({ id: "CC-BY-NC-4.0" })).toBe(false);
   });

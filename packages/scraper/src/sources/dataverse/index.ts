@@ -122,7 +122,7 @@ export function dataverseAdapter({
   return {
     id: "dataverse",
     name: "Dataverse",
-    enumeratorVersion: 1,
+    enumeratorVersion: 2,
     urlSkip: "collection",
     limits: { maxDownloadBytes: 100 * 1024 * 1024, maxInflatedBytes: 512 * 1024 * 1024 },
     pacing: { [host]: { rps: 1 } },

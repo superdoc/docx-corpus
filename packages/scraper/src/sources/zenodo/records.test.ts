@@ -190,6 +190,37 @@ describe("licenses", () => {
     expect(spdxOf("odc-by-1.0")).toBe("ODC-By-1.0");
   });
 
+  test("map the retired GNU ids to the version they named", () => {
+    expect(spdxOf("gpl-2.0")).toBe("GPL-2.0-only");
+    expect(spdxOf("lgpl-2.1")).toBe("LGPL-2.1-only");
+    expect(spdxOf("lgpl-3.0")).toBe("LGPL-3.0-only");
+    expect(spdxOf("agpl-3.0")).toBe("AGPL-3.0-only");
+  });
+
+  test("map OSI-approved and Open Definition conformant ids to SPDX", () => {
+    expect(spdxOf("ofl-1.1")).toBe("OFL-1.1");
+    expect(spdxOf("ofl-1.1-no-rfn")).toBe("OFL-1.1-no-RFN");
+    expect(spdxOf("bsl-1.0")).toBe("BSL-1.0");
+    expect(spdxOf("lgpl-2.1-or-later")).toBe("LGPL-2.1-or-later");
+    expect(spdxOf("mpl-1.1")).toBe("MPL-1.1");
+    expect(spdxOf("postgresql")).toBe("PostgreSQL");
+    expect(spdxOf("upl-1.0")).toBe("UPL-1.0");
+    expect(spdxOf("cecill-2.1")).toBe("CECILL-2.1");
+    expect(spdxOf("ogl-uk-3.0")).toBe("OGL-UK-3.0");
+    expect(spdxOf("ogl-canada-2.0")).toBe("OGL-Canada-2.0");
+    expect(spdxOf("pddl-1.0")).toBe("PDDL-1.0");
+    expect(spdxOf("odbl-1.0")).toBe("ODbL-1.0");
+    expect(spdxOf("lal-1.3")).toBe("LAL-1.3");
+    expect(spdxOf("gfdl-1.3-no-invariants-only")).toBe("GFDL-1.3-no-invariants-only");
+    expect(spdxOf("gfdl-1.3-no-invariants-or-later")).toBe("GFDL-1.3-no-invariants-or-later");
+  });
+
+  test("map Zenodo's own ids for OSI-approved licenses to the SPDX license they name", () => {
+    expect(spdxOf("qtpl")).toBe("QPL-1.0");
+    expect(spdxOf("lucent-plan9")).toBe("LPL-1.0");
+    expect(spdxOf("wxwindows")).toBe("LGPL-2.0-or-later WITH WxWindows-exception-3.1");
+  });
+
   test("give no id to non-commercial, no-derivatives, other-* and unknown licenses", () => {
     for (const id of [
       "cc-by-nc-4.0",
@@ -201,6 +232,18 @@ describe("licenses", () => {
       "other-pd",
       "other-closed",
       "other-nc",
+      "other-at",
+      "wtfpl",
+      "gpl-1.0-only",
+      "bsd-4-clause",
+      "gfdl-1.3-only",
+      "gfdl-1.3-invariants-only",
+      "gfdl-1.2-no-invariants-only",
+      "lal-1.2",
+      "ofl-1.0",
+      "ogl-uk-1.0",
+      "cecill-b",
+      "lgpl-2.1+",
       "cc-by",
       "cc-by-9.9",
       "cc-by-9.9-xyz",

@@ -144,6 +144,55 @@ describe("fetching an object", () => {
     });
     expect(dropped.requests).toHaveLength(3);
   });
+
+  test("reports a request that outlives the timeout as a deadline, and rethrows a caller abort", async () => {
+    const hanging: Http = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    expect(
+      await fetchObject(URL_A, context(hanging, { timeoutMs: 5 }).ctx, {
+        ...noSleep,
+        attempts: 1,
+      }),
+    ).toEqual({
+      kind: "failed",
+      reason: "deadline_exceeded",
+      detail: `${URL_A} took over 5 ms`,
+    });
+
+    const controller = new AbortController();
+    let requests = 0;
+    const aborting: Http = (url, init) => {
+      requests++;
+      const pending = hanging(url, init);
+      controller.abort(new Error("run stopped"));
+      return pending;
+    };
+    const { ctx } = context(aborting);
+    const err = await fetchObject(URL_A, { ...ctx, signal: controller.signal }, noSleep).catch(
+      (e: unknown) => e,
+    );
+    expect(String(err)).toBe("Error: run stopped");
+    expect(requests).toBe(1);
+  });
+
+  test("keeps the status and Retry-After when cancelling the error body fails", async () => {
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("socket closed"));
+      },
+    });
+    const { http } = server([
+      () => new Response(broken, { status: 429, headers: { "Retry-After": "7" } }),
+    ]);
+    expect(await fetchObject(URL_A, context(http).ctx, { ...noSleep, attempts: 1 })).toEqual({
+      kind: "failed",
+      reason: "warc_throttled",
+      detail: `HTTP 429 for ${URL_A}`,
+      retryAfterMs: 7000,
+    });
+  });
 });
 
 describe("fetching a docx object", () => {

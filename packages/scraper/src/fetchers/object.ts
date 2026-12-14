@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type FailureReason, reasonForHttpStatus } from "@docx-corpus/shared/failure-reasons";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { parseRetryAfter } from "../pacing";
+import { readResponseCapped } from "../read-capped";
 import { jitteredBackoff, sleep as realSleep } from "../retry";
 import type { Candidate, Checksum, FetchOutcome, Locator, SourceContext } from "../sources/types";
 import {
@@ -25,32 +26,6 @@ export interface ObjectFetchOptions {
 const RETRIED = new Set([429, 500, 502, 503, 504]);
 const BACKOFF = { baseMs: 1000, maxMs: 30_000 };
 
-async function readCapped(
-  body: ReadableStream<Uint8Array>,
-  maxBytes: number,
-): Promise<Uint8Array | number> {
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > maxBytes) {
-      await reader.cancel();
-      return size;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes;
-}
-
 function isTimeout(err: unknown): boolean {
   return err instanceof Error && err.name === "TimeoutError";
 }
@@ -72,7 +47,7 @@ async function attempt(
     signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.limits.timeoutMs)]),
   });
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     const wait = parseRetryAfter(response.headers.get("retry-after"));
     const throttled = response.status === 429 || response.status === 503;
     if (wait !== undefined && throttled) limiter.retryAfter(wait);
@@ -82,18 +57,14 @@ async function attempt(
       : { kind: "status", status: response.status, retryAfterMs: wait };
   }
   limiter.reportSuccess();
-  const { maxDownloadBytes } = ctx.limits;
-  const declared = Number(response.headers.get("content-length") ?? Number.NaN);
-  if (declared > maxDownloadBytes) {
-    await response.body?.cancel();
-    return { kind: "too_large", sizeBytes: declared, declared: true };
+  const read = await readResponseCapped(response, ctx.limits.maxDownloadBytes);
+  if ("tooLarge" in read) {
+    return { kind: "too_large", sizeBytes: read.tooLarge, declared: read.declared };
   }
-  const read = response.body ? await readCapped(response.body, maxDownloadBytes) : new Uint8Array();
-  if (typeof read === "number") return { kind: "too_large", sizeBytes: read, declared: false };
   const contentDisposition = response.headers.get("content-disposition");
   return contentDisposition === null
-    ? { kind: "bytes", bytes: read }
-    : { kind: "bytes", bytes: read, contentDisposition };
+    ? { kind: "bytes", bytes: read.bytes }
+    : { kind: "bytes", bytes: read.bytes, contentDisposition };
 }
 
 export async function fetchObject(
@@ -103,6 +74,7 @@ export async function fetchObject(
 ): Promise<ObjectResponse> {
   let last: ObjectResponse = { kind: "failed", reason: "warc_network", detail: "not attempted" };
   for (let tries = 1; tries <= attempts; tries++) {
+    ctx.signal.throwIfAborted();
     try {
       const result = await attempt(url, ctx, headers);
       if (result.kind !== "status") return result;

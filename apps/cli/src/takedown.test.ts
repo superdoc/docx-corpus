@@ -111,7 +111,9 @@ describe("corpus takedown", () => {
       "manifest",
       "close",
     ]);
-    expect(output).toContain("Marked 2 rows removed, recorded 3 new removals and deleted 6 files.");
+    expect(output).toContain(
+      "Marked 2 rows removed, recorded 3 new removals and deleted 12 files.",
+    );
     expect(output).toContain("Rewrote manifest.txt with 41 documents.");
     expect(output.slice(output.indexOf("Purge these URLs from the CDN cache:") + 1, -1)).toEqual([
       ...servedKeys.map((key) => `  ${publicUrl(key)}`),

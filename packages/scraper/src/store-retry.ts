@@ -1,5 +1,5 @@
 import { isAuthError } from "./fatal-errors";
-import { jitteredBackoff, sleep as realSleep } from "./retry";
+import { createRetryGuard, type RetryGuard, type RetryOptions } from "./retry";
 
 const TRANSIENT_NAMES = new Set([
   "InternalError",
@@ -66,72 +66,5 @@ export function isTransientStagingFailure(error: string, httpStatus?: number): b
   );
 }
 
-export interface StoreRetryOptions {
-  attempts?: number;
-  baseMs?: number;
-  maxMs?: number;
-  breakerThreshold?: number;
-  breakerPauseMs?: number;
-  breakerMaxPauseMs?: number;
-  sleep?: (ms: number) => Promise<void>;
-  onPause?: (ms: number, failures: number) => void;
-}
-
-export const STORE_ATTEMPTS = 4;
-export const STORE_BREAKER_THRESHOLD = 5;
-export const STORE_BREAKER_PAUSE_MS = 30_000;
-export const STORE_BREAKER_MAX_PAUSE_MS = 300_000;
-
-export interface StoreGuard {
-  save<T>(save: () => Promise<T>): Promise<T>;
-  consecutiveFailures(): number;
-}
-
-export function createStoreGuard({
-  attempts = STORE_ATTEMPTS,
-  baseMs = 1000,
-  maxMs = 15_000,
-  breakerThreshold = STORE_BREAKER_THRESHOLD,
-  breakerPauseMs = STORE_BREAKER_PAUSE_MS,
-  breakerMaxPauseMs = STORE_BREAKER_MAX_PAUSE_MS,
-  sleep = realSleep,
-  onPause,
-}: StoreRetryOptions): StoreGuard {
-  let failures = 0;
-  let pauses = 0;
-  let paused: Promise<void> | undefined;
-
-  const waitIfOpen = async () => {
-    while (paused) await paused;
-    if (failures < breakerThreshold) return;
-    const ms = jitteredBackoff(pauses++, { baseMs: breakerPauseMs, maxMs: breakerMaxPauseMs });
-    onPause?.(ms, failures);
-    paused = sleep(ms).finally(() => {
-      failures = Math.min(failures, breakerThreshold - 1);
-      paused = undefined;
-    });
-    await paused;
-  };
-
-  return {
-    async save(save) {
-      for (let attempt = 1; ; attempt++) {
-        await waitIfOpen();
-        try {
-          const saved = await save();
-          failures = 0;
-          pauses = 0;
-          return saved;
-        } catch (err) {
-          if (!isTransientStoreError(err)) throw err;
-          if (attempt >= attempts) {
-            failures++;
-            throw err;
-          }
-          await sleep(jitteredBackoff(attempt - 1, { baseMs, maxMs }));
-        }
-      }
-    },
-    consecutiveFailures: () => failures,
-  };
-}
+export const createStoreGuard = (options: RetryOptions = {}): RetryGuard =>
+  createRetryGuard(isTransientStoreError, options);

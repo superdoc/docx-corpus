@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { ConfigError, createDb, type DbClient } from "@docx-corpus/shared";
+import { ConfigError, createDb, type DbClient, isTransientDbError } from "@docx-corpus/shared";
+import { failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import { SQL } from "bun";
 import { ccFetchInvoker, lambdaSource } from "./commoncrawl/cc-fetch";
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
@@ -15,7 +16,7 @@ import {
   scrape,
 } from "./scraper";
 import { type FetchWarcRecord, httpsSource, SourceError } from "./source";
-import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { docxBytes } from "./test-zip";
 
 const r2 = { accountId: "test", accessKeyId: "test", secretAccessKey: "test", bucket: "bucket" };
@@ -375,6 +376,389 @@ describe("scrape", () => {
       expect(seen.outcomes.map((o) => o.source_url)).toEqual(urls);
       expect(seen.outcomes.every((o) => o.id.startsWith("failed-infra-"))).toBe(true);
       expect(seen.manifest).toBe(0);
+    });
+  });
+
+  describe("a database call fails with a transient error", () => {
+    const closed = () =>
+      new SQL.PostgresError("Connection closed", { code: "ERR_POSTGRES_CONNECTION_CLOSED" });
+    const urls = [
+      "https://a.example/1.docx",
+      "https://a.example/2.docx",
+      "https://a.example/3.docx",
+    ];
+    const streamCdx: ScrapeDeps["streamCdx"] = async function* () {
+      for (const url of urls) yield record(url);
+    };
+    const docxSource =
+      (urlsToSave: string[] = []): ScrapeDeps["createSource"] =>
+      () => ({
+        concurrency: 1,
+        fetch: async (item) => ({
+          kind: "docx",
+          sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
+          sizeBytes: 1024,
+          save: async () => {
+            urlsToSave.push(item.url);
+            return true;
+          },
+          discard: async () => {},
+        }),
+      });
+    const quietly = async <T>(work: () => Promise<T>) => {
+      const written: string[] = [];
+      const capture = (line: string) => void written.push(line);
+      const spies = [
+        spyOn(console, "error").mockImplementation(capture),
+        spyOn(console, "log").mockImplementation(capture),
+      ];
+      try {
+        return { result: await work(), written };
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    };
+
+    test("is retried, and the record lands", async () => {
+      const slept: number[] = [];
+      let calls = 0;
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        createSource: docxSource(),
+        dbRetry: { sleep: async (ms) => void slept.push(ms) },
+        db: {
+          recordOutcome: async (doc) => {
+            if (doc.source_url === urls[1] && ++calls === 1) throw closed();
+            seen.outcomes.push(doc);
+          },
+        },
+      });
+      const result = await scrape(options, deps);
+      expect(result).toMatchObject({ saved: 3, failed: 0, retryable: 0 });
+      expect(seen.outcomes.map((o) => o.status)).toEqual(["uploaded", "uploaded", "uploaded"]);
+      expect(slept).toHaveLength(1);
+      expect(seen.manifest).toBe(1);
+    });
+
+    test("that does not pass leaves the record interrupted as record_failed, and the crawl goes on", async () => {
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        createSource: docxSource(),
+        dbRetry: { sleep: async () => {} },
+        db: {
+          recordOutcome: async (doc) => {
+            if (doc.source_url === urls[1] && doc.status === "uploaded") throw closed();
+            seen.outcomes.push(doc);
+          },
+        },
+      });
+      const result = await scrape(options, deps);
+      expect(result).toMatchObject({ saved: 2, failed: 1, retryable: 1 });
+      const failed = seen.outcomes.filter((o) => o.status === "failed");
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({
+        source_url: urls[1],
+        error_message: "Recording upload failed: Connection closed",
+        is_valid_docx: true,
+      });
+      expect(failed[0]?.id).toStartWith("failed-infra-");
+      expect(failureReasonOf(failed[0]?.error_message ?? "", true)).toBe("record_failed");
+      expect(seen.manifest).toBe(1);
+    });
+
+    test("on every call pauses database calls instead of failing the crawl", async () => {
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        createSource: docxSource(),
+        dbRetry: { sleep: async () => {}, breakerThreshold: 2 },
+        db: {
+          recordOutcome: async () => {
+            throw closed();
+          },
+        },
+      });
+      const { result, written } = await quietly(() => scrape(options, deps));
+      expect(result).toMatchObject({ saved: 0, failed: 3, retryable: 3 });
+      expect(written.filter((line) => line.includes("Recording https://a.example/"))).toHaveLength(
+        3,
+      );
+      const pauses = written.filter((line) => line.includes("pausing database calls"));
+      expect(pauses.length).toBeGreaterThan(0);
+      expect(pauses[0]).toMatch(
+        /^2 database calls in a row failed with a transient error; pausing database calls for \d+s$/,
+      );
+      expect(seen.manifest).toBe(1);
+    });
+
+    test("recording a cross-crawl duplicate leaves it to the rerun", async () => {
+      const { deps, calls: seen } = fakeDeps({
+        processedUrls: [urls[0] ?? ""],
+        streamCdx: async function* () {
+          yield record(urls[0] ?? "");
+        },
+        dbRetry: { sleep: async () => {} },
+        db: {
+          upsertDuplicateBatch: async () => {
+            throw closed();
+          },
+        },
+      });
+      const { result } = await quietly(() => scrape(options, deps));
+      expect(result).toMatchObject({ skipped: 1, retryable: 1 });
+      expect(seen.manifest).toBe(1);
+    });
+
+    test("recording a fetch failure still stops the crawl when the source said to stop", async () => {
+      const fetched: string[] = [];
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        dbRetry: { sleep: async () => {} },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async ({ url }) => {
+            fetched.push(url);
+            throw new SourceError("Common Crawl kept refusing WARC requests");
+          },
+        }),
+        db: {
+          recordOutcome: async () => {
+            throw closed();
+          },
+        },
+      });
+      const { result } = await quietly(() =>
+        scrape(options, deps).catch((err: unknown) => String(err)),
+      );
+      expect(result).toContain("Common Crawl kept refusing");
+      expect(fetched).toEqual(["https://a.example/1.docx"]);
+      expect(seen.manifest).toBe(0);
+    });
+
+    test("recording a deferred fetch failure still blocks the manifest", async () => {
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        dbRetry: { sleep: async () => {} },
+        createSource: () => ({
+          concurrency: 1,
+          fetch: async ({ url }) => {
+            if (url === urls[1]) throw new SourceError("Lambda unavailable", { deferred: true });
+            return { kind: "invalid", sizeBytes: 1, error: "too small" };
+          },
+        }),
+        db: {
+          recordOutcome: async (doc) => {
+            if (doc.source_url === urls[1]) throw closed();
+            seen.outcomes.push(doc);
+          },
+        },
+      });
+      const { result } = await quietly(() =>
+        scrape(options, deps).catch((err: unknown) => String(err)),
+      );
+      expect(result).toContain("1 records were not fetched");
+      expect(seen.outcomes.map((o) => o.source_url)).toEqual(urls.filter((_, i) => i !== 1));
+      expect(seen.manifest).toBe(0);
+    });
+
+    test("other than a dropped connection still fails the crawl without retrying", async () => {
+      const slept: number[] = [];
+      const { deps, calls: seen } = fakeDeps({
+        streamCdx,
+        createSource: docxSource(),
+        dbRetry: { sleep: async (ms) => void slept.push(ms) },
+        db: {
+          recordOutcome: async () => {
+            throw new SQL.PostgresError('relation "documents" does not exist', {
+              code: "ERR_POSTGRES_SERVER_ERROR",
+              errno: "42P01",
+            });
+          },
+        },
+      });
+      const { result } = await quietly(() =>
+        scrape(options, deps).catch((err: unknown) => String(err)),
+      );
+      expect(result).toContain('relation "documents" does not exist');
+      expect(slept).toEqual([]);
+      expect(seen.manifest).toBe(0);
+    });
+
+    describe.skipIf(!testDatabaseUrl())("against Postgres", () => {
+      const databaseUrl = testDatabaseUrl() ?? "";
+      const unique = () => {
+        const base = `https://example.org/${crypto.randomUUID()}`;
+        return [`${base}/1.docx`, `${base}/2.docx`, `${base}/3.docx`];
+      };
+      const statuses = async (sql: SQL, base: string) =>
+        selectRows(
+          sql`SELECT source_url, status, error_message FROM documents
+              WHERE source_url LIKE ${`${base}%`} ORDER BY source_url, status`,
+        );
+
+      test("a backend terminated mid-transaction is retried, and the crawl goes on", async () => {
+        const crawlUrls = unique();
+        const base = (crawlUrls[0] ?? "").replace(/\/1\.docx$/, "");
+        const target = crawlUrls[1] ?? "";
+        const db = await createDb(databaseUrl);
+        const admin = new SQL({ url: databaseUrl, max: 2 });
+        const holder = await admin.reserve();
+        const errors: unknown[] = [];
+        let killed: Promise<void> = Promise.resolve();
+        const killWaitingBackend = async () => {
+          for (;;) {
+            const [waiting] = await selectRows(
+              admin`SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+                    WHERE l.locktype = 'advisory' AND NOT l.granted
+                      AND a.datname = current_database()`,
+            );
+            if (waiting) {
+              await admin`SELECT pg_terminate_backend(${Reflect.get(Object(waiting), "pid")})`;
+              break;
+            }
+            await Bun.sleep(20);
+          }
+          await holder`SELECT pg_advisory_unlock(hashtext(${target}), hashtext(${"C"}))`;
+        };
+        const { deps } = fakeDeps({
+          streamCdx: async function* () {
+            for (const url of crawlUrls) yield record(url);
+          },
+          dbRetry: { sleep: async () => {} },
+          createDb: async () => ({
+            ...db,
+            async recordOutcome(doc) {
+              await db.recordOutcome(doc).catch((err: unknown) => {
+                errors.push(err);
+                throw err;
+              });
+            },
+          }),
+          createSource: () => ({
+            concurrency: 1,
+            fetch: async (item) => ({
+              kind: "docx",
+              sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
+              sizeBytes: 1024,
+              save: async () => {
+                if (item.url === target) {
+                  await holder`SELECT pg_advisory_lock(hashtext(${target}), hashtext(${"C"}))`;
+                  killed = killWaitingBackend();
+                }
+                return true;
+              },
+              discard: async () => {},
+            }),
+          }),
+        });
+        try {
+          const result = await scrape(options, deps);
+          await killed;
+          expect(
+            errors.map((err): unknown[] => [
+              Reflect.get(Object(err), "errno"),
+              isTransientDbError(err),
+            ]),
+          ).toEqual([["57P01", true]]);
+          expect(result).toMatchObject({ saved: 3, failed: 0, retryable: 0 });
+          expect(await statuses(admin, base)).toEqual(
+            crawlUrls.map((source_url) => ({
+              source_url,
+              status: "uploaded",
+              error_message: null,
+            })),
+          );
+        } finally {
+          holder.release();
+          await admin`DELETE FROM documents WHERE source_url LIKE ${`${base}%`}`;
+          await admin.close();
+          await db.close();
+        }
+      });
+
+      test("a dropped connection and a database that stays down pause the crawl, and the rerun lands the record", async () => {
+        const crawlUrls = unique();
+        const base = (crawlUrls[0] ?? "").replace(/\/1\.docx$/, "");
+        const target = crawlUrls[1] ?? "";
+        const proxy = cuttableProxy(databaseUrl);
+        const db = await createDb(proxy.url);
+        const admin = new SQL({ url: databaseUrl, max: 1 });
+        let down = true;
+        const codes: unknown[] = [];
+        const { deps } = fakeDeps({
+          streamCdx: async function* () {
+            for (const url of crawlUrls) yield record(url);
+          },
+          dbRetry: {
+            breakerThreshold: 1,
+            sleep: async (ms) => {
+              if (ms >= 15_000) proxy.accept();
+            },
+          },
+          createDb: async () => ({
+            ...db,
+            async recordOutcome(doc) {
+              await db.recordOutcome(doc).catch((err: unknown) => {
+                codes.push(Reflect.get(Object(err), "code"));
+                throw err;
+              });
+            },
+          }),
+          createSource: () => ({
+            concurrency: 1,
+            fetch: async (item) => ({
+              kind: "docx",
+              sha256: new Bun.CryptoHasher("sha256").update(item.url).digest("hex"),
+              sizeBytes: 1024,
+              save: async () => {
+                if (item.url === target && down) {
+                  down = false;
+                  proxy.refuse();
+                  proxy.cut();
+                }
+                return true;
+              },
+              discard: async () => {},
+            }),
+          }),
+        });
+        try {
+          const { result, written } = await quietly(() => scrape(options, deps));
+          expect(result).toMatchObject({ saved: 2, failed: 1, retryable: 1 });
+          expect(written.some((line) => line.includes("pausing database calls"))).toBe(true);
+          expect(codes).toHaveLength(4);
+          expect(
+            codes.every(
+              (code) =>
+                code === "ERR_POSTGRES_CONNECTION_CLOSED" ||
+                code === "ERR_POSTGRES_CONNECTION_REFUSED",
+            ),
+          ).toBe(true);
+          expect(await statuses(admin, base)).toEqual([
+            { source_url: crawlUrls[0], status: "uploaded", error_message: null },
+            {
+              source_url: target,
+              status: "failed",
+              error_message: "Recording upload failed: Failed to connect",
+            },
+            { source_url: crawlUrls[2], status: "uploaded", error_message: null },
+          ]);
+
+          const rerun = await scrape(options, deps);
+          expect(rerun).toMatchObject({ saved: 1, failed: 0, retryable: 0 });
+          expect(await statuses(admin, base)).toEqual(
+            crawlUrls.map((source_url) => ({
+              source_url,
+              status: "uploaded",
+              error_message: null,
+            })),
+          );
+        } finally {
+          await admin`DELETE FROM documents WHERE source_url LIKE ${`${base}%`}`;
+          await admin.close();
+          await db.close();
+          proxy.stop();
+        }
+      });
     });
   });
 

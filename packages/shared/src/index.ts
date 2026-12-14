@@ -19,6 +19,7 @@ export {
   type SuccessfulExtraction,
   type TakedownPlan,
 } from "./db";
+export { isLostConnection, isTransientDbError } from "./db-errors";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {
   createLocalStorage,

@@ -57,8 +57,11 @@ Options
 
 Each collection resumes from its saved cursor and completes once nothing in
 it is interrupted. A transient R2 error on a store is retried, then the item
-is left interrupted and the run goes on. Ctrl-C finishes the page in flight,
-records it and stops; press it again to quit at once.
+is left interrupted and the run goes on. A database call that fails with a
+transient error is retried too; an item it leaves unrecorded is interrupted,
+and a page it cannot record stops the run, which resumes from that page.
+Ctrl-C finishes the page in flight, records it and stops; press it again to
+quit at once.
 
 For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 `;

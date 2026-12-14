@@ -1,6 +1,7 @@
 import { SQL } from "bun";
 import { QUARANTINE_MESSAGES as QUARANTINED } from "./failure-reasons";
 import { CATALOG, UPLOADED } from "./document-sets";
+import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
 
@@ -245,13 +246,34 @@ async function lockUploadedDocument(tx: SQL, id: string): Promise<boolean> {
 
 export const DEFAULT_POOL_MAX = 10;
 
+const DRAIN_SECONDS = 30;
+
 export async function createDb(
   databaseUrl: string,
   { max = DEFAULT_POOL_MAX }: { max?: number } = {},
 ): Promise<DbClient> {
-  const sql = new SQL({ url: databaseUrl, max });
+  let sql = new SQL({ url: databaseUrl, max });
+  let closed = false;
+  const draining = new Set<Promise<void>>();
 
-  return {
+  const onPool = async <T>(run: () => Promise<T>): Promise<T> => {
+    const used = sql;
+    try {
+      return await run();
+    } catch (err) {
+      if (!closed && used === sql && isLostConnection(err)) {
+        sql = new SQL({ url: databaseUrl, max });
+        const drained = used
+          .close({ timeout: DRAIN_SECONDS })
+          .catch(() => {})
+          .finally(() => draining.delete(drained));
+        draining.add(drained);
+      }
+      throw err;
+    }
+  };
+
+  const client: DbClient = {
     async recordOutcome(doc) {
       await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${doc.source_url}), hashtext(${doc.crawl_id}))`;
@@ -716,7 +738,19 @@ export async function createDb(
     },
 
     async close() {
-      await sql.close();
+      closed = true;
+      await Promise.all([sql.close(), ...draining]);
     },
+  };
+
+  return {
+    ...client,
+    recordOutcome: (doc) => onPool(() => client.recordOutcome(doc)),
+    getDocument: (sha256) => onPool(() => client.getDocument(sha256)),
+    findRemoved: (sha256, url) => onPool(() => client.findRemoved(sha256, url)),
+    getProcessedUrlHashes: (opts) => onPool(() => client.getProcessedUrlHashes(opts)),
+    getPermanentlyFailedUrlHashes: () => onPool(() => client.getPermanentlyFailedUrlHashes()),
+    upsertDuplicateBatch: (records) => onPool(() => client.upsertDuplicateBatch(records)),
+    getUrlsForCrawl: (crawlId) => onPool(() => client.getUrlsForCrawl(crawlId)),
   };
 }

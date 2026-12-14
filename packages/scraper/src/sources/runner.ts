@@ -1,5 +1,8 @@
+import { isTransientDbError } from "@docx-corpus/shared";
+import { createDbGuard, guardCaptureStore } from "../db-retry";
 import { originalFilename } from "../filename";
-import { createStoreGuard, isTransientStoreError, type StoreGuard } from "../store-retry";
+import type { RetryGuard } from "../retry";
+import { createStoreGuard, isTransientStoreError } from "../store-retry";
 import {
   type CaptureStore,
   type CaptureWrite,
@@ -20,7 +23,8 @@ export interface RunOptions {
   context: SourceContext;
   collections?: readonly string[];
   retryFailed?: boolean;
-  storeGuard?: StoreGuard;
+  storeGuard?: RetryGuard;
+  dbGuard?: RetryGuard;
   onCollection?: (collection: string, status: CollectionRun["status"]) => void;
 }
 
@@ -87,7 +91,7 @@ async function pooled<T, R>(
 async function collectionRun<L extends Locator>(
   adapter: SourceAdapter<L>,
   collection: string,
-  { store, context: ctx, retryFailed = false, storeGuard }: RunOptions & { storeGuard: StoreGuard },
+  { store, context: ctx, retryFailed = false, storeGuard }: RunOptions & { storeGuard: RetryGuard },
 ): Promise<CollectionRun> {
   const tally = emptyTally();
   const version = adapter.enumeratorVersion;
@@ -140,18 +144,30 @@ async function collectionRun<L extends Locator>(
     }
     const { sha256, sizeBytes } = outcome;
     const found = { ...row, sha256, sizeBytes };
-    const removal = await store.removedContent(sha256);
+    const unrecorded = (err: unknown): CaptureWrite => {
+      if (!isTransientDbError(err)) throw err;
+      const detail = err instanceof Error ? err.message : String(err);
+      return { ...found, outcome: "interrupted", failureReason: "record_failed", detail };
+    };
+    let removal: Awaited<ReturnType<CaptureStore["removedContent"]>>;
+    let existing: Awaited<ReturnType<CaptureStore["findDocument"]>>;
+    try {
+      removal = await store.removedContent(sha256);
+      existing = removal ? null : await store.findDocument(sha256);
+    } catch (err) {
+      await outcome.discard().catch(() => {});
+      return unrecorded(err);
+    }
     if (removal) {
       await outcome.discard();
       return { ...found, outcome: "removed", detail: removal.reason };
     }
-    const existing = await store.findDocument(sha256);
     if (existing) {
       await outcome.discard();
       return { ...found, outcome: "duplicate", documentId: existing.id };
     }
     try {
-      await storeGuard.save(() => outcome.save());
+      await storeGuard.run(() => outcome.save());
     } catch (err) {
       if (!isTransientStoreError(err)) throw err;
       await outcome.discard().catch(() => {});
@@ -164,13 +180,18 @@ async function collectionRun<L extends Locator>(
       (url === "" && outcome.contentDisposition === undefined
         ? undefined
         : originalFilename(url, outcome.contentDisposition));
-    const inserted = await store.insertDocument({
-      id: sha256,
-      sizeBytes,
-      ...(candidate.sourceUrl === undefined ? {} : { sourceUrl: candidate.sourceUrl }),
-      ...(filename === undefined ? {} : { filename }),
-      ...outcome.digests,
-    });
+    let inserted: boolean;
+    try {
+      inserted = await store.insertDocument({
+        id: sha256,
+        sizeBytes,
+        ...(candidate.sourceUrl === undefined ? {} : { sourceUrl: candidate.sourceUrl }),
+        ...(filename === undefined ? {} : { filename }),
+        ...outcome.digests,
+      });
+    } catch (err) {
+      return unrecorded(err);
+    }
     if (!inserted) return { ...found, outcome: "duplicate", documentId: sha256 };
     return {
       ...found,
@@ -260,12 +281,13 @@ async function collectionRun<L extends Locator>(
 
 export function runSource(entry: ReadySource, options: RunOptions): Promise<CollectionRun[]> {
   const storeGuard = options.storeGuard ?? createStoreGuard({});
+  const store = guardCaptureStore(options.store, options.dbGuard ?? createDbGuard({}));
   return entry.use(async (adapter) => {
     const runs: CollectionRun[] = [];
     const collections = options.collections ?? (await adapter.collections(options.context));
     for (const collection of collections) {
       if (options.context.signal.aborted) break;
-      const run = await collectionRun(adapter, collection, { ...options, storeGuard });
+      const run = await collectionRun(adapter, collection, { ...options, store, storeGuard });
       options.onCollection?.(collection, run.status);
       runs.push(run);
     }

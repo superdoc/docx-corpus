@@ -174,7 +174,7 @@
       "workable_servers": ["ia801603.us.archive.org", "ia601603.us.archive.org"],
       "metadata": {
         "identifier": "rudolf-steiner-ga-058",
-        "collection": ["federicoinbox", "the_stacks"],
+        "collection": ["example_inbox", "the_stacks"],
         "creator": "Rudolf Steiner",
         "title": "Metamorphosen des Seelenlebens - Pfade der Seelenerlebnisse. Erster Teil",
         "language": "de",

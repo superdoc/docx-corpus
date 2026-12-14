@@ -8,8 +8,8 @@ import {
   MANIFEST_KEY,
   publishManifest,
   type R2Config,
+  type SourceItem,
   type Storage,
-  type TakedownPlan,
   writeLine,
 } from "@docx-corpus/shared";
 import {
@@ -26,6 +26,7 @@ corpus takedown - Remove documents on request
 Usage
   corpus takedown --id <id> --reason <text> [--delete]
   corpus takedown --url <url> --reason <text> [--delete]
+  corpus takedown --item <source>:<item key> --reason <text> [--delete]
   corpus takedown --sweep [--delete]
 
 Marks the named documents removed and deletes their published files from R2:
@@ -35,12 +36,23 @@ manifest.txt so it no longer lists them. Without --delete it only prints what
 it would change.
 
 An --id is the document's id (or the SHA-256 the API lists for it). A --url
-removes every row scraped from that URL. Either way, every row for the same
-file is removed too: captures of the same bytes from other URLs, the document
-they duplicate, and raw documents whose corrected bytes are the same.
+removes every capture and row from that URL, in any source. An --item removes
+one source's item, as captures name it, such as pmc:PMC123456. Either way,
+every file stored under them is removed, and with it every document holding
+the same file: captures of the same bytes from other URLs, items and sources,
+the document a retired copy kept, and documents whose corrected bytes are the
+same.
 
-Removed rows stay in the database, so later scrapes skip the same bytes from
-any URL and anything from a removed URL. Rerunning a takedown is safe. Stop
+It reads captures (migration 025) and documents together: until \`corpus
+captures backfill --apply\` has run, some captures exist only as documents
+rows. A legacy duplicate row names its document only in error_message, which
+is read only for rows that no capture or canonical_id links. Both fallbacks go
+once the contract step stops writing and reading those documents rows.
+
+The takedown is recorded in removals: every URL and item that held a removed
+file, and every removed file's SHA-256. Removed rows stay in the database too,
+so later scrapes and source runs refuse the same bytes from any URL, and
+anything from a removed URL or item. Rerunning a takedown is safe. Stop
 running scrapes before passing --delete: a scrape already past its removal
 check can store the file again after it is deleted.
 
@@ -52,9 +64,11 @@ takedown. It changes no rows and is safe to rerun.
 Options
   --id <id>           Document to remove (repeatable)
   --url <url>         Source URL to remove (repeatable)
+  --item <s>:<key>    Source item to remove (repeatable)
   --reason <text>     Why, in at most 200 characters. Never name who asked.
   --sweep             Delete the files of every removed document
-  --delete            Mark the rows removed, delete the files and rewrite the manifest
+  --delete            Mark the rows removed, record the removals, delete the files
+                      and rewrite the manifest
   --help, -h          Show this help
 
 Environment Variables
@@ -101,31 +115,37 @@ function publishedKeys(fileId: string): string[] {
   return [documentKey(fileId), extractedTextKey(fileId), extractedJsonKey(fileId)];
 }
 
-function unmatched(plan: TakedownPlan, ids: string[], urls: string[]): string[] {
-  const found = new Set([...plan.rows.map((r) => r.id), ...plan.fileIds]);
-  const foundUrls = new Set(plan.rows.map((r) => r.source_url));
-  return [...ids.filter((id) => !found.has(id)), ...urls.filter((url) => !foundUrls.has(url))];
+const SOURCE_ITEM = /^([a-z][a-z0-9-]{0,39}):(.+)$/s;
+
+function sourceItem(value: string): SourceItem {
+  const parts = SOURCE_ITEM.exec(value);
+  if (!parts?.[1] || !parts[2]) {
+    throw new ConfigError(`--item takes <source>:<item key>, such as pmc:PMC123456, not ${value}`);
+  }
+  return { source: parts[1], itemKey: parts[2] };
 }
 
 export async function runTakedown(args: string[], deps: TakedownDeps = defaultDeps) {
   const flags = parseFlags(args, HELP, {
     id: { type: "string", multiple: true },
     url: { type: "string", multiple: true },
+    item: { type: "string", multiple: true },
     reason: { type: "string" },
     sweep: { type: "boolean", default: false },
     delete: { type: "boolean", default: false },
   });
   const ids = flags.id ?? [];
   const urls = flags.url ?? [];
+  const items = (flags.item ?? []).map(sourceItem);
   const reason = flags.reason?.trim() ?? "";
   if (flags.sweep) {
-    if (ids.length > 0 || urls.length > 0 || reason) {
-      throw new ConfigError("--sweep takes no --id, --url or --reason");
+    if (ids.length > 0 || urls.length > 0 || items.length > 0 || reason) {
+      throw new ConfigError("--sweep takes no --id, --url, --item or --reason");
     }
     return sweep(flags.delete, deps);
   }
-  if (ids.length === 0 && urls.length === 0) {
-    throw new ConfigError("takedown needs at least one --id or --url");
+  if (ids.length === 0 && urls.length === 0 && items.length === 0) {
+    throw new ConfigError("takedown needs at least one --id, --url or --item");
   }
   if (!reason) throw new ConfigError("takedown needs a --reason");
   if (Array.from(reason).length > MAX_REASON_LENGTH) {
@@ -135,10 +155,9 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
   const storage = flags.delete ? deps.openStorage() : null;
   const db = await deps.openDb();
   try {
-    const plan = await db.getTakedownPlan({ ids, urls });
-    const missing = unmatched(plan, ids, urls);
-    if (missing.length > 0) {
-      throw new ConfigError(`no document matches ${missing.join(", ")}`);
+    const plan = await db.getTakedownPlan({ ids, urls, items });
+    if (plan.unmatched.length > 0) {
+      throw new ConfigError(`no document matches ${plan.unmatched.join(", ")}`);
     }
     const keys = plan.fileIds.flatMap(publishedKeys);
 
@@ -148,6 +167,20 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     log("");
     log(`Rows to mark removed (${plan.rows.length}):`);
     for (const row of plan.rows) log(`  ${row.id}  ${row.status}  ${row.source_url}`);
+    log(`Captures of them (${plan.captures.length}):`);
+    for (const c of plan.captures) {
+      const held = c.document_id ?? c.sha256 ?? "-";
+      log(
+        `  ${c.source}:${c.item_key}  ${c.collection}  ${c.outcome}  ${held}  ${c.source_url ?? "-"}`,
+      );
+    }
+    const { removals } = plan;
+    log(
+      `Removals to record (${removals.urls.length + removals.items.length + removals.content.length}):`,
+    );
+    for (const u of removals.urls) log(`  url  ${u}`);
+    for (const i of removals.items) log(`  item  ${i.source}:${i.itemKey}`);
+    for (const sha of removals.content) log(`  content  ${sha}`);
     log(`Files to delete if present (${keys.length}):`);
     for (const key of keys) log(`  ${key}`);
 
@@ -156,6 +189,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     const marked = await db.markRemoved(
       plan.rows.map((r) => r.id),
       reason,
+      plan.removals,
     );
     let listed: number;
     try {
@@ -165,7 +199,10 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     }
 
     log("");
-    log(`Marked ${marked} rows removed and deleted ${keys.length} files.`);
+    log(
+      `Marked ${marked.rows} rows removed, recorded ${marked.removals} new removals ` +
+        `and deleted ${keys.length} files.`,
+    );
     log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
     for (const key of [...keys, MANIFEST_KEY]) log(`  ${publicUrl(key)}`);

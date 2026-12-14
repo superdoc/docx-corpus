@@ -16,6 +16,7 @@ export {
   type ExtractionFacets,
   type ExtractionTarget,
   INTERRUPTED_PREFIX,
+  type SourceItem,
   type SuccessfulExtraction,
   type TakedownPlan,
 } from "./db";

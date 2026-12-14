@@ -5,8 +5,16 @@ import { isLostConnection } from "./db-errors";
 import { UNKNOWN_LANGUAGE } from "./language";
 import { integer, nullable, oneOf, type RowOf, rows, text } from "./rows";
 
-const DOCUMENT_STATUSES = ["uploaded", "failed", "duplicate", "removed"] as const;
+const DOCUMENT_STATUSES = [
+  "uploaded",
+  "failed",
+  "duplicate",
+  "removed",
+  "quarantined",
+  "retired",
+] as const;
 type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
+type WrittenStatus = Exclude<DocumentStatus, "quarantined" | "retired">;
 
 const QUARANTINE_MESSAGES = Object.values(QUARANTINED);
 
@@ -22,13 +30,126 @@ const SETTLED_CAPTURE = `(
   OR (status = 'failed' AND error_message IN (${QUARANTINE_LIST}))
 )`;
 
+const SYNTHETIC_ID = "'^(dup|failed|removed)-'";
+const DUPLICATE_OF = "duplicate content of ";
+
+const linkedOnlyByMessageUntilContract = (d: string) => `(
+  ${d}.error_message LIKE '${DUPLICATE_OF}%'
+  AND ${d}.canonical_id IS NULL
+  AND NOT EXISTS (
+    SELECT FROM captures lc
+    WHERE lc.source = 'commoncrawl' AND lc.item_key = md5(${d}.source_url)
+      AND lc.collection = ${d}.crawl_id AND lc.document_id IS NOT NULL
+  )
+)`;
+
+const messageTarget = (d: string) =>
+  `substring(${d}.error_message FROM ${DUPLICATE_OF.length + 1})`;
+
+const NAMED_CAPTURE = `(
+  (c.url_hash = ANY(ARRAY(SELECT decode(md5(u), 'hex') FROM unnest($2::text[]) u))
+   AND c.source_url = ANY($2::text[]))
+  OR (c.source, c.item_key) IN (SELECT s, k FROM unnest($3::text[], $4::text[]) AS i(s, k))
+  OR c.document_id = ANY($1::text[])
+  OR c.sha256 = ANY($1::text[])
+)`;
+
+const TAKEDOWN_FILES = `
+WITH RECURSIVE
+named AS (
+  SELECT id, crawl_id, source_url, error_message, canonical_id FROM documents
+  WHERE id = ANY($1::text[]) OR source_url = ANY($2::text[]) OR served_sha256 = ANY($1::text[])
+),
+seeds(id) AS (
+  SELECT id FROM named
+  UNION ALL
+  SELECT ${messageTarget("d")} FROM named d WHERE ${linkedOnlyByMessageUntilContract("d")}
+  UNION ALL
+  SELECT unnest(ARRAY[c.document_id, c.sha256]) FROM captures c WHERE ${NAMED_CAPTURE}
+  UNION ALL
+  SELECT value FROM removals WHERE match = 'content' AND value = ANY($1::text[])
+),
+files(id) AS (
+  SELECT id FROM seeds WHERE id IS NOT NULL AND id !~ ${SYNTHETIC_ID}
+  UNION
+  SELECT linked.id FROM files f CROSS JOIN LATERAL (
+    SELECT d.served_sha256 FROM documents d WHERE d.id = f.id
+    UNION ALL
+    SELECT d.canonical_id FROM documents d WHERE d.id = f.id
+    UNION ALL
+    SELECT ${messageTarget("d")} FROM documents d
+    WHERE d.id = f.id AND ${linkedOnlyByMessageUntilContract("d")}
+    UNION ALL
+    SELECT d.id FROM documents d WHERE d.served_sha256 = f.id
+    UNION ALL
+    SELECT d.id FROM documents d WHERE d.canonical_id = f.id
+    UNION ALL
+    SELECT c.document_id FROM captures c WHERE c.sha256 = f.id
+    UNION ALL
+    SELECT c.sha256 FROM captures c WHERE c.document_id = f.id
+  ) linked(id)
+  WHERE linked.id IS NOT NULL AND linked.id !~ ${SYNTHETIC_ID}
+)
+SELECT id FROM files ORDER BY id
+`;
+
+const TAKEDOWN_ROWS = `
+SELECT id, source_url, status FROM documents
+WHERE id = ANY($1::text[]) OR source_url = ANY($2::text[]) OR id = ANY($3::text[])
+UNION
+SELECT d.id, d.source_url, d.status FROM captures c
+JOIN documents d ON d.crawl_id = c.collection AND d.source_url = c.source_url
+WHERE c.source = 'commoncrawl' AND d.id ~ '^(dup|removed)-'
+  AND (c.document_id = ANY($3::text[]) OR c.sha256 = ANY($3::text[]))
+UNION
+SELECT d.id, d.source_url, d.status FROM documents d
+WHERE d.error_message = ANY($4::text[]) AND ${linkedOnlyByMessageUntilContract("d")}
+ORDER BY id
+`;
+
+const TAKEDOWN_CAPTURES = `
+SELECT c.id::text AS id, c.source, c.collection, c.item_key, c.outcome, c.source_url,
+       c.document_id, c.sha256
+FROM captures c
+WHERE ${NAMED_CAPTURE} OR c.document_id = ANY($5::text[]) OR c.sha256 = ANY($5::text[])
+ORDER BY c.source, c.collection, c.item_key, c.id
+`;
+
+const RECORDED_REMOVALS = `
+SELECT match, source, value FROM removals
+WHERE (match = 'url' AND source IS NULL AND value = ANY($1::text[]))
+   OR (match = 'item' AND (source, value) IN (
+         SELECT s, k FROM unnest($2::text[], $3::text[]) AS i(s, k)))
+`;
+
+const RECORD_REMOVALS = `
+INSERT INTO removals (match, source, value, reason)
+SELECT DISTINCT match, source, value, $5::text FROM (
+  SELECT 'url' AS match, NULL::text AS source, v AS value FROM unnest($1::text[]) v
+  UNION ALL
+  SELECT 'item', s, k FROM unnest($2::text[], $3::text[]) AS i(s, k)
+  UNION ALL
+  SELECT 'content', NULL, v FROM unnest($4::text[]) v
+  UNION ALL
+  SELECT 'url', NULL, source_url FROM documents WHERE id = ANY($6::text[])
+  UNION ALL
+  SELECT 'content', NULL, id FROM documents WHERE id = ANY($6::text[]) AND id ~ '^[0-9a-f]{64}$'
+  UNION ALL
+  SELECT 'content', NULL, served_sha256 FROM documents
+  WHERE id = ANY($6::text[]) AND served_sha256 IS NOT NULL
+) named
+ON CONFLICT (match, source, value) DO NOTHING
+`;
+
+const NO_REMOVALS: TakedownRemovals = { urls: [], items: [], content: [] };
+
 interface DocumentRecord {
   id: string;
   source_url: string;
   crawl_id: string;
   original_filename: string | null;
   file_size_bytes: number | null;
-  status: DocumentStatus;
+  status: WrittenStatus;
   error_message: string | null;
   is_valid_docx: boolean | null;
   discovered_at: string;
@@ -56,6 +177,17 @@ interface DocumentRecord {
 }
 
 const TAKEDOWN_ROW = { id: text, source_url: text, status: nullable(oneOf(DOCUMENT_STATUSES)) };
+
+const TAKEDOWN_CAPTURE = {
+  id: text,
+  source: text,
+  collection: text,
+  item_key: text,
+  outcome: text,
+  source_url: nullable(text),
+  document_id: nullable(text),
+  sha256: nullable(text),
+};
 
 export interface ExtractionFacets {
   has_tracked_changes: boolean | null;
@@ -99,9 +231,29 @@ export interface ExtractionTarget {
   errors?: readonly string[];
 }
 
+export interface SourceItem {
+  source: string;
+  itemKey: string;
+}
+
+export interface TakedownTarget {
+  ids: readonly string[];
+  urls: readonly string[];
+  items?: readonly SourceItem[];
+}
+
+export interface TakedownRemovals {
+  urls: string[];
+  items: SourceItem[];
+  content: string[];
+}
+
 export interface TakedownPlan {
   rows: RowOf<typeof TAKEDOWN_ROW>[];
+  captures: RowOf<typeof TAKEDOWN_CAPTURE>[];
   fileIds: string[];
+  removals: TakedownRemovals;
+  unmatched: string[];
 }
 
 const DOWNLOAD_ACCOUNT = {
@@ -124,7 +276,7 @@ interface OutcomeKey {
   id: string;
   source_url: string;
   crawl_id: string;
-  status: DocumentStatus;
+  status: WrittenStatus;
 }
 
 export const DEFAULT_MIN_WORDS = 10;
@@ -165,8 +317,12 @@ export interface DbClient {
   getUrlsForCrawl(crawlId: string): Promise<Set<string>>;
   getStats(): Promise<{ status: string | null; count: number }[]>;
 
-  getTakedownPlan(target: { ids: string[]; urls: string[] }): Promise<TakedownPlan>;
-  markRemoved(ids: string[], reason: string): Promise<number>;
+  getTakedownPlan(target: TakedownTarget): Promise<TakedownPlan>;
+  markRemoved(
+    ids: readonly string[],
+    reason: string,
+    removals?: TakedownRemovals,
+  ): Promise<{ rows: number; removals: number }>;
   getRemovedFileIds(): Promise<string[]>;
 
   recordExtraction(extraction: SuccessfulExtraction): Promise<boolean>;
@@ -344,6 +500,15 @@ export async function createDb(
           UNION ALL
           SELECT id, removal_reason, 'url', 2 FROM documents
           WHERE source_url = ${url} AND status = 'removed'
+          UNION ALL
+          SELECT value, reason, 'content', 3 FROM removals
+          WHERE match = 'content' AND source IS NULL AND value = ${sha256}
+          UNION ALL
+          SELECT value, reason, 'url', 4 FROM removals
+          WHERE match = 'url' AND source IS NULL AND value = ${url}
+          UNION ALL
+          SELECT ${url}::text, reason, 'url', 5 FROM removals
+          WHERE match = 'item' AND source = 'commoncrawl' AND value = md5(${url})
         ) matches
         ORDER BY rank, id
         LIMIT 1
@@ -428,75 +593,108 @@ export async function createDb(
       );
     },
 
-    async getTakedownPlan({ ids, urls }) {
-      const idList = sql.array(ids, "TEXT");
-      const urlList = sql.array(urls, "TEXT");
-      const files = rows(
+    async getTakedownPlan({ ids, urls, items = [] }) {
+      const idList = [...ids];
+      const urlList = [...urls];
+      const sources = items.map((i) => i.source);
+      const keys = items.map((i) => i.itemKey);
+      const fileIds = rows(
         "getTakedownPlan files",
-        { id: text, corrected_id: nullable(text) },
-        await sql`
-        WITH named AS (
-          SELECT id, status, error_message FROM documents
-          WHERE id = ANY(${idList}) OR source_url = ANY(${urlList})
-          UNION
-          SELECT id, status, error_message FROM documents
-          WHERE served_sha256 = ANY(${idList}) AND served_sha256 <> id
-        ),
-        seeds AS (
-          SELECT CASE
-                   WHEN error_message LIKE 'duplicate content of %' THEN substring(error_message FROM 22)
-                   ELSE id
-                 END AS id
-          FROM named
-          WHERE error_message LIKE 'duplicate content of %'
-             OR (status IN ('uploaded', 'failed', 'removed') AND id !~ '^(dup|failed|removed)-')
-        ),
-        served AS (
-          SELECT id FROM seeds
-          UNION
-          SELECT served_sha256 FROM documents
-          WHERE id IN (SELECT id FROM seeds) AND served_sha256 <> id
-        )
-        SELECT id, NULLIF(served_sha256, id) AS corrected_id FROM documents
-        WHERE status IN ('uploaded', 'failed', 'removed') AND id IN (SELECT id FROM seeds)
-        UNION
-        SELECT id, served_sha256 FROM documents
-        WHERE status IN ('uploaded', 'failed', 'removed') AND served_sha256 <> id
-          AND served_sha256 IN (SELECT id FROM served)
-      `,
-      );
-      const fileIds = [
-        ...new Set(files.flatMap((f) => (f.corrected_id ? [f.id, f.corrected_id] : [f.id]))),
-      ].sort();
+        { id: text },
+        await sql.unsafe(TAKEDOWN_FILES, [idList, urlList, sources, keys]),
+      ).map((f) => f.id);
       const named = rows(
         "getTakedownPlan rows",
         TAKEDOWN_ROW,
-        await sql`
-        SELECT id, source_url, status FROM documents
-        WHERE id = ANY(${idList})
-           OR source_url = ANY(${urlList})
-           OR id = ANY(${sql.array(fileIds, "TEXT")})
-           OR error_message = ANY(${sql.array(
-             fileIds.map((id) => `duplicate content of ${id}`),
-             "TEXT",
-           )})
-        ORDER BY id
-      `,
+        await sql.unsafe(TAKEDOWN_ROWS, [
+          idList,
+          urlList,
+          fileIds,
+          fileIds.map((id) => `${DUPLICATE_OF}${id}`),
+        ]),
       );
-      return { rows: named, fileIds };
+      const captures = rows(
+        "getTakedownPlan captures",
+        TAKEDOWN_CAPTURE,
+        await sql.unsafe(TAKEDOWN_CAPTURES, [idList, urlList, sources, keys, fileIds]),
+      );
+      const recorded = rows(
+        "getTakedownPlan recorded removals",
+        { match: text, source: nullable(text), value: text },
+        await sql.unsafe(RECORDED_REMOVALS, [urlList, sources, keys]),
+      );
+
+      const itemKey = (source: string, key: string) => JSON.stringify([source, key]);
+      const files = new Set(fileIds);
+      const holdsFile = (id: string | null) => id !== null && files.has(id);
+      const linked = captures.filter((c) => holdsFile(c.document_id) || holdsFile(c.sha256));
+      const removedUrls = new Set([
+        ...urlList,
+        ...named.map((r) => r.source_url),
+        ...linked.flatMap((c) => (c.source_url === null ? [] : [c.source_url])),
+      ]);
+      const removedItems = new Map<string, SourceItem>();
+      for (const item of [
+        ...items,
+        ...captures.map((c) => ({ source: c.source, itemKey: c.item_key })),
+      ]) {
+        removedItems.set(itemKey(item.source, item.itemKey), item);
+      }
+
+      const foundIds = new Set([...named.map((r) => r.id), ...fileIds]);
+      const foundUrls = new Set([
+        ...named.map((r) => r.source_url),
+        ...captures.flatMap((c) => (c.source_url === null ? [] : [c.source_url])),
+        ...recorded.flatMap((r) => (r.match === "url" ? [r.value] : [])),
+      ]);
+      const foundItems = new Set([
+        ...captures.map((c) => itemKey(c.source, c.item_key)),
+        ...recorded.flatMap((r) =>
+          r.match === "item" && r.source !== null ? [itemKey(r.source, r.value)] : [],
+        ),
+      ]);
+      return {
+        rows: named,
+        captures,
+        fileIds,
+        removals: {
+          urls: [...removedUrls].sort(),
+          items: [...removedItems.entries()]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([, item]) => item),
+          content: fileIds.filter((id) => STORED_FILE_ID.test(id)),
+        },
+        unmatched: [
+          ...idList.filter((id) => !foundIds.has(id)),
+          ...urlList.filter((u) => !foundUrls.has(u)),
+          ...items
+            .filter((i) => !foundItems.has(itemKey(i.source, i.itemKey)))
+            .map((i) => `${i.source}:${i.itemKey}`),
+        ],
+      };
     },
 
-    async markRemoved(ids: string[], reason: string) {
+    async markRemoved(ids, reason, removals = NO_REMOVALS) {
       return sql.begin(async (tx) => {
+        const idList = sql.array([...ids], "TEXT");
+        const recorded: unknown = await tx.unsafe(RECORD_REMOVALS, [
+          removals.urls,
+          removals.items.map((i) => i.source),
+          removals.items.map((i) => i.itemKey),
+          removals.content,
+          reason,
+          [...ids],
+        ]);
+        if (!hasCount(recorded)) throw new Error("INSERT INTO removals did not report a row count");
         const changed: unknown = await tx`
           UPDATE documents
           SET status = 'removed', removed_at = NOW(), removal_reason = ${reason}
-          WHERE id = ANY(${sql.array(ids, "TEXT")}) AND status IS DISTINCT FROM 'removed'
+          WHERE id = ANY(${idList}) AND status IS DISTINCT FROM 'removed'
         `;
         if (!hasCount(changed)) throw new Error("UPDATE documents did not report a row count");
-        await tx`DELETE FROM extractions WHERE document_id = ANY(${sql.array(ids, "TEXT")})`;
-        await tx`DELETE FROM labels WHERE document_id = ANY(${sql.array(ids, "TEXT")})`;
-        return changed.count;
+        await tx`DELETE FROM extractions WHERE document_id = ANY(${idList})`;
+        await tx`DELETE FROM labels WHERE document_id = ANY(${idList})`;
+        return { rows: changed.count, removals: recorded.count };
       });
     },
 

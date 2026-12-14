@@ -6,6 +6,7 @@ import {
   manifestIds,
   type TakedownPlan,
 } from "@docx-corpus/shared";
+import { postgresCaptureStore } from "@docx-corpus/scraper";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
@@ -21,9 +22,9 @@ function fakeDeps(plan: TakedownPlan, { r2 = true, failDelete = "" } = {}) {
   const deps: TakedownDeps = {
     openDb: async () => ({
       getTakedownPlan: async () => plan,
-      markRemoved: async (ids, reason) => {
-        calls.push(`mark ${ids.join(",")} (${reason})`);
-        return ids.length;
+      markRemoved: async (ids, reason, removals) => {
+        calls.push(`mark ${ids.join(",")} (${reason}) ${removals?.urls.length ?? 0} URLs`);
+        return { rows: ids.length, removals: 3 };
       },
       getRemovedFileIds: async () => ["gone"],
       close: async () => {
@@ -53,7 +54,25 @@ const plan: TakedownPlan = {
     { id: "dup-1", source_url: URL_B, status: "duplicate" },
     { id: "raw", source_url: URL_A, status: "uploaded" },
   ],
+  captures: [
+    {
+      id: "7",
+      source: "pmc",
+      collection: "oa",
+      item_key: "PMC1",
+      outcome: "duplicate",
+      source_url: "https://pmc.example/1.docx",
+      document_id: "raw",
+      sha256: "clean",
+    },
+  ],
   fileIds: ["clean", "raw"],
+  removals: {
+    urls: [URL_A, URL_B, "https://pmc.example/1.docx"],
+    items: [{ source: "pmc", itemKey: "PMC1" }],
+    content: [],
+  },
+  unmatched: [],
 };
 const keys = [
   "documents/clean.docx",
@@ -72,6 +91,9 @@ describe("corpus takedown", () => {
     for (const line of [
       `  raw  uploaded  ${URL_A}`,
       `  dup-1  duplicate  ${URL_B}`,
+      "  pmc:PMC1  oa  duplicate  raw  https://pmc.example/1.docx",
+      `  url  ${URL_B}`,
+      "  item  pmc:PMC1",
       ...keys.map((k) => `  ${k}`),
     ]) {
       expect(output).toContain(line);
@@ -82,11 +104,12 @@ describe("corpus takedown", () => {
     const { deps, calls, output } = fakeDeps(plan);
     await runTakedown(["--url", URL_A, "--reason", "Owner request", "--delete"], deps);
     expect(calls).toEqual([
-      "mark dup-1,raw (Owner request)",
+      "mark dup-1,raw (Owner request) 3 URLs",
       ...keys.map((k) => `delete ${k}`),
       "manifest",
       "close",
     ]);
+    expect(output).toContain("Marked 2 rows removed, recorded 3 new removals and deleted 6 files.");
     expect(output).toContain("Rewrote manifest.txt with 41 documents.");
     expect(output).toContain("  https://docxcorp.us/documents/raw.docx");
   });
@@ -97,7 +120,7 @@ describe("corpus takedown", () => {
       runTakedown(["--id", "raw", "--reason", "Owner request", "--delete"], deps),
     ).rejects.toThrow("could not delete extracted/clean.txt");
     expect(calls).toEqual([
-      "mark dup-1,raw (Owner request)",
+      "mark dup-1,raw (Owner request) 3 URLs",
       "delete documents/clean.docx",
       "manifest",
       "close",
@@ -132,14 +155,8 @@ describe("corpus takedown", () => {
     }
   });
 
-  test("an id that names only corrected bytes counts as matched", async () => {
-    const { deps, calls } = fakeDeps(plan);
-    await runTakedown(["--id", "clean", "--reason", "Owner request", "--delete"], deps);
-    expect(calls[0]).toBe("mark dup-1,raw (Owner request)");
-  });
-
-  test("refuses, changing nothing, when an id or URL matches no document", async () => {
-    const { deps, calls } = fakeDeps(plan);
+  test("refuses, changing nothing, when an id, URL or item matches no document", async () => {
+    const { deps, calls } = fakeDeps({ ...plan, unmatched: ["https://typo.example/"] });
     await expect(
       runTakedown(
         ["--id", "raw", "--url", "https://typo.example/", "--reason", "x", "--delete"],
@@ -147,6 +164,14 @@ describe("corpus takedown", () => {
       ),
     ).rejects.toThrow("no document matches https://typo.example/");
     expect(calls).toEqual(["close"]);
+  });
+
+  test("an --item names a source and its item key", async () => {
+    const { deps } = fakeDeps(plan);
+    await expect(runTakedown(["--item", "PMC1", "--reason", "x"], deps)).rejects.toThrow(
+      "--item takes <source>:<item key>",
+    );
+    await runTakedown(["--item", "pmc:PMC1", "--reason", "x"], deps);
   });
 
   test("--sweep by default lists the files of removed documents and deletes nothing", async () => {
@@ -185,6 +210,9 @@ describe("corpus takedown", () => {
   test("needs a target and a short reason", async () => {
     const { deps } = fakeDeps(plan);
     await expect(runTakedown(["--reason", "x"], deps)).rejects.toThrow("at least one --id");
+    await expect(runTakedown(["--sweep", "--item", "pmc:1"], deps)).rejects.toThrow(
+      "--sweep takes no --id, --url, --item",
+    );
     await expect(runTakedown(["--id", "raw"], deps)).rejects.toThrow("needs a --reason");
     await expect(runTakedown(["--id", "raw", "--reason", "  "], deps)).rejects.toThrow(
       "needs a --reason",
@@ -199,13 +227,15 @@ const url = testDatabaseUrl() ?? "";
 const CLEAN = "c".repeat(64);
 const OTHER_CLEAN = "0".repeat(64);
 
-describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
+describe.skipIf(!url)("getTakedownPlan and markRemoved on documents alone", () => {
   let db: DbClient;
   let sql: SQL;
 
   beforeEach(async () => {
     db ??= await createDb(url);
     sql ??= new SQL({ url: url });
+    await sql`DELETE FROM captures`;
+    await sql`DELETE FROM removals`;
     await sql`DELETE FROM documents`;
     await sql`
       INSERT INTO documents (id, source_url, crawl_id, status, error_message, served_sha256) VALUES
@@ -221,11 +251,13 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
   });
 
   afterAll(async () => {
+    await sql?.unsafe("DELETE FROM removals");
     await db?.close();
     await sql?.close();
   });
 
   const ids = (p: TakedownPlan) => p.rows.map((r) => r.id);
+  const remove = (p: TakedownPlan, reason: string) => db.markRemoved(ids(p), reason, p.removals);
   const sameFile = [CLEAN, "dup-copy", "raw", "sibling"];
 
   test("an id removes the file's document, its copies, and documents serving the same bytes", async () => {
@@ -252,8 +284,8 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
 
   test("marks rows removed once, and a rerun plans the same files", async () => {
     const before = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
-    expect(await db.markRemoved(ids(before), "Owner request")).toBe(4);
-    expect(await db.markRemoved(ids(before), "Another reason")).toBe(0);
+    expect((await remove(before, "Owner request")).rows).toBe(4);
+    expect((await remove(before, "Another reason")).rows).toBe(0);
     expect((await db.getTakedownPlan({ ids: ["raw"], urls: [] })).fileIds).toEqual(before.fileIds);
 
     const removed = rows(
@@ -275,10 +307,7 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
       VALUES ('raw', 'docxir/1.0.0', 'ok', NOW(), 3, '{"title": "A title"}'),
              ('other', 'docxir/1.0.0', 'ok', NOW(), 3, '{"title": "Another"}')
     `;
-    await db.markRemoved(
-      ids(await db.getTakedownPlan({ ids: ["raw"], urls: [] })),
-      "Owner request",
-    );
+    await remove(await db.getTakedownPlan({ ids: ["raw"], urls: [] }), "Owner request");
 
     const left = rows(
       "extractions",
@@ -295,7 +324,7 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
         ('other', 'llm', '2.0.0', 'forms', 'Quotes another document')
     `;
     const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
-    await db.markRemoved(ids(p), "Owner request");
+    await remove(p, "Owner request");
     const left = rows(
       "labels left",
       { document_id: text },
@@ -304,10 +333,36 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(left.map((r) => r.document_id)).toEqual(["other"]);
   });
 
+  test("records every URL and file it removes, which scrapes and source runs then refuse", async () => {
+    await remove(await db.getTakedownPlan({ ids: ["raw"], urls: [] }), "Owner request");
+    const recorded = rows(
+      "removals",
+      { match: text, value: text },
+      await sql`SELECT match, value FROM removals ORDER BY match, value`,
+    );
+    expect(recorded.map((r) => `${r.match} ${r.value}`)).toEqual([
+      `content ${CLEAN}`,
+      `url ${URL_A}`,
+      `url ${URL_B}`,
+      "url https://b.example/clean.docx",
+      "url https://s.example/1.docx",
+    ]);
+
+    expect(await db.findRemoved(OTHER_CLEAN, URL_B)).toMatchObject({ match: "url" });
+    const store = postgresCaptureStore(url, { max: 1 });
+    try {
+      const removed = await store.removedItems("zenodo", [{ itemKey: "z1", urls: [URL_B] }]);
+      expect(removed.get("z1")?.match).toBe("url");
+      expect(await store.removedContent(CLEAN)).toMatchObject({ match: "content" });
+    } finally {
+      await store.close();
+    }
+  });
+
   test("the manifest stops listing removed documents", async () => {
     expect(await manifestIds(url)).toEqual(["other", "raw", "sibling"]);
     const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
-    await db.markRemoved(ids(p), "Owner request");
+    await remove(p, "Owner request");
     expect(await manifestIds(url)).toEqual(["other"]);
   });
 
@@ -331,10 +386,7 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
 
   test("getRemovedFileIds lists every removed document", async () => {
     expect(await db.getRemovedFileIds()).toEqual([]);
-    await db.markRemoved(
-      ids(await db.getTakedownPlan({ ids: ["raw"], urls: [] })),
-      "Owner request",
-    );
+    await remove(await db.getTakedownPlan({ ids: ["raw"], urls: [] }), "Owner request");
     expect(await db.getRemovedFileIds()).toEqual(sameFile);
   });
 
@@ -342,7 +394,7 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     await sql`DELETE FROM documents WHERE id = ${CLEAN}`;
     const p = await db.getTakedownPlan({ ids: ["raw"], urls: [] });
     expect(p.fileIds).toContain(CLEAN);
-    await db.markRemoved(ids(p), "Owner request");
+    await remove(p, "Owner request");
     expect(await db.getRemovedFileIds()).toContain(CLEAN);
   });
 
@@ -351,10 +403,23 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved", () => {
     expect(await db.getRemovedFileIds()).toEqual(["raw"]);
   });
 
+  test("markRemoved without a plan still records each row's URL and served bytes", async () => {
+    expect((await db.markRemoved(["raw"], "Owner request")).removals).toBe(2);
+    const recorded = rows(
+      "removals",
+      { entry: text },
+      await sql`SELECT match || ' ' || value AS entry FROM removals ORDER BY entry`,
+    );
+    expect(recorded.map((r) => r.entry)).toEqual([`content ${CLEAN}`, `url ${URL_A}`]);
+  });
+
   test("names nothing for an unknown id or URL", async () => {
     expect(await db.getTakedownPlan({ ids: ["nope"], urls: ["https://x.example/"] })).toEqual({
       rows: [],
+      captures: [],
       fileIds: [],
+      removals: { urls: ["https://x.example/"], items: [], content: [] },
+      unmatched: ["nope", "https://x.example/"],
     });
   });
 });

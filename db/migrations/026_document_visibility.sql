@@ -53,10 +53,10 @@
 -- in the database, so lock_timeout is reset before them.
 --
 --   idx_documents_public_catalog  the API's /documents listing and count with
---                                 the new CATALOG; migration 027 drops
---                                 idx_documents_confidence_id, which it
---                                 replaces, once the readers use the new
---                                 CATALOG.
+--                                 the new CATALOG. It replaces
+--                                 idx_documents_confidence_id, which the
+--                                 deployed readers need until they run the
+--                                 new CATALOG; a later migration drops it.
 --   idx_documents_private         the private documents, for the promotions
 --                                 still to make.
 --

@@ -71,8 +71,9 @@ migration 025 adds. Every file is stored first in private/documents/, outside
 what the Workers and the bucket's domain serve. It is copied to documents/ only
 after the database records it as public, when its capture or a later capture of
 the same bytes may be published, and the copy is deleted again if the document
-stopped being public meanwhile. 'corpus publish --repair' copies what a crash
-left behind. For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
+stopped being public meanwhile. 'corpus publish --repair --apply' copies what a
+crash left behind; 'corpus publish --repair' only previews what it would change.
+For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 
 Environment Variables
   DATABASE_URL        PostgreSQL connection string (required)

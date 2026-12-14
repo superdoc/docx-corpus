@@ -867,12 +867,12 @@ export async function createDb(
               SELECT COUNT(*)::int AS count
               FROM extractions e JOIN documents d ON d.id = e.document_id
               WHERE e.extractor = ${extractor} AND e.status = 'error'
-                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded' AND d.visibility = 'public'
+                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
             `
           : await sql`
               SELECT COUNT(*)::int AS count
               FROM documents d LEFT JOIN extractions e ON e.document_id = d.id
-              WHERE d.status = 'uploaded' AND d.visibility = 'public' AND e.extractor IS DISTINCT FROM ${extractor}
+              WHERE d.status = 'uploaded' AND e.extractor IS DISTINCT FROM ${extractor}
             `,
       );
       if (!row) throw new Error("Extraction target count returned no row");
@@ -888,7 +888,7 @@ export async function createDb(
               SELECT e.document_id AS id
               FROM extractions e JOIN documents d ON d.id = e.document_id
               WHERE e.extractor = ${extractor} AND e.status = 'error' AND e.document_id > ${after}
-                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded' AND d.visibility = 'public'
+                AND e.error = ANY(${sql.array([...errors], "TEXT")}) AND d.status = 'uploaded'
               ORDER BY e.document_id
               LIMIT ${limit}
             `
@@ -896,7 +896,7 @@ export async function createDb(
               SELECT d.id
               FROM documents d
               LEFT JOIN extractions e ON e.document_id = d.id AND e.document_id > ${after}
-              WHERE d.status = 'uploaded' AND d.visibility = 'public' AND d.id > ${after}
+              WHERE d.status = 'uploaded' AND d.id > ${after}
                 AND e.extractor IS DISTINCT FROM ${extractor}
               ORDER BY d.id
               LIMIT ${limit}
@@ -910,7 +910,7 @@ export async function createDb(
         { id: text },
         await sql`
           SELECT id FROM documents
-          WHERE ${sql.unsafe(UPLOADED)}
+          WHERE ${sql.unsafe(STORED)}
             AND extracted_at IS NULL
             AND extraction_error IS NULL
           ORDER BY uploaded_at ASC
@@ -926,7 +926,7 @@ export async function createDb(
         { id: text },
         await sql`
           SELECT id FROM documents
-          WHERE ${sql.unsafe(UPLOADED)}
+          WHERE ${sql.unsafe(STORED)}
             AND extracted_at IS NULL
             AND extraction_error IN ${sql([...errors])}
           ORDER BY uploaded_at ASC
@@ -985,7 +985,7 @@ export async function createDb(
             COUNT(*) FILTER (WHERE extracted_at IS NULL)::int as pending,
             COUNT(*) FILTER (WHERE extraction_error IS NOT NULL)::int as errors
           FROM documents
-          WHERE ${sql.unsafe(UPLOADED)}
+          WHERE ${sql.unsafe(STORED)}
         `,
       );
       if (!stats) throw new Error("Extraction stats query returned no row");

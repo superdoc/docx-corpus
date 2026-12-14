@@ -406,6 +406,12 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     });
     expect(result.comparisons.every((c) => c.onlyOld + c.onlyNew === 0)).toBe(true);
     expect(await dump()).toBe(before);
+    output = [];
+    await backfill(["--apply"]);
+    expect(output).toContain(
+      "Not written: already recorded, or collapsed into another row's capture",
+    );
+    expect(output).toContain("  0 captures written");
   });
 
   test("an --apply stopped partway and resumed with --after writes what one run writes", async () => {

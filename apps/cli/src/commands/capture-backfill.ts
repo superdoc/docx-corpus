@@ -542,7 +542,11 @@ export function reportLines(result: BackfillResult, apply: boolean): string[] {
     samples(sample);
   }
 
-  section("Collapsed into another row's capture");
+  section(
+    apply
+      ? "Not written: already recorded, or collapsed into another row's capture"
+      : "Collapsed into another row's capture",
+  );
   for (const [outcome, n] of sorted(result.merged)) out.push(`  ${pad(n, 9)} ${outcome}`);
   out.push(`  ${result.replaced} captures replaced by a later row of higher rank`);
   out.push(`  ${result.inserted} captures ${apply ? "written" : "planned"}`);

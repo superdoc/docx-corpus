@@ -8,6 +8,7 @@ import {
   loadClerk,
   OAUTH_CALLBACK_PARAM,
   OAUTH_PROVIDERS,
+  OAUTH_SIGNED_IN,
   type OAuthStrategy,
   oauthReturnUrl,
   sendEmailCode,
@@ -348,11 +349,12 @@ function signIn(
         if (starting) return;
         message("signin-error", "");
         setStarting(true);
-        track("sign_in_started", { method: strategy.replace(/^oauth_/, "") });
+        const provider = strategy.replace(/^oauth_/, "");
+        track("sign_in_started", { method: "oauth", provider });
         try {
           await startOAuth(clerk, strategy, new URL(window.location.href));
         } catch (error) {
-          track("sign_in_failed", { method: strategy.replace(/^oauth_/, ""), step: "start" });
+          track("sign_in_failed", { method: "oauth", provider, step: "start" });
           message("signin-error", describe(error));
           setStarting(false);
         }
@@ -587,13 +589,18 @@ async function start(): Promise<void> {
 
   signIn(clerk, providers, signedIn);
   const page = new URL(window.location.href);
-  if (page.searchParams.get(OAUTH_CALLBACK_PARAM) === "callback") {
+  const oauth = page.searchParams.get(OAUTH_CALLBACK_PARAM);
+  if (oauth === "callback") {
     const finished = await finishOAuth(clerk, page);
     if (finished.leaving) return;
     if (finished.problem) {
       track("sign_in_failed", { method: "oauth", step: "finish" });
       message("signin-error", finished.problem);
-    } else if (clerk.user) track("sign_in_completed", { method: "oauth" });
+    }
+  } else if (oauth === OAUTH_SIGNED_IN) {
+    const back = oauthReturnUrl(page);
+    window.history.replaceState(window.history.state, "", back.pathname + back.search);
+    if (clerk.user) track("sign_in_completed", { method: "oauth" });
   }
   if (clerk.user) await signedIn();
   else {

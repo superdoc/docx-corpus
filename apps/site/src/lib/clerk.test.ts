@@ -248,8 +248,15 @@ test("finishing OAuth sends a signed-in user back with the request, and reads st
   const callback = new URL("https://docxcorp.us/keys?answers=1&oauth=callback");
   const done = fakeClerk();
   expect(await completeOAuth(done, callback)).toEqual({ kind: "navigating" });
-  expect(done.callbackParams?.signInForceRedirectUrl).toBe("https://docxcorp.us/keys?answers=1");
-  expect(done.callbackParams?.signUpForceRedirectUrl).toBe("https://docxcorp.us/keys?answers=1");
+  expect(done.callbackParams?.signInForceRedirectUrl).toBe(
+    "https://docxcorp.us/keys?answers=1&oauth=signed-in",
+  );
+  expect(done.callbackParams?.signUpForceRedirectUrl).toBe(
+    "https://docxcorp.us/keys?answers=1&oauth=signed-in",
+  );
+  expect(oauthReturnUrl(new URL("https://docxcorp.us/keys?answers=1&oauth=signed-in")).href).toBe(
+    "https://docxcorp.us/keys?answers=1",
+  );
   expect(await completeOAuth(fakeClerk({ stopAt: "firstFactorUrl" }), callback)).toEqual({
     kind: "email",
   });

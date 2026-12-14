@@ -38,11 +38,10 @@ describe.skipIf(!testDatabaseUrl())("createDb", () => {
       expect(Reflect.get(Object(await cutMidTransaction), "code")).toBe(
         "ERR_POSTGRES_CONNECTION_CLOSED",
       );
-      await unlock();
-
       const answers = await Promise.allSettled(
         Array.from({ length: POOL }, () => db.getUrlsForCrawl("C")),
       );
+      await unlock();
       expect(answers.map((answer) => answer.status)).toEqual(
         Array.from({ length: POOL }, () => "fulfilled"),
       );

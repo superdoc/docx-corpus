@@ -79,8 +79,8 @@ describe("corpus sources", () => {
     const lines: string[] = [];
     runSources([], (line) => lines.push(line));
     expect(lines).toHaveLength(8);
-    expect(lines.find((line) => line.startsWith("zenodo"))).toBe(
-      "zenodo       planned  Zenodo (https://zenodo.org)",
+    expect(lines.find((line) => line.startsWith("figshare"))).toBe(
+      "figshare     planned  Figshare (https://figshare.com)",
     );
   });
 
@@ -238,7 +238,7 @@ describe("corpus run", () => {
   });
 
   test("refuses a planned source, and a ready one while there is no capture store", async () => {
-    await expect(runSourceCommand(["zenodo"])).rejects.toThrow("is planned");
+    await expect(runSourceCommand(["figshare"])).rejects.toThrow("is planned");
     await expect(runSourceCommand(["fake"], { find: fakeRegistry().find })).rejects.toThrow(
       "the database has no captures tables yet",
     );

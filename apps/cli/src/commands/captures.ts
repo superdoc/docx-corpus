@@ -45,16 +45,16 @@ without a file, collapsed rows, and whether the scraper's Common Crawl sets
 are the same before and after: processed URLs, with and without
 --retry-failed, permanent failures, each crawl's URLs, and removed URLs and
 files. Before means the legacy rows together with corpus run's Common Crawl
-captures and the removals already recorded, leaving out a legacy row without
-a file whose crawl and URL corpus run recorded without one; after means every
-Common Crawl capture and removal. It also counts the public documents before and after,
-and checks that corpus run's rows, captures, collections and the removals
-already recorded are unchanged. It exits with an error if any differ.
+captures and the removals already recorded, leaving out a legacy row whose
+crawl, URL and document corpus run already recorded; after means every Common
+Crawl capture and removal. It also counts the public documents before and
+after, and checks that corpus run's rows, captures, collections and the
+removals already recorded are unchanged. It exits with an error if any differ.
 
 A dry run, the default, writes into temporary copies of the Common Crawl
 captures and of removals in read-only transactions, so it changes nothing,
-and predicts which public documents the removals and captures would make
-private. It needs one session throughout: use the direct DATABASE_URL, not a
+and predicts which public documents migration 026's triggers would make
+private, batch by batch as --apply writes them. It needs one session throughout: use the direct DATABASE_URL, not a
 connection pooler. Stop scrapes, corpus run, takedowns and classification
 while it runs, and until the scraper writes captures.
 

@@ -19,7 +19,7 @@ capture commoncrawl | C2 | https://u13.example/file.docx | failed | invalid_too_
 capture commoncrawl | C2 | https://u20.example/file.docx | duplicate | - | 0000000000000000000000000000000000000000000000000000000000000004 | - | - | 1 | true | true
 capture commoncrawl | C2 | https://u6.example/file.docx | stored | - | 0000000000000000000000000000000000000000000000000000000000000007 | 0000000000000000000000000000000000000000000000000000000000000007 | - | 1 | true | true
 capture commoncrawl | C2 | https://u8.example/file.docx | duplicate | - | 0000000000000000000000000000000000000000000000000000000000000001 | 0000000000000000000000000000000000000000000000000000000000000001 | - | 1 | true | true
-capture commoncrawl | C2 | https://u9.example/file.docx | duplicate | - | - | - | duplicate content of 0000000000000000000000000000000000000000000000000000000000000063 | 1 | true | true
+capture commoncrawl | C2 | https://u9.example/file.docx | failed | warc_forbidden | - | - | - | 1 | true | true
 capture commoncrawl | C3 | https://u15.example/file.docx | removed | - | 0000000000000000000000000000000000000000000000000000000000000008 | - | - | 1 | true | true
 capture commoncrawl | C3 | https://u7.example/file.docx | removed | - | - | - | same URL as 0000000000000000000000000000000000000000000000000000000000000008 | 1 | true | true
 capture commoncrawl | C4 | https://u60.example/file.docx | stored | - | 0000000000000000000000000000000000000000000000000000000000000035 | 0000000000000000000000000000000000000000000000000000000000000035 | - | 1 | true | true

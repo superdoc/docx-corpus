@@ -2,10 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { postgresCaptureStore } from "@docx-corpus/scraper";
 import { createDb } from "@docx-corpus/shared";
-import { rows, text } from "@docx-corpus/shared/rows";
+import { boolean, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { backfillCaptures, CAPTURE_SETS, LEGACY_CAPTURES } from "./commands/capture-backfill";
+import {
+  backfillCaptures,
+  CAPTURE_SETS,
+  LEGACY,
+  LEGACY_CAPTURES,
+  LEGACY_DOCUMENT_ID,
+} from "./commands/capture-backfill";
+import { mapLegacyRow } from "./commands/capture-mapping";
 import { runCaptures } from "./commands/captures";
 import { runWithPsql } from "./commands/db";
 
@@ -399,6 +406,34 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     }
   });
 
+  test("the parity check keys each legacy row on the document its capture names", async () => {
+    const legacy = rows(
+      "legacy rows",
+      { id: text, status: text, error_message: nullable(text), is_valid_docx: nullable(boolean) },
+      await db.unsafe(`SELECT d.id, d.status, d.error_message, d.is_valid_docx FROM documents d
+                       WHERE ${LEGACY} ORDER BY d.id`),
+    );
+    const own = new Set(
+      legacy.flatMap((row) =>
+        mapLegacyRow(row, () => "missing").capture?.document_id === row.id ? [row.id] : [],
+      ),
+    );
+    const mapped = legacy.map((row) => ({
+      id: row.id,
+      document_id:
+        mapLegacyRow(row, (id) => (own.has(id) ? "stored" : "missing")).capture?.document_id ??
+        null,
+    }));
+    const keyed = rows(
+      "legacy document ids",
+      { id: text, document_id: nullable(text) },
+      await db.unsafe(`SELECT d.id, ${LEGACY_DOCUMENT_ID} AS document_id FROM documents d
+                       WHERE ${LEGACY} ORDER BY d.id`),
+    );
+    expect(keyed).toEqual(mapped);
+    expect(keyed.filter((r) => r.document_id !== null && r.document_id !== r.id)).not.toEqual([]);
+  });
+
   test("corpus run writes rows, captures, removals and collections of its own", async () => {
     const store = postgresCaptureStore(legacyUrl, { max: 1 });
     const client = await createDb(legacyUrl);
@@ -454,6 +489,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       });
       await write("commoncrawl", "C1", md5(u(61)), u(61), { outcome: "failed" });
       await write("commoncrawl", "C1", md5(u(13)), u(13), { outcome: "failed" });
+      await write("commoncrawl", "C2", md5(u(9)), u(9), { outcome: "failed" });
       await store.saveCursor("zenodo", "records", 1, "page-2");
       await store.completeCollection("dataverse", "dv", 1);
       await client.markRemoved([DATAVERSE_REMOVED], "Runner takedown", {
@@ -519,7 +555,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
                WHERE locator IS NULL AND (source <> 'commoncrawl' OR item_key <> md5(source_url))`,
     ).toHaveLength(0);
     expect(output).toContain("  1 crawl and URL pairs stored more than one file");
-    expect(output).toContain("  2 left to corpus run's capture of the same item and document");
+    expect(output).toContain("  3 left to corpus run's capture of the same item and document");
     expect(await runnerState()).toBe(runner);
 
     await deleteBackfilled();
@@ -663,19 +699,22 @@ describe.skipIf(!url)("corpus captures backfill", () => {
 
   test("a dry run fails when a removal already recorded would make a public document private", async () => {
     await db`
-      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
-      VALUES (${h(73)}, ${u(73)}, 'C1', 'uploaded', ${h(73)})
+      INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, error_message)
+      VALUES (${h(73)}, ${u(73)}, 'C1', 'uploaded', ${h(73)}, NULL),
+             ('dup-73', ${u(74)}, 'C2', 'duplicate', NULL, ${`duplicate content of ${h(73)}`})
     `;
     await db`INSERT INTO removals (match, value, reason) VALUES ('url', ${u(73)}, 'Runner takedown')`;
     try {
       output = [];
-      await expect(backfill([])).rejects.toThrow(
+      await expect(backfill(["--batch-size", "1"])).rejects.toThrow(
         "captures do not reproduce documents:\n  public uploaded documents: ",
       );
       expect(output).toContain(`      uploaded ${h(73)}`);
       expect(await db`SELECT FROM captures WHERE document_id = ${h(73)}`).toHaveLength(0);
 
-      await expect(backfill(["--apply"])).rejects.toThrow("public uploaded documents: ");
+      await expect(backfill(["--apply", "--batch-size", "1"])).rejects.toThrow(
+        "public uploaded documents: ",
+      );
       const [flipped] = await db<{ visibility: string }[]>`
         SELECT visibility FROM documents WHERE id = ${h(73)}
       `;
@@ -686,7 +725,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
     } finally {
       await db`DELETE FROM captures WHERE document_id = ${h(73)}`;
       await db`DELETE FROM removals WHERE value = ${u(73)}`;
-      await db`DELETE FROM documents WHERE id = ${h(73)}`;
+      await db`DELETE FROM documents WHERE id IN (${h(73)}, 'dup-73')`;
     }
   });
 

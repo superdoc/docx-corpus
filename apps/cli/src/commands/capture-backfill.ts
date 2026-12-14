@@ -261,6 +261,8 @@ kept AS (
 SELECT (SELECT count(*) FROM written WHERE inserted)::int AS inserted,
        (SELECT count(*) FROM written WHERE NOT inserted)::int AS replaced,
        (SELECT count(*) FROM yielded)::int AS yielded,
+       (SELECT COALESCE(jsonb_agg(DISTINCT document_id), '[]') FROM written
+        WHERE document_id IS NOT NULL)::text AS documents,
        (SELECT COALESCE(jsonb_object_agg(outcome, n), '{}') FROM (
           SELECT outcome, count(*)::int AS n FROM candidates
           WHERE legacy_id NOT IN (SELECT legacy_id FROM kept)
@@ -308,13 +310,29 @@ const LEGACY_SETTLED = `(
   OR (d.status = 'failed' AND d.error_message IN (${quoted(QUARANTINE_LIST)}))
 )`;
 
+const hasOwnFile = (row: string) => `(${row}.id ~ '^[0-9a-f]{64}$' AND (
+  ${row}.status IN ('uploaded', 'removed', 'quarantined', 'retired')
+  OR (${row}.status = 'duplicate' AND ${row}.error_message IS DISTINCT FROM '${CROSS_CRAWL}')
+  OR (${row}.status = 'failed' AND ${row}.error_message IN (${quoted(QUARANTINE_LIST)}))
+))`;
+
+export const LEGACY_DOCUMENT_ID = `CASE
+  WHEN ${SHA256_ID} THEN CASE WHEN ${hasOwnFile("d")} THEN d.id END
+  WHEN d.status IN ('removed', 'duplicate') THEN (
+    SELECT n.id FROM documents n
+    WHERE n.id = substring(d.error_message from '^duplicate content of (.+)$')
+      AND n.id <> d.id AND ${hasOwnFile("n")}
+  )
+END`;
+
 export const LEGACY_CAPTURES = `
 SELECT d.crawl_id AS collection, d.source_url,
        CASE WHEN ${LEGACY_SETTLED} THEN 'stored'
             WHEN d.status = 'failed' AND d.id LIKE 'failed-infra-%' THEN 'interrupted'
             WHEN d.status = 'failed' THEN 'failed'
             ELSE 'skipped' END AS outcome,
-       d.is_valid_docx IS NOT FALSE AS retryable
+       d.is_valid_docx IS NOT FALSE AS retryable,
+       ${LEGACY_DOCUMENT_ID} AS document_id
 FROM documents d WHERE ${LEGACY}`;
 
 const commonCrawlCaptures = (captures: string, runnerOnly: boolean) => `
@@ -441,7 +459,16 @@ const sharedKeys = ({ captures }: Tables) =>
 
 const MADE_PRIVATE = { uploaded: integer, other: integer, sample: text };
 
-const madePrivate = ({ captures, removals }: Tables, removalsBefore: string) => {
+const PRIVATE = "pg_temp.backfill_private";
+
+const madePrivate = ({ captures, removals }: Tables, documents: string) => {
+  const every = `(
+    SELECT document_id, source, item_key, source_url, url_hash, outcome, publishable
+    FROM ${captures} WHERE ${COMMON_CRAWL}
+    UNION ALL
+    SELECT document_id, source, item_key, source_url, url_hash, outcome, publishable
+    FROM captures WHERE source <> 'commoncrawl'
+  )`;
   const covered = (c: string) => `EXISTS (
     SELECT FROM ${removals} r
     WHERE (r.match = 'url' AND r.url_hash = ${c}.url_hash AND r.value = ${c}.source_url)
@@ -452,57 +479,52 @@ const madePrivate = ({ captures, removals }: Tables, removalsBefore: string) => 
     WHERE r.match = 'content' AND r.source IS NULL AND r.value IN (d.id, d.served_sha256)
   )`;
   return `
-WITH every_capture AS NOT MATERIALIZED (
-  SELECT document_id, source, item_key, source_url, url_hash, outcome, publishable
-  FROM ${captures} WHERE ${COMMON_CRAWL}
-  UNION ALL
-  SELECT document_id, source, item_key, source_url, url_hash, outcome, publishable
-  FROM captures WHERE source <> 'commoncrawl'
-),
-added AS MATERIALIZED (SELECT * FROM ${removals} WHERE id > ${removalsBefore}),
-touched AS (
-  SELECT document_id AS id FROM ${captures}
-  WHERE ${COMMON_CRAWL} AND locator IS NULL AND document_id IS NOT NULL
-  UNION
-  SELECT d.id FROM added r JOIN documents d ON d.id = r.value WHERE r.match = 'content'
-  UNION
-  SELECT d.id FROM added r JOIN documents d ON d.served_sha256 = r.value
-  WHERE r.match = 'content'
-  UNION
-  SELECT c.document_id FROM added r
-  JOIN every_capture c ON c.url_hash = r.url_hash AND c.source_url = r.value
-  WHERE r.match = 'url' AND c.document_id IS NOT NULL
-  UNION
-  SELECT c.document_id FROM added r
-  JOIN every_capture c ON c.source = r.source AND c.item_key = r.value
-  WHERE r.match = 'item' AND c.document_id IS NOT NULL
-),
-found AS MATERIALIZED (
-  SELECT d.id, d.status FROM documents d JOIN touched t ON t.id = d.id
-  WHERE d.visibility = 'public'
-    AND NOT (
-      d.status = 'uploaded' AND NOT ${contentRemoved}
-      AND EXISTS (
-        SELECT FROM every_capture c
-        WHERE c.document_id = d.id AND c.publishable AND c.outcome IN ('stored', 'duplicate')
-          AND NOT ${covered("c")}
-      )
+INSERT INTO ${PRIVATE} (id, status)
+SELECT d.id, d.status FROM documents d
+WHERE d.id IN (${documents})
+  AND d.visibility = 'public'
+  AND NOT EXISTS (SELECT FROM ${PRIVATE} p WHERE p.id = d.id)
+  AND NOT (
+    d.status = 'uploaded' AND NOT ${contentRemoved}
+    AND EXISTS (
+      SELECT FROM ${every} c
+      WHERE c.document_id = d.id AND c.publishable AND c.outcome IN ('stored', 'duplicate')
+        AND NOT ${covered("c")}
     )
-    AND (
-      ${contentRemoved}
-      OR (
-        EXISTS (SELECT FROM every_capture s WHERE s.document_id = d.id AND s.outcome = 'stored')
-        AND EXISTS (SELECT FROM every_capture c WHERE c.document_id = d.id AND ${covered("c")})
-      )
+  )
+  AND (
+    ${contentRemoved}
+    OR (
+      EXISTS (SELECT FROM ${every} s WHERE s.document_id = d.id AND s.outcome = 'stored')
+      AND EXISTS (SELECT FROM ${every} c WHERE c.document_id = d.id AND ${covered("c")})
     )
-)
-SELECT (SELECT count(*) FROM found WHERE status = 'uploaded')::int AS uploaded,
-       (SELECT count(*) FROM found WHERE status <> 'uploaded')::int AS other,
-       COALESCE((SELECT string_agg(status || ' ' || id, E'\\n' ORDER BY status DESC, id) FROM (
-         SELECT status, id FROM found ORDER BY status DESC, id LIMIT ${SAMPLE}
-       ) s), '') AS sample
+  )
 `;
 };
+
+const WRITTEN_DOCUMENTS = "SELECT jsonb_array_elements_text($1::text::jsonb)";
+
+const coveredByNewRemovals = ({ captures, removals }: Tables, removalsBefore: string) => `
+  SELECT d.id FROM ${removals} r JOIN documents d ON r.value IN (d.id, d.served_sha256)
+  WHERE r.id > ${removalsBefore} AND r.match = 'content'
+  UNION
+  SELECT c.document_id FROM ${removals} r
+  JOIN (SELECT document_id, source, item_key, source_url, url_hash FROM ${captures}
+        WHERE ${COMMON_CRAWL}
+        UNION ALL
+        SELECT document_id, source, item_key, source_url, url_hash FROM captures
+        WHERE source <> 'commoncrawl') c
+    ON (r.match = 'url' AND c.url_hash = r.url_hash AND c.source_url = r.value)
+    OR (r.match = 'item' AND c.source = r.source AND c.item_key = r.value)
+  WHERE r.id > ${removalsBefore} AND c.document_id IS NOT NULL`;
+
+const MADE_PRIVATE_SUMMARY = `
+SELECT (SELECT count(*) FROM ${PRIVATE} WHERE status = 'uploaded')::int AS uploaded,
+       (SELECT count(*) FROM ${PRIVATE} WHERE status <> 'uploaded')::int AS other,
+       COALESCE((SELECT string_agg(status || ' ' || id, E'\\n' ORDER BY status DESC, id) FROM (
+         SELECT status, id FROM ${PRIVATE} ORDER BY status DESC, id LIMIT ${SAMPLE}
+       ) s), '') AS sample
+`;
 
 const lines = (joined: string) => (joined === "" ? [] : joined.split("\n"));
 
@@ -593,7 +615,7 @@ async function writeBatch(
     if (!apply) await tx`SET TRANSACTION READ ONLY`;
     const [written] = rows(
       "write captures",
-      { inserted: integer, replaced: integer, yielded: integer, merged: anything },
+      { inserted: integer, replaced: integer, yielded: integer, documents: text, merged: anything },
       await tx.unsafe(writeCaptures(tables), [JSON.stringify(planned)]),
     );
     if (!written) throw new Error("Writing captures returned no row");
@@ -601,7 +623,10 @@ async function writeBatch(
     result.replaced += written.replaced;
     result.yielded += written.yielded;
     for (const [outcome, n] of countsOf(written.merged)) bump(result.merged, outcome, n);
-    if (!apply) return;
+    if (!apply) {
+      await tx.unsafe(madePrivate(tables, WRITTEN_DOCUMENTS), [written.documents]);
+      return;
+    }
     if (quarantine.length > 0) {
       await tx.unsafe(WRITE_QUARANTINE_REASONS, [JSON.stringify(quarantine)]);
     }
@@ -614,11 +639,12 @@ async function compareSets(
   tables: Tables,
   removalsBefore: string,
 ): Promise<SetComparison[]> {
-  const before = `SELECT l.* FROM (${LEGACY_CAPTURES}) l
-    WHERE l.outcome = 'stored' OR NOT EXISTS (
+  const before = `SELECT l.collection, l.source_url, l.outcome, l.retryable
+    FROM (${LEGACY_CAPTURES}) l
+    WHERE NOT EXISTS (
       SELECT FROM ${REAL.captures} r
       WHERE r.${COMMON_CRAWL} AND r.collection = l.collection AND r.item_key = md5(l.source_url)
-        AND r.document_id IS NULL AND r.locator IS NOT NULL
+        AND r.document_id IS NOT DISTINCT FROM l.document_id AND r.locator IS NOT NULL
     )
     UNION ALL${commonCrawlCaptures(REAL.captures, true)}`;
   const after = commonCrawlCaptures(tables.captures, false);
@@ -702,6 +728,9 @@ function emptyResult(): BackfillResult {
 }
 
 async function shadowTables(sql: SQL) {
+  await sql.unsafe(
+    `CREATE TEMP TABLE ${PRIVATE.replace("pg_temp.", "")} (id TEXT PRIMARY KEY, status TEXT NOT NULL)`,
+  );
   for (const [shadow, real, columns, where] of [
     [SHADOW.captures, REAL.captures, CAPTURE_COLUMNS, `WHERE ${COMMON_CRAWL}`],
     [SHADOW.removals, REAL.removals, REMOVAL_COLUMNS, ""],
@@ -796,6 +825,9 @@ export async function backfillCaptures(
       throw new Error("Writing removals did not report a row count");
     }
     result.removals = written.count;
+    if (!apply) {
+      await tx.unsafe(madePrivate(tables, coveredByNewRemovals(tables, removalsBefore)));
+    }
   });
   if (!apply) await sql.unsafe(`ANALYZE ${SHADOW.captures}, ${SHADOW.removals}`);
   return sql.begin(async (tx) => {
@@ -809,7 +841,7 @@ export async function backfillCaptures(
       const [predicted] = rows(
         "documents made private",
         MADE_PRIVATE,
-        await tx.unsafe(madePrivate(tables, removalsBefore)),
+        await tx.unsafe(MADE_PRIVATE_SUMMARY),
       );
       if (!predicted) throw new Error("Predicting the documents made private returned no row");
       result.madePrivate = { ...predicted, sample: lines(predicted.sample) };

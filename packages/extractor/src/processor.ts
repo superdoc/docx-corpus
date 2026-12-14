@@ -15,7 +15,12 @@ import {
 } from "@docx-corpus/shared";
 import { UNKNOWN_LANGUAGE } from "@docx-corpus/shared/language";
 import { SQL } from "bun";
-import { documentKey, extractedJsonKey, extractedTextKey } from "@docx-corpus/shared/storage/keys";
+import {
+  type DocumentKeys,
+  documentKeys,
+  extractedJsonKey,
+  extractedTextKey,
+} from "@docx-corpus/shared/storage/keys";
 import {
   DOCUMENT_TIME_LIMIT_SECONDS,
   type ExtractionWorker,
@@ -269,6 +274,19 @@ class AttemptAbandoned extends Error {
 
 class PublicationFailed extends Error {}
 
+async function readStored(
+  storage: Storage,
+  id: string,
+): Promise<{ keys: DocumentKeys; content: Uint8Array }> {
+  const published = documentKeys(id, "public");
+  const content = await storage.read(published.document);
+  if (content) return { keys: published, content };
+  const kept = documentKeys(id, "private");
+  const keptContent = await storage.read(kept.document);
+  if (keptContent) return { keys: kept, content: keptContent };
+  throw new Error(`File not found: ${published.document}`);
+}
+
 interface Publication {
   started: boolean;
   unconfirmed: boolean;
@@ -489,12 +507,7 @@ async function processBatch(
     const guard = () => {
       if (signal.aborted) throw new AttemptAbandoned();
     };
-    const sourceKey = documentKey(doc.id);
-
-    const content = await storage.read(sourceKey);
-    if (!content) {
-      throw new Error(`File not found: ${sourceKey}`);
-    }
+    const { keys, content } = await readStored(storage, doc.id);
 
     const tempFile = join(tempDir, `${doc.id}.docx`);
     try {
@@ -524,8 +537,8 @@ async function processBatch(
         facets: facetColumns(result),
         doc_props: result.docProps,
       };
-      const textKey = extractedTextKey(doc.id);
-      const jsonKey = extractedJsonKey(doc.id);
+      const textKey = keys.text;
+      const jsonKey = keys.json;
       const unpublish = async () => {
         const deleted = await Promise.allSettled([
           storage.delete(textKey),
@@ -535,6 +548,13 @@ async function processBatch(
           if (outcome.status === "rejected") throw outcome.reason;
         }
       };
+      const published = documentKeys(doc.id, "public");
+      const followPublication = async () => {
+        if (keys.document === published.document) return;
+        if (!(await storage.exists(published.document))) return;
+        await storage.write(published.text, result.text);
+        await storage.write(published.json, JSON.stringify(result.extraction));
+      };
       const publish = async (): Promise<boolean> => {
         publication.started = true;
         try {
@@ -542,10 +562,16 @@ async function processBatch(
           guard();
           await storage.write(jsonKey, JSON.stringify(result.extraction));
           guard();
-          if (await db.recordExtraction(extraction)) return true;
+          if (await db.recordExtraction(extraction)) {
+            await followPublication();
+            return true;
+          }
         } catch (err) {
           const state = await check(extraction, signal, clock);
-          if (state === "recorded") return true;
+          if (state === "recorded") {
+            await followPublication();
+            return true;
+          }
           if (state === "gone") await unpublish();
           if (state === undefined) {
             publication.unconfirmed = true;

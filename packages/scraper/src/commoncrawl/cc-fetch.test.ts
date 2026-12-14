@@ -996,6 +996,8 @@ describe("scrape --fetch lambda --retry-failed", () => {
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>
@@ -1069,6 +1071,8 @@ describe("scrape --fetch lambda result", () => {
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>
@@ -1123,6 +1127,8 @@ describe("scrape --fetch lambda result", () => {
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>
@@ -1194,6 +1200,8 @@ describe("scrape --fetch lambda with credentials AWS or R2 refuses", () => {
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>
@@ -1407,6 +1415,8 @@ describe("scrape --fetch lambda stopped mid-batch", () => {
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>
@@ -1505,6 +1515,8 @@ describe("scrape --fetch lambda with a failed invocation", () => {
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>
@@ -1613,6 +1625,8 @@ describe.skipIf(!testDatabaseUrl())("scrape --fetch lambda failures in the datab
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>

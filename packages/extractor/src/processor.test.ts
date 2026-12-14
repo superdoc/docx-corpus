@@ -83,14 +83,22 @@ function corpus(docs: Record<string, string>, errors: Record<string, string> = {
     write: async (key, content) => {
       files.set(key, content);
     },
+    exists: async (key) => files.has(key),
     writeIfNotExists: async () => true,
+    copy: async () => false,
     delete: async (key) => {
       files.delete(key);
     },
   };
   const outputs = (id: string) =>
     [`extracted/${id}.txt`, `extracted/${id}.json`].filter((key) => files.has(key));
-  return { db, storage, rows, outputs, extractions, failures };
+  const keep = (id: string) => {
+    const content = files.get(`documents/${id}.docx`);
+    if (content === undefined) throw new Error(`no document ${id}`);
+    files.set(`private/documents/${id}.docx`, content);
+    files.delete(`documents/${id}.docx`);
+  };
+  return { db, storage, rows, files, keep, outputs, extractions, failures };
 }
 
 function run(
@@ -148,6 +156,64 @@ afterEach(async () => {
 });
 
 describe("extraction", () => {
+  test("a privately kept document's text and JSON go to private/extracted/, never extracted/", async () => {
+    const kept = "b".repeat(64);
+    const published = "c".repeat(64);
+    const c = corpus({ [kept]: "tracked", [published]: "tracked" });
+    c.keep(kept);
+    c.files.set(`private/documents/${published}.docx`, "tracked");
+
+    await run(c, { startWorker: fakePython });
+
+    expect(c.extractions.map((e) => e.document_id).sort()).toEqual([kept, published]);
+    expect([...c.files.keys()].sort()).toEqual([
+      `documents/${published}.docx`,
+      `extracted/${published}.json`,
+      `extracted/${published}.txt`,
+      `private/documents/${kept}.docx`,
+      `private/documents/${published}.docx`,
+      `private/extracted/${kept}.json`,
+      `private/extracted/${kept}.txt`,
+    ]);
+  });
+
+  test("a kept document published while it is extracted gets its text and JSON under extracted/ too", async () => {
+    const id = "e".repeat(64);
+    const c = corpus({ [id]: "tracked" });
+    c.keep(id);
+    const read = c.storage.read;
+    c.storage.read = async (key) => {
+      const content = await read(key);
+      if (key === `private/documents/${id}.docx` && content) {
+        c.files.set(`documents/${id}.docx`, content);
+      }
+      return content;
+    };
+
+    await run(c, { startWorker: fakePython });
+
+    expect([...c.files.keys()].sort()).toEqual([
+      `documents/${id}.docx`,
+      `extracted/${id}.json`,
+      `extracted/${id}.txt`,
+      `private/documents/${id}.docx`,
+      `private/extracted/${id}.json`,
+      `private/extracted/${id}.txt`,
+    ]);
+    expect(c.files.get(`extracted/${id}.txt`)).toEqual(c.files.get(`private/extracted/${id}.txt`));
+  });
+
+  test("a document missing from both prefixes fails with its public key", async () => {
+    const id = "d".repeat(64);
+    const c = corpus({ [id]: "tracked" });
+    c.files.delete(`documents/${id}.docx`);
+
+    await run(c, { startWorker: fakePython }).catch(() => {});
+
+    expect(c.failures.map((f) => f.error)).toEqual([`File not found: documents/${id}.docx`]);
+    expect([...c.files.keys()]).toEqual([]);
+  });
+
   test("the text and JSON are written, then the extraction with its facets is recorded", async () => {
     const c = corpus({ a: "tracked" });
 

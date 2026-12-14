@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { memoryCaptureStore } from "../capture-store";
 import { contextFor } from "../context";
@@ -14,6 +15,7 @@ import {
   missingItemBody,
 } from "./fake-cellar";
 import { type CellarOptions, cellarAdapter, HOST } from "./index";
+import { recordingStorage } from "../../test-storage";
 
 const NOW = new Date("2023-07-15T12:00:00Z");
 const CES = "bb26d801-2972-4ae6-b504-159451553692.0012.07/DOC_1";
@@ -48,12 +50,7 @@ function setup(server: Partial<FakeCellarOptions> = {}, options: CellarOptions =
   const ctx = contextFor(adapter, {
     http: fake.http,
     env: {},
-    storage: {
-      writeIfNotExists: async (key) => {
-        written.push(key);
-        return true;
-      },
-    },
+    storage: recordingStorage(written),
     pacer: {
       now: () => clock,
       sleep: async (ms) => {
@@ -325,7 +322,7 @@ describe("fetching a Cellar item", () => {
     const ctx = contextFor(run.adapter, {
       http: run.fake.http,
       env: {},
-      storage: { writeIfNotExists: async () => true },
+      storage: createMemoryStorage(),
       signal: controller.signal,
     });
     const outcome = await run.adapter.open(ctx).fetch(candidate(ENG), controller.signal);

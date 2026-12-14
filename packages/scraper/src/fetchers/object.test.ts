@@ -5,6 +5,7 @@ import { DEFAULT_LIMITS, type DownloadLimits, type Http } from "../sources/types
 import { buildZip, CONTENT_TYPES, docxBytes, docxEntries } from "../test-zip";
 import { COMMON_CRAWL_TRUNCATION_BYTES } from "../validation";
 import { fetchDocxObject, fetchObject } from "./object";
+import { recordingStorage } from "../test-storage";
 
 const URL_A = "https://files.example/a.docx";
 
@@ -25,12 +26,7 @@ function context(http: Http, limits: Partial<DownloadLimits> = {}) {
   const ctx = createSourceContext({
     http,
     env: {},
-    storage: {
-      writeIfNotExists: async (key) => {
-        written.push(key);
-        return true;
-      },
-    },
+    storage: recordingStorage(written),
     limits: {
       maxDownloadBytes: 1_000_000,
       maxInflatedBytes: 1_000_000,
@@ -211,8 +207,8 @@ describe("fetching a docx object", () => {
         sha1: createHash("sha1").update(body).digest("hex"),
       },
     });
-    expect(await outcome.save()).toBe(true);
-    expect(written).toEqual([`documents/${sha256}.docx`]);
+    expect(await outcome.save(`private/documents/${sha256}.docx`)).toBe(true);
+    expect(written).toEqual([`private/documents/${sha256}.docx`]);
   });
 
   test("fails a download whose size or checksum differs from the published one", async () => {

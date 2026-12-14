@@ -36,18 +36,25 @@ describe.skipIf(!url)("a private document", () => {
     await sql.close();
   });
 
-  test("is never queued for extraction, whose outputs are public", async () => {
+  test("is queued for extraction, whose outputs it keeps under private/", async () => {
     const target = { extractor: "docxir/9.9.9" };
     expect(await db.getExtractionTargets(target, "", 10)).toEqual([
       { id: PUBLIC },
+      { id: PRIVATE },
       { id: PUBLIC_TEXT },
+      { id: PRIVATE_TEXT },
+      { id: PRIVATE_RAW },
     ]);
-    expect(await db.countExtractionTargets(target)).toBe(2);
-    expect(await db.getUnextractedDocuments()).toEqual([{ id: PUBLIC }]);
-    expect(await db.getExtractionStats()).toEqual({ extracted: 1, pending: 1, errors: 0 });
+    expect(await db.countExtractionTargets(target)).toBe(5);
+    expect((await db.getUnextractedDocuments()).map((d) => d.id).sort()).toEqual([
+      PUBLIC,
+      PRIVATE,
+      PRIVATE_RAW,
+    ]);
+    expect(await db.getExtractionStats()).toEqual({ extracted: 2, pending: 3, errors: 0 });
   });
 
-  test("is never retried for extraction, nor reextracted by a newer extractor", async () => {
+  test("is retried for extraction, and reextracted by a newer extractor", async () => {
     const error = "timed out";
     await sql`
       INSERT INTO extractions (document_id, extractor, status, error) VALUES
@@ -57,15 +64,18 @@ describe.skipIf(!url)("a private document", () => {
     await sql`UPDATE documents SET extraction_error = ${error} WHERE id IN (${PUBLIC}, ${PRIVATE})`;
     try {
       const retry = { extractor: "docxir/9.9.9", errors: [error] };
-      expect(await db.getExtractionTargets(retry, "", 10)).toEqual([{ id: PUBLIC_TEXT }]);
-      expect(await db.countExtractionTargets(retry)).toBe(1);
-      expect(await db.getDocumentsWithExtractionErrors([error])).toEqual([{ id: PUBLIC }]);
-      const newer = { extractor: "docxir/10.0.0" };
-      expect(await db.getExtractionTargets(newer, "", 10)).toEqual([
-        { id: PUBLIC },
+      expect(await db.getExtractionTargets(retry, "", 10)).toEqual([
         { id: PUBLIC_TEXT },
+        { id: PRIVATE_TEXT },
       ]);
-      expect(await db.countExtractionTargets(newer)).toBe(2);
+      expect(await db.countExtractionTargets(retry)).toBe(2);
+      expect((await db.getDocumentsWithExtractionErrors([error])).map((d) => d.id).sort()).toEqual([
+        PUBLIC,
+        PRIVATE,
+      ]);
+      const newer = { extractor: "docxir/10.0.0" };
+      expect(await db.getExtractionTargets(newer, "", 10)).toHaveLength(5);
+      expect(await db.countExtractionTargets(newer)).toBe(5);
     } finally {
       await sql`DELETE FROM extractions`;
       await sql`UPDATE documents SET extraction_error = NULL`;

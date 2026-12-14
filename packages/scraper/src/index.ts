@@ -45,6 +45,7 @@ export {
   CAPTURE_OUTCOMES,
   type CaptureOutcome,
   type CaptureStore,
+  type DocumentPromotions,
   memoryCaptureStore,
 } from "./sources/capture-store";
 export { createSourceContext, contextFor } from "./sources/context";
@@ -62,4 +63,5 @@ export {
   type SourceAdapter,
   SourceHalt,
   type SourceId,
+  type SourceStorage,
 } from "./sources/types";

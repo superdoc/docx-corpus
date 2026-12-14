@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { docxBytes } from "../test-zip";
 import { createSourceContext } from "./context";
@@ -5,7 +6,7 @@ import { checkSourceContract, describeSourceContract } from "./contract";
 import { type FakeItem, type FakeLocator, fakeSource } from "./fake-source";
 import { type Candidate, defineSource } from "./types";
 
-const storage = { writeIfNotExists: async () => true };
+const storage = createMemoryStorage();
 const context = () => createSourceContext({ storage, env: {} });
 const NOT_A_DOCX = new TextEncoder().encode("not a docx ".repeat(20));
 

@@ -126,7 +126,7 @@ export interface CaptureStore {
 }
 
 export interface DocumentPromotions {
-  pendingPromotions(limit: number): Promise<string[]>;
+  pendingPromotions(limit: number, after?: string): Promise<string[]>;
   promoteDocument(id: string): Promise<PromotionResult>;
 }
 
@@ -247,9 +247,9 @@ export function memoryCaptureStore(): MemoryCaptureStore {
       visibility.set(document.id, "private");
       return true;
     },
-    async pendingPromotions(limit) {
+    async pendingPromotions(limit, after = "") {
       return [...visibility]
-        .filter(([id, seen]) => seen === "private" && publishable(id))
+        .filter(([id, seen]) => id > after && seen === "private" && publishable(id))
         .map(([id]) => id)
         .sort()
         .slice(0, limit);

@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { expect, test } from "bun:test";
 import {
   FAILURE_REASONS,
@@ -166,7 +167,7 @@ const runnerContext = (limits: Partial<DownloadLimits>, body = new Uint8Array())
   createSourceContext({
     http: async () => new Response(body),
     env: {},
-    storage: { writeIfNotExists: async () => true },
+    storage: createMemoryStorage(),
     limits,
   });
 

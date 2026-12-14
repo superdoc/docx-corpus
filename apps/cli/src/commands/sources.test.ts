@@ -6,7 +6,7 @@ import {
   type SourceAdapter,
   SourceHalt,
 } from "@docx-corpus/scraper";
-import { ConfigError } from "@docx-corpus/shared";
+import { ConfigError, createMemoryStorage } from "@docx-corpus/shared";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import { openPostgresStore, runEnumerate, runSourceCommand, runSources } from "./sources";
@@ -70,7 +70,7 @@ function fakeRegistry({
             kind: "docx",
             sha256,
             sizeBytes: 10,
-            save: () => ctx.storage.writeIfNotExists(sha256, new Uint8Array(10)),
+            save: (key) => ctx.storage.writeIfNotExists(key, new Uint8Array(10)),
             discard: async () => {},
           };
         },
@@ -188,12 +188,16 @@ describe("corpus run", () => {
         return { store: memoryCaptureStore(), close: async () => void opened.push("close") };
       },
       r2: () => R2,
-      storage: () => ({
-        writeIfNotExists: async (key) => {
-          stored.push(key);
-          return true;
-        },
-      }),
+      storage: () => {
+        const files = createMemoryStorage();
+        return {
+          ...files,
+          writeIfNotExists: async (key, content) => {
+            stored.push(key);
+            return files.writeIfNotExists(key, content);
+          },
+        };
+      },
       onStopSignal: (stop) => {
         signals.subscribed++;
         signals.stop = stop;
@@ -249,14 +253,11 @@ describe("corpus run", () => {
     expect(opened).toEqual(["open", "close"]);
   });
 
-  test("stops before fetching a candidate its source may not publish, recording the rest of the page", async () => {
-    const registry = fakeRegistry({
-      publishable: (candidate) => candidate.itemKey !== "a-1",
-    });
-    const { result, stored, opened } = run(["fake", "--collection", "a"], registry);
-    await expect(result).rejects.toThrow("a-1 in a may not be published");
-    expect(stored).toEqual([`a-0`.padEnd(64, "0").replace(/[^0-9a-f]/g, "0")]);
-    expect(opened).toEqual(["open", "close"]);
+  test("keeps a file its source may not publish under private/, not documents/", async () => {
+    const registry = fakeRegistry({ publishable: () => false });
+    const { result, stored } = run(["fake", "--collection", "a"], registry);
+    await result;
+    expect(stored).toEqual([`private/documents/a${"0".repeat(63)}.docx`]);
   });
 
   test("refuses a planned source, and opens no capture store without R2 credentials", async () => {

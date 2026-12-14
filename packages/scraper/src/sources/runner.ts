@@ -1,11 +1,13 @@
 import { isTransientDbError } from "@docx-corpus/shared";
-import { createDbGuard, guardCaptureStore } from "../db-retry";
+import { documentKeys } from "@docx-corpus/shared/storage/keys";
+import { createDbGuard, guardCaptureStore, guardPromotions } from "../db-retry";
 import { originalFilename } from "../filename";
 import type { RetryGuard } from "../retry";
 import { createStoreGuard, isTransientStoreError } from "../store-retry";
 import {
   type CaptureStore,
   type CaptureWrite,
+  type DocumentPromotions,
   isSettled,
   type PriorCapture,
 } from "./capture-store";
@@ -16,10 +18,11 @@ import type {
   ReadySource,
   SourceAdapter,
   SourceContext,
+  SourceStorage,
 } from "./types";
 
 export interface RunOptions {
-  store: CaptureStore;
+  store: CaptureStore & DocumentPromotions;
   context: SourceContext;
   collections?: readonly string[];
   retryFailed?: boolean;
@@ -64,6 +67,51 @@ interface Pooled<R> {
   errors: unknown[];
 }
 
+const PROMOTION_PAGE = 100;
+
+async function copyToPublic(storage: SourceStorage, id: string): Promise<boolean> {
+  const kept = documentKeys(id, "private");
+  const published = documentKeys(id, "public");
+  if (
+    !(await storage.copy(kept.document, published.document)) &&
+    !(await storage.exists(published.document))
+  ) {
+    return false;
+  }
+  if (await storage.exists(published.json)) return true;
+  await storage.copy(kept.text, published.text);
+  await storage.copy(kept.json, published.json);
+  return true;
+}
+
+interface Promoter {
+  storage: SourceStorage;
+  promotions: DocumentPromotions;
+  storeGuard: RetryGuard;
+  signal: AbortSignal;
+}
+
+async function promoteKeptCopies({ storage, promotions, storeGuard, signal }: Promoter) {
+  let after = "";
+  for (;;) {
+    const pending = await promotions.pendingPromotions(PROMOTION_PAGE, after);
+    for (const id of pending) {
+      if (signal.aborted) return;
+      if (!(await storeGuard.run(() => copyToPublic(storage, id)))) continue;
+      const result = await promotions.promoteDocument(id);
+      if (result === "unpublishable" || result === "gone") {
+        const { document, text, json } = documentKeys(id, "public");
+        await storeGuard.run(async () => {
+          for (const key of [document, text, json]) await storage.delete(key);
+        });
+      }
+    }
+    const last = pending.at(-1);
+    if (last === undefined || pending.length < PROMOTION_PAGE) return;
+    after = last;
+  }
+}
+
 async function pooled<T, R>(
   items: readonly T[],
   size: number,
@@ -91,7 +139,17 @@ async function pooled<T, R>(
 async function collectionRun<L extends Locator>(
   adapter: SourceAdapter<L>,
   collection: string,
-  { store, context: ctx, retryFailed = false, storeGuard }: RunOptions & { storeGuard: RetryGuard },
+  {
+    store,
+    context: ctx,
+    retryFailed = false,
+    storeGuard,
+    promote,
+  }: Omit<RunOptions, "store"> & {
+    store: CaptureStore;
+    storeGuard: RetryGuard;
+    promote: () => Promise<void>;
+  },
 ): Promise<CollectionRun> {
   const tally = emptyTally();
   const version = adapter.enumeratorVersion;
@@ -119,6 +177,7 @@ async function collectionRun<L extends Locator>(
   });
 
   const fetcher = adapter.open(ctx);
+  let publishedDuplicate = false;
 
   const settle = async (candidate: Candidate<L>, outcome: FetchOutcome): Promise<CaptureWrite> => {
     const row = base(candidate);
@@ -163,11 +222,13 @@ async function collectionRun<L extends Locator>(
       return { ...found, outcome: "removed", detail: removal.reason };
     }
     if (existing) {
+      if (row.publishable) publishedDuplicate = true;
       await outcome.discard();
       return { ...found, outcome: "duplicate", documentId: existing.id };
     }
+    const key = documentKeys(sha256, row.publishable ? "public" : "private").document;
     try {
-      await storeGuard.run(() => outcome.save());
+      await storeGuard.run(() => outcome.save(key));
     } catch (err) {
       if (!isTransientStoreError(err)) throw err;
       await outcome.discard().catch(() => {});
@@ -194,7 +255,10 @@ async function collectionRun<L extends Locator>(
     } catch (err) {
       return unrecorded(err);
     }
-    if (!inserted) return { ...found, outcome: "duplicate", documentId: sha256 };
+    if (!inserted) {
+      if (row.publishable) publishedDuplicate = true;
+      return { ...found, outcome: "duplicate", documentId: sha256 };
+    }
     return {
       ...found,
       outcome: "stored",
@@ -258,6 +322,10 @@ async function collectionRun<L extends Locator>(
       );
       writes.push(...results);
       await store.recordCaptures(writes);
+      if (publishedDuplicate) {
+        publishedDuplicate = false;
+        await promote();
+      }
       if (errors.length > 0) throw errors[0];
       writes.forEach(count);
       const aborted = ctx.signal.aborted;
@@ -283,13 +351,27 @@ async function collectionRun<L extends Locator>(
 
 export function runSource(entry: ReadySource, options: RunOptions): Promise<CollectionRun[]> {
   const storeGuard = options.storeGuard ?? createStoreGuard({});
-  const store = guardCaptureStore(options.store, options.dbGuard ?? createDbGuard({}));
+  const dbGuard = options.dbGuard ?? createDbGuard({});
+  const store = guardCaptureStore(options.store, dbGuard);
+  const promote = () =>
+    promoteKeptCopies({
+      storage: options.context.storage,
+      promotions: guardPromotions(options.store, dbGuard),
+      storeGuard,
+      signal: options.context.signal,
+    });
   return entry.use(async (adapter) => {
+    await promote();
     const runs: CollectionRun[] = [];
     const collections = options.collections ?? (await adapter.collections(options.context));
     for (const collection of collections) {
       if (options.context.signal.aborted) break;
-      const run = await collectionRun(adapter, collection, { ...options, store, storeGuard });
+      const run = await collectionRun(adapter, collection, {
+        ...options,
+        store,
+        storeGuard,
+        promote,
+      });
       options.onCollection?.(collection, run.status);
       runs.push(run);
     }

@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { type ContextOptions, createSourceContext } from "../sources/context";
 import { type Http, SourceHalt } from "../sources/types";
@@ -22,7 +23,7 @@ function context(
     ctx: createSourceContext({
       http,
       env: {},
-      storage: { writeIfNotExists: async () => true },
+      storage: createMemoryStorage(),
       ...options,
     }),
     seen,

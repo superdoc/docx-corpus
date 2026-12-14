@@ -1,3 +1,4 @@
+import { createMemoryStorage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -119,7 +120,7 @@ async function setup({
   const ctx = contextFor(adapter, {
     http: fake.http,
     env: {},
-    storage: { writeIfNotExists: async () => true },
+    storage: createMemoryStorage(),
     ...(limits === undefined ? {} : { limits }),
     pacer: {
       now: () => clock,
@@ -276,7 +277,7 @@ describe("the PMC source", () => {
     const store = memoryCaptureStore();
     const removals = new Map([["PMC103.1", DATE]]);
     await runSource(defineSource(run.adapter), {
-      store: withRemovals(store, removals),
+      store: { ...store, ...withRemovals(store, removals) },
       context: run.ctx,
     });
     const removed = [...store.captures.values()].find((c) => c.itemKey === "PMC103.1/cc0.docx");
@@ -359,7 +360,7 @@ describe("the PMC source", () => {
     const ctx = contextFor(plain, {
       http: fake.http,
       env: {},
-      storage: { writeIfNotExists: async () => true },
+      storage: createMemoryStorage(),
       pacer: { now: () => NOW, sleep: async () => {} },
     });
     expect(await plain.prepare?.("oa", ctx)).toEqual({ ready: false, reason: INDEX_HELP });

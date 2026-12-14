@@ -1,4 +1,3 @@
-import type { Storage } from "@docx-corpus/shared";
 import { createHostPacer, type HostPacerOptions } from "../pacing";
 import {
   DEFAULT_LIMITS,
@@ -7,11 +6,12 @@ import {
   type Locator,
   type SourceAdapter,
   type SourceContext,
+  type SourceStorage,
   USER_AGENT,
 } from "./types";
 
 export interface ContextOptions {
-  storage: Pick<Storage, "writeIfNotExists">;
+  storage: SourceStorage;
   r2?: SourceContext["r2"];
   http?: Http;
   env?: SourceContext["env"];

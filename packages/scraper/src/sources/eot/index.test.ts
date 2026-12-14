@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigError } from "@docx-corpus/shared";
+import { ConfigError, createMemoryStorage } from "@docx-corpus/shared";
 import type { CdxRecord } from "../../commoncrawl/cdx-filter-protocol";
 import { createRateLimiter, type RateLimiter } from "../../rate-limiter";
 import { docxBytes } from "../../test-zip";
@@ -150,7 +150,7 @@ const context = (http: Http, options: Partial<ContextOptions> = {}) =>
   createSourceContext({
     http,
     env: {},
-    storage: { writeIfNotExists: async () => true },
+    storage: createMemoryStorage(),
     pacer: fast,
     ...options,
   });

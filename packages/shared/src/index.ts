@@ -24,9 +24,11 @@ export { isLostConnection, isTransientDbError } from "./db-errors";
 export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
 export {
   createLocalStorage,
+  createMemoryStorage,
   createR2Client,
   createR2Storage,
   isMissingObjectError,
+  type MemoryStorage,
   type R2Config,
   type Storage,
 } from "./storage";

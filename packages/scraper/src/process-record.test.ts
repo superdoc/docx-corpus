@@ -30,6 +30,8 @@ const storage: Storage = {
     stored.push(key);
     return true;
   },
+  exists: async () => false,
+  copy: async () => false,
   delete: async () => {},
 };
 

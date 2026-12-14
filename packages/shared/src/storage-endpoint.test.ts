@@ -100,4 +100,56 @@ describe("createR2Storage with an endpoint", () => {
       await server.stop(true);
     }
   });
+
+  test("copies inside the bucket, and reports a missing source or key as false", async () => {
+    const objects = new Map<string, ArrayBuffer>();
+    const server = Bun.serve({
+      port: 0,
+      hostname: "localhost",
+      async fetch(req) {
+        const pathname = decodeURIComponent(new URL(req.url).pathname);
+        const source = req.headers.get("x-amz-copy-source");
+        if (req.method === "PUT" && source !== null) {
+          const body = objects.get(`/${decodeURIComponent(source)}`);
+          if (!body) {
+            return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+          }
+          objects.set(pathname, body);
+          return new Response("<CopyObjectResult><ETag>x</ETag></CopyObjectResult>");
+        }
+        if (req.method === "PUT") {
+          objects.set(pathname, await req.arrayBuffer());
+          return new Response(null, { status: 200 });
+        }
+        const body = objects.get(pathname);
+        if (!body) return new Response(null, { status: 404 });
+        return new Response(req.method === "HEAD" ? null : body);
+      },
+    });
+    try {
+      const storage = createR2Storage({
+        accountId: "",
+        accessKeyId: "key",
+        secretAccessKey: "secret",
+        bucket: "corpus",
+        endpoint: `http://localhost:${server.port}`,
+      });
+      await storage.write("private/documents/a.docx", "kept");
+      expect(await storage.exists("documents/a.docx")).toBe(false);
+      expect(await storage.copy("private/documents/a.docx", "documents/a.docx")).toBe(true);
+      expect(await storage.exists("documents/a.docx")).toBe(true);
+      expect(new TextDecoder().decode((await storage.read("documents/a.docx")) ?? undefined)).toBe(
+        "kept",
+      );
+      expect(await storage.copy("private/documents/missing.docx", "documents/b.docx")).toBe(false);
+      expect(await storage.exists("documents/b.docx")).toBe(false);
+      await storage.write("private/100% kept+.docx", "odd");
+      expect(await storage.copy("private/100% kept+.docx", "documents/odd.docx")).toBe(true);
+      expect(
+        new TextDecoder().decode((await storage.read("documents/odd.docx")) ?? undefined),
+      ).toBe("odd");
+    } finally {
+      await server.stop(true);
+    }
+  });
 });

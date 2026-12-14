@@ -631,6 +631,8 @@ describe.skipIf(!testUrl)("backfill with the real scraper and a stub cc-fetch La
         read: async () => null,
         write: async () => {},
         writeIfNotExists: async () => true,
+        exists: async () => false,
+        copy: async () => false,
         delete: async () => {},
       }),
       createSource: () =>

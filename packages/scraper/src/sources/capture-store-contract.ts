@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createMemoryStorage } from "@docx-corpus/shared";
+import { recordingStorage } from "../test-storage";
 import { docxBytes } from "../test-zip";
 import type {
   CaptureOutcome,
@@ -180,6 +182,20 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.promoteDocument(hex("b"))).toBe("gone");
     });
 
+    test("lists documents waiting for promotion a page at a time, after the last id it was given", async () => {
+      const ids = [hex("a"), hex("b"), hex("c")];
+      for (const id of ids) {
+        await store.insertDocument(document(id));
+        await store.recordCaptures([
+          stored(id, { itemKey: id, publishable: false }),
+          write("duplicate", { itemKey: `copy-${id}`, documentId: id, publishable: true }),
+        ]);
+      }
+      expect(await store.pendingPromotions(2)).toEqual([hex("a"), hex("b")]);
+      expect(await store.pendingPromotions(2, hex("b"))).toEqual([hex("c")]);
+      expect(await store.pendingPromotions(2, hex("c"))).toEqual([]);
+    });
+
     test("makes a document public with the publishable capture that stored it, unless it was taken down", async () => {
       const [a, b] = [hex("a"), hex("b")];
       await store.insertDocument(document(a));
@@ -222,6 +238,106 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.pendingPromotions(10)).toEqual([]);
     });
 
+    test("keeps a file its source may not publish in private/, and publishes it by copy once a capture may", async () => {
+      const kept = docxBytes("kept");
+      const open = docxBytes("open");
+      const sha = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+      const fake = fakeSource({
+        collections: {
+          c1: [
+            { itemKey: "kept", bytes: kept },
+            { itemKey: "open", bytes: open, license: "CC-BY-4.0" },
+          ],
+          c2: [
+            { itemKey: "open-again", bytes: open },
+            { itemKey: "kept-again", bytes: kept },
+          ],
+          c3: [{ itemKey: "kept-licensed", bytes: kept, license: "CC0-1.0" }],
+        },
+        concurrency: 1,
+      });
+      const files = createMemoryStorage();
+      const calls: string[] = [];
+      const context = createSourceContext({
+        env: {},
+        storage: {
+          ...files,
+          writeIfNotExists: async (key, content) => {
+            calls.push(`write ${key}`);
+            return files.writeIfNotExists(key, content);
+          },
+          copy: async (from, to) => {
+            calls.push(`copy ${from} ${to}`);
+            return files.copy(from, to);
+          },
+        },
+      });
+      const keptId = sha(kept);
+      const openId = sha(open);
+
+      await runSource(fake.entry, { store, context, collections: ["c1", "c2"] });
+      expect(calls).toEqual([
+        `write private/documents/${keptId}.docx`,
+        `write documents/${openId}.docx`,
+      ]);
+      expect(await store.promoteDocument(keptId)).toBe("unpublishable");
+      expect(await store.promoteDocument(openId)).toBe("public");
+      expect([...files.objects.keys()].sort()).toEqual([
+        `documents/${openId}.docx`,
+        `private/documents/${keptId}.docx`,
+      ]);
+
+      await files.write(`private/extracted/${keptId}.txt`, "kept text");
+      await files.write(`private/extracted/${keptId}.json`, "{}");
+      calls.length = 0;
+      const [run] = await runSource(fake.entry, { store, context, collections: ["c3"] });
+      expect(run?.tally).toMatchObject({ stored: 0, duplicate: 1 });
+      expect(calls).toEqual(
+        ["documents/{id}.docx", "extracted/{id}.txt", "extracted/{id}.json"].map((key) => {
+          const to = key.replace("{id}", keptId);
+          return `copy private/${to} ${to}`;
+        }),
+      );
+      expect(files.objects.get(`documents/${keptId}.docx`)).toEqual(kept);
+      expect(files.objects.get(`private/documents/${keptId}.docx`)).toEqual(kept);
+      expect(await store.pendingPromotions(10)).toEqual([]);
+      expect(await store.promoteDocument(keptId)).toBe("public");
+    });
+
+    test("promotes on the next run a document whose promotion a crash cut off after the copy", async () => {
+      const kept = docxBytes("kept");
+      const keptId = new Bun.CryptoHasher("sha256").update(kept).digest("hex");
+      const fake = fakeSource({
+        collections: {
+          c1: [{ itemKey: "kept", bytes: kept }],
+          c2: [{ itemKey: "licensed", bytes: kept, license: "CC0-1.0" }],
+        },
+      });
+      const files = createMemoryStorage();
+      const context = createSourceContext({ env: {}, storage: files });
+      const crashing = {
+        ...store,
+        promoteDocument: async () => {
+          throw new Error("crashed");
+        },
+      };
+      await runSource(fake.entry, { store, context, collections: ["c1"] });
+      const crashed = await runSource(fake.entry, {
+        store: crashing,
+        context,
+        collections: ["c2"],
+      }).catch((err: unknown) => err);
+      expect(crashed).toEqual(new Error("crashed"));
+      expect(files.objects.has(`documents/${keptId}.docx`)).toBe(true);
+      expect(await store.pendingPromotions(10)).toEqual([keptId]);
+
+      fake.fetched.length = 0;
+      await runSource(fake.entry, { store, context, collections: ["c2"] });
+      expect(fake.fetched).toEqual([]);
+      expect(await store.pendingPromotions(10)).toEqual([]);
+      expect(await store.promoteDocument(keptId)).toBe("public");
+    });
+
     test("runs a source through to completion, skipping what is removed and what it settled", async () => {
       const same = docxBytes("same");
       const removedBytes = docxBytes("removed");
@@ -244,12 +360,7 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       const written: string[] = [];
       const context = createSourceContext({
         env: {},
-        storage: {
-          writeIfNotExists: async (key) => {
-            written.push(key);
-            return true;
-          },
-        },
+        storage: recordingStorage(written),
       });
       const [run] = await runSource(fake.entry, { store, context });
       expect(run).toMatchObject({

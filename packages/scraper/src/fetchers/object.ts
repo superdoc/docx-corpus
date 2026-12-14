@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { type FailureReason, reasonForHttpStatus } from "@docx-corpus/shared/failure-reasons";
-import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { parseRetryAfter } from "../pacing";
 import { readResponseCapped } from "../read-capped";
 import { jitteredBackoff, sleep as realSleep } from "../retry";
@@ -168,7 +167,7 @@ export async function docxOutcome(
     sizeBytes: bytes.length,
     digests: { md5: hex("md5", bytes), sha1: hex("sha1", bytes) },
     ...disposition,
-    save: () => ctx.storage.writeIfNotExists(documentKey(sha256), bytes),
+    save: (key) => ctx.storage.writeIfNotExists(key, bytes),
     discard: async () => {},
   };
 }

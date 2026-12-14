@@ -309,7 +309,7 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
     expect(output.filter((line) => line.startsWith("  "))).toEqual([
       `  publish extracted/${ID}.txt`,
       `  publish extracted/${ID}.json`,
-      `  missing ${recordedJson}: the recorded extraction, so ${ID} is left as it is`,
+      `  missing ${recordedJson}: the recorded extraction, so the public text and JSON of ${ID} may be incomplete or from different extractions until it is extracted again`,
     ]);
     expect(output).toContain("Published 0 private files of public documents.");
     expect(output).toContain(`corpus extract --ids ${ID}`);

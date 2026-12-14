@@ -309,7 +309,9 @@ export async function repairPublication(
     ).catch((err: unknown) => {
       if (!(err instanceof ExtractionMissing)) throw err;
       for (const key of err.keys) {
-        log(`  missing ${key}: the recorded extraction, so ${id} is left as it is`);
+        log(
+          `  missing ${key}: the recorded extraction, so the public text and JSON of ${id} may be incomplete or from different extractions until it is extracted again`,
+        );
         tally.missing++;
       }
       tally.unextracted.push(id);

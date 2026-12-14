@@ -319,6 +319,9 @@ describe("the End of Term adapter", () => {
     const kept = candidatesOf(CRAWL, PREPARED, [...shard.map(line), "not json", ""].join("\n"));
     expect(kept.map((c) => c.sourceUrl)).toEqual(["https://www.ncbi.nlm.nih.gov/books/a.docx"]);
     expect(isExcluded("https://www.ncbi.nlm.nih.gov/pmc")).toBe(true);
+    expect(isExcluded("http://www.pubmedcentral.nih.gov/picrender.fcgi?artid=1")).toBe(true);
+    expect(isExcluded("https://ftp.ncbi.nlm.nih.gov/pub/pmc/a.docx")).toBe(true);
+    expect(isExcluded("https://ftp.ncbi.nlm.nih.gov/pub/other/a.docx")).toBe(false);
     expect(isExcluded("https://www.ncbi.nlm.nih.gov/pmcid/a.docx")).toBe(false);
     expect(isExcluded("not a url")).toBe(false);
   });

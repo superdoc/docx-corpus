@@ -139,13 +139,19 @@ export function parseManifest(text: string, crawl: string): Manifest | string {
   return { crawl, preparedAt, shards: names.sort() };
 }
 
+const PMC_HOSTS = new Set([
+  "pmc.ncbi.nlm.nih.gov",
+  "pubmedcentral.nih.gov",
+  "www.pubmedcentral.nih.gov",
+]);
 const NCBI_HOSTS = new Set(["www.ncbi.nlm.nih.gov", "ncbi.nlm.nih.gov"]);
 
 export function isExcluded(url: string): boolean {
   const parsed = URL.parse(url);
   if (parsed === null) return false;
   const host = parsed.hostname.toLowerCase();
-  if (host === "pmc.ncbi.nlm.nih.gov") return true;
+  if (PMC_HOSTS.has(host)) return true;
+  if (host === "ftp.ncbi.nlm.nih.gov") return /^\/pub\/pmc(?:\/|$)/i.test(parsed.pathname);
   return NCBI_HOSTS.has(host) && /^\/pmc(?:\/|$)/i.test(parsed.pathname);
 }
 

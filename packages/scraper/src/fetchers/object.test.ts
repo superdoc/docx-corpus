@@ -248,6 +248,27 @@ describe("fetching a docx object", () => {
     });
   });
 
+  test("passes on the failure of a file it could not download, and the Content-Disposition of one it could", async () => {
+    const missing = context(server([() => new Response(null, { status: 404 })]).http);
+    expect(await fetchDocxObject(URL_A, {}, missing.ctx, noSleep)).toEqual({
+      kind: "failed",
+      reason: "warc_not_found",
+      detail: `HTTP 404 for ${URL_A}`,
+    });
+    const named = context(
+      server([
+        () =>
+          respond(docxBytes(), {
+            headers: { "Content-Disposition": 'attachment; filename="r.docx"' },
+          }),
+      ]).http,
+    );
+    expect(await fetchDocxObject(URL_A, {}, named.ctx, noSleep)).toMatchObject({
+      kind: "docx",
+      contentDisposition: 'attachment; filename="r.docx"',
+    });
+  });
+
   test("rejects a file over the download cap and a zip that would inflate past the inflate cap", async () => {
     const tooBig = context(server([() => new Response(new Uint8Array(50))]).http, {
       maxDownloadBytes: 10,

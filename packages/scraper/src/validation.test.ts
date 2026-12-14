@@ -328,4 +328,12 @@ describe("declaredInflatedBytes", () => {
     expect(declaredInflatedBytes(new Uint8Array(10))).toBeNull();
     expect(declaredInflatedBytes(encoder.encode("not a zip ".repeat(20)))).toBeNull();
   });
+
+  test("is null when the end record points at a central directory that does not parse", () => {
+    const zip = docxBytes();
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const end = zip.length - 22;
+    view.setUint32(view.getUint32(end + 16, true), 0, true);
+    expect(declaredInflatedBytes(zip)).toBeNull();
+  });
 });

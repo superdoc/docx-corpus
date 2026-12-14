@@ -121,6 +121,70 @@ describe("fetching a docx from a WARC range", () => {
     expect(seen).toHaveLength(1);
   });
 
+  test("keeps the archived response's Content-Disposition", async () => {
+    const { ctx } = context(() =>
+      archived(
+        docxBytes(),
+        'HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename="r.docx"\r\n\r\n',
+      ),
+    );
+    expect(await fetchDocxFromWarc(location, {}, ctx, fast)).toMatchObject({
+      kind: "docx",
+      contentDisposition: 'attachment; filename="r.docx"',
+    });
+  });
+
+  test("reads a record the archive serves without gzip", async () => {
+    const { ctx } = context(
+      () =>
+        new Response(new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", docxBytes())), PARTIAL),
+    );
+    expect(await fetchDocxFromWarc(location, {}, ctx, fast)).toMatchObject({ kind: "docx" });
+  });
+
+  test("refuses a record whose payload inflates past the download cap", async () => {
+    const { ctx } = context(() => archived(new Uint8Array(20_000)), {
+      limits: { maxDownloadBytes: 2000 },
+    });
+    expect(await fetchDocxFromWarc(location, {}, ctx, fast)).toMatchObject({
+      kind: "invalid",
+      reason: "invalid_too_large",
+      sizeBytes: 20_000,
+      detail: "the archived file is 20000 bytes, over the 2000 byte limit",
+    });
+  });
+
+  test("retries a record that does not parse, and reports one that never does as unparseable", async () => {
+    const garbage = () => new Response(new Uint8Array(Bun.gzipSync(new Uint8Array(64))), PARTIAL);
+    let replies = 0;
+    const recovers = context(() => (replies++ === 0 ? garbage() : archived(docxBytes())));
+    expect(await fetchDocxFromWarc(location, {}, recovers.ctx, fast)).toMatchObject({
+      kind: "docx",
+    });
+    expect(recovers.seen).toHaveLength(2);
+    const never = context(garbage);
+    expect(
+      await fetchDocxFromWarc(location, {}, never.ctx, { ...fast, maxRetries: 1 }),
+    ).toMatchObject({
+      kind: "failed",
+      reason: "warc_unparseable",
+      detail: "Invalid WARC record: no WARC header separator found",
+    });
+    expect(never.seen).toHaveLength(2);
+  });
+
+  test("reports a connection that keeps dropping as a network failure", async () => {
+    const { ctx, seen } = context(() => {
+      throw new TypeError("fetch failed");
+    });
+    expect(await fetchDocxFromWarc(location, {}, ctx, { ...fast, maxRetries: 2 })).toEqual({
+      kind: "failed",
+      reason: "warc_network",
+      detail: "fetch failed",
+    });
+    expect(seen).toHaveLength(3);
+  });
+
   test("paces requests through the context's per-host limiter", async () => {
     const { ctx } = context(() => archived(docxBytes()));
     await fetchDocxFromWarc(location, {}, ctx, fast);

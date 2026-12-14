@@ -592,11 +592,13 @@ async function processBatch(
       };
       const publish = async (): Promise<boolean> => {
         publication.started = true;
+        let recording = false;
         try {
           await storage.write(kept.text, result.text);
           guard();
           await storage.write(kept.json, JSON.stringify(result.extraction));
           guard();
+          recording = true;
           if (await db.recordExtraction(extraction)) {
             await followPublication();
             return true;
@@ -612,6 +614,7 @@ async function processBatch(
           if (state === undefined) {
             publication.unconfirmed = true;
             if (!isDataError(err)) {
+              if (recording) publication.withheld = true;
               throw new PublicationFailed(
                 `${errorMessage(err)}; the database could not be checked, so the extracted files were kept`,
               );

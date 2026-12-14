@@ -513,7 +513,7 @@ describe("publication", () => {
     expect(c.failures).toEqual([]);
   });
 
-  test("a check that never answers keeps the files, records no error and ends the run incomplete, pointing at the sweep", async () => {
+  test("a check that never answers keeps the files, records no error and ends the run incomplete, pointing at the sweep and the repair", async () => {
     const c = corpus({ a: "ok" });
     const checks = lostReply(c, Number.POSITIVE_INFINITY);
 
@@ -525,6 +525,7 @@ describe("publication", () => {
     await expect(result).rejects.toBeInstanceOf(IncompleteExtractionError);
     await expect(result).rejects.toMatchObject({ unprocessed: 1, total: 1 });
     await expect(result).rejects.toThrow("corpus takedown --sweep --delete");
+    await expect(result).rejects.toThrow("corpus publish --repair --apply");
     expect(checks()).toBeGreaterThan(1);
     expect(c.outputs("a")).toEqual(["private/extracted/a.txt", "private/extracted/a.json"]);
     expect(c.published("a")).toEqual([]);

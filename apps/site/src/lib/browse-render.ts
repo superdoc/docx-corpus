@@ -64,13 +64,13 @@ function newTabLink(href: string, html: string): string {
   return `<a href="${escHtml(href)}" target="_blank" rel="noopener">${html}</a>`;
 }
 
+function publisherName(doc: BrowseDocument): string {
+  return sourceName(doc.publication_source ?? doc.source);
+}
+
 export function rowHtml(doc: BrowseDocument): string {
   const name = documentName(doc);
-  const meta = [
-    escHtml(sourceName(doc.source)),
-    licenseHtml(doc.license),
-    escHtml(truncHash(doc.id)),
-  ];
+  const meta = [escHtml(publisherName(doc)), licenseHtml(doc.license), escHtml(truncHash(doc.id))];
   return `<tr>
       <td><a href="#" class="doc-link" data-doc-id="${escHtml(doc.id)}"><div class="fname">${escHtml(name)}</div><div class="fhash">${meta.join(" · ")}</div></a></td>
       <td><span class="label label-type">${escHtml(doc.type)}</span></td>
@@ -166,11 +166,14 @@ export function previewMetaHtml(doc: BrowseDocument): string {
   const licenseUrl = doc.license ? webUrl(doc.license_url) : null;
   const license = licenseHtml(doc.license);
   const parts = [
-    escHtml(sourceName(doc.source)),
+    escHtml(publisherName(doc)),
     licenseUrl ? newTabLink(licenseUrl, license) : license,
   ];
   const record = webUrl(doc.provenance_url);
   if (record) parts.push(newTabLink(record, "Original record ↗"));
+  if (doc.publication_source !== null && doc.publication_source !== doc.source) {
+    parts.push(`First found in ${escHtml(sourceName(doc.source))}`);
+  }
   return parts.join(" · ");
 }
 

@@ -3,8 +3,8 @@ import { SQL } from "bun";
 import {
   COMMON_CRAWL,
   crawlIdOf,
-  DOCUMENT_SOURCE_SQL,
   licenseText,
+  publishingSourcesSql,
   sourceName,
 } from "./document-source";
 import { testDatabaseUrl } from "./test-database";
@@ -64,20 +64,26 @@ test("licenseText makes SPDX licenses readable and keeps expression operators", 
   );
 });
 
-describe.skipIf(!testDatabaseUrl())("DOCUMENT_SOURCE_SQL", () => {
+describe.skipIf(!testDatabaseUrl())("publishingSourcesSql", () => {
   const sql = new SQL({ url: testDatabaseUrl() ?? "" });
 
   afterAll(async () => {
     await sql.close();
   });
 
-  test("reads back the source of every crawl ID crawlIdOf writes", async () => {
+  test("reads the source of every crawl ID crawlIdOf writes until a capture is recorded", async () => {
     const crawlIds = CAPTURES.map(([source, collection]) => crawlIdOf(source, collection));
-    const values = crawlIds.map((_, i) => `($${i + 1}, ${i})`).join(", ");
+    const values = crawlIds.map((_, i) => `($${i + 1}, NULL::text[], ${i})`).join(", ");
     const rows: unknown = await sql.unsafe(
-      `SELECT ${DOCUMENT_SOURCE_SQL} AS source FROM (VALUES ${values}) AS t(crawl_id, n) ORDER BY n`,
+      `SELECT ${publishingSourcesSql("t")} AS sources
+       FROM (VALUES ${values}, ('pmc/c1', ARRAY['zenodo'], ${crawlIds.length}))
+         AS t(crawl_id, publishing_sources, n)
+       ORDER BY n`,
       crawlIds,
     );
-    expect(rows).toEqual(CAPTURES.map(([source]) => ({ source })));
+    expect(rows).toEqual([
+      ...CAPTURES.map(([source]) => ({ sources: [source] })),
+      { sources: ["zenodo"] },
+    ]);
   });
 });

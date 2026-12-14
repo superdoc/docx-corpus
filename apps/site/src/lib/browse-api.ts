@@ -43,6 +43,7 @@ export type BrowseDocument = Pick<
   | "language"
   | "confidence"
   | "source"
+  | "publication_source"
   | "provenance_url"
   | "license"
   | "license_url"
@@ -145,6 +146,7 @@ function isBrowseDocument(value: unknown): value is BrowseDocument {
     typeof value.language === "string" &&
     isNumberOrNull(value.confidence) &&
     typeof value.source === "string" &&
+    isStringOrNull(value.publication_source) &&
     isStringOrNull(value.provenance_url) &&
     isStringOrNull(value.license) &&
     isStringOrNull(value.license_url) &&

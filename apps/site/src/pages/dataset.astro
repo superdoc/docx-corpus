@@ -92,7 +92,7 @@ const structuredData = {
             ))}
           </tbody>
         </table>
-        <p class="source-note">API records include <span class="mono">sha256</span> but not <span class="mono">url</span>. Hugging Face rows include <span class="mono">url</span>; earlier exports lack <span class="mono">sha256</span>. API records also name each file's <span class="mono">source</span> and, when the source published them, its <span class="mono">license</span>, <span class="mono">license_url</span>, <span class="mono">attribution</span> and <span class="mono">provenance_url</span>.</p>
+        <p class="source-note">API records include <span class="mono">sha256</span> but not <span class="mono">url</span>. Hugging Face rows include <span class="mono">url</span>; earlier exports lack <span class="mono">sha256</span>. API records also name the <span class="mono">source</span> that first found each file, and the <span class="mono">publication_source</span> and <span class="mono">publication_collection</span> whose copy lets us publish it, with the <span class="mono">license</span>, <span class="mono">license_url</span>, <span class="mono">attribution</span> and <span class="mono">provenance_url</span> that copy came with. When several copies may be published, the API names one that has a license, and among those the one found first. The <span class="mono">source</span> filter matches every source with a copy that may be published.</p>
         <div class="links">
           <a href={routes.classification()}>Label definitions →</a>
           <a href={routes.quality()}>Quality &amp; limitations →</a>

@@ -15,6 +15,7 @@ import { getAllCrawlIds } from "../../commoncrawl/index";
 import { type FetchOptions, fetchWarcRecord, HttpError } from "../../commoncrawl/warc";
 import { createRateLimiter } from "../../rate-limiter";
 import { type FetchedRecord, httpsSource, SourceError } from "../../source";
+import { WarcTooLarge } from "../../warc/range";
 import {
   type Candidate,
   defineSource,
@@ -128,11 +129,14 @@ export function recordOf({ sourceUrl, locator }: Candidate<CcLocator>): CdxRecor
   };
 }
 
-function failureOf(err: unknown): FetchOutcome {
+function failureOf(err: unknown, signal: AbortSignal): FetchOutcome {
   const detail = err instanceof Error ? err.message : String(err);
-  if (err instanceof SourceError) {
-    if (!err.deferred) throw new SourceHalt(detail, { cause: err });
+  if (err instanceof SourceError) throw new SourceHalt(detail, { cause: err });
+  if (signal.aborted && err === signal.reason) {
     return { kind: "interrupted", reason: "source_unavailable", detail };
+  }
+  if (err instanceof WarcTooLarge) {
+    return { kind: "invalid", reason: "invalid_too_large", detail, sizeBytes: err.sizeBytes };
   }
   if (err instanceof HttpError) {
     return { kind: "failed", reason: reasonForHttpStatus(err.status), detail };
@@ -228,27 +232,32 @@ export function commonCrawlAdapter({
         minRps: rps.min,
         maxRps: rps.max,
       });
-      const source = httpsSource(ctx.storage, concurrency, (record, options) =>
-        fetchWarcRecord(record, {
-          ...warc,
-          ...options,
-          fetch: ctx.http,
-          userAgent: ctx.userAgent,
-        }),
-      );
+      const { maxDownloadBytes, maxInflatedBytes, timeoutMs } = ctx.limits;
+      const sourceFor = (signal: AbortSignal) =>
+        httpsSource(ctx.storage, concurrency, (record, options) =>
+          fetchWarcRecord(record, {
+            ...warc,
+            ...options,
+            fetch: ctx.http,
+            userAgent: ctx.userAgent,
+            signal,
+            maxBytes: maxDownloadBytes,
+            maxInflatedBytes,
+          }),
+        );
       return {
-        concurrency: source.concurrency,
-        async fetch(candidate) {
+        concurrency,
+        async fetch(candidate, signal) {
           try {
             return outcomeOf(
-              await source.fetch(recordOf(candidate), {
+              await sourceFor(signal).fetch(recordOf(candidate), {
                 crawlId: candidate.collection,
-                timeoutMs: ctx.limits.timeoutMs,
+                timeoutMs,
                 rateLimiter,
               }),
             );
           } catch (err) {
-            return failureOf(err);
+            return failureOf(err, signal);
           }
         },
       };

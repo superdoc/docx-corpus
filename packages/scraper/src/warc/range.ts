@@ -23,6 +23,7 @@ export interface FetchOptions {
   signal?: AbortSignal;
   maxBytes?: number;
   maxInflatedBytes?: number;
+  verifyRange?: boolean;
 }
 
 export class HttpError extends Error {
@@ -78,6 +79,13 @@ interface AttemptOptions {
   userAgent: string;
   signal: AbortSignal | undefined;
   maxBytes: number | undefined;
+  verifyRange: { offset: number; length: number } | undefined;
+}
+
+function servesRange(response: Response, { offset, length }: { offset: number; length: number }) {
+  if (response.status !== 206) return false;
+  const match = /^bytes (\d+)-(\d+)\//.exec(response.headers.get("content-range") ?? "");
+  return match !== null && Number(match[1]) === offset && Number(match[2]) === offset + length - 1;
 }
 
 async function readOk(response: Response, maxBytes: number | undefined): Promise<Attempt> {
@@ -93,7 +101,7 @@ async function readOk(response: Response, maxBytes: number | undefined): Promise
 async function attemptFetch(
   url: string,
   range: string,
-  { timeoutMs, fetchFn, userAgent, signal, maxBytes }: AttemptOptions,
+  { timeoutMs, fetchFn, userAgent, signal, maxBytes, verifyRange }: AttemptOptions,
 ): Promise<Attempt> {
   const controller = new AbortController();
   const timeoutId = setTimeout(
@@ -107,6 +115,14 @@ async function attemptFetch(
       headers: { Range: range, "User-Agent": userAgent },
       signal: controller.signal,
     });
+    if (response.ok && verifyRange !== undefined && !servesRange(response, verifyRange)) {
+      await response.body?.cancel().catch(() => {});
+      return {
+        kind: "status",
+        status: response.status,
+        statusText: "did not serve the requested byte range",
+      };
+    }
     if (response.ok) return await readOk(response, maxBytes);
     await response.body?.cancel().catch(() => {});
     return { kind: "status", status: response.status, statusText: response.statusText };
@@ -163,6 +179,7 @@ export async function fetchWarcRange(
     signal,
     maxBytes,
     maxInflatedBytes,
+    verifyRange = false,
   } = options;
   const limiter = options.rateLimiter ?? unsharedLimiter(sleep);
 
@@ -192,6 +209,7 @@ export async function fetchWarcRange(
       userAgent,
       signal,
       maxBytes,
+      verifyRange: verifyRange ? { offset: location.offset, length: location.length } : undefined,
     });
     signal?.throwIfAborted();
 

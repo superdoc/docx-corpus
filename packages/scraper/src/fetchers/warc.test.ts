@@ -7,6 +7,7 @@ import { fetchDocxFromWarc } from "./warc";
 
 const location = { url: "https://archive.example/a.warc.gz", offset: 10, length: 500 };
 const fast = { maxBackoffMs: 1, sleep: async () => {} };
+const PARTIAL = { status: 206, headers: { "Content-Range": "bytes 10-509/100000" } };
 
 function context(
   reply: (init: RequestInit) => Response | Promise<Response>,
@@ -29,9 +30,7 @@ function context(
 }
 
 const archived = (body: Uint8Array, header = "HTTP/1.1 200 OK\r\n\r\n") =>
-  new Response(new Uint8Array(Bun.gzipSync(new Uint8Array(warcRecord(header, body)))), {
-    status: 206,
-  });
+  new Response(new Uint8Array(Bun.gzipSync(new Uint8Array(warcRecord(header, body)))), PARTIAL);
 
 describe("fetching a docx from a WARC range", () => {
   test("reads the record through the context's HTTP client with the corpus User-Agent", async () => {
@@ -50,9 +49,10 @@ describe("fetching a docx from a WARC range", () => {
       const withFlag = new TextDecoder()
         .decode(body)
         .replace("WARC-Type: response\r\n", "WARC-Type: response\r\nWARC-Truncated: length\r\n");
-      return new Response(new Uint8Array(Bun.gzipSync(new TextEncoder().encode(withFlag))), {
-        status: 206,
-      });
+      return new Response(
+        new Uint8Array(Bun.gzipSync(new TextEncoder().encode(withFlag))),
+        PARTIAL,
+      );
     });
     expect(await fetchDocxFromWarc(location, {}, ctx, fast)).toMatchObject({
       kind: "invalid",
@@ -81,7 +81,7 @@ describe("fetching a docx from a WARC range", () => {
     const oversized = context(
       () => {
         requests++;
-        return new Response(new Uint8Array(5000), { status: 200 });
+        return new Response(new Uint8Array(5000), PARTIAL);
       },
       { limits: { maxDownloadBytes: 1000 } },
     );
@@ -94,7 +94,7 @@ describe("fetching a docx from a WARC range", () => {
     expect(requests).toBe(1);
 
     const bomb = new Uint8Array(Bun.gzipSync(new Uint8Array(200_000)));
-    const inflating = context(() => new Response(bomb, { status: 206 }), {
+    const inflating = context(() => new Response(bomb, PARTIAL), {
       limits: { maxInflatedBytes: 50_000 },
     });
     expect(await fetchDocxFromWarc(location, {}, inflating.ctx, fast)).toMatchObject({
@@ -125,5 +125,26 @@ describe("fetching a docx from a WARC range", () => {
     const { ctx } = context(() => archived(docxBytes()));
     await fetchDocxFromWarc(location, {}, ctx, fast);
     expect(ctx.pacer.hosts()).toEqual(["archive.example"]);
+  });
+
+  test("fails a response that is not the requested byte range, without retrying", async () => {
+    const whole = (status: number, headers: Record<string, string> = {}) =>
+      context(() => {
+        const body = Bun.gzipSync(
+          new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", docxBytes())),
+        );
+        return new Response(new Uint8Array(body), { status, headers });
+      });
+    for (const { ctx, seen } of [
+      whole(200),
+      whole(206, { "Content-Range": "bytes 0-499/100000" }),
+      whole(206),
+    ]) {
+      expect(await fetchDocxFromWarc(location, {}, ctx, fast)).toMatchObject({
+        kind: "failed",
+        reason: "warc_http_error",
+      });
+      expect(seen).toHaveLength(1);
+    }
   });
 });

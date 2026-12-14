@@ -55,6 +55,7 @@ export async function fetchDocxFromWarc(
       maxBytes: maxDownloadBytes,
       maxInflatedBytes,
       ...options,
+      verifyRange: true,
       rateLimiter: paced(ctx.pacer.limiter(location.url), limiter),
       fetch: ctx.http,
       userAgent: ctx.userAgent,

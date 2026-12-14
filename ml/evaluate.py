@@ -125,8 +125,8 @@ def evaluate_labels(input_path: str, taxonomy: dict):
         print(f"  Unused topics: {missing_topics}")
 
 
-# Only published documents. Removed (taken-down), quarantined and duplicate
-# rows keep their labels, so status must be checked.
+# Only published documents. Removed (taken-down), quarantined, duplicate and
+# retired rows keep their labels, so status must be checked.
 CLASSIFIED_WHERE = f"{UPLOADED} AND classification_model IS NOT NULL"
 
 

@@ -85,6 +85,7 @@ class ExportRowsTest(unittest.TestCase):
         (sha("8"), "uploaded", "legal"),
         (sha("9"), "removed", "legal"),
         (sha("b"), "uploaded", "legal"),
+        (sha("c"), "retired", "legal"),
     ]
     PRIVATE = (sha("b"),)
     SERVED = {sha("1"): sha("2"), sha("3"): sha("5"), sha("4"): sha("5"), sha("9"): sha("a")}
@@ -98,10 +99,11 @@ class ExportRowsTest(unittest.TestCase):
             for doc_id, status, doc_type in self.DOCUMENTS:
                 cur.execute(
                     "INSERT INTO documents (id, source_url, crawl_id, status, document_type,"
-                    " removed_at, removal_reason, served_sha256)"
+                    " removed_at, removal_reason, served_sha256, canonical_id)"
                     " VALUES (%s, %s, 'CC-MAIN-TEST', %s, %s,"
                     " CASE WHEN %s = 'removed' THEN NOW() END,"
-                    " CASE WHEN %s = 'removed' THEN 'Owner request' END, %s)",
+                    " CASE WHEN %s = 'removed' THEN 'Owner request' END, %s,"
+                    " CASE WHEN %s = 'retired' THEN %s END)",
                     (
                         doc_id,
                         f"https://example.com/{doc_id}",
@@ -110,6 +112,8 @@ class ExportRowsTest(unittest.TestCase):
                         status,
                         status,
                         doc_id,
+                        status,
+                        sha("1"),
                     ),
                 )
             cur.execute(

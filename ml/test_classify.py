@@ -497,7 +497,7 @@ class SaveLabelsTests(unittest.TestCase):
 
     def statuses(self) -> list[tuple]:
         return self.query(
-            "SELECT id, status, error_message, document_type FROM documents"
+            "SELECT id, status, canonical_id, error_message, document_type FROM documents"
             " WHERE id IN %s ORDER BY id",
             ((*self.IDS, self.COPY),),
         )
@@ -520,54 +520,40 @@ class SaveLabelsTests(unittest.TestCase):
     def test_the_lowest_raw_document_decides_for_a_shared_clean_copy(self):
         self.add_copy(document_type="forms")
         self.assertEqual(self.save([self.label(self.IDS[1])]), 1)
-        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, "forms"))
+        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, None, "forms"))
         self.save([self.label(self.IDS[0])])
-        self.assertEqual(
-            self.statuses()[0],
-            (self.COPY, "duplicate", f"duplicate content of {self.IDS[0]}", "forms"),
-        )
+        self.assertEqual(self.statuses()[0], (self.COPY, "retired", self.IDS[0], None, "forms"))
 
     def test_keeps_the_only_classified_copy_listed(self):
         self.add_copy(document_type="forms", served_by=(self.IDS[0],))
         self.save([self.label(self.COPY)])
-        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, "legal"))
+        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, None, "legal"))
         self.save([self.label(self.IDS[0])])
-        self.assertEqual(
-            self.statuses()[0][1:3], ("duplicate", f"duplicate content of {self.IDS[0]}")
-        )
+        self.assertEqual(self.statuses()[0][1:4], ("retired", self.IDS[0], None))
 
     def test_labeling_the_raw_document_retires_an_unclassified_copy(self):
         self.add_copy(served_by=(self.IDS[0],))
         self.save([self.label(self.IDS[0])])
-        self.assertEqual(
-            self.statuses()[0],
-            (self.COPY, "duplicate", f"duplicate content of {self.IDS[0]}", None),
-        )
+        self.assertEqual(self.statuses()[0], (self.COPY, "retired", self.IDS[0], None, None))
 
     def test_a_private_raw_document_does_not_retire_its_public_copy(self):
         self.add_copy(served_by=(self.IDS[0],))
         with self.conn.cursor() as cur:
             cur.execute("UPDATE documents SET visibility = 'private' WHERE id = %s", (self.IDS[0],))
         self.save([self.label(self.IDS[0])])
-        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, None))
+        self.assertEqual(self.statuses()[0], (self.COPY, "uploaded", None, None, None))
 
     def test_the_lowest_public_raw_document_decides_for_a_shared_clean_copy(self):
         self.add_copy()
         with self.conn.cursor() as cur:
             cur.execute("UPDATE documents SET visibility = 'private' WHERE id = %s", (self.IDS[0],))
         self.save([self.label(self.IDS[1])])
-        self.assertEqual(
-            self.statuses()[0],
-            (self.COPY, "duplicate", f"duplicate content of {self.IDS[1]}", None),
-        )
+        self.assertEqual(self.statuses()[0], (self.COPY, "retired", self.IDS[1], None, None))
 
     def test_an_unclassified_shared_copy_goes_even_while_the_kept_raw_is_unclassified(self):
         self.add_copy()
         self.save([self.label(self.IDS[1])])
-        self.assertEqual(
-            self.statuses()[0],
-            (self.COPY, "duplicate", f"duplicate content of {self.IDS[0]}", None),
-        )
+        self.assertEqual(self.statuses()[0], (self.COPY, "retired", self.IDS[0], None, None))
 
     def test_a_copy_whose_raw_documents_are_not_listed_stays(self):
         self.add_copy(document_type="forms")

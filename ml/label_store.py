@@ -32,7 +32,8 @@ LOCK_LABEL_ROWS = """
 # Keep the published raw ID and retire a listed clean copy of the same bytes,
 # but only when that leaves a classified document in the catalog if there was
 # one before. The lowest uploaded public raw ID serving the copy's bytes is
-# kept: a private raw ID is not published, so it never retires a copy.
+# kept: a private raw ID is not published, so it never retires a copy. The
+# retired copy records the kept ID in canonical_id (migration 024).
 RETIRE_SERVED_COPIES = """
     WITH batch AS (SELECT unnest(%s::text[]) AS id),
     copies AS (
@@ -50,7 +51,7 @@ RETIRE_SERVED_COPIES = """
         ORDER BY raw.served_sha256, raw.id
     )
     UPDATE documents AS copy
-    SET status = 'duplicate', error_message = 'duplicate content of ' || kept.id
+    SET status = 'retired', canonical_id = kept.id
     FROM kept
     WHERE copy.id = kept.copy_id AND copy.status = 'uploaded'
       AND (kept.document_type IS NOT NULL OR copy.document_type IS NULL)

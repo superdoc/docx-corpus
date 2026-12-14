@@ -1,0 +1,444 @@
+---
+import WidePageLayout from '../layouts/WidePageLayout.astro';
+import PageIntro from '../components/PageIntro.astro';
+import HeroFigure from '../components/HeroFigure.astro';
+import { absoluteUrl, routes } from '../lib/routes';
+import { builtOnProjects, projectGroups } from '../lib/corpus-users';
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+const superdoc = (campaign: string) =>
+  `https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referral&utm_campaign=${campaign}`;
+
+const pipeline = [
+  { name: 'Find', note: 'The web and public archives' },
+  { name: 'Download', note: 'The original files' },
+  { name: 'Validate', note: 'Real Word files only' },
+  { name: 'Deduplicate', note: 'One copy of each' },
+  { name: 'Extract', note: 'The text inside' },
+];
+
+const projectFigures = projectGroups.map((group) => ({
+  value: fmt(group.projects.length),
+  label: group.label,
+}));
+
+const title = 'The story behind the corpus · docx-corpus';
+const description =
+  'Why SuperDoc built docx-corpus: a DOCX editor needs real Word documents to test against, and there was no open collection. How it was collected, labeled and shared, and what comes next.';
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@type': 'Article',
+  headline: 'We needed real Word documents. Nobody had them.',
+  description,
+  url: absoluteUrl(routes.story()),
+  author: { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' },
+  publisher: { '@type': 'Organization', name: 'SuperDoc', url: 'https://superdoc.dev' },
+  about: { '@type': 'Dataset', name: 'docx-corpus', url: absoluteUrl(routes.home()) },
+};
+---
+
+<WidePageLayout
+  title={title}
+  description={description}
+  canonicalPath={routes.story()}
+  structuredData={structuredData}
+  bare
+>
+  <div class="page">
+    <PageIntro title="We needed real Word documents." emphasis="Nobody had them.">
+      <a href={superdoc('story')}>SuperDoc</a> builds the DOCX editor and agent SDK that teams use to work with Word documents inside their products. To make it handle Word files the way Word does, we needed a large set of real documents to test against. There wasn't an open one, so we built it, and shared it.
+      <div slot="action" class="intro-art"><HeroFigure /></div>
+    </PageIntro>
+
+    <div class="chapters">
+      <section class="chapter" aria-labelledby="chapter-problem">
+        <p class="kicker"><span class="kicker-n">01</span>The problem</p>
+        <div class="chapter-body">
+          <h2 id="chapter-problem" class="chapter-title">Test files are too clean.</h2>
+          <p class="chapter-text">Real documents carry twenty years of Word habits: tracked changes nobody accepted, tables inside tables, numbering that restarts for no reason, templates copied from templates. Files made for testing have none of that. The open sets we found were small, synthetic, or both.</p>
+        </div>
+      </section>
+
+      <section class="chapter" aria-labelledby="chapter-built">
+        <p class="kicker"><span class="kicker-n">02</span>So we built one</p>
+        <div class="chapter-body">
+          <h2 id="chapter-built" class="chapter-title">The public web is full of Word files.</h2>
+          <p class="chapter-text">We started with Common Crawl, which indexes billions of web pages, and have since added public archives and research repositories. We find the .docx files, download them, throw out anything that isn't a real Word document, remove duplicates and pull out the text. The whole pipeline is open source.</p>
+          <ol class="pipeline">
+            {pipeline.map((step, index) => (
+              <li>
+                <span class="step-n">{index + 1}</span>
+                <span class="step-name">{step.name}</span>
+                <span class="step-note">{step.note}</span>
+              </li>
+            ))}
+          </ol>
+          <div class="links">
+            <a href={routes.dataset()}>Inside the dataset <span aria-hidden="true">→</span></a>
+            <a href={routes.quality()}>Quality checks &amp; limitations <span aria-hidden="true">→</span></a>
+            <a href="https://github.com/superdoc/docx-corpus">Inspect the pipeline <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" aria-labelledby="chapter-labeled">
+        <p class="kicker"><span class="kicker-n">03</span>Then we labeled it</p>
+        <div class="chapter-body">
+          <h2 id="chapter-labeled" class="chapter-title">Nobody wants <em>any</em> document. They want legal ones, or Spanish ones.</h2>
+          <p class="chapter-text">A pile of Word files isn't much use if you can't find the ones you need. So we label documents by type, topic and language, and the labels get better as the collection grows. The classification page explains how they're assigned and how far to trust them.</p>
+          <div class="links">
+            <a href={routes.classification()}>How labels are assigned <span aria-hidden="true">→</span></a>
+            <a href={routes.browse()}>Browse by type, topic or language <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" aria-labelledby="chapter-shared">
+        <p class="kicker"><span class="kicker-n">04</span>Then we shared it</p>
+        <div class="chapter-body">
+          <h2 id="chapter-shared" class="chapter-title">Six years on one problem. Now everyone can use the data.</h2>
+          <p class="chapter-text">We've been working on Word documents for more than six years, long before AI made documents interesting again. It started at Harbour, where we needed real contracts to open, edit and save correctly inside our own product. Nothing on the market did that well enough, so we built it ourselves, and that work became SuperDoc.</p>
+          <p class="chapter-text">The corpus is part of how we keep SuperDoc ahead: every new kind of document we find is one more thing it has to handle. Every team that works with Word files runs into the same gap, so we published it all: the files, their labels and the code that collects and classifies them, open to researchers, open-source projects and companies.</p>
+          <div class="links">
+            <a href={routes.download()}>Download &amp; API guide <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" aria-labelledby="chapter-people">
+        <p class="kicker"><span class="kicker-n">05</span>What people built</p>
+        <div class="chapter-body split">
+          <div class="split-copy">
+            <h2 id="chapter-people" class="chapter-title">Editors, benchmarks, papers.</h2>
+            <p class="chapter-text">{builtOnProjects.length} projects now have a public page that names the corpus: document editors and converters testing against it, benchmarks built from it, and research papers and model pipelines that use it.</p>
+            <div class="links">
+              <a href={routes.builtOn()}>See all {builtOnProjects.length} projects <span aria-hidden="true">→</span></a>
+            </div>
+          </div>
+          <dl class="figures">
+            {projectFigures.map((figure, index) => (
+              <div class:list={{ accent: index === 0 }}><dt>{figure.label}</dt><dd>{figure.value}</dd></div>
+            ))}
+          </dl>
+        </div>
+      </section>
+
+      <section class="chapter" aria-labelledby="chapter-next">
+        <p class="kicker"><span class="kicker-n">06</span>What's next</p>
+        <div class="chapter-body">
+          <h2 id="chapter-next" class="chapter-title">The best open collection of Word documents. <em>Help us build it.</em></h2>
+          <p class="chapter-text">We want this to be the best collection of real Word documents on the web, and we're not done: more sources, better labels and a clear record of where every file comes from. SuperDoc started it, but it's for everyone who works with documents, from researchers training models to teams building their own editors.</p>
+          <p class="chapter-text">If you know a source we're missing, spot a wrong label or want to build something on the corpus, we'd like to hear from you.</p>
+          <div class="links">
+            <a href="https://github.com/superdoc/docx-corpus/blob/main/CONTRIBUTING.md">Contribute on GitHub <span aria-hidden="true">↗</span></a>
+            <a href="mailto:help@docxcorp.us">Email us <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="closing" aria-labelledby="closing-title">
+    <div class="closing-inner">
+      <div class="closing-copy">
+        <h2 id="closing-title" class="closing-title">Every file in the corpus opens in <em>SuperDoc.</em></h2>
+        <p class="closing-text">SuperDoc is the DOCX editor and agent SDK that enterprise teams build on. Every file in this corpus is one we test against. Pick one and see how it holds up.</p>
+      </div>
+      <div class="closing-actions">
+        <a class="closing-button" href={routes.browse()}>Open a document in SuperDoc <span aria-hidden="true">→</span></a>
+        <a class="closing-browse" href={routes.browse()}>or browse the corpus</a>
+      </div>
+    </div>
+  </section>
+</WidePageLayout>
+
+<style>
+  .intro-art {
+    width: min(440px, 36vw);
+  }
+  .intro-art :global(.hero-figure) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  @media (max-width: 800px) {
+    .intro-art {
+      width: min(440px, 100%);
+    }
+  }
+  .chapters {
+    display: flex;
+    flex-direction: column;
+  }
+  .chapter {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    align-items: start;
+    padding: 64px 0;
+    border-top: 1px solid var(--border);
+  }
+  .chapter:first-child {
+    border-top-color: var(--rule);
+  }
+  .chapter:last-child {
+    padding-bottom: 0;
+  }
+  .kicker {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding-top: 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    line-height: 1.4;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .kicker-n {
+    color: var(--blue);
+  }
+  .chapter-body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+    min-width: 0;
+  }
+  .chapter-title {
+    max-width: 680px;
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 40px;
+    font-weight: 450;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+  }
+  .chapter-text {
+    max-width: 680px;
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.7;
+    color: var(--ink);
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 26px;
+    font-size: 16px;
+  }
+
+  .pipeline {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-self: stretch;
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    border-top: 2px solid var(--ink);
+  }
+  .pipeline li {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 18px 20px 0 0;
+  }
+  .step-n {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .step-name {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .step-note {
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    align-items: start;
+    gap: 64px;
+  }
+  .split-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+    min-width: 0;
+  }
+  .figures {
+    margin: 0;
+    border-top: 2px solid var(--ink);
+  }
+  .figures div {
+    display: flex;
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .figures dt {
+    font-size: 15px;
+    line-height: 1.4;
+    text-align: right;
+    color: var(--muted);
+  }
+  .figures dd {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 36px;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+    font-variant-numeric: lining-nums;
+    white-space: nowrap;
+  }
+  .figures .accent dd {
+    color: var(--blue);
+  }
+
+  .closing {
+    margin: 0;
+    padding: 0;
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .closing-inner {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 40px 64px;
+    max-width: 1152px;
+    margin: 0 auto;
+    padding: 88px 32px 88px 272px;
+  }
+  .closing-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    max-width: 680px;
+  }
+  .closing-title {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 48px;
+    font-weight: 450;
+    line-height: 1.12;
+    letter-spacing: -0.03em;
+    color: var(--paper);
+  }
+  .closing-text {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.6;
+    color: #c9cfda;
+  }
+  .closing-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    flex-shrink: 0;
+    gap: 14px;
+  }
+  .closing-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 15px 22px;
+    background: var(--paper);
+    color: var(--ink);
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .closing-button span {
+    color: var(--blue);
+  }
+  .closing-button:hover {
+    background: #fff;
+    text-decoration: none;
+  }
+  .closing-browse {
+    padding-left: 4px;
+    font-size: 15px;
+    font-weight: 400;
+    color: #c9cfda;
+  }
+  .closing-browse:hover {
+    color: var(--paper);
+  }
+  .closing a:focus-visible {
+    outline: 2px solid var(--paper);
+    outline-offset: 3px;
+  }
+
+  @media (max-width: 1100px) {
+    .closing-inner {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+  }
+  @media (max-width: 960px) {
+    .chapter {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+      padding: 52px 0;
+    }
+    .kicker {
+      flex-direction: row;
+      gap: 12px;
+      padding-top: 0;
+    }
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 36px;
+    }
+    .figures {
+      max-width: 420px;
+      width: 100%;
+    }
+    .closing-inner {
+      padding: 72px 32px;
+    }
+  }
+  @media (max-width: 720px) {
+    .pipeline {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      row-gap: 20px;
+    }
+  }
+  @media (max-width: 640px) {
+    .chapter {
+      padding: 44px 0;
+    }
+    .chapter-title {
+      font-size: 32px;
+    }
+    .chapter-text {
+      font-size: 17px;
+    }
+    .figures dd {
+      font-size: 30px;
+    }
+    .closing-inner {
+      padding: 56px 20px;
+    }
+    .closing-title {
+      font-size: 36px;
+    }
+    .closing-text {
+      font-size: 17px;
+    }
+  }
+</style>

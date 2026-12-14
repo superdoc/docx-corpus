@@ -113,10 +113,10 @@ describe("corpus enumerate", () => {
     expect(log).toEqual(["page a 0", "page a 2"]);
   });
 
-  test("stops enumerating once --limit candidates are printed", async () => {
+  test("stops enumerating once --limit candidates are printed, without asking for another page", async () => {
     const { lines, log } = await enumerate(["fake", "--limit", "2"]);
     expect(lines).toHaveLength(2);
-    expect(log).toEqual(["page a 0", "page a 2"]);
+    expect(log).toEqual(["page a 0"]);
     expect((await enumerate(["fake", "--limit", "1"])).log).toEqual(["page a 0"]);
   });
 

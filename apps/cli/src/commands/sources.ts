@@ -133,8 +133,8 @@ export async function runEnumerate(
     let printed = 0;
     for await (const page of adapter.enumerate(collection, null, ctx)) {
       for (const candidate of page.candidates) {
-        if (printed++ >= limit) return;
         write(JSON.stringify(candidate));
+        if (++printed >= limit) return;
       }
     }
     if (printed === 0) warn(`${collection} listed no candidates.`);

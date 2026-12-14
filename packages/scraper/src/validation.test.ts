@@ -347,6 +347,49 @@ describe("validateDocx", () => {
     expect(await validateDocx(rootDocument(undefined, byDefault))).toEqual({ isValid: true });
   });
 
+  test("rejects a package relationship to a presentation", async () => {
+    const zip = buildZip([
+      {
+        name: "[Content_Types].xml",
+        data: contentTypesFor(
+          "/ppt/presentation.xml",
+          "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+        ),
+      },
+      { name: "_rels/.rels", data: relationshipTo("ppt/presentation.xml") },
+      { name: "ppt/presentation.xml", data: "<p:presentation/>" },
+    ]);
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+  });
+
+  test("rejects a Word part reached by an external or non-officeDocument relationship", async () => {
+    const external = relationshipTo(
+      "document.xml",
+      `Type="${OFFICE_DOCUMENT}" TargetMode="External"`,
+    );
+    const thumbnail = relationshipTo(
+      "document.xml",
+      'Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"',
+    );
+    for (const relationships of [external, thumbnail]) {
+      expect(await validateDocx(rootDocument(relationships))).toEqual(
+        rejected("invalid_no_document"),
+      );
+    }
+  });
+
+  test("rejects package parts that inflate past 1 MiB rather than reading them whole", async () => {
+    const padded = relationshipTo("document.xml") + " ".repeat(1024 * 1024);
+    for (const method of [0, 8] as const) {
+      const zip = buildZip([
+        { name: "[Content_Types].xml", data: contentTypesFor("/document.xml", WORD_MAIN) },
+        { name: "_rels/.rels", data: padded, method },
+        { name: "document.xml", data: documentXml() },
+      ]);
+      expect(await validateDocx(zip)).toEqual(rejected("invalid_no_document"));
+    }
+  });
+
   test("reads package parts with unterminated tags and long attribute runs in linear time", async () => {
     const filler = "<Override ".repeat(20_000) + `<Override ${"a".repeat(600_000)}>`;
     const contentTypes = contentTypesFor("/document.xml", WORD_MAIN).replace(
@@ -360,6 +403,16 @@ describe("validateDocx", () => {
     expect(await validateDocx(rootDocument(relationships, contentTypes))).toEqual({
       isValid: true,
     });
+  });
+
+  test("still checks every entry's integrity when the relationship names the Word part", async () => {
+    const zip = buildZip([
+      { name: "[Content_Types].xml", data: contentTypesFor("/document.xml", WORD_MAIN) },
+      { name: "_rels/.rels", data: relationshipTo("document.xml") },
+      { name: "document.xml", data: documentXml("Hello"), method: 0 },
+    ]);
+    zip.set(encoder.encode("Jello"), indexOf(zip, "Hello"));
+    expect(await validateDocx(zip)).toEqual(rejected("invalid_integrity", " (document.xml)"));
   });
 
   test("rejects a document part nested deeper than word/, even written with backslashes", async () => {

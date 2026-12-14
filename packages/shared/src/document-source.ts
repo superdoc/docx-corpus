@@ -4,16 +4,18 @@ function crawlIdSourceSql(document: string): string {
   return `CASE WHEN position('/' in ${document}.crawl_id) > 0 THEN split_part(${document}.crawl_id, '/', 1) ELSE '${COMMON_CRAWL}' END`;
 }
 
-function crawlIdCollectionSql(document: string): string {
-  return `CASE WHEN position('/' in ${document}.crawl_id) > 0 THEN substr(${document}.crawl_id, position('/' in ${document}.crawl_id) + 1) ELSE ${document}.crawl_id END`;
+function legacyCommonCrawlRowSql(document: string): string {
+  return `position('/' in ${document}.crawl_id) = 0`;
 }
 
-function storedCaptureUnrecordedSql(document: string): string {
-  return `NOT EXISTS (SELECT FROM captures s WHERE s.document_id = ${document}.id AND s.outcome = 'stored')`;
+function unrecordedLegacyCaptureSql(document: string): string {
+  return `${legacyCommonCrawlRowSql(document)}
+    AND NOT EXISTS (SELECT FROM captures s WHERE s.document_id = ${document}.id AND s.outcome = 'stored')`;
 }
 
 export function publishingSourcesSql(document: string): string {
-  return `COALESCE(${document}.publishing_sources, ARRAY[${crawlIdSourceSql(document)}])`;
+  return `COALESCE(${document}.publishing_sources,
+    CASE WHEN ${legacyCommonCrawlRowSql(document)} THEN ARRAY['${COMMON_CRAWL}'] ELSE ARRAY[]::text[] END)`;
 }
 
 export function publishedBySql(document: string, source: string): string {
@@ -33,9 +35,8 @@ export function publicationJoinSql(document: string, alias: string): string {
       SELECT c.source, c.collection, c.provenance_url, c.license, c.first_attempted_at, c.id
       FROM publishing_captures c WHERE c.document_id = ${document}.id
       UNION ALL
-      SELECT ${crawlIdSourceSql(document)}, ${crawlIdCollectionSql(document)}, NULL, NULL,
-             ${document}.discovered_at, NULL
-      WHERE ${storedCaptureUnrecordedSql(document)}
+      SELECT '${COMMON_CRAWL}', ${document}.crawl_id, NULL, NULL, ${document}.discovered_at, NULL
+      WHERE ${unrecordedLegacyCaptureSql(document)}
     ) publishing
     ORDER BY (license ->> 'id') IS NULL, first_attempted_at NULLS LAST, id NULLS FIRST
     LIMIT 1

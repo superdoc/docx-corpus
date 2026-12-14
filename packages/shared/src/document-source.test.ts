@@ -3,6 +3,7 @@ import { SQL } from "bun";
 import {
   COMMON_CRAWL,
   crawlIdOf,
+  discoverySourceSql,
   licenseText,
   publishingSourcesSql,
   sourceName,
@@ -64,26 +65,33 @@ test("licenseText makes SPDX licenses readable and keeps expression operators", 
   );
 });
 
-describe.skipIf(!testDatabaseUrl())("publishingSourcesSql", () => {
+describe.skipIf(!testDatabaseUrl())("crawl ID fallbacks", () => {
   const sql = new SQL({ url: testDatabaseUrl() ?? "" });
+  const crawlIds = CAPTURES.map(([source, collection]) => crawlIdOf(source, collection));
+  const read = (expression: string, extra = "") =>
+    sql.unsafe(
+      `SELECT ${expression} AS value
+       FROM (VALUES ${crawlIds.map((_, i) => `($${i + 1}, NULL::text[], 'no-such-document-${i}', ${i})`).join(", ")}${extra})
+         AS t(crawl_id, publishing_sources, id, n)
+       ORDER BY n`,
+      crawlIds,
+    );
 
   afterAll(async () => {
     await sql.close();
   });
 
-  test("reads the source of every crawl ID crawlIdOf writes until a capture is recorded", async () => {
-    const crawlIds = CAPTURES.map(([source, collection]) => crawlIdOf(source, collection));
-    const values = crawlIds.map((_, i) => `($${i + 1}, NULL::text[], ${i})`).join(", ");
-    const rows: unknown = await sql.unsafe(
-      `SELECT ${publishingSourcesSql("t")} AS sources
-       FROM (VALUES ${values}, ('pmc/c1', ARRAY['zenodo'], ${crawlIds.length}))
-         AS t(crawl_id, publishing_sources, n)
-       ORDER BY n`,
-      crawlIds,
+  test("discoverySourceSql reads the source of every crawl ID crawlIdOf writes until a capture is recorded", async () => {
+    expect(await read(discoverySourceSql("t"))).toEqual(
+      CAPTURES.map(([source]) => ({ value: source })),
     );
-    expect(rows).toEqual([
-      ...CAPTURES.map(([source]) => ({ sources: [source] })),
-      { sources: ["zenodo"] },
+  });
+
+  test("publishingSourcesSql falls back to commoncrawl for a legacy Common Crawl row only", async () => {
+    const extra = `, ('pmc/c1', ARRAY['zenodo'], 'no-such-document', ${crawlIds.length})`;
+    expect(await read(publishingSourcesSql("t"), extra)).toEqual([
+      ...CAPTURES.map(([source]) => ({ value: source === COMMON_CRAWL ? [COMMON_CRAWL] : [] })),
+      { value: ["zenodo"] },
     ]);
   });
 });

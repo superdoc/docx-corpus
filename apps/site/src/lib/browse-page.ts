@@ -208,8 +208,13 @@ async function downloadManifest(base: string, filters: Filters): Promise<void> {
   button.disabled = false;
 }
 
-function toggleFilter(actions: BrowseActions, filter: FilterKey, value: string): void {
-  track("browse_filter_changed", { filter, value });
+function toggleFilter(
+  actions: BrowseActions,
+  filters: Filters,
+  filter: FilterKey,
+  value: string,
+): void {
+  track("browse_filter_changed", { filter, value, selected: filters[filter] !== value });
   actions.toggle(filter, value);
 }
 
@@ -273,14 +278,14 @@ function domView(actions: BrowseActions): BrowseView {
       const types = element("types-grid");
       types.innerHTML = taxonomyGridHtml(facets.types, filters.type, "data-type");
       onClick(types, ".tax-cell", (cell) => {
-        toggleFilter(actions, "type", cell.dataset.type ?? "");
+        toggleFilter(actions, filters, "type", cell.dataset.type ?? "");
         scrollToExplore();
       });
 
       const topics = element("topics-grid");
       topics.innerHTML = taxonomyGridHtml(facets.topics, filters.topic, "data-topic");
       onClick(topics, ".tax-cell", (cell) => {
-        toggleFilter(actions, "topic", cell.dataset.topic ?? "");
+        toggleFilter(actions, filters, "topic", cell.dataset.topic ?? "");
         scrollToExplore();
       });
 
@@ -291,7 +296,7 @@ function domView(actions: BrowseActions): BrowseView {
       languageLegend.innerHTML = legend;
       for (const root of [languageRow, languageLegend]) {
         onClick(root, "[data-lang]", (item) => {
-          toggleFilter(actions, "lang", item.dataset.lang ?? "");
+          toggleFilter(actions, filters, "lang", item.dataset.lang ?? "");
           scrollToExplore();
         });
       }

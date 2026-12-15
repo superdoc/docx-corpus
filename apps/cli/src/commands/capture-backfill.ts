@@ -632,6 +632,7 @@ function tally(result: BackfillResult, row: LegacyRow, mapping: LegacyMapping) {
 async function writeBatch(
   sql: SQL,
   apply: boolean,
+  removalsRecorded: boolean,
   mappings: LegacyMapping[],
   result: BackfillResult,
 ) {
@@ -660,7 +661,9 @@ async function writeBatch(
     result.yielded += written.yielded;
     for (const [outcome, n] of countsOf(written.merged)) bump(result.merged, outcome, n);
     if (!apply) {
-      await tx.unsafe(madePrivate(tables, WRITTEN_DOCUMENTS), [written.documents]);
+      if (removalsRecorded) {
+        await tx.unsafe(madePrivate(tables, WRITTEN_DOCUMENTS), [written.documents]);
+      }
       return;
     }
     if (quarantine.length > 0) {
@@ -846,7 +849,7 @@ export async function backfillCaptures(
       tally(result, row, mapping);
       return mapping;
     });
-    await writeBatch(sql, apply, mappings, result);
+    await writeBatch(sql, apply, removalsBefore !== "0", mappings, result);
     result.scanned += read.length;
     result.rows += legacy.length;
     result.lastId = lastRow.id;

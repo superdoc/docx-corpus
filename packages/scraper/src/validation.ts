@@ -1,4 +1,4 @@
-import { crc32, createInflateRaw } from "node:zlib";
+import { crc32, createInflateRaw, inflateRawSync } from "node:zlib";
 import { INVALID_DOCX, type InvalidDocx } from "@docx-corpus/shared/failure-reasons";
 
 export { INVALID_DOCX };
@@ -159,7 +159,10 @@ async function checkArchive(
     entries.entries.map((entry) => entry.name.replaceAll("\\", "/").toLowerCase()),
   );
   if (!names.has("[content_types].xml")) return invalid("invalid_no_content_types");
-  if (![...names].some((name) => /^word\/document[^/]*\.xml$/.test(name))) {
+  if (
+    ![...names].some((name) => /^word\/document[^/]*\.xml$/.test(name)) &&
+    !declaresWordMainPart({ data, view, entries: entries.entries, shift: entries.shift })
+  ) {
     return invalid("invalid_no_document");
   }
 
@@ -172,6 +175,129 @@ async function checkArchive(
     }
   }
   return { isValid: true };
+}
+
+const WORD_MAIN_TYPES = [
+  "wordprocessingml.document.main+xml",
+  "wordprocessingml.template.main+xml",
+  "ms-word.document.macroEnabled.main+xml",
+  "ms-word.template.macroEnabledTemplate.main+xml",
+];
+const PACKAGE_PART_LIMIT = 1024 * 1024;
+
+interface Package {
+  data: Uint8Array;
+  view: DataView;
+  entries: ZipEntry[];
+  shift: number;
+}
+
+function partName(uri: string): string {
+  const segments: string[] = [];
+  for (const segment of uri.replaceAll("\\", "/").split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") segments.pop();
+    else segments.push(segment);
+  }
+  return segments.join("/").toLowerCase();
+}
+
+function xmlEncoding(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  return "utf-8";
+}
+
+function readPart({ data, view, shift }: Package, entry: ZipEntry | undefined): string | null {
+  if (entry === undefined || entry.compressedSize > PACKAGE_PART_LIMIT) return null;
+  const header = entry.localOffset + shift;
+  if (header + 30 > data.length || view.getUint32(header, true) !== LOCAL_HEADER) return null;
+  const start = header + 30 + view.getUint16(header + 26, true) + view.getUint16(header + 28, true);
+  if (start + entry.compressedSize > data.length) return null;
+  const stored = data.subarray(start, start + entry.compressedSize);
+  try {
+    const bytes =
+      entry.method === 0
+        ? stored
+        : entry.method === 8
+          ? inflateRawSync(stored, { maxOutputLength: PACKAGE_PART_LIMIT })
+          : null;
+    return bytes === null ? null : new TextDecoder(xmlEncoding(bytes)).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function unescapeXml(value: string): string {
+  return value.replace(
+    /&(?:#x0*([\da-fA-F]{1,6})|#0*(\d{1,7})|(amp|lt|gt|quot|apos));/g,
+    (whole: string, hex?: string, dec?: string, name?: string) => {
+      if (name !== undefined) return ENTITIES[name] ?? whole;
+      const code = hex === undefined ? Number(dec) : Number.parseInt(hex, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    },
+  );
+}
+
+function withoutComments(xml: string): string {
+  let out = "";
+  let at = 0;
+  for (let open = xml.indexOf("<!--"); open !== -1; open = xml.indexOf("<!--", at)) {
+    out += xml.slice(at, open);
+    const close = xml.indexOf("-->", open + 4);
+    if (close === -1) return out;
+    at = close + 3;
+  }
+  return out + xml.slice(at);
+}
+
+function elements(xml: string, local: string): Map<string, string>[] {
+  const tag = new RegExp(`<(?:[\\w.-]+:)?${local}\\b[^<>]*>`, "g");
+  return [...withoutComments(xml).matchAll(tag)].map(
+    ([element]) =>
+      new Map(
+        [...element.matchAll(/(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
+          ([, attribute = "", double, single]) => [attribute, unescapeXml(double ?? single ?? "")],
+        ),
+      ),
+  );
+}
+
+function declaresWordMainPart(pkg: Package): boolean {
+  const parts = new Map<string, ZipEntry>();
+  for (const entry of pkg.entries) {
+    const name = partName(entry.name);
+    if (!parts.has(name)) parts.set(name, entry);
+  }
+  const relationships = readPart(pkg, parts.get("_rels/.rels"));
+  const contentTypes = readPart(pkg, parts.get("[content_types].xml"));
+  if (relationships === null || contentTypes === null) return false;
+  const overrides = new Map(
+    elements(contentTypes, "Override").map((override) => [
+      partName(override.get("PartName") ?? ""),
+      override.get("ContentType") ?? "",
+    ]),
+  );
+  const defaults = new Map(
+    elements(contentTypes, "Default").map((fallback) => [
+      (fallback.get("Extension") ?? "").toLowerCase(),
+      fallback.get("ContentType") ?? "",
+    ]),
+  );
+  return elements(relationships, "Relationship").some((relationship) => {
+    if (!relationship.get("Type")?.endsWith("/officeDocument")) return false;
+    if (relationship.get("TargetMode")?.toLowerCase() === "external") return false;
+    const target = partName(relationship.get("Target") ?? "");
+    if (!parts.has(target)) return false;
+    const type = (
+      overrides.get(target) ??
+      defaults.get(target.slice(target.lastIndexOf(".") + 1)) ??
+      ""
+    ).toLowerCase();
+    return WORD_MAIN_TYPES.some((main) => type.endsWith(main.toLowerCase()));
+  });
 }
 
 function locateArchive(data: Uint8Array): { end: number; length: number } | null {

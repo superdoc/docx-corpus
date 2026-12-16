@@ -56,6 +56,29 @@ const outcomes = (store: ReturnType<typeof memoryCaptureStore>) =>
   );
 
 describe("running a source", () => {
+  test("reports committed batches before advancing the page, including the short final batch", async () => {
+    const store = memoryCaptureStore();
+    const context = createSourceContext({ env: {}, storage: createMemoryStorage() });
+    const items = Array.from({ length: 237 }, (_, i) => ({
+      itemKey: String(i),
+      fails: "warc_not_found" as const,
+    }));
+    const fake = fakeSource({ collections: { c1: items }, pageSize: 1000 });
+    const snapshots: number[][] = [];
+    await runSource(fake.entry, {
+      store,
+      context,
+      onProgress: ({ reviewed, pages, tally }) => {
+        snapshots.push([reviewed, pages, tally.failed, store.captures.size]);
+      },
+    });
+    expect(snapshots).toEqual([
+      [100, 0, 100, 100],
+      [200, 0, 200, 200],
+      [237, 1, 237, 237],
+    ]);
+  });
+
   test("records each candidate's outcome, stores new documents once, and completes", async () => {
     const same = docxBytes("same");
     const { store, run, written } = setup(

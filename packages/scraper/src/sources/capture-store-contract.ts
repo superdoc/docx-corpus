@@ -64,6 +64,50 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
     const outcomeOf = async (itemKey: string, collection = "2026-01") =>
       (await store.priorCaptures("pmc", collection, [itemKey])).here.get(itemKey);
 
+    for (const stop of ["crash", "abort"] as const) {
+      test(`checkpoints 100 captures at a time and resumes the same page after ${stop}`, async () => {
+        const items = Array.from({ length: 237 }, (_, i) => ({
+          itemKey: String(i),
+          fails: "warc_not_found" as const,
+        }));
+        const fake = fakeSource({ collections: { c1: items }, pageSize: 1000 });
+        const controller = new AbortController();
+        const storage = createMemoryStorage();
+        const context = createSourceContext({ env: {}, storage, signal: controller.signal });
+        const batches: number[] = [];
+        const recording = {
+          ...store,
+          async recordCaptures(writes: readonly CaptureWrite[]) {
+            batches.push(writes.length);
+            if (stop === "crash" && batches.length === 2) throw new Error("simulated crash");
+            await store.recordCaptures(writes);
+            if (stop === "abort") controller.abort();
+          },
+        };
+        const running = runSource(fake.entry, { store: recording, context });
+        if (stop === "crash") {
+          expect(await running.catch((error: unknown) => error)).toEqual(
+            new Error("simulated crash"),
+          );
+          expect(fake.fetched).toHaveLength(200);
+        } else {
+          expect((await running)[0]?.status).toBe("stopped");
+          expect(fake.fetched).toHaveLength(100);
+        }
+        expect(await store.collectionState("pmc", "c1")).toBeNull();
+        expect(await outcomeOf("99", "c1")).toMatchObject({ outcome: "failed" });
+        expect(await outcomeOf("100", "c1")).toBeUndefined();
+
+        fake.fetched.length = 0;
+        const resumed = await runSource(fake.entry, {
+          store,
+          context: createSourceContext({ storage, env: {} }),
+        });
+        expect(resumed[0]).toMatchObject({ status: "complete", tally: { failed: 137 } });
+        expect(fake.fetched).toEqual(items.slice(100).map((item) => `c1/${item.itemKey}`));
+      });
+    }
+
     test("keeps a settled outcome and splits this collection's captures from other collections'", async () => {
       await store.insertDocument(document(hex("d")));
       await store.recordCaptures([write("failed")]);

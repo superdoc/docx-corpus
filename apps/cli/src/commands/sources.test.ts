@@ -237,6 +237,41 @@ describe("corpus run", () => {
     );
   });
 
+  test("logs bounded progress even when a refresh skips everything", async () => {
+    const registry = fakeRegistry();
+    const store = memoryCaptureStore();
+    const logs: string[] = [];
+    const collect = (...flags: string[]) =>
+      runSourceCommand(["fake", "--collection", "a", ...flags], {
+        find: registry.find,
+        openStore: async () => ({ store, close: async () => {} }),
+        r2: () => R2,
+        storage: createMemoryStorage,
+        warn: (line) => logs.push(line),
+        write: () => {},
+      });
+    await collect();
+    expect(logs).toEqual([]);
+    await collect("--refresh", "--progress");
+    expect(logs).toHaveLength(2);
+    expect(JSON.parse(logs[0] ?? "")).toMatchObject({
+      source: "pmc",
+      collection: "a",
+      status: "running",
+      pages: 1,
+      reviewed: 2,
+      tally: { stored: 0, failed: 0 },
+    });
+    expect(JSON.parse(logs[1] ?? "")).toMatchObject({
+      collection: "a",
+      status: "complete",
+      pages: 2,
+      reviewed: 3,
+      tally: { stored: 0, failed: 0 },
+    });
+    expect(logs.join("")).not.toContain("fake.example");
+  });
+
   test("a refresh walks a completed catalog and leaves retryable failures alone", async () => {
     const registry = fakeRegistry();
     const store = memoryCaptureStore();
@@ -285,7 +320,7 @@ describe("corpus run", () => {
     const { result, lines, warnings } = run(["fake"], registry, signals);
     await result;
     expect(warnings).toEqual([
-      "Stopping after the page in flight is recorded. Press Ctrl-C again to quit now.",
+      "Stopping after in-flight captures are recorded. Press Ctrl-C again to quit now.",
     ]);
     expect(lines).toEqual([
       "  a          stopped: 1 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted",

@@ -40,7 +40,13 @@ export interface RunOptions {
   storeGuard?: RetryGuard;
   dbGuard?: RetryGuard;
   publicationRetry?: Partial<PublicationRetry>;
-  onCollection?: (collection: string, status: CollectionRun["status"]) => void;
+  onProgress?: (progress: {
+    collection: string;
+    reviewed: number;
+    pages: number;
+    tally: RunTally;
+  }) => void;
+  onCollection?: (collection: string, status: CollectionRun["status"], tally: RunTally) => void;
 }
 
 export interface RunTally {
@@ -97,6 +103,7 @@ interface Pooled<R> {
   errors: unknown[];
 }
 
+const CAPTURE_BATCH = 100;
 const PROMOTION_PAGE = 100;
 
 export class PublicationUnconfirmed extends Error {
@@ -220,6 +227,7 @@ async function collectionRun<L extends Locator>(
     storeGuard,
     promote,
     publishStored,
+    onProgress,
   }: Omit<RunOptions, "store"> & {
     store: CaptureStore;
     storeGuard: RetryGuard;
@@ -347,6 +355,56 @@ async function collectionRun<L extends Locator>(
     tally[write.outcome]++;
   };
 
+  const processBatch = async (candidates: Candidate<L>[], prior: PriorCaptures) => {
+    const writes: CaptureWrite[] = [];
+    const todo: Candidate<L>[] = [];
+    for (const candidate of candidates) {
+      const step = nextStep(prior, candidate.itemKey, adapter.urlSkip, retryFailed);
+      if (step === "leave") continue;
+      if (step === "captured elsewhere") {
+        writes.push({
+          ...base(candidate),
+          outcome: "skipped",
+          detail: "captured in another collection",
+        });
+        continue;
+      }
+      todo.push(candidate);
+    }
+    const removed = await store.removedItems(
+      adapter.id,
+      todo.map((c) => ({
+        itemKey: c.itemKey,
+        urls: c.sourceUrl === undefined ? [] : [c.sourceUrl],
+      })),
+    );
+    const fetchable = todo.filter((candidate) => {
+      const removal = removed.get(candidate.itemKey);
+      if (removal) writes.push({ ...base(candidate), outcome: "removed", detail: removal.reason });
+      return removal === undefined;
+    });
+    const { results, errors } = await pooled(
+      fetchable,
+      fetcher.concurrency,
+      () => ctx.signal.aborted,
+      async (candidate) => settle(candidate, await fetcher.fetch(candidate, ctx.signal)),
+    );
+    writes.push(...results);
+    if (writes.length > 0) await store.recordCaptures(writes);
+    await publishStored(storedPublicly(writes));
+    if (publishedDuplicate) {
+      publishedDuplicate = false;
+      await promote();
+    }
+    if (errors.length > 0) throw errors[0];
+    writes.forEach(count);
+    return results.length === fetchable.length && !results.some((w) => w.outcome === "interrupted");
+  };
+
+  let reviewed = 0;
+  let savedPages = 0;
+  const progress = () =>
+    onProgress?.({ collection, reviewed, pages: savedPages, tally: { ...tally } });
   let pages: AsyncIterator<Page<L>> | undefined;
   try {
     await fetcher.preflight?.();
@@ -365,60 +423,31 @@ async function collectionRun<L extends Locator>(
       }
       if (next.done) break;
       const page = next.value;
-      const candidates = [...page.candidates];
+      const candidates = page.candidates;
       const prior = await store.priorCaptures(
         adapter.id,
         collection,
         candidates.map((c) => c.itemKey),
       );
-      const writes: CaptureWrite[] = [];
-      const todo: Candidate<L>[] = [];
-      for (const candidate of candidates) {
-        const step = nextStep(prior, candidate.itemKey, adapter.urlSkip, retryFailed);
-        if (step === "leave") continue;
-        if (step === "captured elsewhere") {
-          writes.push({
-            ...base(candidate),
-            outcome: "skipped",
-            detail: "captured in another collection",
-          });
-          continue;
+      let finished = true;
+      for (let i = 0; i < candidates.length; i += CAPTURE_BATCH) {
+        if (ctx.signal.aborted) {
+          finished = false;
+          break;
         }
-        todo.push(candidate);
+        const batch = candidates.slice(i, i + CAPTURE_BATCH);
+        const complete = await processBatch(batch, prior);
+        if (complete || !ctx.signal.aborted) {
+          reviewed += batch.length;
+          if (i + batch.length < candidates.length) progress();
+        }
+        if (!complete) finished = false;
       }
-      const removed = await store.removedItems(
-        adapter.id,
-        todo.map((c) => ({
-          itemKey: c.itemKey,
-          urls: c.sourceUrl === undefined ? [] : [c.sourceUrl],
-        })),
-      );
-      const fetchable = todo.filter((candidate) => {
-        const removal = removed.get(candidate.itemKey);
-        if (removal)
-          writes.push({ ...base(candidate), outcome: "removed", detail: removal.reason });
-        return removal === undefined;
-      });
-      const { results, errors } = await pooled(
-        fetchable,
-        fetcher.concurrency,
-        () => ctx.signal.aborted,
-        async (candidate) => settle(candidate, await fetcher.fetch(candidate, ctx.signal)),
-      );
-      writes.push(...results);
-      await store.recordCaptures(writes);
-      await publishStored(storedPublicly(writes));
-      if (publishedDuplicate) {
-        publishedDuplicate = false;
-        await promote();
-      }
-      if (errors.length > 0) throw errors[0];
-      writes.forEach(count);
       const aborted = ctx.signal.aborted;
-      const finished =
-        results.length === fetchable.length && !results.some((w) => w.outcome === "interrupted");
       if (!aborted || finished) {
         await store.saveCursor(adapter.id, collection, version, page.cursor);
+        savedPages++;
+        progress();
       }
       if (aborted && !(finished && page.cursor === null)) {
         return { collection, status: "stopped", tally };
@@ -462,7 +491,7 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
         promote,
         publishStored,
       });
-      options.onCollection?.(collection, run.status);
+      options.onCollection?.(collection, run.status, run.tally);
       runs.push(run);
     }
     return runs;

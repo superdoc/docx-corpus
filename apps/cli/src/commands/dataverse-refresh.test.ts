@@ -10,6 +10,7 @@ import {
 import { createMemoryStorage } from "@docx-corpus/shared";
 import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { runAudit } from "./audit";
 import { openPostgresStore, runSourceCommand } from "./sources";
 
 const host = "dataverse.harvard.edu";
@@ -143,6 +144,74 @@ test.skipIf(!testDatabaseUrl())(
         expect(unchanged.fake.searches[0]?.filters).toContain('license:"CC0 1.0"');
         expect(unchanged.fake.gets).toEqual([]);
         expect(unchanged.lines[0]).toContain("complete: 0 stored, 0 duplicate");
+        expect(await captures()).toEqual(before);
+        const audit = (fake: ReturnType<typeof fakeDataverse>, lines: string[]) =>
+          runAudit(["dataverse", "--json", "--items"], {
+            url: url.toString(),
+            context: { http: fake.http, pacer: { rates: { [host]: { rps: 1000 } } } },
+            write: (line) => lines.push(line),
+          });
+        const cursor = async () =>
+          rows(
+            "last update",
+            { updated: text },
+            await db`SELECT updated_at::text AS updated FROM source_collections WHERE source='dataverse'`,
+          );
+        const savedCursor = await cursor();
+        const updated = fakeDataverse({
+          hits: [
+            {
+              ...first,
+              license: "Custom Terms",
+              hit: { ...first.hit, checksum: { type: "MD5", value: "a".repeat(32) } },
+            },
+            { ...hit(addition), hit: { ...hit(addition).hit, md5: null, checksum: null } },
+            hit(missing),
+            hit("14542261"),
+          ],
+        });
+        const report: string[] = [];
+        await audit(updated, report);
+        expect(updated.gets).toEqual([]);
+        expect(updated.searches).toHaveLength(14);
+        expect(JSON.parse(report[0] ?? "")).toEqual({
+          source: "dataverse",
+          counts: {
+            listed: 4,
+            compared: 2,
+            newKeys: 1,
+            contentChanged: 1,
+            unverified: 1,
+            licenseChanged: 2,
+            permissionLost: 1,
+            permissionGained: 1,
+            absent: 1,
+          },
+          items: [
+            { itemKey: "14542261", finding: "newKeys" },
+            { itemKey: addition, finding: "unverified" },
+            { itemKey: addition, finding: "licenseChanged" },
+            { itemKey: addition, finding: "permissionGained" },
+            { itemKey: original, finding: "contentChanged" },
+            { itemKey: original, finding: "licenseChanged" },
+            { itemKey: original, finding: "permissionLost" },
+            { itemKey: copy, finding: "absent" },
+          ],
+        });
+        const partial: string[] = [];
+        const broken = fakeDataverse({
+          hits: [first],
+          onSearch: (_, i) => (i === 1 ? new Response(null, { status: 400 }) : undefined),
+        });
+        await expect(audit(broken, partial)).rejects.toThrow("answered HTTP 400");
+        await expect(audit(fakeDataverse({ hits: [first, first] }), partial)).rejects.toThrow(
+          "Duplicate Dataverse",
+        );
+        await expect(audit(fakeDataverse({ hits: [] }), partial)).rejects.toThrow(
+          "Empty Dataverse",
+        );
+        expect(partial).toEqual([]);
+        expect(await cursor()).toEqual(savedCursor);
         expect(await captures()).toEqual(before);
         const documents = rows("documents", { id: text }, await db`SELECT id FROM documents`);
         expect(documents.map((doc) => doc.id).sort()).toEqual([id, privateId].sort());

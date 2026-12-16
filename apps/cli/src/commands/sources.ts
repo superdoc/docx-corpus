@@ -68,7 +68,8 @@ For example, 'corpus run dataverse --refresh' walks the catalog again and
 downloads new items. It resumes an unfinished walk from its saved cursor.
 It skips settled item keys even if the file or license changed, and does
 not detect upstream deletions. Failed items still require --retry-failed.
-With --refresh, an unfinished walk exits nonzero.
+With --refresh, an unfinished walk exits nonzero. To check for changed
+or missing listings before a refresh, use 'corpus audit dataverse'.
 
 Only one run per source can hold the database lock, across all collections.
 A concurrent run exits nonzero before fetching anything. The lock requires
@@ -138,10 +139,10 @@ function readySource(id: string | undefined, help: string, find: FindSource): Re
 }
 
 const refuse = async (key: string): Promise<boolean> => {
-  throw new Error(`corpus enumerate does not store files, but was asked to store ${key}`);
+  throw new Error(`Read-only command cannot access ${key}`);
 };
 
-const DRY_RUN_STORAGE: SourceStorage = {
+export const DRY_RUN_STORAGE: SourceStorage = {
   writeIfNotExists: refuse,
   exists: refuse,
   copy: (_from, to) => refuse(to),

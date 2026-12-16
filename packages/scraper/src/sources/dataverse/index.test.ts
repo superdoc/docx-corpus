@@ -227,6 +227,19 @@ describe("the Dataverse source", () => {
     expect(run.clock()).toBeGreaterThanOrEqual(20_000);
   });
 
+  test("refuses to audit a partition whose total changes between pages", async () => {
+    const run = setup(
+      {
+        onSearch: (_, index) =>
+          index === 1
+            ? Response.json({ status: "OK", data: { total_count: 2, items: [] } })
+            : undefined,
+      },
+      { pageSize: 2, audit: true },
+    );
+    await expect(enumerateAll(run)).rejects.toThrow("partition count changed");
+  });
+
   test("asks again for an empty page before the end, and stops if it stays empty", async () => {
     const empty = () => Response.json({ status: "OK", data: { total_count: 4, items: [] } });
     const once = setup({ onSearch: (_call, at) => (at === 0 ? empty() : undefined) });

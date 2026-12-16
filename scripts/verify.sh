@@ -19,6 +19,8 @@ if [ -z "${TEST_DATABASE_URL:-}" ]; then
   trap 'psql -X -q "$admin" -c "DROP DATABASE IF EXISTS $name WITH (FORCE)"' EXIT
   trap 'exit 1' HUP INT TERM
   psql -X -q -v ON_ERROR_STOP=1 "$admin" -c "CREATE DATABASE $name"
+  # Stale fixture statistics can trigger expensive JIT compilation on tiny test tables.
+  psql -X -q -v ON_ERROR_STOP=1 "$admin" -c "ALTER DATABASE $name SET jit = off"
   TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/$name"
   psql -X -q -v ON_ERROR_STOP=1 "$TEST_DATABASE_URL" -f db/schema.sql > /dev/null
   export TEST_DATABASE_URL

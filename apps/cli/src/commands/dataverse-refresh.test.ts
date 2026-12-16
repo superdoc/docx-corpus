@@ -145,8 +145,12 @@ test.skipIf(!testDatabaseUrl())(
         expect(unchanged.fake.gets).toEqual([]);
         expect(unchanged.lines[0]).toContain("complete: 0 stored, 0 duplicate");
         expect(await captures()).toEqual(before);
-        const audit = (fake: ReturnType<typeof fakeDataverse>, lines: string[]) =>
-          runAudit(["dataverse", "--json", "--items"], {
+        const audit = (
+          fake: ReturnType<typeof fakeDataverse>,
+          lines: string[],
+          flags = ["--json", "--items"],
+        ) =>
+          runAudit(["dataverse", ...flags], {
             url: url.toString(),
             context: { http: fake.http, pacer: { rates: { [host]: { rps: 1000 } } } },
             write: (line) => lines.push(line),
@@ -198,6 +202,17 @@ test.skipIf(!testDatabaseUrl())(
             { itemKey: copy, finding: "absent" },
           ],
         });
+        const summary: string[] = [];
+        await audit(updated, summary, []);
+        expect(summary[0]).toContain("Absent listings need review and do not prove deletion");
+        expect(summary).toContain("absent\t1");
+        expect(summary.join("\n")).not.toContain(copy);
+        const details: string[] = [];
+        await audit(updated, details, ["--items"]);
+        expect(details).toContain(`absent\t${copy}`);
+        expect(details).toContain(`permissionLost\t${original}`);
+        expect(updated.gets).toEqual([]);
+
         const partial: string[] = [];
         const broken = fakeDataverse({
           hits: [first],

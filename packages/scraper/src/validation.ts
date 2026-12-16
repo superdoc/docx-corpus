@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { crc32, createInflateRaw, inflateRawSync } from "node:zlib";
 import { INVALID_DOCX, type InvalidDocx } from "@docx-corpus/shared/failure-reasons";
 
@@ -545,7 +546,5 @@ export async function inspectDocx(
 }
 
 export async function computeHash(data: Uint8Array): Promise<string> {
-  const hashBuffer = await crypto.subtle.digest("SHA-256", new Uint8Array(data));
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+  return createHash("sha256").update(data).digest("hex");
 }

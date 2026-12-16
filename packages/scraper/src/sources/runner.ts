@@ -35,6 +35,7 @@ export interface RunOptions {
   store: CaptureStore & DocumentPromotions;
   context: SourceContext;
   collections?: readonly string[];
+  refresh?: boolean;
   retryFailed?: boolean;
   storeGuard?: RetryGuard;
   dbGuard?: RetryGuard;
@@ -214,6 +215,7 @@ async function collectionRun<L extends Locator>(
   {
     store,
     context: ctx,
+    refresh = false,
     retryFailed = false,
     storeGuard,
     promote,
@@ -230,7 +232,7 @@ async function collectionRun<L extends Locator>(
   const state = await store.collectionState(adapter.id, collection);
   const sameVersion = state?.version === version;
   const completed = sameVersion && state.completedAt !== null;
-  if (completed && !retryFailed) {
+  if (completed && !refresh && !retryFailed) {
     return { collection, status: "done-before", tally };
   }
   const prepared = (await adapter.prepare?.(collection, ctx)) ?? { ready: true };

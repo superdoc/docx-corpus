@@ -11,7 +11,7 @@ import type {
 import { createSourceContext } from "./context";
 import { fakeSource } from "./fake-source";
 import { runSource } from "./runner";
-import type { SourceId } from "./types";
+import { SourceHalt, type SourceId } from "./types";
 
 export interface StoreHarness {
   store: CaptureStore & DocumentPromotions;
@@ -348,6 +348,39 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.pendingPromotions(10)).toEqual([]);
       expect(await store.promoteDocument(keptId)).toBe("public");
       expect(files.objects.has(`documents/${keptId}.docx`)).toBe(true);
+    });
+
+    test("a refresh resumes after a halt and deduplicates a new item against another source", async () => {
+      const context = createSourceContext({ env: {}, storage: createMemoryStorage() });
+      const bytes = docxBytes("shared");
+      const original = fakeSource({ collections: { oa: [{ itemKey: "original", bytes }] } });
+      await runSource(original.entry, { store, context });
+      await store.completeCollection("dataverse", "catalog", 1);
+      const duplicate = { itemKey: "copy", bytes };
+      const stopped = fakeSource({
+        id: "dataverse",
+        pageSize: 1,
+        collections: { catalog: [duplicate, { itemKey: "new", halts: "unavailable" }] },
+      });
+      const options = { store, context, refresh: true };
+      const halt = await runSource(stopped.entry, options).catch((err: unknown) => err);
+      expect(halt).toBeInstanceOf(SourceHalt);
+      expect(await store.collectionState("dataverse", "catalog")).toMatchObject({
+        completedAt: null,
+        cursor: "1",
+      });
+      const prior = await store.priorCaptures("dataverse", "catalog", ["copy"]);
+      expect(prior.here.get("copy")?.outcome).toBe("duplicate");
+
+      const resumed = fakeSource({
+        id: "dataverse",
+        pageSize: 1,
+        collections: { catalog: [duplicate, { itemKey: "new", bytes: docxBytes("new") }] },
+      });
+      const [result] = await runSource(resumed.entry, options);
+      expect(resumed.fetched).toEqual(["catalog/new"]);
+      expect(result).toMatchObject({ status: "complete", tally: { stored: 1 } });
+      expect((await runSource(resumed.entry, { store, context }))[0]?.status).toBe("done-before");
     });
 
     test("runs a source through to completion, skipping what is removed and what it settled", async () => {

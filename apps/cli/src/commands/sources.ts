@@ -21,6 +21,8 @@ import {
   writeErrorLine,
   writeLine,
 } from "@docx-corpus/shared";
+import { boolean, rows } from "@docx-corpus/shared/rows";
+import { SQL } from "bun";
 import { parseFlags } from "../flags";
 
 const SOURCES_HELP = `
@@ -55,8 +57,22 @@ Usage
 
 Options
   --collection <c>  Run only these collections, comma-separated
+  --refresh         Check completed collections for new item keys
   --retry-failed    Also refetch failed items whose failure may pass
   --help, -h        Show this help
+
+For example, 'corpus run dataverse --refresh' walks the catalog again and
+downloads new items. It resumes an unfinished walk from its saved cursor.
+It skips settled item keys even if the file or license changed, and does
+not detect upstream deletions. Failed items still require --retry-failed.
+With --refresh, an unfinished walk exits nonzero.
+
+Only one run per source can hold the database lock, across all collections.
+A concurrent run exits nonzero before fetching anything. The lock requires
+a direct PostgreSQL session. For Neon pooler URLs the lock uses the direct
+endpoint. For other providers use a session connection in DATABASE_URL.
+The worker checks lock ownership every 30 seconds. It exits if the check
+fails or takes longer than 10 seconds.
 
 Each collection resumes from its saved cursor and completes once nothing in
 it is interrupted. A transient R2 error on a store is retried, then the item
@@ -177,7 +193,7 @@ export interface OpenStore {
 
 export interface RunDeps {
   find?: FindSource;
-  openStore?: () => Promise<OpenStore>;
+  openStore?: (source: string) => Promise<OpenStore>;
   r2?: () => R2Config | null;
   storage?: (r2: R2Config) => SourceStorage;
   onStopSignal?: (stop: () => void) => () => void;
@@ -194,9 +210,87 @@ function collectionList(value: string): string[] {
   return collections;
 }
 
-export async function openPostgresStore(databaseUrl = loadDatabaseUrl()): Promise<OpenStore> {
+export function sourceLockUrl(databaseUrl: string): string {
+  const url = URL.parse(databaseUrl);
+  if (!url) throw new ConfigError("DATABASE_URL must be a valid PostgreSQL URL.");
+  if (/^[^.]+-pooler\..+\.neon\.tech$/.test(url.hostname)) {
+    url.hostname = url.hostname.replace("-pooler.", ".");
+  }
+  return url.toString();
+}
+
+async function ownsSourceLock(session: SQL, source: string) {
+  const [result] = rows(
+    "source lock heartbeat",
+    { owned: boolean },
+    await session`
+      SELECT EXISTS (
+        SELECT FROM pg_locks
+        WHERE pid = pg_backend_pid() AND locktype = 'advisory'
+          AND classid = hashtext('corpus run')::oid AND objid = hashtext(${source})::oid
+          AND objsubid = 2 AND mode = 'ExclusiveLock' AND granted
+      ) AS owned
+    `,
+  );
+  return result?.owned === true;
+}
+
+export async function openPostgresStore(
+  source: string,
+  databaseUrl = loadDatabaseUrl(),
+  onLockLost: () => void = () => {
+    writeErrorLine(`Cannot confirm the database lock for ${source}. Stopping the run.`);
+    process.exit(1);
+  },
+  heartbeat = { intervalMs: 30_000, timeoutMs: 10_000 },
+): Promise<OpenStore> {
+  let state: "opening" | "held" | "closed" = "opening";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const lost = () => {
+    const wasHeld = state === "held";
+    state = "closed";
+    clearTimeout(timer);
+    if (wasHeld) onLockLost();
+  };
+  const lockSession = new SQL({
+    url: sourceLockUrl(databaseUrl),
+    max: 1,
+    idleTimeout: 0,
+    maxLifetime: 0,
+    onclose: lost,
+  });
+  const check = async () => {
+    if (state !== "held") return;
+    timer = setTimeout(lost, heartbeat.timeoutMs);
+    const owned = await ownsSourceLock(lockSession, source).catch(() => false);
+    clearTimeout(timer);
+    if (state !== "held") return;
+    if (!owned) return lost();
+    timer = setTimeout(check, heartbeat.intervalMs);
+  };
+  const startHeartbeat = () => {
+    if (state === "closed") throw new Error(`Database connection closed while locking ${source}.`);
+    state = "held";
+    timer = setTimeout(check, heartbeat.intervalMs);
+  };
   const store = postgresCaptureStore(databaseUrl);
+  const close = async () => {
+    try {
+      await store.close();
+    } finally {
+      state = "closed";
+      clearTimeout(timer);
+      await lockSession.close({ timeout: 0 });
+    }
+  };
   try {
+    const [result] = rows(
+      "source lock",
+      { acquired: boolean },
+      await lockSession`SELECT pg_try_advisory_lock(hashtext('corpus run'), hashtext(${source})) AS acquired`,
+    );
+    if (!result?.acquired) throw new ConfigError(`Another run of ${source} is already active.`);
+    startHeartbeat();
     const missing = await store.missingTables();
     if (missing.length > 0) {
       throw new ConfigError(
@@ -205,10 +299,10 @@ export async function openPostgresStore(databaseUrl = loadDatabaseUrl()): Promis
       );
     }
   } catch (err) {
-    await store.close();
+    await close();
     throw err;
   }
-  return { store, close: () => store.close() };
+  return { store, close };
 }
 
 export async function runSourceCommand(
@@ -226,13 +320,14 @@ export async function runSourceCommand(
   const { id, rest } = splitSource(args);
   const flags = parseFlags(rest, RUN_HELP, {
     collection: { type: "string" },
+    refresh: { type: "boolean" },
     "retry-failed": { type: "boolean" },
   });
   const collections = flags.collection === undefined ? undefined : collectionList(flags.collection);
   const source = readySource(id, RUN_HELP, find);
   const config = r2();
   if (!config) throw new ConfigError("corpus run needs R2 credentials to store documents.");
-  const { store, close } = await openStore();
+  const { store, close } = await openStore(source.id);
   const controller = new AbortController();
   const unsubscribe = onStopSignal(() => {
     if (controller.signal.aborted) return;
@@ -248,6 +343,7 @@ export async function runSourceCommand(
           r2: config,
           signal: controller.signal,
         }),
+        refresh: flags.refresh ?? false,
         retryFailed: flags["retry-failed"] ?? false,
         ...(collections === undefined ? {} : { collections }),
       }),
@@ -259,6 +355,12 @@ export async function runSourceCommand(
           `${removed} removed, ${skipped} skipped, ${failed} failed, ${interrupted} interrupted` +
           (run.detail === undefined ? "" : `. ${run.detail}`),
       );
+    }
+    if (
+      flags.refresh &&
+      (controller.signal.aborted || runs.some((run) => run.status !== "complete"))
+    ) {
+      throw new Error(`Refresh of ${source.id} did not finish.`);
     }
   } finally {
     unsubscribe();

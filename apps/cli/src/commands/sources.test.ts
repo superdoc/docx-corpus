@@ -7,9 +7,15 @@ import {
   SourceHalt,
 } from "@docx-corpus/scraper";
 import { ConfigError, createMemoryStorage } from "@docx-corpus/shared";
-import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
-import { openPostgresStore, runEnumerate, runSourceCommand, runSources } from "./sources";
+import {
+  openPostgresStore,
+  runEnumerate,
+  runSourceCommand,
+  runSources,
+  sourceLockUrl,
+} from "./sources";
 
 const R2 = { accountId: "a", accessKeyId: "k", secretAccessKey: "s", bucket: "b" };
 
@@ -231,6 +237,46 @@ describe("corpus run", () => {
     );
   });
 
+  test("a refresh walks a completed catalog and leaves retryable failures alone", async () => {
+    const registry = fakeRegistry();
+    const store = memoryCaptureStore();
+    const files = createMemoryStorage();
+    const lines: string[] = [];
+    const collect = (...flags: string[]) =>
+      runSourceCommand(["fake", "--collection", "a", ...flags], {
+        find: registry.find,
+        openStore: async () => ({ store, close: async () => {} }),
+        r2: () => R2,
+        storage: () => files,
+        write: (line) => lines.push(line),
+      });
+    await collect();
+    await collect();
+    await collect("--refresh");
+    expect(lines[0]).toContain("complete: 1 stored");
+    expect(lines[1]).toContain("done-before");
+    expect(lines[2]).toContain("complete: 0 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed");
+    expect(registry.log).toEqual(["open", "page a 0", "page a 2", "open", "page a 0", "page a 2"]);
+  });
+
+  test("reports an unavailable collection as an unsuccessful refresh and closes the store", async () => {
+    const { result, lines, opened } = run(["fake", "--collection", "closed", "--refresh"]);
+    await expect(result).rejects.toThrow("Refresh of pmc did not finish.");
+    expect(lines[0]).toContain("not-ready");
+    expect(opened).toEqual(["open", "close"]);
+  });
+
+  test("reports a stopped refresh as unsuccessful even when every collection it reached completed", async () => {
+    const signals = newSignals();
+    const registry = fakeRegistry({ onFetch: () => signals.stop() });
+    const { result, lines } = run(["fake", "--collection", "b,a", "--refresh"], registry, signals);
+    await expect(result).rejects.toThrow("Refresh of pmc did not finish.");
+    expect(lines).toEqual([
+      "  b          complete: 1 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted",
+    ]);
+    expect(registry.log).toEqual(["open", "page b 0"]);
+  });
+
   test("finishes the fetch in flight, starts no other, and stops when the stop signal fires", async () => {
     const signals = newSignals();
     const registry = fakeRegistry({ onFetch: () => signals.stop() });
@@ -277,10 +323,116 @@ describe("corpus run", () => {
   });
 });
 
+test("the lock uses a direct Neon host and preserves the rest of the database URL", () => {
+  const direct = "postgres://worker@ep-test.us-east-2.aws.neon.tech/db?sslmode=require";
+  expect(sourceLockUrl(direct.replace("ep-test.", "ep-test-pooler."))).toBe(direct);
+  const other = "postgres://worker@db-pooler.example.com:5432/db?application_name=a-pooler.b";
+  expect(sourceLockUrl(other)).toBe(other);
+});
+
 describe.skipIf(!testDatabaseUrl())("corpus run's capture store", () => {
+  test("a manual run excludes a simultaneous refresh of the same source only", async () => {
+    const url = testDatabaseUrl() ?? "";
+    const first = await openPostgresStore("pmc", url);
+    const registry = fakeRegistry();
+    const refresh = () =>
+      runSourceCommand(["fake", "--collection", "empty", "--refresh"], {
+        find: registry.find,
+        openStore: (source) => openPostgresStore(source, url),
+        r2: () => R2,
+        storage: () => createMemoryStorage(),
+        write: () => {},
+      });
+    try {
+      await expect(refresh()).rejects.toThrow("Another run of pmc is already active");
+      expect(registry.log).toEqual([]);
+      const other = await openPostgresStore("dataverse", url);
+      await other.close();
+    } finally {
+      await first.close();
+    }
+    await refresh();
+    expect(registry.log).toEqual(["open"]);
+  });
+
+  test("losing the lock session signals the worker to stop", async () => {
+    const proxy = cuttableProxy(testDatabaseUrl() ?? "");
+    const lost = Promise.withResolvers<void>();
+    try {
+      const worker = await openPostgresStore("dataverse", proxy.url, lost.resolve);
+      try {
+        proxy.cut();
+        await lost.promise;
+      } finally {
+        await worker.close();
+      }
+    } finally {
+      proxy.stop();
+    }
+  });
+
+  test("a silent lock connection trips the heartbeat once, even if the socket closes later", async () => {
+    const proxy = cuttableProxy(testDatabaseUrl() ?? "");
+    const lost = Promise.withResolvers<void>();
+    let losses = 0;
+    try {
+      const worker = await openPostgresStore(
+        "dataverse",
+        proxy.url,
+        () => {
+          losses++;
+          lost.resolve();
+        },
+        { intervalMs: 20, timeoutMs: 200 },
+      );
+      try {
+        await Bun.sleep(100);
+        expect(losses).toBe(0);
+        const dropped = proxy.dropReplies();
+        const observed = await Promise.race([
+          dropped.then(() => "heartbeat"),
+          lost.promise.then(() => "lost"),
+          Bun.sleep(1500).then(() => "no heartbeat"),
+        ]);
+        expect(observed).toBe("heartbeat");
+        await lost.promise;
+        proxy.cut();
+        await Bun.sleep(40);
+        expect(losses).toBe(1);
+      } finally {
+        await worker.close();
+      }
+    } finally {
+      proxy.stop();
+    }
+  });
+
+  test("normal shutdown cancels an unanswered heartbeat and releases the source", async () => {
+    const url = testDatabaseUrl() ?? "";
+    const proxy = cuttableProxy(url);
+    let losses = 0;
+    try {
+      const worker = await openPostgresStore("dataverse", proxy.url, () => losses++, {
+        intervalMs: 20,
+        timeoutMs: 200,
+      });
+      try {
+        await proxy.dropReplies();
+      } finally {
+        await worker.close();
+      }
+    } finally {
+      proxy.stop();
+    }
+    const next = await openPostgresStore("dataverse", url);
+    await next.close();
+    await Bun.sleep(250);
+    expect(losses).toBe(0);
+  });
+
   test("opens on a database with migration 025's tables, and names them on one without", async () => {
     const url = testDatabaseUrl() ?? "";
-    const { store, close } = await openPostgresStore(url);
+    const { store, close } = await openPostgresStore("pmc", url);
     expect(await store.interruptedCount("pmc", "none")).toBe(0);
     await close();
 
@@ -291,7 +443,7 @@ describe.skipIf(!testDatabaseUrl())("corpus run's capture store", () => {
     try {
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await admin.unsafe(`CREATE DATABASE ${name}`);
-      await expect(openPostgresStore(bare.toString())).rejects.toThrow(
+      await expect(openPostgresStore("pmc", bare.toString())).rejects.toThrow(
         "the database has no captures, removals, source_collections. Run 'corpus db migrate'.",
       );
     } finally {

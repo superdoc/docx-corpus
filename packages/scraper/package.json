@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./core": "./src/core.ts",
+    "./test-dataverse": "./src/sources/dataverse/fake-dataverse.ts",
     "./test-zip": "./src/test-zip.ts"
   },
   "scripts": {

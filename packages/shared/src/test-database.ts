@@ -15,6 +15,7 @@ export function testDatabaseUrl(): string | undefined {
 export interface CuttableProxy {
   url: string;
   cut(): void;
+  dropReplies(): Promise<void>;
   refuse(): void;
   accept(): void;
   stop(): void;
@@ -27,6 +28,7 @@ interface Link {
 
 export function cuttableProxy(databaseUrl: string): CuttableProxy {
   const target = new URL(databaseUrl);
+  let dropped: (() => void) | undefined;
   const sockets = new Set<{ terminate(): void }>();
   const listen = (port: number) =>
     Bun.listen<Link>({
@@ -40,7 +42,10 @@ export function cuttableProxy(databaseUrl: string): CuttableProxy {
             hostname: target.hostname,
             port: Number(target.port || 5432),
             socket: {
-              data: (_upstream, chunk) => void client.write(chunk),
+              data: (_upstream, chunk) => {
+                if (dropped) dropped();
+                else client.write(chunk);
+              },
               close: () => void client.end(),
               error: () => void client.end(),
             },
@@ -78,6 +83,10 @@ export function cuttableProxy(databaseUrl: string): CuttableProxy {
   return {
     url: url.toString(),
     cut,
+    dropReplies: () =>
+      new Promise<void>((resolve) => {
+        dropped = resolve;
+      }),
     refuse,
     accept() {
       server ??= listen(port);

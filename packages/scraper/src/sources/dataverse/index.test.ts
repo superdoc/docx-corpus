@@ -307,6 +307,25 @@ describe("the Dataverse source", () => {
     );
   });
 
+  test("a refresh discovers a new file without downloading old files or retrying failures", async () => {
+    const store = memoryCaptureStore();
+    const first = setup({ hits: hits.filter((entry) => entry.hit["file_id"] !== TABLE) });
+    await runSource(defineSource(first.adapter), { store, context: first.ctx });
+    const next = setup();
+    const source = defineSource(next.adapter);
+    const options = { store, context: next.ctx };
+    expect((await runSource(source, options))[0]?.status).toBe("done-before");
+    expect(next.fake.searches).toHaveLength(0);
+    const [refresh] = await runSource(source, { ...options, refresh: true });
+    expect(refresh).toMatchObject({
+      status: "complete",
+      tally: { stored: 1, duplicate: 0, failed: 0 },
+    });
+    expect(next.fake.gets).toEqual([`access/${TABLE}`, `s3/${TABLE}`]);
+    expect(store.documents.size).toBe(2);
+    expect(next.written).toHaveLength(1);
+  });
+
   test("--retry-failed asks again for a file that may pass, but not for one that needs a guestbook", async () => {
     const run = setup({}, { pageSize: 3 });
     const store = memoryCaptureStore();

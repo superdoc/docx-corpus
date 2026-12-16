@@ -58,6 +58,9 @@ Usage
 Options
   --collection <c>  Run only these collections, comma-separated
   --refresh         Check completed collections for new item keys
+  --progress        Log JSON progress to stderr at most once per minute
+                    per collection, plus a final status. Reviewed items
+                    include previously settled keys in this run.
   --retry-failed    Also refetch failed items whose failure may pass
   --help, -h        Show this help
 
@@ -78,9 +81,10 @@ Each collection resumes from its saved cursor and completes once nothing in
 it is interrupted. A transient R2 error on a store is retried, then the item
 is left interrupted and the run goes on. A database call that fails with a
 transient error is retried too; an item it leaves unrecorded is interrupted,
-and a page it cannot record stops the run, which resumes from that page.
-Ctrl-C finishes the page in flight, records it and stops; press it again to
-quit at once.
+and a failed batch write stops the run. Captures are saved in batches of up
+to 100. The cursor advances after a full page. On restart the runner reads
+the page again and skips settled items. Ctrl-C records in-flight results
+and stops. Press it again to quit at once.
 
 Captures, removals and each collection's cursor are recorded in the tables
 migration 025 adds. Every file is stored first in private/documents/, outside
@@ -321,6 +325,7 @@ export async function runSourceCommand(
   const flags = parseFlags(rest, RUN_HELP, {
     collection: { type: "string" },
     refresh: { type: "boolean" },
+    progress: { type: "boolean" },
     "retry-failed": { type: "boolean" },
   });
   const collections = flags.collection === undefined ? undefined : collectionList(flags.collection);
@@ -332,9 +337,20 @@ export async function runSourceCommand(
   const unsubscribe = onStopSignal(() => {
     if (controller.signal.aborted) return;
     controller.abort();
-    warn("Stopping after the page in flight is recorded. Press Ctrl-C again to quit now.");
+    warn("Stopping after in-flight captures are recorded. Press Ctrl-C again to quit now.");
   });
   try {
+    let nextReport = 0;
+    let latest = { pages: 0, reviewed: 0 };
+    const started = performance.now();
+    const report = (event: object) =>
+      warn(
+        JSON.stringify({
+          source: source.id,
+          elapsedSeconds: Math.floor((performance.now() - started) / 1000),
+          ...event,
+        }),
+      );
     const runs = await source.use((adapter) =>
       runSource(source, {
         store,
@@ -343,6 +359,22 @@ export async function runSourceCommand(
           r2: config,
           signal: controller.signal,
         }),
+        onProgress: flags.progress
+          ? (progress) => {
+              latest = { pages: progress.pages, reviewed: progress.reviewed };
+              const now = performance.now();
+              if (now < nextReport) return;
+              nextReport = now + 60_000;
+              report({ status: "running", ...progress });
+            }
+          : undefined,
+        onCollection: flags.progress
+          ? (collection, status, tally) => {
+              report({ collection, status, tally, ...latest });
+              nextReport = 0;
+              latest = { pages: 0, reviewed: 0 };
+            }
+          : undefined,
         refresh: flags.refresh ?? false,
         retryFailed: flags["retry-failed"] ?? false,
         ...(collections === undefined ? {} : { collections }),

@@ -3,7 +3,7 @@ import { contextFor, dataverseAdapter, HARVARD } from "@docx-corpus/scraper";
 import { ConfigError, loadDatabaseUrl, writeLine } from "@docx-corpus/shared";
 import { boolean, nullable, rows, text } from "@docx-corpus/shared/rows";
 import { parseFlags } from "../flags";
-import { DRY_RUN_STORAGE } from "./sources";
+import { DRY_RUN_STORAGE, splitSource } from "./sources";
 
 const HELP = `
 corpus audit dataverse - Compare Harvard Dataverse metadata with saved captures
@@ -62,11 +62,12 @@ export async function runAudit(
   args: string[],
   { url, context, write = writeLine }: AuditDeps = {},
 ) {
-  const flags = parseFlags(args[0] === "dataverse" ? args.slice(1) : args, HELP, {
+  const { id, rest } = splitSource(args);
+  const flags = parseFlags(rest, HELP, {
     json: { type: "boolean" },
     items: { type: "boolean" },
   });
-  if (args[0] !== "dataverse") throw new ConfigError(HELP);
+  if (id !== "dataverse") throw new ConfigError(HELP);
   const saved = await baseline(url ?? loadDatabaseUrl());
   const adapter = dataverseAdapter({ audit: true });
   const ctx = contextFor(adapter, { ...context, storage: DRY_RUN_STORAGE });

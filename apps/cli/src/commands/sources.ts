@@ -117,7 +117,7 @@ export function runSources(
   }
 }
 
-function splitSource(args: string[]): { id: string | undefined; rest: string[] } {
+export function splitSource(args: string[]): { id: string | undefined; rest: string[] } {
   const [first, ...rest] = args;
   return first === undefined || first.startsWith("-")
     ? { id: undefined, rest: args }

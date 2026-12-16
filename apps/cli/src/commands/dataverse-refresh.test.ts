@@ -19,6 +19,12 @@ const missing = "14542260";
 const copy = "90000001";
 const addition = "14104800";
 
+test("audit shows the supported command for a missing or unsupported source", async () => {
+  for (const args of [[], ["--json"], ["zenodo"], ["zenodo", "--items"]]) {
+    await expect(runAudit(args)).rejects.toThrow("corpus audit dataverse [--json] [--items]");
+  }
+});
+
 test.skipIf(!testDatabaseUrl())(
   "a Dataverse refresh resumes and leaves an unchanged catalog alone",
   async () => {

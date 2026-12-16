@@ -2,12 +2,15 @@ import {
   blank,
   CHARS_PER_WORD,
   createDb,
+  ConfigError,
+  writeLine,
   DEFAULT_MIN_WORDS,
   header,
   keyValue,
   loadDatabaseUrl,
   section,
 } from "@docx-corpus/shared";
+import { printSourceStatus } from "./source-status";
 import { parseFlags } from "../flags";
 import { version } from "../../../../package.json";
 
@@ -16,6 +19,14 @@ corpus status - Show pipeline stats
 
 Usage
   corpus status
+  corpus status --sources [--json]
+
+--sources reports current outcomes, last-hour activity and collection progress
+from the database. Each capture counts once, by its latest attempt. Common
+Crawl uses document status and discovery or upload time because its backfill
+writes documents directly. These counts do not indicate worker liveness.
+Only tracked collections are counted. Upstream totals are unknown here.
+Use 'corpus audit dataverse' to count newly listed keys.
 
 Classification counts unclassified documents with no words as "no text" and
 those with fewer than ${DEFAULT_MIN_WORDS} words and ${DEFAULT_MIN_WORDS * CHARS_PER_WORD} characters as "too short";
@@ -25,11 +36,16 @@ Environment Variables
   DATABASE_URL   PostgreSQL connection string (required)
 `;
 
-export async function runStatus(args: string[]) {
-  parseFlags(args, HELP, {});
+export async function runStatus(
+  args: string[],
+  { url, write = writeLine }: { url?: string; write?: (line: string) => void } = {},
+) {
+  const flags = parseFlags(args, HELP, { sources: { type: "boolean" }, json: { type: "boolean" } });
+  if (flags.sources) return printSourceStatus(url ?? loadDatabaseUrl(), flags.json ?? false, write);
+  if (flags.json) throw new ConfigError("--json requires --sources.");
   header("docx-corpus", version);
 
-  const db = await createDb(loadDatabaseUrl());
+  const db = await createDb(url ?? loadDatabaseUrl());
 
   try {
     const scrapingStats = await db.getStats();

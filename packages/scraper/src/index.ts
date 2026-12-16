@@ -50,6 +50,7 @@ export {
   type DocumentPromotions,
   memoryCaptureStore,
 } from "./sources/capture-store";
+export { dataverseAdapter, HARVARD } from "./sources/dataverse";
 export { createSourceContext, contextFor } from "./sources/context";
 export { type PostgresCaptureStore, postgresCaptureStore } from "./sources/postgres-capture-store";
 export { findSource, listSources, SOURCES } from "./sources/registry";

@@ -160,7 +160,7 @@ describe("corpus enumerate", () => {
   test("refuses to store anything while it enumerates", async () => {
     await expect(
       enumerate(["fake"], fakeRegistry({ storeWhileEnumerating: true })),
-    ).rejects.toThrow("corpus enumerate does not store files, but was asked to store stray");
+    ).rejects.toThrow("Read-only command cannot access stray");
   });
 
   test("refuses an unknown source, a planned one, a missing name and a bad limit", async () => {

@@ -34,6 +34,7 @@ export type DataverseInstall =
 export type DataverseOptions = DataverseInstall & {
   licenses?: readonly string[];
   pageSize?: number;
+  audit?: boolean;
   concurrency?: number;
   search?: Partial<SearchOptions>;
   fetch?: Pick<ObjectFetchOptions, "attempts" | "sleep">;
@@ -107,6 +108,7 @@ export function dataverseAdapter({
   metadataSource = "Harvard Dataverse",
   licenses = LICENSE_LABELS,
   pageSize = 1000,
+  audit = false,
   concurrency = 2,
   search = {},
   fetch: fetchOptions = {},
@@ -136,6 +138,7 @@ export function dataverseAdapter({
       for (; index < partitions.length; index++, start = 0) {
         const partition = partitions[index];
         if (partition === undefined) break;
+        let total: number | undefined;
         for (;;) {
           const query = {
             host,
@@ -145,6 +148,10 @@ export function dataverseAdapter({
             perPage: pageSize,
           };
           const page = await searchPage(query, ctx, searchOptions);
+          total ??= page.total;
+          if (audit && (page.total !== total || start + page.items.length > total)) {
+            throw new Error("Dataverse partition count changed during the audit. Retry the scan.");
+          }
           if (page.items.length === 0) break;
           const after = start + page.items.length;
           const following = names[index + 1];
@@ -158,7 +165,7 @@ export function dataverseAdapter({
             (item) => candidateOf(item, partition.license, host) ?? [],
           );
           yield {
-            candidates: uniqueByKey(candidates),
+            candidates: audit ? candidates : uniqueByKey(candidates),
             cursor: next === null ? null : formatCursor(next),
           };
           if (after >= page.total) break;

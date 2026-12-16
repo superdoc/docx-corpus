@@ -2,6 +2,7 @@
 
 import { ConfigError, writeErrorLine, writeLine } from "@docx-corpus/shared";
 import { runAccounts } from "./commands/accounts";
+import { runAudit } from "./commands/audit";
 import { runBackfill } from "./commands/backfill";
 import { runCaptures } from "./commands/captures";
 import { runCdxFilter } from "./commands/cdx-filter";
@@ -28,6 +29,7 @@ Usage
 Commands
   cdx-filter  Filter Common Crawl indexes for .docx URLs (Lambda)
   sources     List the sources the corpus collects from
+  audit       Compare the Dataverse catalog with saved captures
   enumerate   Print a source's candidates without fetching them
   run         Collect documents from a source other than Common Crawl
   scrape      Download .docx files from Common Crawl
@@ -38,7 +40,7 @@ Commands
   incoming    Delete staged files a stopped scrape left in incoming/
   manifest    Regenerate manifest.txt and upload it to R2
   export      Export corpus metadata to HuggingFace
-  status      Show corpus statistics
+  status      Show corpus statistics or per-source activity
   takedown    Remove documents on request
   publish     Make the public files in R2 match the database (corpus publish --repair [--apply])
   db          Run database migrations (corpus db migrate), or fetch again
@@ -57,6 +59,9 @@ Examples
   corpus extract -b 100                # Extract text
   corpus classify                      # Classify all pending
   corpus export --push                 # Push to HuggingFace
+  corpus audit dataverse --json        # Compare listings without downloading documents
+  corpus run dataverse --refresh --progress  # Resume or check for new files
+  corpus status --sources --json       # Report source activity and failures
   corpus status                        # Show pipeline stats
   corpus takedown --url <url> --reason "Owner request"   # Dry run a removal
   corpus accounts                      # Who signed up for download keys
@@ -84,6 +89,9 @@ async function main() {
       break;
     case "sources":
       runSources(commandArgs);
+      break;
+    case "audit":
+      await runAudit(commandArgs);
       break;
     case "enumerate":
       await runEnumerate(commandArgs);

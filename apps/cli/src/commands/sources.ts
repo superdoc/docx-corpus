@@ -360,7 +360,7 @@ export async function runSourceCommand(
       flags.refresh &&
       (controller.signal.aborted || runs.some((run) => run.status !== "complete"))
     ) {
-      throw new Error(`Refresh of ${source.id} did not finish.`);
+      throw new ConfigError(`Refresh of ${source.id} did not finish.`);
     }
   } finally {
     unsubscribe();

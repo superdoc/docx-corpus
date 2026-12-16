@@ -261,6 +261,7 @@ describe("corpus run", () => {
 
   test("reports an unavailable collection as an unsuccessful refresh and closes the store", async () => {
     const { result, lines, opened } = run(["fake", "--collection", "closed", "--refresh"]);
+    await expect(result).rejects.toBeInstanceOf(ConfigError);
     await expect(result).rejects.toThrow("Refresh of pmc did not finish.");
     expect(lines[0]).toContain("not-ready");
     expect(opened).toEqual(["open", "close"]);
@@ -270,6 +271,7 @@ describe("corpus run", () => {
     const signals = newSignals();
     const registry = fakeRegistry({ onFetch: () => signals.stop() });
     const { result, lines } = run(["fake", "--collection", "b,a", "--refresh"], registry, signals);
+    await expect(result).rejects.toBeInstanceOf(ConfigError);
     await expect(result).rejects.toThrow("Refresh of pmc did not finish.");
     expect(lines).toEqual([
       "  b          complete: 1 stored, 0 duplicate, 0 removed, 0 skipped, 0 failed, 0 interrupted",

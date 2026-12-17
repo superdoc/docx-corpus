@@ -12,6 +12,7 @@ import {
   publish,
 } from "@docx-corpus/shared";
 import { documentKeys, promotionCopies, type Visibility } from "@docx-corpus/shared/storage/keys";
+import { createDbGuard, guardPromotions } from "../db-retry";
 import { docxBytes } from "../test-zip";
 import type { CaptureWrite } from "./capture-store";
 import { createSourceContext } from "./context";
@@ -193,32 +194,72 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         }
       });
 
-      test("a fresh confirmation removes the copy if access changed during a lost reply", async () => {
+      test("retries a lost extraction read and gets the latest committed hashes", async () => {
         const proxy = cuttableProxy(scratchUrl());
         const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 150 });
-        const files = createMemoryStorage();
         try {
           await db`INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
                    VALUES (${id}, 'https://example.org/a', 'example', 'uploaded', ${id})`;
-          await files.write(documentKeys(id, "private").document, bytes);
-          const outcome = await publish(id, promotionCopies(id, null), {
-            db: flaky,
-            storage: {
-              ...files,
-              async copy(from, to) {
-                const copied = await files.copy(from, to);
-                await db`UPDATE documents SET visibility = 'private' WHERE id = ${id}`;
-                void proxy.dropReplies().then(() => proxy.resumeReplies());
-                return copied;
-              },
+          expect(await flaky.committedExtraction(id)).toBeNull();
+          const extraction = { text: hex("a"), json: hex("b") };
+          const guard = createDbGuard({
+            attempts: 2,
+            sleep: async () => {
+              proxy.resumeReplies();
+              await db`UPDATE documents SET extracted_at = NOW(),
+                       extracted_text_sha256 = ${extraction.text},
+                       extracted_json_sha256 = ${extraction.json} WHERE id = ${id}`;
             },
-            retry: { giveUpMs: 1500, firstDelayMs: 10 },
           });
+          const lost = proxy.dropReplies();
+          const result = guardPromotions(flaky, guard).committedExtraction(id);
+          await lost;
+          expect(await result).toEqual(extraction);
+        } finally {
+          proxy.stop();
+          await flaky.close();
+        }
+      });
+
+      test("a fresh confirmation removes all copies if access changed during a lost reply", async () => {
+        const proxy = cuttableProxy(scratchUrl());
+        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 150 });
+        const files = createMemoryStorage();
+        const extraction = { text: hex("a"), json: hex("b") };
+        const copies = promotionCopies(id, extraction);
+        try {
+          await db`INSERT INTO documents (id, source_url, crawl_id, status, served_sha256,
+                                         extracted_at, extracted_text_sha256, extracted_json_sha256)
+                   VALUES (${id}, 'https://example.org/a', 'example', 'uploaded', ${id},
+                           NOW(), ${extraction.text}, ${extraction.json})`;
+          for (const { from } of copies) await files.write(from, from);
+          const errors: unknown[] = [];
+          const outcome = await publish(
+            id,
+            copies,
+            {
+              db: flaky,
+              storage: {
+                ...files,
+                async copy(from, to) {
+                  const copied = await files.copy(from, to);
+                  if (to !== documentKeys(id, "public").json) return copied;
+                  await db`UPDATE documents SET visibility = 'private' WHERE id = ${id}`;
+                  void proxy.dropReplies().then(() => proxy.resumeReplies());
+                  return copied;
+                },
+              },
+              retry: { giveUpMs: 1500, firstDelayMs: 10 },
+              onCheckError: (err) => errors.push(err),
+            },
+            extraction,
+          );
+          expect(errors.some(isTransientDbError)).toBe(true);
           expect(outcome).toEqual({
             state: "hidden",
-            written: [documentKeys(id, "public").document],
+            written: copies.map(({ to }) => to),
           });
-          expect(keys(files)).toEqual([`private/documents/${id}.docx`]);
+          expect(keys(files)).toEqual(copies.map(({ from }) => from).sort());
         } finally {
           proxy.stop();
           await flaky.close();

@@ -343,6 +343,71 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     expect(await history()).toEqual([]);
   });
 
+  test("lost replies while checking a committed write and authorizing copies never replay the write", async () => {
+    await insert("a", "new");
+    const proxy = cuttableProxy(url);
+    const flaky = await createDb(proxy.url, { max: 1, publicationReadMs: 150 });
+    let writes = 0;
+    let checks = 0;
+    let authorizations = 0;
+    const losing: ExtractDb = {
+      ...flaky,
+      async recordExtraction(extraction) {
+        writes++;
+        await flaky.recordExtraction(extraction);
+        throw new Error("lost commit reply");
+      },
+      async checkExtraction(extraction) {
+        if (++checks === 1) void proxy.dropReplies().then(() => proxy.resumeReplies());
+        return flaky.checkExtraction(extraction);
+      },
+      async isPublic(id) {
+        if (++authorizations === 1) void proxy.dropReplies().then(() => proxy.resumeReplies());
+        return flaky.isPublic(id);
+      },
+    };
+    try {
+      await run({ db: losing, workers: 1, timeouts: { checkMs: 2000, checkRetryMs: 10 } });
+      expect(writes).toBe(1);
+      expect(checks).toBeGreaterThan(1);
+      expect(authorizations).toBeGreaterThan(1);
+      expect(await read("extracted/a.txt")).toEndWith("/a.docx");
+      expect(await read("extracted/a.json")).toBe(JSON.stringify({ name: "doc" }));
+    } finally {
+      proxy.stop();
+      await flaky.close();
+    }
+  });
+
+  test("a lost confirmation rechecks visibility and removes both public extraction files", async () => {
+    await insert("a", "new");
+    const proxy = cuttableProxy(url);
+    const flaky = await createDb(proxy.url, { max: 1, publicationReadMs: 150 });
+    let confirmations = 0;
+    const losing: ExtractDb = {
+      ...flaky,
+      async committedPublication(id) {
+        if (++confirmations === 1) {
+          void proxy.dropReplies().then(() => proxy.resumeReplies());
+        } else {
+          await sql`UPDATE documents SET visibility = 'private' WHERE id = ${id}`;
+        }
+        return flaky.committedPublication(id);
+      },
+    };
+    try {
+      await run({ db: losing, workers: 1, timeouts: { checkMs: 2000, checkRetryMs: 10 } });
+      expect(confirmations).toBeGreaterThan(1);
+      expect(await read("extracted/a.txt")).toBeNull();
+      expect(await read("extracted/a.json")).toBeNull();
+      expect(await readKept("a", "txt")).toEndWith("/a.docx");
+      expect(await readKept("a", "json")).toBe(JSON.stringify({ name: "doc" }));
+    } finally {
+      proxy.stop();
+      await flaky.close();
+    }
+  });
+
   const lostReply = async (whileUnreachable: () => Promise<unknown> = async () => {}) => {
     const proxy = cuttableProxy(url);
     const flaky = await createDb(proxy.url);

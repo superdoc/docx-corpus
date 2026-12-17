@@ -178,6 +178,7 @@ export function postgresCaptureStore(
 ): PostgresCaptureStore {
   let sql = new SQL({ url: databaseUrl, max });
   let closed = false;
+  let publicationReads = 0;
   const draining = new Set<Promise<void>>();
 
   const onPool = async <T>(run: (db: SQL) => Promise<T>): Promise<T> => {
@@ -206,9 +207,11 @@ export function postgresCaptureStore(
           publicationReadMs,
         );
       });
+      publicationReads++;
       try {
         return await Promise.race([run(db), deadline]);
       } finally {
+        publicationReads--;
         clearTimeout(timer);
       }
     });
@@ -612,7 +615,9 @@ export function postgresCaptureStore(
 
     async close() {
       closed = true;
-      await Promise.all([...draining, sql.close()]);
+      const closing =
+        publicationReads > 0 ? sql.close({ timeout: publicationReadMs / 1000 }) : sql.close();
+      await Promise.all([...draining, closing]);
     },
   };
 }

@@ -3,6 +3,7 @@ import { boolean, integer, nullable, rows, text } from "@docx-corpus/shared/rows
 import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import {
+  askPublic,
   createDb,
   createMemoryStorage,
   isTransientDbError,
@@ -163,6 +164,29 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
           expect((await result).state).toBe("published");
           expect(errors.some(isTransientDbError)).toBe(true);
           expect(await files.exists(documentKeys(id, "public").document)).toBe(true);
+        } finally {
+          proxy.stop();
+          await flaky.close();
+        }
+      });
+
+      test("closes with the last read still unanswered when authorization expires", async () => {
+        const proxy = cuttableProxy(scratchUrl());
+        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 500 });
+        try {
+          expect(await flaky.isPublic(id)).toBe(false);
+          const lost = proxy.dropReplies();
+          const errors: unknown[] = [];
+          const result = askPublic(id, {
+            db: flaky,
+            retry: { giveUpMs: 100 },
+            onCheckError: (err) => errors.push(err),
+          });
+          await lost;
+          expect(await result).toBeUndefined();
+          expect(errors).toHaveLength(0);
+          const closed = flaky.close().then(() => true);
+          expect(await Promise.race([closed, Bun.sleep(1000).then(() => false)])).toBe(true);
         } finally {
           proxy.stop();
           await flaky.close();

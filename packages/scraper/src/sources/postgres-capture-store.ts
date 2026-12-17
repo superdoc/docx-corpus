@@ -42,6 +42,13 @@ interface CapturePlan {
 }
 
 const DRAIN_SECONDS = 30;
+const PUBLICATION_READ_MS = 20_000;
+
+class PublicationReadTimeout extends Error {
+  override name = "PublicationReadTimeout";
+  readonly code = "ERR_POSTGRES_CONNECTION_TIMEOUT";
+}
+
 const CDX_TIMESTAMP = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/;
 
 const date: Column<Date> = {
@@ -164,10 +171,14 @@ WHERE c.id = w.id
 
 export function postgresCaptureStore(
   databaseUrl: string,
-  { max = 4 }: { max?: number } = {},
+  {
+    max = 4,
+    publicationReadMs = PUBLICATION_READ_MS,
+  }: { max?: number; publicationReadMs?: number } = {},
 ): PostgresCaptureStore {
   let sql = new SQL({ url: databaseUrl, max });
   let closed = false;
+  let publicationReads = 0;
   const draining = new Set<Promise<void>>();
 
   const onPool = async <T>(run: (db: SQL) => Promise<T>): Promise<T> => {
@@ -178,7 +189,7 @@ export function postgresCaptureStore(
       if (!closed && used === sql && isLostConnection(err)) {
         sql = new SQL({ url: databaseUrl, max });
         const drained = used
-          .close({ timeout: DRAIN_SECONDS })
+          .close({ timeout: err instanceof PublicationReadTimeout ? 0 : DRAIN_SECONDS })
           .catch(() => {})
           .finally(() => draining.delete(drained));
         draining.add(drained);
@@ -186,6 +197,24 @@ export function postgresCaptureStore(
       throw err;
     }
   };
+
+  const publicationRead = <T>(run: (db: SQL) => Promise<T>) =>
+    onPool(async (db) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new PublicationReadTimeout("Timed out reading publication state")),
+          publicationReadMs,
+        );
+      });
+      publicationReads++;
+      try {
+        return await Promise.race([run(db), deadline]);
+      } finally {
+        publicationReads--;
+        clearTimeout(timer);
+      }
+    });
 
   const saveCollection = (
     source: string,
@@ -489,7 +518,7 @@ export function postgresCaptureStore(
     },
 
     async isPublic(id) {
-      return onPool((db) =>
+      return publicationRead((db) =>
         db.begin(async (tx) => {
           await tx`SET LOCAL lock_timeout = '10s'`;
           const [document] = rows(
@@ -503,7 +532,7 @@ export function postgresCaptureStore(
     },
 
     async committedPublication(id) {
-      return onPool((db) =>
+      return publicationRead((db) =>
         db.begin(async (tx) => {
           await tx`SET LOCAL lock_timeout = '10s'`;
           const [document] = rows(
@@ -535,7 +564,7 @@ export function postgresCaptureStore(
       const [document] = rows(
         "committed extraction",
         { text_sha256: nullable(text), json_sha256: nullable(text) },
-        await onPool(
+        await publicationRead(
           (db) => db`
             SELECT extracted_text_sha256 AS text_sha256, extracted_json_sha256 AS json_sha256
             FROM documents WHERE id = ${id}
@@ -586,7 +615,9 @@ export function postgresCaptureStore(
 
     async close() {
       closed = true;
-      await Promise.all([...draining, sql.close()]);
+      const closing =
+        publicationReads > 0 ? sql.close({ timeout: publicationReadMs / 1000 }) : sql.close();
+      await Promise.all([...draining, closing]);
     },
   };
 }

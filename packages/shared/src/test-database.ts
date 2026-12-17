@@ -16,6 +16,7 @@ export interface CuttableProxy {
   url: string;
   cut(): void;
   dropReplies(): Promise<void>;
+  resumeReplies(): void;
   refuse(): void;
   accept(): void;
   stop(): void;
@@ -87,6 +88,9 @@ export function cuttableProxy(databaseUrl: string): CuttableProxy {
       new Promise<void>((resolve) => {
         dropped = resolve;
       }),
+    resumeReplies() {
+      dropped = undefined;
+    },
     refuse,
     accept() {
       server ??= listen(port);

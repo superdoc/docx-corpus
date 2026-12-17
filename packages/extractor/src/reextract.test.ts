@@ -343,6 +343,90 @@ describe.skipIf(!url)("corpus extract --reextract", () => {
     expect(await history()).toEqual([]);
   });
 
+  test("lost replies while checking a committed write and authorizing copies never replay the write", async () => {
+    await insert("a", "new");
+    const proxy = cuttableProxy(url);
+    const flaky = await createDb(proxy.url, { max: 1, publicationReadMs: 150 });
+    let writes = 0;
+    let checks = 0;
+    let authorizations = 0;
+    const losing: ExtractDb = {
+      ...flaky,
+      async recordExtraction(extraction) {
+        writes++;
+        await flaky.recordExtraction(extraction);
+        throw new Error("lost commit reply");
+      },
+      async checkExtraction(extraction) {
+        if (++checks === 1) void proxy.dropReplies().then(() => proxy.resumeReplies());
+        return flaky.checkExtraction(extraction);
+      },
+      async isPublic(id) {
+        if (++authorizations === 1) void proxy.dropReplies().then(() => proxy.resumeReplies());
+        return flaky.isPublic(id);
+      },
+    };
+    try {
+      await run({ db: losing, workers: 1, timeouts: { checkMs: 2000, checkRetryMs: 10 } });
+      expect(writes).toBe(1);
+      expect(checks).toBeGreaterThan(1);
+      expect(authorizations).toBeGreaterThan(1);
+      expect(await read("extracted/a.txt")).toEndWith("/a.docx");
+      expect(await read("extracted/a.json")).toBe(JSON.stringify({ name: "doc" }));
+    } finally {
+      proxy.stop();
+      await flaky.close();
+    }
+  });
+
+  test.each(["authorization", "confirmation"])(
+    "a lost %s rechecks visibility and leaves both extraction files private",
+    async (phase) => {
+      await insert("a", "new");
+      const proxy = cuttableProxy(url);
+      const flaky = await createDb(proxy.url, { max: 1, publicationReadMs: 150 });
+      const copy = spyOn(storage, "copy");
+      const answers: boolean[] = [];
+      let attempts = 0;
+      const loseFirstReply = async (id: string) => {
+        if (++attempts === 1) {
+          void proxy.dropReplies().then(() => proxy.resumeReplies());
+        } else {
+          await sql`UPDATE documents SET visibility = 'private' WHERE id = ${id}`;
+        }
+      };
+      const losing: ExtractDb = {
+        ...flaky,
+        async isPublic(id) {
+          if (phase === "authorization") await loseFirstReply(id);
+          const allowed = await flaky.isPublic(id);
+          answers.push(allowed);
+          return allowed;
+        },
+        async committedPublication(id) {
+          if (phase === "confirmation") await loseFirstReply(id);
+          const state = await flaky.committedPublication(id);
+          answers.push(state.isPublic);
+          return state;
+        },
+      };
+      try {
+        await run({ db: losing, workers: 1, timeouts: { checkMs: 2000, checkRetryMs: 10 } });
+        expect(attempts).toBeGreaterThan(1);
+        expect(answers).toEqual(phase === "authorization" ? [false] : [true, false]);
+        expect(copy).toHaveBeenCalledTimes(phase === "authorization" ? 0 : 2);
+        expect(await read("extracted/a.txt")).toBeNull();
+        expect(await read("extracted/a.json")).toBeNull();
+        expect(await readKept("a", "txt")).toEndWith("/a.docx");
+        expect(await readKept("a", "json")).toBe(JSON.stringify({ name: "doc" }));
+      } finally {
+        copy.mockRestore();
+        proxy.stop();
+        await flaky.close();
+      }
+    },
+  );
+
   const lostReply = async (whileUnreachable: () => Promise<unknown> = async () => {}) => {
     const proxy = cuttableProxy(url);
     const flaky = await createDb(proxy.url);

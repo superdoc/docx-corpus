@@ -508,14 +508,58 @@ async function lockUploadedDocument(tx: SQL, id: string): Promise<boolean> {
 export const DEFAULT_POOL_MAX = 10;
 
 const DRAIN_SECONDS = 30;
+const PUBLICATION_READ_MS = 20_000;
+
+class PublicationReadTimeout extends Error {
+  override name = "PublicationReadTimeout";
+  readonly code = "ERR_POSTGRES_CONNECTION_TIMEOUT";
+}
 
 export async function createDb(
   databaseUrl: string,
-  { max = DEFAULT_POOL_MAX }: { max?: number } = {},
+  {
+    max = DEFAULT_POOL_MAX,
+    publicationReadMs = PUBLICATION_READ_MS,
+  }: { max?: number; publicationReadMs?: number } = {},
 ): Promise<DbClient> {
   let sql = new SQL({ url: databaseUrl, max });
   let closed = false;
   const draining = new Set<Promise<void>>();
+
+  const publicationRead = async <T>(read: (tx: TransactionSQL) => Promise<T>): Promise<T> => {
+    const reservation = sql.reserve();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new PublicationReadTimeout("Timed out reading publication state")),
+        publicationReadMs,
+      );
+    });
+    let connection: Awaited<typeof reservation> | undefined;
+    try {
+      connection = await Promise.race([reservation, deadline]);
+      return await Promise.race([
+        connection.begin(async (tx) => {
+          await tx`SET LOCAL lock_timeout = '10s'`;
+          return read(tx);
+        }),
+        deadline,
+      ]);
+    } catch (err) {
+      if (err instanceof PublicationReadTimeout) {
+        if (connection) {
+          await connection.close({ timeout: 0 }).catch(() => {});
+          connection = undefined;
+        } else {
+          void reservation.then((late) => late.release()).catch(() => {});
+        }
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      connection?.release();
+    }
+  };
 
   const onPool = async <T>(run: () => Promise<T>): Promise<T> => {
     const used = sql;
@@ -885,8 +929,7 @@ export async function createDb(
     },
 
     async isPublic(id) {
-      return sql.begin(async (tx) => {
-        await tx`SET LOCAL lock_timeout = '10s'`;
+      return publicationRead(async (tx) => {
         const [doc] = rows(
           "isPublic document",
           { status: nullable(oneOf(DOCUMENT_STATUSES)), visibility: text },
@@ -897,8 +940,7 @@ export async function createDb(
     },
 
     async committedPublication(id) {
-      return sql.begin(async (tx) => {
-        await tx`SET LOCAL lock_timeout = '10s'`;
+      return publicationRead(async (tx) => {
         const [doc] = rows(
           "committedPublication document",
           {
@@ -1041,8 +1083,7 @@ export async function createDb(
     },
 
     async checkExtraction(e) {
-      return sql.begin(async (tx) => {
-        await tx`SET LOCAL lock_timeout = '10s'`;
+      return publicationRead(async (tx) => {
         const [doc] = rows(
           "checkExtraction document",
           { status: nullable(oneOf(DOCUMENT_STATUSES)) },

@@ -8,8 +8,9 @@ import {
   isTransientDbError,
   manifestIds,
   type MemoryStorage,
+  publish,
 } from "@docx-corpus/shared";
-import { documentKeys, type Visibility } from "@docx-corpus/shared/storage/keys";
+import { documentKeys, promotionCopies, type Visibility } from "@docx-corpus/shared/storage/keys";
 import { docxBytes } from "../test-zip";
 import type { CaptureWrite } from "./capture-store";
 import { createSourceContext } from "./context";
@@ -137,6 +138,67 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         expect(ran).toEqual(new Error("check constraint violated"));
         expect(keys(files)).toEqual([`private/documents/${id}.docx`]);
         expect(await visibility()).toEqual({ status: "uploaded", visibility: "private" });
+      });
+
+      test("rechecks publication on a fresh connection when a reply disappears", async () => {
+        const proxy = cuttableProxy(scratchUrl());
+        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 100 });
+        const files = createMemoryStorage();
+        try {
+          await db`INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+                   VALUES (${id}, 'https://example.org/a', 'example', 'uploaded', ${id})`;
+          await files.write(documentKeys(id, "private").document, bytes);
+          expect(await flaky.isPublic(id)).toBe(true);
+          const lost = proxy.dropReplies();
+          const errors: unknown[] = [];
+          const result = publish(id, promotionCopies(id, null), {
+            db: flaky,
+            storage: files,
+            retry: { giveUpMs: 1500, firstDelayMs: 10 },
+            onCheckError: (err) => errors.push(err),
+          });
+          await lost;
+          proxy.resumeReplies();
+          expect(keys(files)).toEqual([`private/documents/${id}.docx`]);
+          expect((await result).state).toBe("published");
+          expect(errors.some(isTransientDbError)).toBe(true);
+          expect(await files.exists(documentKeys(id, "public").document)).toBe(true);
+        } finally {
+          proxy.stop();
+          await flaky.close();
+        }
+      });
+
+      test("a fresh confirmation removes the copy if access changed during a lost reply", async () => {
+        const proxy = cuttableProxy(scratchUrl());
+        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 150 });
+        const files = createMemoryStorage();
+        try {
+          await db`INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
+                   VALUES (${id}, 'https://example.org/a', 'example', 'uploaded', ${id})`;
+          await files.write(documentKeys(id, "private").document, bytes);
+          const outcome = await publish(id, promotionCopies(id, null), {
+            db: flaky,
+            storage: {
+              ...files,
+              async copy(from, to) {
+                const copied = await files.copy(from, to);
+                await db`UPDATE documents SET visibility = 'private' WHERE id = ${id}`;
+                void proxy.dropReplies().then(() => proxy.resumeReplies());
+                return copied;
+              },
+            },
+            retry: { giveUpMs: 1500, firstDelayMs: 10 },
+          });
+          expect(outcome).toEqual({
+            state: "hidden",
+            written: [documentKeys(id, "public").document],
+          });
+          expect(keys(files)).toEqual([`private/documents/${id}.docx`]);
+        } finally {
+          proxy.stop();
+          await flaky.close();
+        }
       });
 
       test("a takedown racing the publication of a stored file leaves no file", async () => {

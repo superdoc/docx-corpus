@@ -24,6 +24,7 @@ import {
   readArticle,
 } from "./articles";
 import { HOST, InventoryError, metadataKey, objectUrl, readSmallObject } from "./bucket";
+import { possibleSupplements } from "./listings";
 import { accessDateOf, licenseUrlIn, needsLicenseUrl } from "./license";
 
 export type { PmcLocator } from "./articles";
@@ -171,7 +172,8 @@ export function pmcAdapter({
         if (bytes === null) throw new Error(`${name} is missing`);
         let found: PmcLocator[][];
         try {
-          found = await inOrder(decodeShard(bytes, name), metadataConcurrency, (article) =>
+          const articles = await possibleSupplements(decodeShard(bytes, name), ctx, options);
+          found = await inOrder(articles, metadataConcurrency, (article) =>
             locatorsFor(article, date, ctx, options),
           );
         } catch (err) {

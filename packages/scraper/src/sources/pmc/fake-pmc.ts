@@ -138,6 +138,16 @@ function listing(dates: readonly string[]): string {
   );
 }
 
+export function objectListing(after: string, keys: string[], truncated = false): string {
+  const contents = keys
+    .map((key) => `<Contents><Key>${encodeURIComponent(key)}</Key><Size>4</Size></Contents>`)
+    .join("");
+  return `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+    <Name>${BUCKET}</Name><Prefix>PMC</Prefix><StartAfter>${after}</StartAfter>
+    <KeyCount>${keys.length}</KeyCount><MaxKeys>1000</MaxKeys><EncodingType>url</EncodingType>
+    <IsTruncated>${truncated}</IsTruncated>${contents}</ListBucketResult>`;
+}
+
 function ranged(bytes: Uint8Array, range: string | null): Response {
   const parts = /^bytes=(\d+)-(\d*)$/.exec(range ?? "");
   const headers = { "Content-Type": "binary/octet-stream", ETag: `"${md5(bytes)}"` };
@@ -199,6 +209,17 @@ export async function fakePmc({
     const reply = onRequest(key, requests.length - 1);
     if (reply !== undefined) return reply;
     if (parsed.pathname === "/" && parsed.searchParams.get("list-type") === "2") {
+      const after = parsed.searchParams.get("start-after");
+      if (
+        after &&
+        parsed.searchParams.get("prefix") === "PMC" &&
+        parsed.searchParams.get("encoding-type") === "url"
+      ) {
+        const keys = [...objects.keys()]
+          .filter((key) => key.startsWith("PMC") && key > after)
+          .sort();
+        return new Response(objectListing(after, keys.slice(0, 1000), keys.length > 1000));
+      }
       return parsed.searchParams.get("prefix") === INVENTORY_PREFIX
         ? new Response(listing(dates), { headers: { "Content-Type": "application/xml" } })
         : new Response("unexpected listing", { status: 400 });

@@ -661,6 +661,61 @@ describe("the PMC source", () => {
     expect(later.fake.requests.some((r) => r.url.includes(INVENTORY_PREFIX))).toBe(false);
   });
 
+  test("reads the same candidates and cursors with fewer requests across listing and digit boundaries", async () => {
+    const articles = Array.from({ length: 1020 }, (_, i) => ({
+      pmcid: 9500 + i,
+      version: 1,
+      licenseUrls: [BY_4],
+      files: i % 10 === 0 ? [file("extra + %.DOCX")] : [],
+      retracted: i === 10,
+    }));
+    const versions = articles.map(({ pmcid }) => `PMC${pmcid}.1`);
+    versions.push("PMC9500.2");
+    const run = await prepared(
+      await setup({
+        server: {
+          inventories: { [DATE]: versions },
+          articles: [...articles, { pmcid: 9500, version: 2 }],
+        },
+        options: { shardSize: 1000 },
+      }),
+    );
+    run.fake.requests.length = 0;
+    const baseline = await enumerateAll({
+      ...run,
+      ctx: { ...run.ctx, env: { PMC_METADATA_ONLY: "1" } },
+    });
+    expect(keysOf(baseline)).toHaveLength(100);
+    expect(run.fake.requests.filter(({ url }) => url.includes("/metadata/"))).toHaveLength(1020);
+    run.fake.requests.length = 0;
+    const pages = await enumerateAll(run);
+    expect(pages).toEqual(baseline);
+    expect(run.fake.requests.filter(({ url }) => url.includes("start-after="))).toHaveLength(4);
+    expect(run.fake.requests.filter(({ url }) => url.includes("/metadata/")).length).toBeLessThan(
+      110,
+    );
+    expect(await enumerateAll(run, formatCursor({ date: DATE, shard: 1 }))).toEqual(pages.slice(1));
+  });
+
+  test("metadata-only mode includes references to missing objects even among complete listings", async () => {
+    const articles = Array.from({ length: 20 }, (_, i) => ({
+      pmcid: 100 + i,
+      version: 1,
+      served: false,
+      files: i === 0 ? [file("absent.docx")] : [],
+    }));
+    const run = await prepared(
+      await setup({
+        server: { inventories: { [DATE]: articles.map(({ pmcid }) => `PMC${pmcid}.1`) }, articles },
+        options: { shardSize: 20 },
+      }),
+    );
+    expect(keysOf(await enumerateAll(run))).toEqual([]);
+    expect(
+      keysOf(await enumerateAll({ ...run, ctx: { ...run.ctx, env: { PMC_METADATA_ONLY: "1" } } })),
+    ).toEqual(["PMC100.1/absent.docx"]);
+  });
+
   test("stops, rather than failing, when stopped while reading article metadata", async () => {
     const controller = new AbortController();
     const run = await prepared(

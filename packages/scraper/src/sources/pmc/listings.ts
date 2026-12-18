@@ -1,4 +1,4 @@
-import { SaxesParser } from "saxes";
+import { isRecord } from "@docx-corpus/shared/is-record";
 import { fetchObject, type ObjectFetchOptions } from "../../fetchers/object";
 import type { SourceContext } from "../types";
 import { isDocxKey } from "./articles";
@@ -9,61 +9,50 @@ const PAGE_SIZE = 1000;
 const LISTING_BYTES = 4 * 1024 * 1024;
 const ARTICLES_PER_REQUEST = 20;
 
-function listingKeys(bytes: Uint8Array, after: string): string[] | null {
-  const parser = new SaxesParser();
-  const fields = new Map<string, string>();
-  const keys: string[] = [];
-  const path: string[] = [];
-  let value = "";
-  let previous = Buffer.from(after);
-  let key: string | undefined;
-  const invalid = () => {
-    throw new Error("invalid PMC listing");
-  };
-  parser.on("doctype", invalid);
-  parser.on("cdata", invalid);
-  parser.on("opentag", ({ name }) => {
-    if (path.length === 0 && name !== "ListBucketResult") invalid();
-    if (path.length === 1 && (name === "CommonPrefixes" || name === "Delimiter")) invalid();
-    if (path.length === 2 && path[1] !== "Contents") invalid();
-    if (path.length > 3 || (path.length === 3 && path[2] === "Key")) invalid();
-    path.push(name);
-    value = "";
-  });
-  parser.on("text", (text) => {
-    value += text;
-  });
-  parser.on("closetag", ({ name }) => {
-    path.pop();
-    if (path.length === 2 && name === "Key") {
-      if (key !== undefined) invalid();
-      key = decodeURIComponent(value);
-    }
-    if (path.length !== 1) return;
-    if (name === "Contents") {
-      if (!key?.startsWith("PMC")) return invalid();
-      const current = Buffer.from(key);
-      if (previous.compare(current) >= 0 || keys.length >= PAGE_SIZE) invalid();
-      previous = current;
-      keys.push(key);
-      key = undefined;
-    } else {
-      if (fields.has(name)) invalid();
-      fields.set(name, value);
-    }
-  });
+interface XmlParser {
+  parse(text: string): unknown;
+}
+
+function hasXmlParser(runtime: unknown): runtime is { XML: XmlParser } {
+  return (
+    isRecord(runtime) && isRecord(runtime["XML"]) && typeof runtime["XML"]["parse"] === "function"
+  );
+}
+
+function listingKeys(parser: XmlParser, bytes: Uint8Array, after: string): string[] | null {
   try {
-    parser.write(new TextDecoder("utf-8", { fatal: true }).decode(bytes)).close();
+    const xml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (xml.includes("<!")) return null;
+    const parsed = parser.parse(xml);
+    if (!isRecord(parsed)) return null;
+    const page = parsed["ListBucketResult"];
+    if (!isRecord(page)) return null;
+    const { Name, Prefix, EncodingType, StartAfter, KeyCount, MaxKeys, IsTruncated, Contents } =
+      page;
     if (
-      fields.get("Name") !== BUCKET ||
-      fields.get("Prefix") !== "PMC" ||
-      fields.get("EncodingType") !== "url" ||
-      decodeURIComponent(fields.get("StartAfter") ?? "") !== after ||
-      fields.get("KeyCount") !== String(keys.length) ||
-      fields.get("MaxKeys") !== String(PAGE_SIZE) ||
-      !["true", "false"].includes(fields.get("IsTruncated") ?? "")
+      Name !== BUCKET ||
+      Prefix !== "PMC" ||
+      EncodingType !== "url" ||
+      typeof StartAfter !== "string" ||
+      decodeURIComponent(StartAfter) !== after ||
+      MaxKeys !== String(PAGE_SIZE) ||
+      (IsTruncated !== "true" && IsTruncated !== "false") ||
+      "CommonPrefixes" in page ||
+      "Delimiter" in page
     )
       return null;
+    const objects: unknown[] = Array.isArray(Contents) ? Contents : [Contents];
+    if (KeyCount !== String(objects.length) || objects.length > PAGE_SIZE) return null;
+    const keys: string[] = [];
+    let previous = Buffer.from(after);
+    for (const object of objects) {
+      if (!isRecord(object) || typeof object["Key"] !== "string") return null;
+      const key = decodeURIComponent(object["Key"]);
+      const current = Buffer.from(key);
+      if (!key.startsWith("PMC") || previous.compare(current) >= 0) return null;
+      previous = current;
+      keys.push(key);
+    }
     return keys;
   } catch {
     return null;
@@ -78,7 +67,7 @@ export async function possibleSupplements(
   options: ObjectFetchOptions,
 ): Promise<ArticleVersions[]> {
   const budget = Math.floor(articles.length / ARTICLES_PER_REQUEST);
-  if (!budget || ctx.env["PMC_METADATA_ONLY"] === "1") return articles;
+  if (!budget || !hasXmlParser(Bun) || ctx.env["PMC_METADATA_ONLY"] === "1") return articles;
   const prefixes = articles.map(prefixOf).sort();
   const excluded = new Set<string>();
   const capped = { ...ctx, limits: { ...ctx.limits, maxDownloadBytes: LISTING_BYTES } };
@@ -96,7 +85,7 @@ export async function possibleSupplements(
     const response = await fetchObject(`${BASE}?${query}`, capped, options);
     ctx.signal.throwIfAborted();
     if (response.kind !== "bytes") break;
-    const keys = listingKeys(response.bytes, after);
+    const keys = listingKeys(Bun.XML, response.bytes, after);
     const last = keys?.at(-1);
     if (!keys || !last) break;
     const listed = new Set(keys);

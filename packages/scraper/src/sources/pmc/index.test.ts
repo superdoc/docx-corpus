@@ -697,6 +697,25 @@ describe("the PMC source", () => {
     expect(await enumerateAll(run, formatCursor({ date: DATE, shard: 1 }))).toEqual(pages.slice(1));
   });
 
+  test("metadata-only mode includes references to missing objects even among complete listings", async () => {
+    const articles = Array.from({ length: 20 }, (_, i) => ({
+      pmcid: 100 + i,
+      version: 1,
+      served: false,
+      files: i === 0 ? [file("absent.docx")] : [],
+    }));
+    const run = await prepared(
+      await setup({
+        server: { inventories: { [DATE]: articles.map(({ pmcid }) => `PMC${pmcid}.1`) }, articles },
+        options: { shardSize: 20 },
+      }),
+    );
+    expect(keysOf(await enumerateAll(run))).toEqual([]);
+    expect(
+      keysOf(await enumerateAll({ ...run, ctx: { ...run.ctx, env: { PMC_METADATA_ONLY: "1" } } })),
+    ).toEqual(["PMC100.1/absent.docx"]);
+  });
+
   test("stops, rather than failing, when stopped while reading article metadata", async () => {
     const controller = new AbortController();
     const run = await prepared(

@@ -16,7 +16,6 @@
     "@aws-sdk/client-lambda": "^3.1006.0",
     "@aws-sdk/client-s3": "^3.971.0",
     "@docx-corpus/shared": "workspace:*",
-    "p-limit": "^7.2.0",
-    "saxes": "6.0.0"
+    "p-limit": "^7.2.0"
   }
 }

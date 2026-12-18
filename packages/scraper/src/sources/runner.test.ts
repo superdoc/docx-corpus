@@ -814,7 +814,7 @@ describe("publishing a file kept privately", () => {
     expect(keys()).toEqual([`private/documents/${id}.docx`]);
   });
 
-  test("stops at the first document the database never confirms and names the rest of the page for the repair", async () => {
+  test("stops after four unconfirmed publications and includes unstarted files in the repair", async () => {
     const memory = memoryCaptureStore();
     const files = createMemoryStorage();
     const asked: string[] = [];
@@ -825,13 +825,13 @@ describe("publishing a file kept privately", () => {
         throw new Error("connection lost");
       },
     };
-    const page = ["one", "two", "three"].map((name) => ({
+    const page = ["one", "two", "three", "four", "five", "six"].map((name) => ({
       itemKey: name,
       bytes: docxBytes(name),
       license: "CC0-1.0",
     }));
     const ids = page.map(({ bytes }) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex"));
-    const { entry } = fakeSource({ collections: { c1: page }, pageSize: 3 });
+    const { entry } = fakeSource({ collections: { c1: page }, pageSize: page.length });
     const failed = await runSource(entry, {
       store,
       context: createSourceContext({ env: {}, storage: files }),
@@ -840,8 +840,82 @@ describe("publishing a file kept privately", () => {
     if (!(failed instanceof PublicationUnconfirmed)) throw failed;
     expect([...failed.ids].sort()).toEqual([...ids].sort());
     expect(asked.length).toBeGreaterThan(1);
-    expect([...new Set(asked)]).toEqual(failed.ids.slice(0, 1));
+    expect([...new Set(asked)]).toEqual(failed.ids.slice(0, 4));
     expect([...files.objects.keys()].every((key) => key.startsWith("private/"))).toBe(true);
+  });
+
+  test("drains in-flight confirmations and cleanup before reporting failed and unstarted copies", async () => {
+    const memory = memoryCaptureStore();
+    const files = createMemoryStorage();
+    const page = Array.from({ length: 8 }, (_, i) => ({
+      itemKey: String(i),
+      bytes: docxBytes(String(i)),
+      license: "CC0-1.0",
+    }));
+    const { entry } = fakeSource({
+      collections: { c1: page },
+      pageSize: page.length,
+      concurrency: 1,
+    });
+    const ids = page.map(({ bytes }) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex"));
+    const started: string[] = [];
+    const full = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const store = {
+      ...memory,
+      async committedExtraction(document: string) {
+        started.push(document);
+        if (started.length === 4) full.resolve();
+        if (document === ids[0]) throw r2Internal();
+        await gate.promise;
+        return null;
+      },
+      async isPublic(document: string) {
+        const copied = files.objects.has(documentKeys(document, "public").document);
+        if (copied && document === ids[2]) return false;
+        if (copied && document === ids[3]) throw new Error("confirmation lost");
+        return true;
+      },
+    };
+    const running = runSource(entry, {
+      store,
+      context: createSourceContext({ env: {}, storage: files }),
+      publicationRetry: { giveUpMs: 0 },
+    }).catch((err: unknown) => err);
+    await full.promise;
+    gate.resolve();
+    const failed = await running;
+    if (!(failed instanceof PublicationFailed)) throw failed;
+    expect(started).toEqual(ids.slice(0, 4));
+    expect(failed.ids).toEqual(ids.filter((_, i) => i === 0 || i >= 3));
+    expect(failed.cause).toBeInstanceOf(AggregateError);
+    expect([...files.objects.keys()].filter((key) => !key.startsWith("private/"))).toEqual([
+      `documents/${ids[1]}.docx`,
+    ]);
+    expect(await memory.collectionState("pmc", "c1")).toBeNull();
+  });
+
+  test("retains a retryable cause when all concurrent copies fail transiently", async () => {
+    const page = ["a", "b", "c", "d", "e"].map((itemKey) => ({
+      itemKey,
+      bytes: docxBytes(itemKey),
+      license: "CC0-1.0",
+    }));
+    const { entry } = fakeSource({ collections: { c1: page }, pageSize: page.length });
+    const storage = {
+      ...createMemoryStorage(),
+      async copy(): Promise<boolean> {
+        throw r2Internal();
+      },
+    };
+    const failed = await runSource(entry, {
+      store: memoryCaptureStore(),
+      context: createSourceContext({ env: {}, storage }),
+      storeGuard: createStoreGuard({ attempts: 1 }),
+    }).catch((err: unknown) => err);
+    if (!(failed instanceof PublicationFailed)) throw failed;
+    expect(failed.ids).toHaveLength(page.length);
+    expect(failed.cause).toMatchObject({ name: "InternalError" });
   });
 
   test("copies the recorded text over a public one of another extraction", async () => {

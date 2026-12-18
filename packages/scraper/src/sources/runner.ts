@@ -3,7 +3,7 @@ import {
   isTransientDbError,
   publish,
   type PublicationRetry,
-  type PublicationState,
+  PublicationLeak,
 } from "@docx-corpus/shared";
 import { documentKeys, promotionCopies } from "@docx-corpus/shared/storage/keys";
 import { createDbGuard, guardCaptureStore, guardPromotions } from "../db-retry";
@@ -104,6 +104,7 @@ interface Pooled<R> {
 }
 
 const CAPTURE_BATCH = 100;
+const PUBLICATION_CONCURRENCY = 4;
 const PROMOTION_PAGE = 100;
 
 export class PublicationUnconfirmed extends Error {
@@ -141,11 +142,13 @@ async function publishKept(
   ids: readonly string[],
   { storage, promotions, storeGuard, retry }: Publisher,
 ) {
-  for (const [i, id] of ids.entries()) {
-    let state: PublicationState;
-    try {
+  const { results, errors } = await pooled(
+    ids,
+    PUBLICATION_CONCURRENCY,
+    () => false,
+    async (id) => {
       const extraction = await promotions.committedExtraction(id);
-      ({ state } = await publish(
+      const { state } = await publish(
         id,
         promotionCopies(id, extraction),
         {
@@ -157,12 +160,28 @@ async function publishKept(
           ...(retry === undefined ? {} : { retry }),
         },
         extraction,
-      ));
-    } catch (err) {
-      throw new PublicationFailed(ids.slice(i), err);
-    }
-    if (state === "unconfirmed") throw new PublicationUnconfirmed(ids.slice(i));
+      );
+      if (state === "unconfirmed") throw new PublicationUnconfirmed([id]);
+      return id;
+    },
+  );
+  if (errors.length === 0) return;
+  const settled = new Set(results);
+  const pending = ids.filter((id) => !settled.has(id));
+  if (errors.every((err) => err instanceof PublicationUnconfirmed)) {
+    throw new PublicationUnconfirmed(pending);
   }
+
+  const allTransient = errors.every(
+    (err) =>
+      !(err instanceof PublicationLeak) && (isTransientDbError(err) || isTransientStoreError(err)),
+  );
+  if (errors.length === 1 || allTransient) throw new PublicationFailed(pending, errors[0]);
+  const leaks = errors.filter((err) => err instanceof PublicationLeak);
+  const message = leaks.length
+    ? "public files may still need removal"
+    : "multiple publication errors";
+  throw new PublicationFailed(pending, new AggregateError(errors, message));
 }
 
 interface Promoter extends Publisher {

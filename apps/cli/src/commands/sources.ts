@@ -97,6 +97,9 @@ crash left behind; 'corpus publish --repair' only previews what it would change.
 For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 
 Environment Variables
+  PMC_METADATA_ONLY   Set to 1 to read metadata for every PMC article. By
+                      default a complete listing with no DOCX skips that
+                      version, including references to files absent from S3.
   DATABASE_URL        PostgreSQL connection string (required)
   CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
                       R2 bucket the documents are stored in (required)

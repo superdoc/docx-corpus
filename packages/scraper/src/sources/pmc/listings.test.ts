@@ -46,6 +46,8 @@ test("falls back to metadata if the listing is denied, malformed, unordered or f
     listing.replace("%25", "%ZZ"),
     listing.replace("<Key>", "<Key>bogus</Key><Key>"),
     listing.replace("<Contents>", "<Delimiter>/</Delimiter><Contents>"),
+    listing.replace("<ListBucketResult", "<!DOCTYPE ListBucketResult><ListBucketResult"),
+    listing.replace("<Prefix>PMC", "<Prefix><![CDATA[PMC]]>"),
     objectListing(first, [...keys].reverse()),
     objectListing(first, [...keys, ...keys]),
     objectListing(first, []),

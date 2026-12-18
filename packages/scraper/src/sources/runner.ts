@@ -124,8 +124,12 @@ export class PublicationFailed extends Error {
     readonly ids: readonly string[],
     cause: unknown,
   ) {
+    const related: unknown[] = cause instanceof AggregateError ? cause.errors : [];
+    const details = [cause, ...related]
+      .map((err) => (err instanceof Error ? err.message : String(err)))
+      .join(". ");
     super(
-      `could not publish the files of ${ids.join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\`${cause instanceof ExtractionMissing ? "" : " once R2 answers"}`,
+      `could not publish the files of ${ids.join(", ")}: ${details}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\`${cause instanceof ExtractionMissing || cause instanceof AggregateError ? "" : " once R2 answers"}`,
       { cause },
     );
   }
@@ -172,16 +176,16 @@ async function publishKept(
     throw new PublicationUnconfirmed(pending);
   }
 
-  const allTransient = errors.every(
-    (err) =>
-      !(err instanceof PublicationLeak) && (isTransientDbError(err) || isTransientStoreError(err)),
-  );
-  if (errors.length === 1 || allTransient) throw new PublicationFailed(pending, errors[0]);
-  const leaks = errors.filter((err) => err instanceof PublicationLeak);
-  const message = leaks.length
-    ? "public files may still need removal"
-    : "multiple publication errors";
-  throw new PublicationFailed(pending, new AggregateError(errors, message));
+  const leak = errors.some((err) => err instanceof PublicationLeak);
+  if (
+    !leak &&
+    (errors.length === 1 ||
+      errors.every((err) => isTransientDbError(err) || isTransientStoreError(err)))
+  ) {
+    throw new PublicationFailed(pending, errors[0]);
+  }
+  const summary = leak ? "public files may still need removal" : "multiple publication errors";
+  throw new PublicationFailed(pending, new AggregateError(errors, summary));
 }
 
 interface Promoter extends Publisher {

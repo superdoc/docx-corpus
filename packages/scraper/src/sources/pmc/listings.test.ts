@@ -18,7 +18,19 @@ const keys = [
 const listing = objectListing(first, keys, true);
 
 function scan(http: Http, signal = new AbortController().signal) {
-  const context = createSourceContext({ env: {}, storage: createMemoryStorage(), signal, http });
+  let clock = 0;
+  const context = createSourceContext({
+    env: {},
+    storage: createMemoryStorage(),
+    signal,
+    http,
+    pacer: {
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  });
   return possibleSupplements(articles, context, { attempts: 1 });
 }
 

@@ -1,3 +1,5 @@
+import { executeProtectCheck } from "@clerk/shared/internal/clerk-js/protectCheck";
+import type { ProtectCheckResource } from "@clerk/shared/types";
 import { ACCOUNT_CHANGE_EVENT, clearAccount, saveAccount } from "./account";
 import {
   type Clerk,
@@ -207,6 +209,18 @@ function providerButtons(): HTMLButtonElement[] {
   return Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-strategy]"));
 }
 
+async function runCheck(check: ProtectCheckResource): Promise<string> {
+  const container = document.createElement("div");
+  element("keys-signin").before(container);
+  try {
+    return await executeProtectCheck(check, container);
+  } catch {
+    throw new Error("The security check couldn't finish. Please try again.");
+  } finally {
+    container.remove();
+  }
+}
+
 type OAuthFinish = { leaving: true } | { leaving: false; problem: string | null };
 
 async function finishOAuth(clerk: Clerk, page: URL): Promise<OAuthFinish> {
@@ -217,7 +231,7 @@ async function finishOAuth(clerk: Clerk, page: URL): Promise<OAuthFinish> {
   element("keys-loading").append(captcha);
   let problem: string | null;
   try {
-    const outcome = await completeOAuth(clerk, page);
+    const outcome = await completeOAuth(clerk, page, runCheck);
     switch (outcome.kind) {
       case "navigating":
         return { leaving: true };
@@ -238,6 +252,10 @@ async function finishOAuth(clerk: Clerk, page: URL): Promise<OAuthFinish> {
         problem =
           "Sign-up needs a security check that this page can't show. Try your email instead.";
         break;
+      case "signed-in":
+        track("sign_in_completed", { method: "oauth" });
+        problem = null;
+        break;
     }
   } catch (error) {
     problem = describe(error);
@@ -257,6 +275,7 @@ function signIn(
   const emailForm = elementOf("email-form", HTMLFormElement);
   const codeForm = elementOf("code-form", HTMLFormElement);
   const emailButton = submitButton(emailForm);
+  const changeEmail = elementOf("change-email", HTMLButtonElement);
   let verify: ((code: string) => Promise<void>) | undefined;
   let providers: OAuthStrategy[] = [];
   let starting = false;
@@ -314,7 +333,7 @@ function signIn(
     setStarting(true);
     track("sign_in_started", { method: "email" });
     try {
-      verify = await sendEmailCode(clerk, email);
+      verify = await sendEmailCode(clerk, email, runCheck);
       element("code-email").textContent = email;
       emailForm.hidden = true;
       codeForm.hidden = false;
@@ -333,7 +352,8 @@ function signIn(
     message("signin-error", "");
     const code = formField(codeForm, "code", HTMLInputElement).value.trim();
     const button = submitButton(codeForm);
-    if (!verify) return;
+    if (!verify || button?.disabled) return;
+    changeEmail.disabled = true;
     if (button) button.disabled = true;
     try {
       await verify(code);
@@ -344,11 +364,12 @@ function signIn(
       track("sign_in_failed", { method: "email", step: "verify_code" });
       message("signin-error", describe(error));
     } finally {
+      changeEmail.disabled = false;
       if (button) button.disabled = false;
     }
   });
 
-  element("change-email").addEventListener("click", () => {
+  changeEmail.addEventListener("click", () => {
     codeForm.hidden = true;
     emailForm.hidden = false;
     syncProviders();

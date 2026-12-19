@@ -18,6 +18,8 @@ jobs:
           node-version: "22"
 
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

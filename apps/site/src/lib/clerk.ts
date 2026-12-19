@@ -42,6 +42,7 @@ type RunCheck = (challenge: ProtectCheckResource) => Promise<string>;
 interface SignUp {
   missingFields: string[];
   protectCheck: ProtectCheckResource | null;
+  reload(): Promise<SignUp>;
   submitProtectCheck(params: { proofToken: string }): Promise<SignUp>;
   status: string | null;
   createdSessionId: string | null;
@@ -179,13 +180,20 @@ export function clerkErrors(error: unknown): ClerkErrorItem[] {
   return Array.isArray(errors) ? errors.filter(isClerkErrorItem) : [];
 }
 
-async function finishSignUp(clerk: Clerk, signUp: SignUp, runCheck: RunCheck): Promise<void> {
+async function resolveProtectChecks(signUp: SignUp, runCheck: RunCheck): Promise<SignUp> {
   const seen = new Set<string>();
+  let refreshed = false;
   while (
     signUp.status === "missing_requirements" &&
     (signUp.protectCheck || signUp.missingFields.includes("protect_check"))
   ) {
     const check = signUp.protectCheck;
+    if (check?.expiresAt !== undefined && check.expiresAt <= Date.now()) {
+      if (refreshed) throw new Error("The security check expired. Please try again.");
+      refreshed = true;
+      signUp = await signUp.reload();
+      continue;
+    }
     if (check?.status !== "pending" || !check.token || seen.has(check.token)) {
       throw new Error("The security check couldn't finish. Please try again.");
     }
@@ -193,6 +201,11 @@ async function finishSignUp(clerk: Clerk, signUp: SignUp, runCheck: RunCheck): P
     const proofToken = await runCheck(check);
     signUp = await signUp.submitProtectCheck({ proofToken });
   }
+  return signUp;
+}
+
+async function finishSignUp(clerk: Clerk, verified: SignUp, runCheck: RunCheck): Promise<void> {
+  const signUp = await resolveProtectChecks(verified, runCheck);
   if (signUp.status !== "complete" || !signUp.createdSessionId) {
     throw new Error("Sign-up needs more information than this page asks for.");
   }
@@ -224,7 +237,8 @@ export async function sendEmailCode(
   } catch (error) {
     if (!clerkErrors(error).some((e) => e.code === "form_identifier_not_found")) throw error;
   }
-  const signUp = await client.signUp.create({ emailAddress: email });
+  const created = await client.signUp.create({ emailAddress: email });
+  const signUp = await resolveProtectChecks(created, runCheck);
   await signUp.prepareEmailAddressVerification({ strategy: "email_code" });
   let verified: SignUp | undefined;
   return async (code) => {

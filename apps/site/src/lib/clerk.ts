@@ -199,7 +199,12 @@ async function resolveProtectChecks(signUp: SignUp, runCheck: RunCheck): Promise
     }
     seen.add(check.token);
     const proofToken = await runCheck(check);
-    signUp = await signUp.submitProtectCheck({ proofToken });
+    try {
+      signUp = await signUp.submitProtectCheck({ proofToken });
+    } catch (error) {
+      if (!clerkErrors(error).some((e) => e.code === "protect_check_already_resolved")) throw error;
+      signUp = await signUp.reload();
+    }
   }
   return signUp;
 }

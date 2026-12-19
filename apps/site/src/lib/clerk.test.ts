@@ -390,6 +390,31 @@ test("a failed challenge can be retried without submitting the verified code aga
   expect(clerk.sessions).toEqual(["sess_up"]);
 });
 
+test("retrying a lost proof response reloads the completed sign-up without reusing the code", async () => {
+  const clerk = fakeClerk({ account: "new", challenges: ["email"] });
+  if (!clerk.client) throw new Error("Missing Clerk client");
+  let accepted = false;
+  clerk.client.signUp.submitProtectCheck = async ({ proofToken }) => {
+    clerk.calls.push(`signUp.proof ${proofToken}`);
+    if (accepted) {
+      throw { errors: [{ code: "protect_check_already_resolved", message: "Already resolved" }] };
+    }
+    accepted = true;
+    throw new Error("Response lost");
+  };
+  const verify = await sendEmailCode(clerk, "new@example.com", async () => "proof");
+  await expect(verify("654321")).rejects.toThrow("Response lost");
+  expect(clerk.sessions).toEqual([]);
+  await verify("654321");
+  expect(clerk.calls.slice(3)).toEqual([
+    "signUp.attempt 654321",
+    "signUp.proof proof",
+    "signUp.proof proof",
+    "signUp.reload",
+  ]);
+  expect(clerk.sessions).toEqual(["sess_up"]);
+});
+
 test("retrying after a challenge expires refreshes it without reusing the email code", async () => {
   const clerk = fakeClerk({ account: "new", challenges: ["old", "fresh"] });
   const verify = await sendEmailCode(clerk, "new@example.com", async (check) => {

@@ -75,6 +75,7 @@
     "apps/site": {
       "name": "@docx-corpus/site",
       "dependencies": {
+        "@clerk/shared": "4.53.1",
         "@docx-corpus/shared": "workspace:*",
         "@neondatabase/serverless": "^1.0.0",
         "astro": "^7.4.0",

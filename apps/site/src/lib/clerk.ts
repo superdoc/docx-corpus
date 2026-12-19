@@ -1,3 +1,4 @@
+import type { ProtectCheckResource } from "@clerk/shared/types";
 import { isRecord } from "@docx-corpus/shared/is-record";
 
 export interface ClerkErrorItem {
@@ -36,7 +37,13 @@ interface SignIn {
   attemptFirstFactor(params: { strategy: "email_code"; code: string }): Promise<SignIn>;
 }
 
+type RunCheck = (challenge: ProtectCheckResource) => Promise<string>;
+
 interface SignUp {
+  missingFields: string[];
+  protectCheck: ProtectCheckResource | null;
+  reload(): Promise<SignUp>;
+  submitProtectCheck(params: { proofToken: string }): Promise<SignUp>;
   status: string | null;
   createdSessionId: string | null;
   verifications: { externalAccount: Verification };
@@ -173,9 +180,47 @@ export function clerkErrors(error: unknown): ClerkErrorItem[] {
   return Array.isArray(errors) ? errors.filter(isClerkErrorItem) : [];
 }
 
+async function resolveProtectChecks(signUp: SignUp, runCheck: RunCheck): Promise<SignUp> {
+  const seen = new Set<string>();
+  let refreshed = false;
+  while (
+    signUp.status === "missing_requirements" &&
+    (signUp.protectCheck || signUp.missingFields.includes("protect_check"))
+  ) {
+    const check = signUp.protectCheck;
+    if (check?.expiresAt !== undefined && check.expiresAt <= Date.now()) {
+      if (refreshed) throw new Error("The security check expired. Please try again.");
+      refreshed = true;
+      signUp = await signUp.reload();
+      continue;
+    }
+    if (check?.status !== "pending" || !check.token || seen.has(check.token)) {
+      throw new Error("The security check couldn't finish. Please try again.");
+    }
+    seen.add(check.token);
+    const proofToken = await runCheck(check);
+    try {
+      signUp = await signUp.submitProtectCheck({ proofToken });
+    } catch (error) {
+      if (!clerkErrors(error).some((e) => e.code === "protect_check_already_resolved")) throw error;
+      signUp = await signUp.reload();
+    }
+  }
+  return signUp;
+}
+
+async function finishSignUp(clerk: Clerk, verified: SignUp, runCheck: RunCheck): Promise<void> {
+  const signUp = await resolveProtectChecks(verified, runCheck);
+  if (signUp.status !== "complete" || !signUp.createdSessionId) {
+    throw new Error("Sign-up needs more information than this page asks for.");
+  }
+  await clerk.setActive({ session: signUp.createdSessionId });
+}
+
 export async function sendEmailCode(
   clerk: Clerk,
   email: string,
+  runCheck: RunCheck,
 ): Promise<(code: string) => Promise<void>> {
   const client = clerk.client;
   if (!client) throw new Error("Clerk is not loaded");
@@ -197,14 +242,13 @@ export async function sendEmailCode(
   } catch (error) {
     if (!clerkErrors(error).some((e) => e.code === "form_identifier_not_found")) throw error;
   }
-  const signUp = await client.signUp.create({ emailAddress: email });
+  const created = await client.signUp.create({ emailAddress: email });
+  const signUp = await resolveProtectChecks(created, runCheck);
   await signUp.prepareEmailAddressVerification({ strategy: "email_code" });
+  let verified: SignUp | undefined;
   return async (code) => {
-    const result = await signUp.attemptEmailAddressVerification({ code });
-    if (result.status !== "complete" || !result.createdSessionId) {
-      throw new Error("Sign-up needs more information than this page asks for.");
-    }
-    await clerk.setActive({ session: result.createdSessionId });
+    verified ??= await signUp.attemptEmailAddressVerification({ code });
+    await finishSignUp(clerk, verified, runCheck);
   };
 }
 
@@ -235,18 +279,29 @@ export async function startOAuth(clerk: Clerk, strategy: OAuthStrategy, page: UR
 }
 
 export type OAuthOutcome =
-  | { kind: "navigating" }
+  | { kind: "navigating" | "signed-in" }
   | { kind: "sign-in"; error: ClerkErrorItem | null }
   | { kind: "email" | "unsupported" | "more-info" | "check" };
 
-const OAUTH_STEPS = ["sign-in", "email", "unsupported", "more-info", "check"] as const;
+const OAUTH_STEPS = [
+  "sign-in",
+  "email",
+  "unsupported",
+  "more-info",
+  "check",
+  "sign-up-check",
+] as const;
 type OAuthStep = (typeof OAUTH_STEPS)[number];
 
 function isOAuthStep(value: string): value is OAuthStep {
   return OAUTH_STEPS.some((step) => step === value);
 }
 
-export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutcome> {
+export async function completeOAuth(
+  clerk: Clerk,
+  page: URL,
+  runCheck: RunCheck,
+): Promise<OAuthOutcome> {
   const done = oauthReturnUrl(page).href;
   const step = (name: OAuthStep): string => `${done}#oauth-${name}`;
   const signedIn = new URL(done);
@@ -264,7 +319,7 @@ export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutco
       verifyEmailAddressUrl: step("more-info"),
       verifyPhoneNumberUrl: step("more-info"),
       signInProtectCheckUrl: step("check"),
-      signUpProtectCheckUrl: step("check"),
+      signUpProtectCheckUrl: step("sign-up-check"),
       signInForceRedirectUrl: signedIn.href,
       signUpForceRedirectUrl: signedIn.href,
     },
@@ -285,10 +340,14 @@ export async function completeOAuth(clerk: Clerk, page: URL): Promise<OAuthOutco
           client?.signUp.verifications.externalAccount.error ??
           null,
       };
+    case "sign-up-check":
+      if (!client?.signUp.protectCheck) return { kind: "check" };
+      await finishSignUp(clerk, client.signUp, runCheck);
+      return { kind: "signed-in" };
+    case "check":
     case "email":
     case "unsupported":
     case "more-info":
-    case "check":
       return { kind: stopped.at };
   }
 }

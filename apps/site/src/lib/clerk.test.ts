@@ -50,20 +50,22 @@ interface FakeClerk extends Clerk {
   sessions: string[];
 }
 
+async function unexpectedCheck(): Promise<never> {
+  throw new Error("Unexpected security check");
+}
+
 interface FakeOptions {
   failLoad?: boolean;
   stopAt?: keyof Parameters<Clerk["handleRedirectCallback"]>[0];
   account?: "existing" | "new" | "no-email-code" | "broken";
   finished?: boolean;
+  challenges?: string[];
+  challengeBeforeEmail?: boolean;
 }
 
 function fakeClerk(options: FakeOptions = {}): FakeClerk {
   const unused = (): Promise<never> => Promise.reject(new Error("not used"));
   const verification = { status: null, error: null };
-  const result = (id: string) => ({
-    status: options.finished === false ? "needs_second_factor" : "complete",
-    createdSessionId: options.finished === false ? null : id,
-  });
   const signIn = {
     status: null,
     createdSessionId: null,
@@ -89,16 +91,34 @@ function fakeClerk(options: FakeOptions = {}): FakeClerk {
     },
     attemptFirstFactor: async ({ code }: { code: string }) => {
       clerk.calls.push(`signIn.attempt ${code}`);
-      return { ...signIn, ...result("sess_in") };
+      return {
+        ...signIn,
+        status: options.finished === false ? "needs_second_factor" : "complete",
+        createdSessionId: options.finished === false ? null : "sess_in",
+      };
     },
   };
-  const signUp = {
+  const challenges = [...(options.challenges ?? [])];
+  let needsEmail = options.challengeBeforeEmail;
+  const signUp: NonNullable<Clerk["client"]>["signUp"] = {
     status: null,
     createdSessionId: null,
+    protectCheck: null,
+    missingFields: [],
+    reload: async () => {
+      clerk.calls.push("signUp.reload");
+      challenges.shift();
+      return nextSignUp();
+    },
+    submitProtectCheck: async ({ proofToken }) => {
+      clerk.calls.push(`signUp.proof ${proofToken}`);
+      challenges.shift();
+      return nextSignUp();
+    },
     verifications: { externalAccount: verification },
     create: async ({ emailAddress }: { emailAddress: string }) => {
       clerk.calls.push(`signUp.create ${emailAddress}`);
-      return signUp;
+      return needsEmail ? nextSignUp() : signUp;
     },
     prepareEmailAddressVerification: async () => {
       clerk.calls.push("signUp.prepare");
@@ -106,9 +126,22 @@ function fakeClerk(options: FakeOptions = {}): FakeClerk {
     },
     attemptEmailAddressVerification: async ({ code }: { code: string }) => {
       clerk.calls.push(`signUp.attempt ${code}`);
-      return { ...signUp, ...result("sess_up") };
+      needsEmail = false;
+      return nextSignUp();
     },
   };
+  function nextSignUp() {
+    const [token] = challenges;
+    const complete = !token && !needsEmail && options.finished !== false;
+    signUp.status = complete ? "complete" : "missing_requirements";
+    signUp.createdSessionId = complete ? "sess_up" : null;
+    signUp.missingFields = options.finished === false ? ["first_name"] : [];
+    if (token) signUp.missingFields.push("protect_check");
+    signUp.protectCheck = token
+      ? { status: "pending", token, sdkUrl: "https://example.com/check.js" }
+      : null;
+    return signUp;
+  }
   const clerk: FakeClerk = {
     loads: 0,
     redirects: [],
@@ -123,6 +156,7 @@ function fakeClerk(options: FakeOptions = {}): FakeClerk {
     async handleRedirectCallback(params, customNavigate) {
       clerk.callbackParams = { ...params };
       const stop = options.stopAt;
+      if (stop === "signUpProtectCheckUrl" && challenges.length) nextSignUp();
       if (stop) await customNavigate(params[stop]);
     },
     async setActive({ session }) {
@@ -247,7 +281,7 @@ test("OAuth sign-in comes back to the same request, through the callback first",
 test("finishing OAuth sends a signed-in user back with the request, and reads stopped steps", async () => {
   const callback = new URL("https://docxcorp.us/keys?answers=1&oauth=callback");
   const done = fakeClerk();
-  expect(await completeOAuth(done, callback)).toEqual({ kind: "navigating" });
+  expect(await completeOAuth(done, callback, unexpectedCheck)).toEqual({ kind: "navigating" });
   expect(done.callbackParams?.signInForceRedirectUrl).toBe(
     "https://docxcorp.us/keys?answers=1&oauth=signed-in",
   );
@@ -257,10 +291,14 @@ test("finishing OAuth sends a signed-in user back with the request, and reads st
   expect(oauthReturnUrl(new URL("https://docxcorp.us/keys?answers=1&oauth=signed-in")).href).toBe(
     "https://docxcorp.us/keys?answers=1",
   );
-  expect(await completeOAuth(fakeClerk({ stopAt: "firstFactorUrl" }), callback)).toEqual({
+  expect(
+    await completeOAuth(fakeClerk({ stopAt: "firstFactorUrl" }), callback, unexpectedCheck),
+  ).toEqual({
     kind: "email",
   });
-  expect(await completeOAuth(fakeClerk({ stopAt: "signInUrl" }), callback)).toEqual({
+  expect(
+    await completeOAuth(fakeClerk({ stopAt: "signInUrl" }), callback, unexpectedCheck),
+  ).toEqual({
     kind: "sign-in",
     error: null,
   });
@@ -269,7 +307,7 @@ test("finishing OAuth sends a signed-in user back with the request, and reads st
 test("an email code signs in an existing account and signs up a new one", async () => {
   const existing = fakeClerk({ account: "existing" });
   await (
-    await sendEmailCode(existing, "ada@example.com")
+    await sendEmailCode(existing, "ada@example.com", unexpectedCheck)
   )("123456");
   expect(existing.calls).toEqual([
     "signIn.create ada@example.com",
@@ -279,7 +317,7 @@ test("an email code signs in an existing account and signs up a new one", async 
   expect(existing.sessions).toEqual(["sess_in"]);
   const fresh = fakeClerk({ account: "new" });
   await (
-    await sendEmailCode(fresh, "new@example.com")
+    await sendEmailCode(fresh, "new@example.com", unexpectedCheck)
   )("654321");
   expect(fresh.calls).toEqual([
     "signIn.create new@example.com",
@@ -290,17 +328,152 @@ test("an email code signs in an existing account and signs up a new one", async 
   expect(fresh.sessions).toEqual(["sess_up"]);
 });
 
-test("email codes stop at steps this page can't finish", async () => {
-  await expect(sendEmailCode(fakeClerk({ account: "no-email-code" }), "a@b.c")).rejects.toThrow(
-    "Email codes are not enabled for this account",
+test("a Protect check on creation runs before requesting the email code", async () => {
+  const clerk = fakeClerk({ account: "new", challenges: ["early"], challengeBeforeEmail: true });
+  const verify = await sendEmailCode(
+    clerk,
+    "new@example.com",
+    async ({ token }) => `proof-${token}`,
   );
-  await expect(sendEmailCode(fakeClerk({ account: "broken" }), "a@b.c")).rejects.toThrow("offline");
-  const signIn = await sendEmailCode(fakeClerk({ finished: false }), "a@b.c");
+  expect(clerk.calls.slice(2)).toEqual(["signUp.proof proof-early", "signUp.prepare"]);
+  expect(clerk.sessions).toEqual([]);
+  await verify("654321");
+  expect(clerk.sessions).toEqual(["sess_up"]);
+});
+
+test("a verified email can finish chained Protect checks without reusing the code", async () => {
+  const clerk = fakeClerk({ account: "new", challenges: ["first", "second"] });
+  const verify = await sendEmailCode(clerk, "new@example.com", async ({ token }) => {
+    expect(clerk.sessions).toEqual([]);
+    return `proof-${token}`;
+  });
+  await verify("654321");
+  expect(clerk.calls.slice(3)).toEqual([
+    "signUp.attempt 654321",
+    "signUp.proof proof-first",
+    "signUp.proof proof-second",
+  ]);
+  expect(clerk.sessions).toEqual(["sess_up"]);
+});
+
+test("OAuth finishes a protected sign-up without restarting the redirect", async () => {
+  const clerk = fakeClerk({ stopAt: "signUpProtectCheckUrl", challenges: ["oauth"] });
+  const callback = new URL("https://docxcorp.us/keys?answers=1&oauth=callback");
+  const outcome = await completeOAuth(clerk, callback, async ({ token }) => `proof-${token}`);
+  expect(outcome).toEqual({ kind: "signed-in" });
+  expect(clerk.calls).toEqual(["signUp.proof proof-oauth"]);
+  expect(clerk.sessions).toEqual(["sess_up"]);
+  expect(clerk.redirects).toEqual([]);
+});
+
+test("OAuth never runs a sign-up challenge for sign-in or without a challenge payload", async () => {
+  const callback = new URL("https://docxcorp.us/keys?oauth=callback");
+  for (const stopAt of ["signInProtectCheckUrl", "signUpProtectCheckUrl"] as const) {
+    const clerk = fakeClerk({ stopAt });
+    expect(await completeOAuth(clerk, callback, unexpectedCheck)).toEqual({ kind: "check" });
+    expect(clerk.sessions).toEqual([]);
+  }
+});
+
+test("a failed challenge can be retried without submitting the verified code again", async () => {
+  const clerk = fakeClerk({ account: "new", challenges: ["email"] });
+  let failed = false;
+  const verify = await sendEmailCode(clerk, "new@example.com", async () => {
+    if (failed) return "proof";
+    failed = true;
+    throw new Error("Challenge unavailable");
+  });
+  await expect(verify("654321")).rejects.toThrow("Challenge unavailable");
+  expect(clerk.sessions).toEqual([]);
+  await verify("654321");
+  expect(clerk.calls.slice(3)).toEqual(["signUp.attempt 654321", "signUp.proof proof"]);
+  expect(clerk.sessions).toEqual(["sess_up"]);
+});
+
+test("retrying a lost proof response reloads the completed sign-up without reusing the code", async () => {
+  const clerk = fakeClerk({ account: "new", challenges: ["email"] });
+  if (!clerk.client) throw new Error("Missing Clerk client");
+  let accepted = false;
+  clerk.client.signUp.submitProtectCheck = async ({ proofToken }) => {
+    clerk.calls.push(`signUp.proof ${proofToken}`);
+    if (accepted) {
+      throw { errors: [{ code: "protect_check_already_resolved", message: "Already resolved" }] };
+    }
+    accepted = true;
+    throw new Error("Response lost");
+  };
+  const verify = await sendEmailCode(clerk, "new@example.com", async () => "proof");
+  await expect(verify("654321")).rejects.toThrow("Response lost");
+  expect(clerk.sessions).toEqual([]);
+  await verify("654321");
+  expect(clerk.calls.slice(3)).toEqual([
+    "signUp.attempt 654321",
+    "signUp.proof proof",
+    "signUp.proof proof",
+    "signUp.reload",
+  ]);
+  expect(clerk.sessions).toEqual(["sess_up"]);
+});
+
+test("retrying after a challenge expires refreshes it without reusing the email code", async () => {
+  const clerk = fakeClerk({ account: "new", challenges: ["old", "fresh"] });
+  const verify = await sendEmailCode(clerk, "new@example.com", async (check) => {
+    if (check.token === "old") {
+      check.expiresAt = Date.now() - 1;
+      throw new Error("Challenge timed out");
+    }
+    return `proof-${check.token}`;
+  });
+  await expect(verify("654321")).rejects.toThrow("Challenge timed out");
+  await verify("654321");
+  expect(clerk.calls.slice(3)).toEqual([
+    "signUp.attempt 654321",
+    "signUp.reload",
+    "signUp.proof proof-fresh",
+  ]);
+  expect(clerk.sessions).toEqual(["sess_up"]);
+});
+
+test("a repeated challenge stops without activating a session", async () => {
+  const clerk = fakeClerk({ account: "new", challenges: ["same", "same"] });
+  const verify = await sendEmailCode(clerk, "new@example.com", async () => "proof");
+  await expect(verify("654321")).rejects.toThrow("security check");
+  expect(clerk.sessions).toEqual([]);
+  expect(clerk.calls.slice(3)).toEqual(["signUp.attempt 654321", "signUp.proof proof"]);
+});
+
+test("OAuth cannot activate a session when another requirement remains after Protect", async () => {
+  const clerk = fakeClerk({
+    stopAt: "signUpProtectCheckUrl",
+    challenges: ["oauth"],
+    finished: false,
+  });
+  const callback = new URL("https://docxcorp.us/keys?oauth=callback");
+  await expect(completeOAuth(clerk, callback, async () => "proof")).rejects.toThrow(
+    "more information",
+  );
+  expect(clerk.sessions).toEqual([]);
+});
+
+test("email codes stop at steps this page can't finish", async () => {
+  await expect(
+    sendEmailCode(fakeClerk({ account: "no-email-code" }), "a@b.c", unexpectedCheck),
+  ).rejects.toThrow("Email codes are not enabled for this account");
+  await expect(
+    sendEmailCode(fakeClerk({ account: "broken" }), "a@b.c", unexpectedCheck),
+  ).rejects.toThrow("offline");
+  const signIn = await sendEmailCode(fakeClerk({ finished: false }), "a@b.c", unexpectedCheck);
   await expect(signIn("1")).rejects.toThrow("another sign-in step");
-  const signUp = await sendEmailCode(fakeClerk({ account: "new", finished: false }), "a@b.c");
+  const signUp = await sendEmailCode(
+    fakeClerk({ account: "new", finished: false }),
+    "a@b.c",
+    unexpectedCheck,
+  );
   await expect(signUp("1")).rejects.toThrow("Sign-up needs more information");
   const unloaded = { ...fakeClerk(), client: undefined };
-  await expect(sendEmailCode(unloaded, "a@b.c")).rejects.toThrow("Clerk is not loaded");
+  await expect(sendEmailCode(unloaded, "a@b.c", unexpectedCheck)).rejects.toThrow(
+    "Clerk is not loaded",
+  );
   await expect(
     startOAuth(unloaded, "oauth_github", new URL("https://docxcorp.us/keys")),
   ).rejects.toThrow("Clerk is not loaded");

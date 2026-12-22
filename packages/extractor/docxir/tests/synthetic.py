@@ -810,8 +810,9 @@ def _altchunk_section():
     "shared_list_numbers",
     "lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums share "
     "counters, a skipped level counts as started, a startOverride applies once per num and sets "
-    "where its level starts again below a higher one, a replaced level alone does not restart the "
-    "count, and lvlRestart 0 keeps a level counting",
+    "where its level starts again below a higher one, a num first used at a child level no longer "
+    "restarts the parent when it overrides both, a replaced level alone does not change where the "
+    "list starts or restart the count, and lvlRestart 0 keeps a level counting",
     [
         {"contains": label}
         for label in (
@@ -821,6 +822,8 @@ def _altchunk_section():
             *("1. Childa", "1.4. Childb", "2. Childc", "2.1. Childd", "3. Childe", "3.4. Childf"),
             *("1. Replaceda", "9) Replacedb", "10) Replacedc", "11. Replacedd"),
             *("1. Changeda", "2) Changedb", "1. Kepta", "1.1. Keptb", "2. Keptc", "2.2. Keptd"),
+            *("1) Openeda", "2) Openedb"),
+            *("1. Botha", "1.3. Bothb", "2. Bothc", "2.3. Bothd"),
         )
     ],
 )
@@ -846,6 +849,8 @@ def _shared_list_numbers():
         ("Replaced", override(0, 4, level(0, "%1)", 9)), [(0, 0), (1, 0), (1, 0), (0, 0)]),
         ("Changed", changed, [(0, 0), (1, 0)]),
         ("Kept", "", [(0, 0), (0, 1), (0, 0), (0, 1)]),
+        ("Opened", changed, [(1, 0), (1, 0)]),
+        ("Both", override(0, 7) + override(1, 3), [(0, 0), (1, 1), (1, 0), (1, 1)]),
     ]
     abstracts = nums = body = ""
     for index, (name, second, items) in enumerate(lists):

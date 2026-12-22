@@ -6,7 +6,7 @@ import { routes } from '../lib/routes';
 
 const title = 'Download terms · docx-corpus';
 const description =
-  'What you agree to when you download Word files from docx-corpus with a key: credit the corpus in what you publish, and follow the copyright and license of each document.';
+  'What you agree to when you create a docx-corpus download key: credit the corpus in what you publish, and follow the copyright and license of each document.';
 const help = 'mailto:help@docxcorp.us';
 const updated = new Date(TERMS_VERSION).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 ---
@@ -14,7 +14,7 @@ const updated = new Date(TERMS_VERSION).toLocaleDateString('en-US', { dateStyle:
 <WidePageLayout title={title} description={description} canonicalPath={routes.terms()} bare>
   <div class="page">
     <PageIntro eyebrow="Policy" title="Download terms">
-      What you agree to when you download Word files from docx-corpus with a key.
+      What you agree to when you create a key to download Word files and extracted text from docx-corpus.
       <p slot="action" class="updated">
         <span class="updated-label">Last updated</span>
         <time datetime={TERMS_VERSION}>{updated}</time>

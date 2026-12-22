@@ -79,6 +79,14 @@ function fakeCache() {
   };
 }
 
+const isCount = (text: string) => text.includes("COUNT(*)");
+const counted = (calls: Call[]) => calls.filter(({ text }) => isCount(text)).length;
+
+function catalogQuery() {
+  let total = 0;
+  return fakeQuery((text) => (text.includes("AS total") ? [{ total: ++total }] : []));
+}
+
 function request(path: string, init: RequestInit & { origin?: string } = {}): Request {
   const headers = new Headers(init.headers);
   if (init.origin) headers.set("Origin", init.origin);
@@ -493,7 +501,7 @@ describe("caching", () => {
     expect(first.status).toBe(200);
     await settle();
     const queriesAfterFirst = calls.length;
-    expect([...entries.keys()]).toEqual(["https://api.docxcorp.us/stats"]);
+    expect([...entries.keys()]).toEqual(["https://api.docxcorp.us/saved-counts/stats"]);
 
     const second = await handleRequest(request("/stats"), deps({ query, cache }));
     expect(second.status).toBe(200);
@@ -502,33 +510,142 @@ describe("caching", () => {
     expect(await second.json()).toEqual(await first.json());
   });
 
-  for (const { path, reason } of [
-    { path: "/documents?type=legal", reason: "so its pages come from one catalog snapshot" },
-    {
-      path: "/manifest?type=legal",
-      reason: "so a cache write never buffers the stream for a slow client",
-    },
-  ]) {
-    test(`${path} bypasses the response cache ${reason}`, async () => {
-      const { query, calls } = fakeQuery();
-      const { cache, entries, settle } = fakeCache();
-
-      await (await handleRequest(request(path), deps({ query, cache }))).text();
+  test("/documents saves its counts per filter and reads its page from the catalog every time", async () => {
+    const { query, calls } = catalogQuery();
+    const { cache, entries, settle } = fakeCache();
+    const get = async (path: string) => {
+      calls.length = 0;
+      const body = await jsonBody(await handleRequest(request(path), deps({ query, cache })));
       await settle();
-      const queriesAfterFirst = calls.length;
-      expect(entries.size).toBe(0);
+      return { total: body.total, counts: counted(calls), pages: calls.length - counted(calls) };
+    };
 
-      await (await handleRequest(request(path), deps({ query, cache }))).text();
-      expect(calls.length).toBe(2 * queriesAfterFirst);
+    expect(await get("/documents?type=legal&lang=en")).toEqual({ total: 1, counts: 5, pages: 1 });
+    expect(await get("/documents?lang=en&type=legal&page=2&limit=5&utm=x")).toEqual({
+      total: 1,
+      counts: 0,
+      pages: 1,
     });
-  }
+    expect(await get("/documents?type=legal")).toEqual({ total: 2, counts: 5, pages: 1 });
+    expect([...entries.keys()]).toEqual([
+      "https://api.docxcorp.us/saved-counts/documents?type=legal&lang=en",
+      "https://api.docxcorp.us/saved-counts/documents?type=legal",
+    ]);
+  });
+
+  test("every /documents filter has its own saved counts", async () => {
+    const { query } = catalogQuery();
+    const { cache, settle } = fakeCache();
+    const total = async (path: string) => {
+      const res = await handleRequest(request(path), deps({ query, cache }));
+      await settle();
+      return (await jsonBody(res)).total;
+    };
+    const paths = [
+      "/documents",
+      "/documents?type=legal",
+      "/documents?topic=government",
+      "/documents?lang=en",
+      "/documents?source=zenodo",
+      "/documents?min_confidence=0.8",
+      "/documents?min_confidence=0.9",
+    ];
+
+    for (const [index, path] of paths.entries()) expect(await total(path)).toBe(index + 1);
+    for (const [index, path] of paths.entries()) expect(await total(path)).toBe(index + 1);
+  });
+
+  test("counts older than an hour are served while one request recounts them", async () => {
+    let now = new Date("2026-12-22T12:00:00Z");
+    let database = Promise.resolve();
+    const catalog = catalogQuery();
+    const query = async (text: string, params?: unknown[]) => {
+      const rows = await catalog.query(text, params);
+      if (isCount(text)) await database;
+      return rows;
+    };
+    const { cache, settle } = fakeCache();
+    const total = async () => {
+      const res = await handleRequest(
+        request("/documents"),
+        deps({ query, cache, now: () => now }),
+      );
+      return (await jsonBody(res)).total;
+    };
+
+    expect(await total()).toBe(1);
+    await settle();
+    now = new Date("2026-12-22T12:59:59Z");
+    expect(await total()).toBe(1);
+    await settle();
+    expect(counted(catalog.calls)).toBe(5);
+
+    now = new Date("2026-12-22T13:00:00Z");
+    const slow = Promise.withResolvers<void>();
+    database = slow.promise;
+    expect(await total()).toBe(1);
+    expect(await total()).toBe(1);
+    slow.resolve();
+    await settle();
+    expect(counted(catalog.calls)).toBe(10);
+    expect(await total()).toBe(2);
+  });
+
+  test("failed recounts keep the older counts for a day, trying again a minute apart", async () => {
+    let now = new Date("2026-12-22T12:00:00Z");
+    let failing = false;
+    const catalog = catalogQuery();
+    const query = async (text: string, params?: unknown[]) => {
+      const rows = await catalog.query(text, params);
+      if (failing && isCount(text)) throw new Error("boom");
+      return rows;
+    };
+    const { cache, settle } = fakeCache();
+    const total = async () => {
+      const res = await handleRequest(
+        request("/documents"),
+        deps({ query, cache, now: () => now }),
+      );
+      await settle();
+      return (await jsonBody(res)).total;
+    };
+
+    await total();
+    failing = true;
+    now = new Date("2026-12-22T13:00:00Z");
+    expect(await total()).toBe(1);
+    expect(await total()).toBe(1);
+    expect(counted(catalog.calls)).toBe(10);
+    now = new Date("2026-12-22T13:01:00Z");
+    expect(await total()).toBe(1);
+    expect(counted(catalog.calls)).toBe(15);
+    now = new Date("2026-12-23T11:59:59Z");
+    expect(await total()).toBe(1);
+    failing = false;
+    now = new Date("2026-12-23T12:00:00Z");
+    expect(await total()).toBe(5);
+  });
+
+  test("/manifest bypasses the cache, so a cache write never buffers the stream for a slow client", async () => {
+    const { query, calls } = fakeQuery();
+    const { cache, entries, settle } = fakeCache();
+    for (const queries of [1, 2]) {
+      await (await handleRequest(request("/manifest?type=legal"), deps({ query, cache }))).text();
+      await settle();
+      expect(calls.length).toBe(queries);
+    }
+    expect(entries.size).toBe(0);
+  });
 
   test("failed responses are not cached", async () => {
     const query = async () => {
       throw new Error("boom");
     };
     const { cache, entries, settle } = fakeCache();
-    await handleRequest(request("/stats"), deps({ query, cache }));
+    for (const path of ["/stats", "/documents"]) {
+      const res = await handleRequest(request(path), deps({ query, cache }));
+      expect(res.status).toBe(500);
+    }
     await settle();
     expect(entries.size).toBe(0);
   });

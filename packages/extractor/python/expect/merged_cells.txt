@@ -326,5 +326,5 @@
   "isProtected": false
  },
  "docProps": {},
- "extractor": "docxir/1.0.0"
+ "extractor": "docxir/1.1.0"
 }

@@ -857,5 +857,5 @@
   "title": "Metatitle Annual Report",
   "template": "Report.dotx"
  },
- "extractor": "docxir/1.0.0"
+ "extractor": "docxir/1.1.0"
 }

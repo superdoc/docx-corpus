@@ -1,0 +1,11 @@
+# Secrets and data left over in checkouts from when the code was here
+.env
+.env.*
+.dev.vars
+.mcp.json
+corpus/
+dev/
+ml/
+
+node_modules/
+.DS_Store

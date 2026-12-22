@@ -7,19 +7,21 @@ import json
 import os
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 
 import psycopg2
 from dotenv import load_dotenv
 
 from label_store import Labeler, write_labels
+from stored_text import TextStore
 
 # Load .env from project root
 env_path = Path(__file__).parent.parent / ".env"
 load_dotenv(env_path)
 
-DEFAULT_TEXT_BASE_URL = "https://docxcorp.us/extracted"
-TEXT_BASE_URL = (os.getenv("EXTRACTED_TEXT_BASE_URL") or DEFAULT_TEXT_BASE_URL).rstrip("/")
+# When set, public documents' text is fetched from here instead of the bucket.
+TEXT_BASE_URL = (os.getenv("EXTRACTED_TEXT_BASE_URL") or "").rstrip("/")
 
 
 def get_db_connection():
@@ -38,8 +40,14 @@ def load_taxonomy(path: str | Path | None = None) -> dict:
         return json.load(f)
 
 
+@cache
+def text_store() -> TextStore:
+    """The bucket's TextStore, made once; raises ValueError without R2 credentials."""
+    return TextStore.from_env()
+
+
 def fetch_document_text(doc_id: str, max_chars: int = 2000) -> str:
-    """Fetch extracted text for a document; raises when the request fails."""
+    """Fetch a document's text from TEXT_BASE_URL; raises when the request fails."""
     url = f"{TEXT_BASE_URL}/{doc_id}.txt"
     req = urllib.request.Request(url, headers={"User-Agent": "docx-classifier/2.0"})
     with urllib.request.urlopen(req, timeout=15) as response:
@@ -49,7 +57,11 @@ def fetch_document_text(doc_id: str, max_chars: int = 2000) -> str:
 def fetch_texts(
     doc_ids: list[str], max_chars: int = 2000, max_workers: int = 20
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Fetch text for documents in parallel: texts by id, and why each other id failed."""
+    """Fetch public documents' text in parallel, from the bucket unless
+    TEXT_BASE_URL is set: texts by id, and why each other id failed."""
+    if not TEXT_BASE_URL:
+        docs: list[tuple[str, str, str | None]] = [(doc_id, "public", None) for doc_id in doc_ids]
+        return text_store().fetch_texts(docs, max_chars, max_workers)
     texts: dict[str, str] = {}
     errors: dict[str, str] = {}
 
@@ -71,7 +83,7 @@ def fetch_texts(
 def fetch_documents_text_parallel(
     doc_ids: list[str], max_chars: int = 2000, max_workers: int = 20
 ) -> dict[str, str]:
-    """Fetch text for multiple documents in parallel; a failed fetch gives an empty string."""
+    """fetch_texts, with an empty string for a failed fetch."""
     texts, _ = fetch_texts(doc_ids, max_chars, max_workers)
     return {doc_id: texts.get(doc_id, "") for doc_id in doc_ids}
 

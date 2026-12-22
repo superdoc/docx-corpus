@@ -73,6 +73,17 @@ def load_labeled_data(input_path: str, min_confidence: float = 0.0) -> list[dict
     return docs
 
 
+def fetch_label_texts(docs: list[dict], max_chars: int) -> dict[str, str]:
+    """Text by document id, empty where it could not be read."""
+    print(f"\nFetching document texts (max {max_chars} chars)...")
+    doc_ids = [d["id"] for d in docs]
+    texts = {}
+    for i in range(0, len(doc_ids), 100):
+        texts.update(fetch_documents_text_parallel(doc_ids[i : i + 100], max_chars=max_chars))
+    print(f"  Got text for {sum(1 for t in texts.values() if t)}/{len(docs)} docs")
+    return texts
+
+
 def build_label_maps(taxonomy: dict) -> tuple[dict, dict, dict, dict]:
     """Build label-to-id and id-to-label mappings for both dimensions."""
     type_labels = [t["id"] for t in taxonomy["document_types"]]
@@ -404,13 +415,7 @@ def run_local(args):
     docs = load_labeled_data(args.input, min_confidence=args.min_confidence)
     print(f"\nLoaded {len(docs)} labeled documents")
 
-    print(f"\nFetching document texts (max {args.max_chars} chars)...")
-    doc_ids = [d["id"] for d in docs]
-    all_texts = {}
-    for i in range(0, len(doc_ids), 100):
-        batch = doc_ids[i : i + 100]
-        all_texts.update(fetch_documents_text_parallel(batch, max_chars=args.max_chars))
-    print(f"  Got text for {sum(1 for t in all_texts.values() if t)}/{len(docs)} docs")
+    all_texts = fetch_label_texts(docs, args.max_chars)
 
     config = run_training_pipeline(
         docs,
@@ -454,6 +459,8 @@ def run_modal(args):
     # Read local files to send to Modal
     labeled_docs = load_labeled_data(args.input, min_confidence=args.min_confidence)
     labeled_jsonl = "\n".join(json.dumps(d) for d in labeled_docs)
+    # Read here, so the training container needs no R2 credentials.
+    texts = fetch_label_texts(labeled_docs, args.max_chars)
     taxonomy_path = Path(__file__).parent / "taxonomy.json"
     with open(taxonomy_path) as f:
         taxonomy = json.load(f)
@@ -462,14 +469,12 @@ def run_modal(args):
     gpu = gpu_map.get(args.gpu.lower(), args.gpu)
 
     @app.function(image=training_image, gpu=gpu, timeout=3600, volumes={"/models": model_volume})
-    def train_remote(labeled_jsonl: str, taxonomy: dict, **kwargs):
+    def train_remote(labeled_jsonl: str, texts: dict[str, str], taxonomy: dict, **kwargs):
         """Self-contained training function running on Modal GPU."""
         import json
         import math
         import os
-        import urllib.request
         from collections import Counter
-        from concurrent.futures import ThreadPoolExecutor
 
         import numpy as np
         import torch
@@ -483,31 +488,6 @@ def run_modal(args):
             Trainer,
             TrainingArguments,
         )
-
-        TEXT_BASE_URL = "https://docxcorp.us/extracted"
-
-        def fetch_text(doc_id, max_chars=2000):
-            try:
-                req = urllib.request.Request(
-                    f"{TEXT_BASE_URL}/{doc_id}.txt",
-                    headers={"User-Agent": "docx-classifier/2.0"},
-                )
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    return resp.read().decode("utf-8")[:max_chars]
-            except Exception:
-                return ""
-
-        def fetch_texts_parallel(docs, max_chars):
-            results = {}
-
-            def fetch_one(did):
-                return did, fetch_text(did, max_chars)
-
-            with ThreadPoolExecutor(max_workers=40) as ex:
-                for did, text in ex.map(fetch_one, [d["id"] for d in docs]):
-                    results[did] = text
-            print(f"  Fetched text for {sum(1 for t in results.values() if t)}/{len(docs)} docs")
-            return results
 
         class _WeightedTrainer(Trainer):
             def __init__(self, class_weights=None, **kw):
@@ -622,8 +602,6 @@ def run_modal(args):
         docs = [json.loads(line) for line in labeled_jsonl.strip().split("\n") if line.strip()]
         print(f"Loaded {len(docs)} documents")
 
-        texts = fetch_texts_parallel(docs, kwargs.get("max_chars", 2000))
-
         type_labels = [t["id"] for t in taxonomy["document_types"]]
         topic_labels = [t["id"] for t in taxonomy["topics"]]
         type2id = {label: i for i, label in enumerate(type_labels)}
@@ -727,6 +705,7 @@ def run_modal(args):
     with app.run():
         config = train_remote.remote(
             labeled_jsonl=labeled_jsonl,
+            texts=texts,
             taxonomy=taxonomy,
             model_name=args.model,
             epochs=args.epochs,
@@ -734,7 +713,6 @@ def run_modal(args):
             batch_size=args.batch_size,
             max_length=args.max_length,
             val_split=args.val_split,
-            max_chars=args.max_chars,
             seed=args.seed,
         )
 

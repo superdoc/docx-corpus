@@ -11,17 +11,20 @@ Run with:
 import argparse
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 import psycopg2
+import torch
 from psycopg2.extensions import parse_dsn
 
 HERE = Path(__file__).resolve().parent
@@ -29,6 +32,8 @@ sys.path.insert(0, str(HERE))
 import classify  # noqa: E402
 import common  # noqa: E402
 import label_store  # noqa: E402
+import test_stored_text  # noqa: E402
+import train  # noqa: E402
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TARGET_OVERRIDES = ("hostaddr", "service")
@@ -179,7 +184,7 @@ def fake_classify(texts, tokenizer, model, max_length, device):
     return [(model, 0.9) for _ in texts]
 
 
-class FakePrivateStore(classify.PrivateTextStore):
+class FakePrivateStore(classify.TextStore):
     def __init__(self, texts, errors=None):
         super().__init__(None, "corpus")
         self.texts = texts
@@ -187,7 +192,7 @@ class FakePrivateStore(classify.PrivateTextStore):
         self.asked: list[str] = []
 
     def fetch_texts(self, docs, max_chars=2000, max_workers=20):
-        doc_ids = [doc_id for doc_id, _ in docs]
+        doc_ids = [doc_id for doc_id, _, _ in docs]
         self.asked.extend(doc_ids)
         return (
             {d: self.texts[d][:max_chars] for d in doc_ids if d in self.texts},
@@ -204,7 +209,7 @@ def public_and_private_docs():
 
 
 class FetchBatchTextsTests(unittest.TestCase):
-    def test_public_text_comes_from_its_url_and_private_text_from_the_store(self):
+    def test_public_text_comes_from_fetch_texts_and_private_text_from_the_store(self):
         store = FakePrivateStore({"priv": "Private text"}, {"gone": "TextNotFound: no text"})
         with mock.patch.object(
             classify, "fetch_texts", return_value=({"pub": "Public text"}, {})
@@ -220,7 +225,7 @@ class FetchBatchTextsTests(unittest.TestCase):
         with mock.patch.object(classify, "fetch_texts", return_value=({"pub": "P"}, {})):
             self.assertEqual(classify.fetch_batch_texts(docs, 10, None), ({"pub": "P"}, {}))
 
-    def test_a_batch_of_private_documents_never_fetches_a_public_url(self):
+    def test_a_batch_of_private_documents_never_fetches_public_text(self):
         store = FakePrivateStore({"priv": "Private text", "gone": "Also private"})
         docs = public_and_private_docs()[1:]
         with mock.patch.object(classify, "fetch_texts") as public:
@@ -231,7 +236,7 @@ class FetchBatchTextsTests(unittest.TestCase):
     def test_private_documents_without_a_store_are_refused(self):
         with (
             mock.patch.object(classify, "fetch_texts", return_value=({}, {})),
-            self.assertRaisesRegex(ValueError, "PrivateTextStore"),
+            self.assertRaisesRegex(ValueError, "TextStore"),
         ):
             classify.fetch_batch_texts(public_and_private_docs(), 10, None)
 
@@ -331,22 +336,31 @@ class RunLocalTests(unittest.TestCase):
                 out.getvalue(),
             )
 
-    def test_a_failed_fetch_saves_the_other_labels_and_exits_1(self):
+    @mock.patch.object(common, "text_store")
+    def test_a_failed_fetch_saves_the_other_labels_and_exits_1(self, _):
         code, saved, printed = self.run_local({"a": "A lease.", "c": "A memo."}, {"b": "HTTP 503"})
         self.assertEqual(code, 1)
         self.assertEqual(saved, ["a", "c"])
         self.assertIn("b: HTTP 503", printed)
 
-    def test_a_run_without_failures_exits_0(self):
-        with mock.patch.object(classify.PrivateTextStore, "from_env") as from_env:
-            code, saved, _ = self.run_local({"a": "A", "b": "B", "c": "C"}, {})
+    @mock.patch.object(common, "text_store")
+    def test_a_run_without_failures_exits_0(self, _):
+        code, saved, _ = self.run_local({"a": "A", "b": "B", "c": "C"}, {})
         self.assertEqual(code, 0)
         self.assertEqual(saved, ["a", "b", "c"])
-        from_env.assert_not_called()
+
+    def test_public_documents_need_no_r2_credentials_with_a_text_base_url(self):
+        with (
+            mock.patch.object(common, "TEXT_BASE_URL", "http://localhost/extracted"),
+            mock.patch.object(common, "text_store") as text_store,
+        ):
+            code, saved, _ = self.run_local({"a": "A", "b": "B", "c": "C"}, {})
+        self.assertEqual((code, saved), (0, ["a", "b", "c"]))
+        text_store.assert_not_called()
 
     def test_private_documents_are_labeled_from_the_store(self):
         store = FakePrivateStore({"priv": "Private text", "gone": "More"})
-        with mock.patch.object(classify.PrivateTextStore, "from_env", return_value=store):
+        with mock.patch.object(common, "text_store", return_value=store):
             code, saved, printed = self.run_local(
                 {"pub": "Public text"}, {}, public_and_private_docs()
             )
@@ -354,14 +368,18 @@ class RunLocalTests(unittest.TestCase):
         self.assertEqual(sorted(saved), ["gone", "priv", "pub"])
         self.assertIn("2 of them private", printed)
 
-    def test_private_documents_without_r2_credentials_exit_1_and_label_nothing(self):
+    def test_documents_without_r2_credentials_exit_1_and_label_nothing(self):
         blank = {"CLOUDFLARE_ACCOUNT_ID": "", "R2_ENDPOINT": "", "R2_ACCESS_KEY_ID": ""}
-        code, saved, printed = self.run_local(
-            {"pub": "Public text"}, {}, public_and_private_docs(), blank
-        )
-        self.assertEqual(code, 1)
-        self.assertEqual(saved, [])
-        self.assertIn("R2_ACCESS_KEY_ID", printed)
+        for docs in [public_and_private_docs(), public_and_private_docs()[:1]]:
+            with (
+                self.subTest(docs=docs),
+                mock.patch.object(common, "TEXT_BASE_URL", ""),
+                mock.patch.object(common, "text_store", common.TextStore.from_env),
+            ):
+                code, saved, printed = self.run_local({"pub": "Public text"}, {}, docs, blank)
+                self.assertEqual(code, 1)
+                self.assertEqual(saved, [])
+                self.assertIn("R2_ACCESS_KEY_ID", printed)
 
 
 class TextHandler(BaseHTTPRequestHandler):
@@ -415,14 +433,150 @@ class TextBaseUrlTests(unittest.TestCase):
         )
         return result.stdout.strip()
 
-    def test_defaults_to_the_public_site(self):
-        self.assertEqual(self.base_url(""), "https://docxcorp.us/extracted")
+    def test_has_no_default_so_text_is_read_from_the_bucket(self):
+        self.assertEqual(self.base_url(""), "")
 
     def test_extracted_text_base_url_overrides_it(self):
         self.assertEqual(
             self.base_url("http://localhost:9000/docx-corpus/extracted/"),
             "http://localhost:9000/docx-corpus/extracted",
         )
+
+
+class FakeModal(types.ModuleType):
+    """A modal module whose functions run here when called with .remote or .map."""
+
+    def __init__(self):
+        super().__init__("modal")
+        self.Image = self.Volume = self.Secret = mock.MagicMock()
+        self.remote_calls: list[dict] = []
+
+    def App(self, name):
+        app = mock.MagicMock()
+        app.function = lambda **_: self.wrap
+        return app
+
+    def wrap(self, function):
+        def remote(**kwargs):
+            self.remote_calls.append(kwargs)
+            return function(**kwargs)
+
+        return types.SimpleNamespace(remote=remote, map=lambda *args: map(function, *args))
+
+
+class FakeInputs(dict):
+    def to(self, device):
+        return self
+
+
+class FakeModel:
+    config = types.SimpleNamespace(id2label={0: "legal"})
+
+    def to(self, device):
+        return self
+
+    def eval(self):
+        return self
+
+    def __call__(self, texts):
+        return types.SimpleNamespace(logits=torch.zeros(len(texts), 1))
+
+
+class TextSourceTests(unittest.TestCase):
+    """Without EXTRACTED_TEXT_BASE_URL, public text is read from the bucket."""
+
+    PUBLIC = test_stored_text.PUBLISHED
+    PRIVATE = test_stored_text.PRIVATE
+
+    def setUp(self):
+        self.enterContext(test_stored_text.fake_bucket())
+        common.text_store.cache_clear()
+        self.addCleanup(common.text_store.cache_clear)
+        self.enterContext(mock.patch.object(common, "TEXT_BASE_URL", ""))
+        self.urlopen = self.enterContext(mock.patch("urllib.request.urlopen"))
+        self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def assert_read_from_the_bucket(self, *paths):
+        self.urlopen.assert_not_called()
+        requests = sorted(test_stored_text.FakeS3.requests)
+        self.assertEqual(requests, [("GET", f"/corpus/{path}", True) for path in sorted(paths)])
+
+    def test_label_and_train_read_public_text_from_the_bucket(self):
+        texts = common.fetch_documents_text_parallel([self.PUBLIC], max_chars=6)
+        self.assertEqual(texts, {self.PUBLIC: "Public"})
+        self.assert_read_from_the_bucket(f"extracted/{self.PUBLIC}.txt")
+
+    def test_local_classification_reads_all_text_from_the_bucket(self):
+        docs = [
+            {"id": self.PUBLIC, "visibility": "public"},
+            {"id": self.PRIVATE, "visibility": "private"},
+        ]
+        texts, errors = classify.fetch_batch_texts(docs, 2000, common.text_store())
+        self.assertEqual(texts, {self.PUBLIC: "Public text", self.PRIVATE: "Private text"})
+        self.assertEqual(errors, {})
+        self.assert_read_from_the_bucket(
+            f"extracted/{self.PUBLIC}.txt", f"private/extracted/{self.PRIVATE}.txt"
+        )
+
+    def test_modal_classification_reads_all_text_from_the_bucket(self):
+        connection = mock.MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [
+            (self.PUBLIC, "public", None),
+            (self.PRIVATE, "private", None),
+        ]
+        args = argparse.Namespace(
+            gpu="t4",
+            languages=None,
+            workers=1,
+            dry_run=True,
+            limit=None,
+            min_words=10,
+            max_length=512,
+            max_chars=2000,
+        )
+        with (
+            mock.patch.dict(sys.modules, {"modal": FakeModal()}),
+            mock.patch.dict(os.environ, {"DATABASE_URL": "unused"}),
+            mock.patch.object(psycopg2, "connect", return_value=connection),
+            mock.patch(
+                "transformers.AutoTokenizer.from_pretrained",
+                return_value=lambda texts, **_: FakeInputs(texts=texts),
+            ),
+            mock.patch(
+                "transformers.AutoModelForSequenceClassification.from_pretrained",
+                return_value=FakeModel(),
+            ),
+        ):
+            classify.run_modal(args)
+        self.assertIn("Classified: 2, Errors: 0", self.out.getvalue())
+        self.assert_read_from_the_bucket(
+            f"extracted/{self.PUBLIC}.txt", f"private/extracted/{self.PRIVATE}.txt"
+        )
+
+    def test_modal_training_is_sent_text_read_from_the_bucket(self):
+        class Sent(Exception):
+            pass
+
+        modal = FakeModal()
+        modal.wrap = lambda function: types.SimpleNamespace(remote=mock.Mock(side_effect=send))
+
+        def send(**kwargs):
+            modal.remote_calls.append(kwargs)
+            raise Sent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            labeled = Path(tmp) / "labeled.jsonl"
+            labeled.write_text(json.dumps({"id": self.PUBLIC, "document_type": "legal"}) + "\n")
+            argv = ["train.py", "--input", str(labeled), "--modal"]
+            with (
+                mock.patch.dict(sys.modules, {"modal": modal}),
+                mock.patch.object(sys, "argv", argv),
+                self.assertRaises(Sent),
+            ):
+                train.main()
+        self.assertEqual(modal.remote_calls[0]["texts"], {self.PUBLIC: "Public text"})
+        self.assert_read_from_the_bucket(f"extracted/{self.PUBLIC}.txt")
 
 
 LABELER = label_store.Labeler(

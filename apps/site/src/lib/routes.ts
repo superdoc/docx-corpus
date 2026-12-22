@@ -14,6 +14,7 @@ export const routes = {
   builtOn: () => "/built-on",
   story: () => "/story",
   privacy: () => "/privacy",
+  terms: () => "/terms",
   typesIndex: () => "/types",
   type: (id: string) => `/types/${id}`,
   topicsIndex: () => "/topics",

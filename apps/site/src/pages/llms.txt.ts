@@ -50,6 +50,7 @@ If DOCXCORPUS_KEY isn't set and the task needs more than 100 files, ask the user
 - [Built on the corpus](${absoluteUrl(routes.builtOn())}): ${builtOnProjects.length} editors, converters, benchmarks, papers and companies that use docx-corpus, each with a link to public evidence
 - [The story behind the corpus](${absoluteUrl(routes.story())}): why SuperDoc built docx-corpus, how it was collected and labeled, and what comes next
 - [Privacy](${absoluteUrl(routes.privacy())}): what the site, downloads and download keys collect, the services that process it, retention and removal requests
+- [Download terms](${absoluteUrl(routes.terms())}): what people agree to when they get a key, including crediting the corpus in what they publish
 
 ## Document types
 

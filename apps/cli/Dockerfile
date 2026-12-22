@@ -6,7 +6,7 @@
 #
 # The image also holds the extractor's Python environment, so overriding the
 # command runs `corpus extract`, for example nonstop with 16 workers:
-#   bun run apps/cli/src/index.ts extract --reextract docxir/1.0.0 -w 16 --watch
+#   bun run apps/cli/src/index.ts extract --reextract docxir/1.1.0 -w 16 --watch
 # `docker stop` ends it at once; the next start extracts the documents that
 # were in flight.
 FROM ghcr.io/astral-sh/uv:0.11.6@sha256:b1e699368d24c57cda93c338a57a8c5a119009ba809305cc8e86986d4a006754 AS uv

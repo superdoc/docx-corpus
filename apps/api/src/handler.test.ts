@@ -591,7 +591,7 @@ describe("caching", () => {
     expect(await total()).toBe(2);
   });
 
-  test("a failed recount keeps the older counts and is tried again a minute later", async () => {
+  test("failed recounts keep the older counts for a day, trying again a minute apart", async () => {
     let now = new Date("2026-12-22T12:00:00Z");
     let failing = false;
     const catalog = catalogQuery();
@@ -616,10 +616,14 @@ describe("caching", () => {
     expect(await total()).toBe(1);
     expect(await total()).toBe(1);
     expect(counted(catalog.calls)).toBe(10);
-    failing = false;
     now = new Date("2026-12-22T13:01:00Z");
     expect(await total()).toBe(1);
-    expect(await total()).toBe(3);
+    expect(counted(catalog.calls)).toBe(15);
+    now = new Date("2026-12-23T11:59:59Z");
+    expect(await total()).toBe(1);
+    failing = false;
+    now = new Date("2026-12-23T12:00:00Z");
+    expect(await total()).toBe(5);
   });
 
   test("/manifest bypasses the cache, so a cache write never buffers the stream for a slow client", async () => {

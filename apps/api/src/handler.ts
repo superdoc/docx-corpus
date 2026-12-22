@@ -199,7 +199,7 @@ const LANG_NAMES: Record<string, string> = {
 const CACHE_CONTROL = "public, max-age=3600";
 const SAVED_COUNTS_URL = "https://api.docxcorp.us/saved-counts";
 const COUNTS_FRESH_MS = 60 * 60 * 1000;
-const COUNTS_KEPT_SECONDS = 24 * 60 * 60;
+const COUNTS_KEPT_MS = 24 * 60 * 60 * 1000;
 const COUNTS_REFRESH_RETRY_MS = 60 * 1000;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
 const LANG_PATTERN = new RegExp(`^(?:[a-z]{2}|${UNKNOWN_LANGUAGE})$`);
@@ -355,14 +355,16 @@ function percentage(count: number, total: number): number {
 }
 
 interface SavedCounts {
-  freshUntil: number;
+  countedAt: number;
+  recountAt: number;
   rows: Row[][];
 }
 
 function isSavedCounts(value: unknown): value is SavedCounts {
   return (
     isRecord(value) &&
-    typeof value.freshUntil === "number" &&
+    typeof value.countedAt === "number" &&
+    typeof value.recountAt === "number" &&
     Array.isArray(value.rows) &&
     value.rows.every((rows) => Array.isArray(rows) && rows.every(isRecord))
   );
@@ -377,13 +379,15 @@ async function savedCounts(
   if (!cache) return count();
   const key = new Request(`${SAVED_COUNTS_URL}/${name}`);
   const now = () => (deps.now?.() ?? new Date()).getTime();
-  const save = (rows: Row[][], freshForMs: number) =>
+  const save = (counts: SavedCounts) =>
     cache.store.put(
       key,
-      new Response(JSON.stringify({ freshUntil: now() + freshForMs, rows }), {
-        headers: { "Cache-Control": `public, max-age=${COUNTS_KEPT_SECONDS}` },
+      new Response(JSON.stringify(counts), {
+        headers: { "Cache-Control": `public, max-age=${COUNTS_KEPT_MS / 1000}` },
       }),
     );
+  const saveNew = (rows: Row[][]) =>
+    save({ countedAt: now(), recountAt: now() + COUNTS_FRESH_MS, rows });
   const inBackground = (work: Promise<unknown>) =>
     cache.waitUntil(
       work.catch((err: unknown) =>
@@ -392,18 +396,18 @@ async function savedCounts(
     );
 
   const saved: unknown = await (await cache.store.match(key))?.json();
-  if (isSavedCounts(saved)) {
-    if (saved.freshUntil <= now()) {
+  if (isSavedCounts(saved) && now() < saved.countedAt + COUNTS_KEPT_MS) {
+    if (saved.recountAt <= now()) {
       inBackground(
-        save(saved.rows, COUNTS_REFRESH_RETRY_MS)
+        save({ ...saved, recountAt: now() + COUNTS_REFRESH_RETRY_MS })
           .then(count)
-          .then((rows) => save(rows, COUNTS_FRESH_MS)),
+          .then(saveNew),
       );
     }
     return saved.rows;
   }
   const counting = count();
-  inBackground(counting.then((rows) => save(rows, COUNTS_FRESH_MS)));
+  inBackground(counting.then(saveNew));
   return counting;
 }
 

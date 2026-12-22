@@ -9,6 +9,9 @@ routes = [
 
 [vars]
 ANON_DAILY_LIMIT = "100"
+# Downloads per account over the last 30 UTC days. The site states the same number, from
+# packages/shared/src/download-keys.ts. download_accounts.download_limit overrides it.
+ACCOUNT_30_DAY_LIMIT = "100000"
 
 # deploy-files.yml uploads these. `wrangler dev` reads them from its environment, such as
 # `secretspec run --profile development`.

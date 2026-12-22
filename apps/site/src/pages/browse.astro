@@ -1,5 +1,6 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
+import { ACCOUNT_30_DAY_LIMIT } from '@docx-corpus/shared/download-keys';
 import { routes } from '../lib/routes';
 
 const title = 'Browse documents · docx-corpus';
@@ -656,7 +657,7 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
       font-size: 0.85rem;
     }
 
-    .preview-limit {
+    .preview-message {
       max-width: 46ch;
       margin: 0;
       padding: 0 1rem;
@@ -767,7 +768,7 @@ const description = 'Browse classified Word documents from docx-corpus by type, 
         <div class="guide-content">
           <p>Use the filters above to select a subset, then click <strong>Download manifest</strong> to get a text file
             with one URL per line. Without a key, each client (an IPv4 address or an IPv6 /64) can make 100 download requests per UTC day, failed ones included. For more, get a
-            <a href={routes.keys()}>free key</a> and fetch the manifest with it: its URLs are signed and need no header.</p>
+            <a href={routes.keys()}>free key</a>, which allows {ACCOUNT_30_DAY_LIMIT.toLocaleString('en-US')} files per account over 30 days, and fetch the manifest with it: its URLs are signed and need no header.</p>
           <pre><code># Download all files in the manifest
 wget --content-disposition -i manifest.txt -P ./corpus/
 

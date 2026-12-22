@@ -1,6 +1,7 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
 import HeroDemo from '../components/HeroDemo.astro';
+import { ACCOUNT_30_DAY_LIMIT } from '@docx-corpus/shared/download-keys';
 import { absoluteUrl, routes } from '../lib/routes';
 import { builtOnProjects, featuredProjects } from '../lib/corpus-users';
 import {
@@ -192,7 +193,7 @@ const bibtex = [
             <svg class="route-icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M5 2H16L23 9V26H5ZM16 2V9H23M14 12V22M10 18L14 22L18 18"></path></svg>
             <div>
               <a class="route-name" href={`${routes.download()}#manifest`}>Original .docx files</a>
-              <p>Download up to 100 files per day per IP address without a key. A free key lifts that limit.</p>
+              <p>Download up to 100 files per day per IP address without a key. A free key allows {ACCOUNT_30_DAY_LIMIT.toLocaleString('en-US')} files per account over 30 days.</p>
             </div>
           </li>
         </ul>

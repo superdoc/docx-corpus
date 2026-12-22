@@ -190,13 +190,66 @@ describe.skipIf(!url)("download key tables", () => {
     const directory = createKeyDirectory(query);
     await store.saveAccount("user_1", "a@example.com", ANSWERS);
     await store.createKey("user_1", "00000000000a", hash(10));
-    expect(await directory.prefixForHash(hash(10))).toBe("00000000000a");
-    expect(await directory.isActive("00000000000a")).toBe(true);
+    const found = { prefix: "00000000000a", accountDownloads: 0, downloadLimit: null };
+    expect(await directory.findByHash(hash(10))).toEqual(found);
+    expect(await directory.findByPrefix("00000000000a")).toEqual(found);
     expect(await store.revokeKey("user_2", "00000000000a")).toBeNull();
     expect(await store.revokeKey("user_1", "00000000000a")).toEqual({ keyHash: hash(10) });
-    expect(await directory.prefixForHash(hash(10))).toBeNull();
-    expect(await directory.isActive("00000000000a")).toBe(false);
-    expect(await directory.isActive("ffffffffffff")).toBe(false);
+    expect(await directory.findByHash(hash(10))).toBeNull();
+    expect(await directory.findByPrefix("00000000000a")).toBeNull();
+    expect(await directory.findByPrefix("ffffffffffff")).toBeNull();
+  });
+
+  async function addUsage(prefix: string, daysAgo: number, downloads: number): Promise<void> {
+    await admin`INSERT INTO download_key_usage (key_prefix, day, downloads)
+                VALUES (${prefix}, (NOW() AT TIME ZONE 'UTC')::date - ${daysAgo}::int, ${downloads})`;
+  }
+
+  test("sums the downloads of every key of the account, revoked ones too", async () => {
+    const store = createAccountStore(query, transaction);
+    const directory = createKeyDirectory(query);
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    await store.saveAccount("user_2", "b@example.com", ANSWERS);
+    await store.createKey("user_1", "00000000000a", hash(10));
+    await store.createKey("user_1", "00000000000b", hash(11));
+    await store.createKey("user_2", "00000000000c", hash(12));
+    await addUsage("00000000000a", 0, 5);
+    await addUsage("00000000000a", 3, 70);
+    await addUsage("00000000000b", 0, 200);
+    await addUsage("00000000000c", 0, 4000);
+    await store.revokeKey("user_1", "00000000000b");
+    await store.createKey("user_1", "00000000000d", hash(13));
+    expect((await directory.findByHash(hash(10)))?.accountDownloads).toBe(275);
+    expect((await directory.findByPrefix("00000000000d"))?.accountDownloads).toBe(275);
+    expect((await directory.findByPrefix("00000000000c"))?.accountDownloads).toBe(4000);
+  });
+
+  test("counts 30 UTC days, today and the 29 before it", async () => {
+    const store = createAccountStore(query, transaction);
+    const directory = createKeyDirectory(query);
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    await store.createKey("user_1", "00000000000a", hash(10));
+    await addUsage("00000000000a", 30, 1000);
+    expect((await directory.findByHash(hash(10)))?.accountDownloads).toBe(0);
+    await addUsage("00000000000a", 29, 100);
+    await addUsage("00000000000a", 0, 1);
+    expect((await directory.findByHash(hash(10)))?.accountDownloads).toBe(101);
+  });
+
+  test("reads the account's own limit, which saving the account leaves alone", async () => {
+    const store = createAccountStore(query, transaction);
+    const directory = createKeyDirectory(query);
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    await store.createKey("user_1", "00000000000a", hash(10));
+    for (const limit of [500_000, 0, null]) {
+      await admin`UPDATE download_accounts SET download_limit = ${limit}`;
+      await store.saveAccount("user_1", "a@example.com", { ...ANSWERS, company: "Another Co" });
+      expect((await directory.findByHash(hash(10)))?.downloadLimit).toBe(limit);
+      expect((await directory.findByPrefix("00000000000a"))?.downloadLimit).toBe(limit);
+    }
+    await expect(admin.unsafe("UPDATE download_accounts SET download_limit = -1")).rejects.toThrow(
+      "valid_download_limit",
+    );
   });
 
   test("writes daily totals idempotently, skips unknown keys and moves last_used_on forward", async () => {

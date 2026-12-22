@@ -1,5 +1,5 @@
 import { hashKey } from "@docx-corpus/shared/download-keys";
-import type { KeyDirectory } from "./accounts";
+import type { ActiveKey, KeyDirectory } from "./accounts";
 
 export const KEY_CACHE_TTL_MS = 60_000;
 export const KEY_CACHE_STALE_MS = 60 * 60_000;
@@ -56,19 +56,19 @@ export class LookupCache<V> {
 }
 
 export interface KeyAccess {
-  prefixForKey(key: string): Promise<string | null>;
-  isActive(prefix: string): Promise<boolean>;
+  findByKey(key: string): Promise<ActiveKey | null>;
+  findByPrefix(prefix: string): Promise<ActiveKey | null>;
   forget(prefix: string, keyHash: string): void;
 }
 
 export function createKeyAccess(directory: KeyDirectory, now: () => number): KeyAccess {
-  const byHash = new LookupCache((hash) => directory.prefixForHash(hash), now);
-  const byPrefix = new LookupCache((prefix) => directory.isActive(prefix), now);
+  const byHash = new LookupCache((hash) => directory.findByHash(hash), now);
+  const byPrefix = new LookupCache((prefix) => directory.findByPrefix(prefix), now);
   return {
-    async prefixForKey(key) {
+    async findByKey(key) {
       return byHash.get(await hashKey(key));
     },
-    isActive: (prefix) => byPrefix.get(prefix),
+    findByPrefix: (prefix) => byPrefix.get(prefix),
     forget(prefix, keyHash) {
       byHash.delete(keyHash);
       byPrefix.delete(prefix);

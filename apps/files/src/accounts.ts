@@ -13,6 +13,7 @@ export const BUILDING_CHOICES = [
 export type Building = (typeof BUILDING_CHOICES)[number];
 
 export const MAX_ACTIVE_KEYS = 5;
+const LIMIT_DAYS = 30;
 
 export interface AccountAnswers {
   name: string | null;
@@ -47,9 +48,15 @@ export interface AccountStore {
   revokeKey(userId: string, prefix: string): Promise<{ keyHash: string } | null>;
 }
 
+export interface ActiveKey {
+  prefix: string;
+  accountDownloads: number;
+  downloadLimit: number | null;
+}
+
 export interface KeyDirectory {
-  prefixForHash(keyHash: string): Promise<string | null>;
-  isActive(prefix: string): Promise<boolean>;
+  findByHash(keyHash: string): Promise<ActiveKey | null>;
+  findByPrefix(prefix: string): Promise<ActiveKey | null>;
 }
 
 export interface KeyDayUsage {
@@ -75,6 +82,12 @@ function text(row: Record<string, unknown>, column: string): string {
 
 function nullableText(row: Record<string, unknown>, column: string): string | null {
   return row[column] === null ? null : text(row, column);
+}
+
+function count(row: Record<string, unknown>, column: string): number {
+  const value = row[column];
+  if (typeof value !== "number") throw new Error(`Expected "${column}" to be a number`);
+  return value;
 }
 
 function toAccount(row: Record<string, unknown>): Account {
@@ -185,21 +198,32 @@ export function createAccountStore(query: QueryFn, transaction: TransactionFn): 
   };
 }
 
+const ACTIVE_KEY = `
+  SELECT k.prefix, a.download_limit,
+         (SELECT COALESCE(SUM(u.downloads), 0)::float8
+          FROM download_keys every_key JOIN download_key_usage u ON u.key_prefix = every_key.prefix
+          WHERE every_key.clerk_user_id = k.clerk_user_id
+            AND u.day > (NOW() AT TIME ZONE 'UTC')::date - ${LIMIT_DAYS}) AS account_downloads
+  FROM download_keys k JOIN download_accounts a ON a.clerk_user_id = k.clerk_user_id
+  WHERE k.revoked_at IS NULL`;
+
+function toActiveKey(row: Record<string, unknown>): ActiveKey {
+  return {
+    prefix: text(row, "prefix"),
+    accountDownloads: count(row, "account_downloads"),
+    downloadLimit: row.download_limit === null ? null : count(row, "download_limit"),
+  };
+}
+
 export function createKeyDirectory(query: QueryFn): KeyDirectory {
   return {
-    async prefixForHash(keyHash) {
-      const [row] = await query(
-        "SELECT prefix FROM download_keys WHERE key_hash = $1 AND revoked_at IS NULL",
-        [keyHash],
-      );
-      return row ? text(row, "prefix") : null;
+    async findByHash(keyHash) {
+      const [row] = await query(`${ACTIVE_KEY} AND k.key_hash = $1`, [keyHash]);
+      return row ? toActiveKey(row) : null;
     },
-    async isActive(prefix) {
-      const [row] = await query(
-        "SELECT 1 FROM download_keys WHERE prefix = $1 AND revoked_at IS NULL",
-        [prefix],
-      );
-      return row !== undefined;
+    async findByPrefix(prefix) {
+      const [row] = await query(`${ACTIVE_KEY} AND k.prefix = $1`, [prefix]);
+      return row ? toActiveKey(row) : null;
     },
   };
 }

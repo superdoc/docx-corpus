@@ -111,7 +111,7 @@ function destroyViewer(): void {
 function showPreviewLimit(limit: number | null, noKey: boolean): void {
   const copy = limitCopy(limit, noKey);
   const message = document.createElement("p");
-  message.className = "preview-limit";
+  message.className = "preview-message";
   message.textContent = copy.before;
   const link = document.createElement("a");
   link.href = routes.keys();
@@ -201,8 +201,11 @@ function openPreview(doc: BrowseDocument): void {
       download: setPreviewDownload,
       limit: showPreviewLimit,
       render: (blob) => renderPreview(blob, name, loading),
-      failed: (message) => {
-        loading.textContent = message;
+      failed: (text) => {
+        const message = document.createElement("p");
+        message.className = "preview-message";
+        message.textContent = text;
+        loading.replaceChildren(message);
       },
     },
   );

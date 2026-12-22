@@ -9,6 +9,7 @@ import {
 } from "@docx-corpus/shared/download-keys";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
 import { logWorkerError } from "@docx-corpus/shared/worker-log";
+import type { ActiveKey } from "./accounts";
 import type { KeyAccess } from "./key-access";
 import { clientKind, type Meter, utcDay } from "./metering";
 
@@ -39,11 +40,12 @@ export interface KeyUsage {
 export interface HandlerDeps {
   bucket: DocumentBucket;
   meter: Meter;
-  keys: Pick<KeyAccess, "prefixForKey" | "isActive">;
+  keys: Pick<KeyAccess, "findByKey" | "findByPrefix">;
   keyUsage: KeyUsage;
   signingKey?: Promise<CryptoKey>;
   keysApi: (request: Request) => Promise<Response>;
   anonymousLimit: number;
+  accountLimit: number;
   usageToken?: string;
   now: () => Date;
   waitUntil: (promise: Promise<unknown>) => void;
@@ -98,7 +100,7 @@ async function identify(
   if (authorization !== null && /^bearer\b/i.test(authorization)) {
     const key = bearerToken(authorization);
     if (!key || !keyPrefix(key)) return unauthorized(request, INVALID_KEY_MESSAGE);
-    return lookup(request, () => deps.keys.prefixForKey(key));
+    return lookup(request, deps, () => deps.keys.findByKey(key));
   }
   if (!hasSignedParams(url.searchParams)) return null;
   if (!deps.signingKey) {
@@ -108,20 +110,27 @@ async function identify(
   const nowSeconds = Math.floor(deps.now().getTime() / 1000);
   const check = await verifyDocumentQuery(await deps.signingKey, id, url.searchParams, nowSeconds);
   if (!check.ok) return unauthorized(request, EXPIRED_LINK_MESSAGE);
-  return lookup(request, async () => ((await deps.keys.isActive(check.kid)) ? check.kid : null));
+  return lookup(request, deps, () => deps.keys.findByPrefix(check.kid));
 }
 
 async function lookup(
   request: Request,
-  find: () => Promise<string | null>,
+  deps: HandlerDeps,
+  find: () => Promise<ActiveKey | null>,
 ): Promise<Downloader | Response> {
+  let key: ActiveKey | null;
   try {
-    const prefix = await find();
-    return prefix ? { prefix } : unauthorized(request, INVALID_KEY_MESSAGE);
+    key = await find();
   } catch (error) {
     logWorkerError("Key lookup failed:", error instanceof Error ? error.message : error);
     return null;
   }
+  if (!key) return unauthorized(request, INVALID_KEY_MESSAGE);
+  const limit = key.downloadLimit ?? deps.accountLimit;
+  if (request.method !== "HEAD" && key.accountDownloads >= limit) {
+    return limitReached(request, accountLimitMessage(limit), deps.now());
+  }
+  return { prefix: key.prefix };
 }
 
 function unauthorized(request: Request, message: string): Response {
@@ -221,13 +230,16 @@ async function meterAnonymous(request: Request, deps: HandlerDeps): Promise<Resp
     logWorkerError("Metering failed:", error instanceof Error ? error.message : error);
     return null;
   }
-  return count > deps.anonymousLimit ? limitReached(request, deps.anonymousLimit, now) : null;
+  if (count <= deps.anonymousLimit) return null;
+  const { origin, pathname } = new URL(request.url);
+  const message = anonymousLimitMessage(deps, `${origin}${pathname}`);
+  return limitReached(request, message, now);
 }
 
-function limitMessage(limit: number, url: string): string {
-  return `Downloads without a key are limited to ${limit} a day per IP address, counting every GET request, and this address has reached the limit. It resets at 00:00 UTC.
+function anonymousLimitMessage({ anonymousLimit, accountLimit }: HandlerDeps, url: string): string {
+  return `Downloads without a key are limited to ${anonymousLimit} a day per IP address, counting every GET request, and this address has reached the limit. It resets at 00:00 UTC.
 
-A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:
+A free key allows ${accountLimit.toLocaleString("en-US")} files per account over 30 days. Get one at https://docxcorp.us/keys, then send it with each request:
   export DOCXCORPUS_KEY=<your key>
   curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO ${url}
 
@@ -239,14 +251,28 @@ docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdo
 `;
 }
 
-function limitReached(request: Request, limit: number, now: Date): Response {
+function accountLimitMessage(limit: number): string {
+  if (limit === 0) {
+    return `This account's downloads are paused.
+
+Think this is a mistake? Email help@docxcorp.us.
+`;
+  }
+  return `This account is limited to ${limit.toLocaleString("en-US")} files over 30 days, counted across all its keys, and has reached the limit. Downloads stop counting 30 days after they were made, so the limit frees up as older days drop out.
+
+Need more? Email help@docxcorp.us and tell us what you are building.
+
+docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdoc.dev
+`;
+}
+
+function limitReached(request: Request, message: string, now: Date): Response {
   const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
   const headers = responseHeaders(request);
   headers.set("Cache-Control", "no-store");
   headers.set("Content-Type", "text/plain; charset=utf-8");
   headers.set("Retry-After", String(Math.max(1, Math.ceil((midnight - now.getTime()) / 1000))));
-  const { origin, pathname } = new URL(request.url);
-  return new Response(limitMessage(limit, `${origin}${pathname}`), { status: 429, headers });
+  return new Response(message, { status: 429, headers });
 }
 
 async function usage(request: Request, deps: HandlerDeps): Promise<Response> {

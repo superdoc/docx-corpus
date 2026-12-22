@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { importSigningKey } from "@docx-corpus/shared/download-keys";
+import { ACCOUNT_30_DAY_LIMIT, importSigningKey } from "@docx-corpus/shared/download-keys";
 import { routeLocalNeon } from "@docx-corpus/shared/neon";
 import { logWorkerError } from "@docx-corpus/shared/worker-log";
 import { neon, neonConfig } from "@neondatabase/serverless";
@@ -28,6 +28,7 @@ interface Env {
   METER_SECRET?: string;
   USAGE_TOKEN?: string;
   ANON_DAILY_LIMIT?: string;
+  ACCOUNT_30_DAY_LIMIT?: string;
   FILES_DATABASE_URL?: string;
   URL_SIGNING_SECRET?: string;
   CLERK_SECRET_KEY?: string;
@@ -109,16 +110,16 @@ function transactions(url: string): TransactionFn {
 }
 
 const unavailable: KeyDirectory = {
-  prefixForHash: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
-  isActive: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
+  findByHash: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
+  findByPrefix: () => Promise.reject(new Error("FILES_DATABASE_URL is not set")),
 };
 
 const DEFAULT_ANON_DAILY_LIMIT = 100;
 
-function anonymousLimit(value: string | undefined): number {
-  if (!value?.trim()) return DEFAULT_ANON_DAILY_LIMIT;
+function limitFrom(value: string | undefined, fallback: number): number {
+  if (!value?.trim()) return fallback;
   const limit = Number(value);
-  return Number.isInteger(limit) && limit >= 0 ? limit : DEFAULT_ANON_DAILY_LIMIT;
+  return Number.isInteger(limit) && limit >= 0 ? limit : fallback;
 }
 
 let keyAccess: { url: string | undefined; access: KeyAccess } | undefined;
@@ -186,7 +187,8 @@ export default {
           now,
         });
       },
-      anonymousLimit: anonymousLimit(env.ANON_DAILY_LIMIT),
+      anonymousLimit: limitFrom(env.ANON_DAILY_LIMIT, DEFAULT_ANON_DAILY_LIMIT),
+      accountLimit: limitFrom(env.ACCOUNT_30_DAY_LIMIT, ACCOUNT_30_DAY_LIMIT),
       usageToken: env.USAGE_TOKEN,
       now,
       waitUntil: (promise) => ctx.waitUntil(promise),

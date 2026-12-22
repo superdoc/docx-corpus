@@ -810,7 +810,8 @@ def _altchunk_section():
     "shared_list_numbers",
     "lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums share "
     "counters, a skipped level counts as started, a startOverride applies once per num and sets "
-    "where its level starts again below a higher one",
+    "where its level starts again below a higher one, a replaced level alone does not restart the "
+    "count, and lvlRestart 0 keeps a level counting",
     [
         {"contains": label}
         for label in (
@@ -819,14 +820,15 @@ def _altchunk_section():
             *("1. Parenta", "1.1. Parentb", "1.2. Parentc", "7. Parentd"),
             *("1. Childa", "1.4. Childb", "2. Childc", "2.1. Childd", "3. Childe", "3.4. Childf"),
             *("1. Replaceda", "9) Replacedb", "10) Replacedc", "11. Replacedd"),
+            *("1. Changeda", "2) Changedb", "1. Kepta", "1.1. Keptb", "2. Keptc", "2.2. Keptd"),
         )
     ],
 )
 def _shared_list_numbers():
-    def level(ilvl, text, start=1):
+    def level(ilvl, text, start=1, restart=""):
         return (
             f'<w:lvl w:ilvl="{ilvl}"><w:start w:val="{start}"/><w:numFmt w:val="decimal"/>'
-            f'<w:lvlText w:val="{text}"/></w:lvl>'
+            f'{restart}<w:lvlText w:val="{text}"/></w:lvl>'
         )
 
     def override(ilvl, start, replaced=""):
@@ -835,18 +837,22 @@ def _shared_list_numbers():
             f"{replaced}</w:lvlOverride>"
         )
 
+    changed = f'<w:lvlOverride w:ilvl="0">{level(0, "%1)", 9)}</w:lvlOverride>'
     lists = [
         ("Shared", "", [(0, 0), (1, 0), (0, 0), (1, 1), (0, 1)]),
         ("Skipped", "", [(0, 1), (0, 1), (0, 0), (0, 1)]),
         ("Parent", override(0, 7), [(0, 0), (0, 1), (1, 1), (1, 0)]),
         ("Child", override(1, 4), [(1, 0), (1, 1), (0, 0), (1, 1), (1, 0), (1, 1)]),
         ("Replaced", override(0, 4, level(0, "%1)", 9)), [(0, 0), (1, 0), (1, 0), (0, 0)]),
+        ("Changed", changed, [(0, 0), (1, 0)]),
+        ("Kept", "", [(0, 0), (0, 1), (0, 0), (0, 1)]),
     ]
     abstracts = nums = body = ""
     for index, (name, second, items) in enumerate(lists):
+        restart = '<w:lvlRestart w:val="0"/>' if name == "Kept" else ""
         abstracts += (
             f'<w:abstractNum w:abstractNumId="{index}"><w:multiLevelType w:val="multilevel"/>'
-            f"{level(0, '%1.')}{level(1, '%1.%2.')}</w:abstractNum>"
+            f"{level(0, '%1.')}{level(1, '%1.%2.', restart=restart)}</w:abstractNum>"
         )
         ids = (2 * index + 1, 2 * index + 2)
         for num_id, changes in zip(ids, ("", second), strict=True):

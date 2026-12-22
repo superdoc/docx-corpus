@@ -1,5 +1,5 @@
 case: shared_list_numbers
-lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums share counters, a skipped level counts as started, a startOverride applies once per num and sets where its level starts again below a higher one
+lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums share counters, a skipped level counts as started, a startOverride applies once per num and sets where its level starts again below a higher one, a replaced level alone does not restart the count, and lvlRestart 0 keeps a level counting
 
 == faithful
 1. Shareda
@@ -25,6 +25,12 @@ lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums 
 9) Replacedb
 10) Replacedc
 11. Replacedd
+1. Changeda
+2) Changedb
+1. Kepta
+1.1. Keptb
+2. Keptc
+2.2. Keptd
 
 == markdown
 1. Shareda
@@ -50,9 +56,15 @@ lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums 
 9) Replacedb
 10) Replacedc
 11. Replacedd
+1. Changeda
+2) Changedb
+1. Kepta
+  - 1.1. Keptb
+2. Keptc
+  - 2.2. Keptd
 
 == b_digest/2
-Profile: 23 words, 23 list items
+Profile: 29 words, 29 list items
 Text:
 1. Shareda
 2. Sharedb
@@ -77,14 +89,20 @@ Text:
 9) Replacedb
 10) Replacedc
 11. Replacedd
+1. Changeda
+2) Changedb
+1. Kepta
+  - 1.1. Keptb
+2. Keptc
+  - 2.2. Keptd
 
 == stats
 {
  "altchunks": {},
  "fields": {},
  "inferred_headings": 0,
- "list_items": 23,
- "paragraphs": 23,
+ "list_items": 29,
+ "paragraphs": 29,
  "sdt_tags": {},
  "sdt_types": {},
  "sections": 1

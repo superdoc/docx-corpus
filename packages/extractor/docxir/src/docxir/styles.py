@@ -352,6 +352,7 @@ class Numbering:
                 ov[il] = {"start": ival(so), "lvl": self._lvl(lv) if lv is not None else None}
             self.nums[nid] = {"aid": an.get(VAL) if an is not None else None, "ov": ov}
         self.counters = {}
+        self.restarted = set()
 
     @staticmethod
     def _lvl(lvl):
@@ -362,7 +363,7 @@ class Numbering:
         start = v("start")
         restart = v("lvlRestart")
         return {
-            "start": num(start, 1) if start and start.lstrip("-").isdigit() else 1,
+            "start": num(start) if start and start.lstrip("-").isdigit() else None,
             "fmt": v("numFmt") or "decimal",
             "text": v("lvlText"),
             "restart": num(restart) if restart and restart.isdigit() else None,
@@ -404,36 +405,56 @@ class Numbering:
             return None
         return a["levels"].get(ilvl)
 
+    def _start(self, nid, ilvl):
+        """Where a num starts a level: its replaced level, else its startOverride, else the
+        abstractNum's level."""
+        lv = self.level(nid, ilvl)
+        o = self.nums[nid]["ov"].get(ilvl) or {}
+        replaced = (o.get("lvl") or {}).get("start")
+        if replaced is None and o.get("start") is not None:
+            return o["start"]
+        start = lv["start"] if lv else None
+        return 1 if start is None else start
+
     def next_label(self, nid, ilvl, story):
-        """Advance the counter for (num, ilvl) and return (label, fmt)."""
+        """Advance the counter for (num, ilvl) and return (label, fmt), counting as Word does.
+        Every num of one abstractNum shares its counters. A paragraph sets where the levels below
+        it start next, and a level that is skipped over counts as started. A num's startOverride
+        restarts its level once, the first time the num uses it."""
         n = self.nums.get(nid)
         if n is None:
             return None, None
         aid, a = self._abstract_for(nid)
-        has_override = any(o["start"] is not None or o["lvl"] for o in n["ov"].values())
-        key = (story, "num", nid) if has_override else (story, "abs", aid)
-        c = self.counters.setdefault(key, {})
         lv = self.level(nid, ilvl)
         if lv is None:
             return None, None
+        levels = a["levels"] if a else {}
+        c, starts = self.counters.setdefault((story, aid), ({}, {}))
 
         def start_of(il):
-            o = n["ov"].get(il)
-            if o and o["start"] is not None:
-                return o["start"]
-            l2 = self.level(nid, il)
-            return l2["start"] if l2 else 1
+            if il in starts:
+                return starts[il]
+            start = levels[il]["start"] if il in levels else None
+            return 1 if start is None else start
 
-        if ilvl in c:
+        for parent in {*levels, *n["ov"]}:
+            if parent < ilvl and parent not in c and self.level(nid, parent):
+                c[parent] = start_of(parent)
+        override = (n["ov"].get(ilvl) or {}).get("start")
+        if override is not None and (story, nid, ilvl) not in self.restarted:
+            self.restarted.update((story, nid, il) for il in n["ov"] if il <= ilvl)
+            c[ilvl] = self._start(nid, ilvl)
+        elif ilvl in c:
             c[ilvl] += 1
         else:
             c[ilvl] = start_of(ilvl)
-        for deeper in list(c):
+        for deeper in {*c, *levels, *n["ov"]}:
             if deeper > ilvl:
                 dl = self.level(nid, deeper)
                 r = dl["restart"] if dl else None
                 if r is None or (r != 0 and ilvl + 1 <= r):
-                    del c[deeper]
+                    c.pop(deeper, None)
+                    starts[deeper] = self._start(nid, deeper)
         fmt = lv["fmt"]
         if fmt == "bullet":
             return "•", "bullet"

@@ -11,7 +11,7 @@ Beforehiddenbox
 
 Afterhiddenbox
 
-== b_digest/1
+== b_digest/2
 Profile: 2 words, 1 images
 Text:
 Beforehiddenbox

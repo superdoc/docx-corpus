@@ -13,7 +13,7 @@ Basedonfalseshown
 
  Charonlyshownafter
 
-== b_digest/1
+== b_digest/2
 Profile: 3 words
 Text:
 Bothtogglesshown

@@ -13,7 +13,7 @@ Afternested
 
 Afternested
 
-== b_digest/1
+== b_digest/2
 Profile: 11 words, 2 tables
 Text:
 | Outera / [Innera | Innerb; Innerc | Innerd] | Outerb |

@@ -1,6 +1,6 @@
 [project]
 name = "docxir"
-version = "1.0.0"
+version = "1.1.0"
 description = "Compiles OOXML word-processing documents into a typed IR and writes text targets from it"
 requires-python = ">=3.10"
 dependencies = ["lxml>=5.3.0"]

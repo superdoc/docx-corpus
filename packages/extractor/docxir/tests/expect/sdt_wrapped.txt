@@ -22,7 +22,7 @@ Name: Sdtrunvalue end
 |---|---|
 | Sdtrowvalue | Rowtwo |
 
-== b_digest/1
+== b_digest/2
 Profile: 10 words, 1 tables, 4 content controls
 Text:
 Sdtblockone

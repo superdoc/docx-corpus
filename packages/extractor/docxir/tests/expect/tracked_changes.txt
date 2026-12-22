@@ -17,7 +17,7 @@ Destination Movedword
 | Keptrow | Keptcell |
 |---|---|
 
-== b_digest/1
+== b_digest/2
 Profile: 8 words, 1 tables, tracked changes
 Text:
 Basestart Insertedword Baseend

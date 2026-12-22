@@ -17,7 +17,7 @@ Overrideshown
 
 Parastyleshown
 
-== b_digest/1
+== b_digest/2
 Profile: 4 words
 Text:
 Visibletext

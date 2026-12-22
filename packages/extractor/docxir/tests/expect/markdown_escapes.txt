@@ -18,7 +18,7 @@ Breaklead
 Breaklead  
 \# Breakhash
 
-== b_digest/1
+== b_digest/2
 Profile: 9 words
 Text:
 1. Manualnum

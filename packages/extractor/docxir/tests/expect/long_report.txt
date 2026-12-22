@@ -1,4 +1,4 @@
-== b_digest/1
+== b_digest/2
 Title: Metatitle Annual Report | Subject: Metasubject | Company: Metacompany | Template: Report.dotx
 Profile: 3 pages, 525 words, 1 tables, 13 headings
 Header: Letterheadname Example Agency

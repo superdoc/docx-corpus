@@ -73,5 +73,5 @@
  "docProps": {
   "application": "Microsoft Office Word"
  },
- "extractor": "docxir/1.0.0"
+ "extractor": "docxir/1.1.0"
 }

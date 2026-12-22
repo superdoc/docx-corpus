@@ -262,6 +262,18 @@ describe("GET extracted text", () => {
       });
     });
 
+    test(`${path.slice(-4)} keeps its type and short cache on a range and on HEAD`, async () => {
+      const { get } = extracted();
+      const range = await get(path, { headers: { Range: "bytes=0-9" } });
+      const head = await get(path, { method: "HEAD" });
+      expect([range.status, head.status]).toEqual([206, 200]);
+      for (const { headers } of [range, head]) {
+        expect(headers.get("content-type")).toBe(TYPES[path] ?? "");
+        expect(headers.get("x-content-type-options")).toBe("nosniff");
+        expect(headers.get("cache-control")).toBe(SOON);
+      }
+    });
+
     test(`${path.slice(-4)} revalidates with its ETag`, async () => {
       const { get } = extracted();
       const response = await get(path, { headers: { "If-None-Match": ETAG } });

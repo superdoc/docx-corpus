@@ -32,7 +32,7 @@ License: dataset metadata is ODC-BY 1.0 (https://opendatacommons.org/licenses/by
 
 ## Downloading files
 
-Metadata, the API (https://api.docxcorp.us) and the Hugging Face dataset are open. Downloading .docx files from ${documentUrl("{id}")} and their extracted text from ${extractedTextUrl("{id}")} without a key is limited to 100 GET requests per client per UTC day, both together, where a client is an IPv4 address or an IPv6 /64. Failed and partial (range) requests count too; over the limit, requests return 429 with a Retry-After header. For more, the user can get a free key at ${absoluteUrl(routes.keys())} after signing in. A key allows ${ACCOUNT_30_DAY_LIMIT.toLocaleString("en-US")} files per account over 30 days, counted across all the account's keys; over that, requests return 429 until older days drop out of the window. For more, the user can email help@docxcorp.us and say what they are building. Read the key from the DOCXCORPUS_KEY environment variable rather than writing it into code:
+Metadata, the API (https://api.docxcorp.us) and the Hugging Face dataset are open. Downloading .docx files from ${documentUrl("{id}")} and their extracted text from ${extractedTextUrl("{id}")} without a key is limited to 100 GET requests per client per UTC day, both together, where a client is an IPv4 address or an IPv6 /64. Failed and partial (range) requests count too; over the limit, requests return 429 with a Retry-After header. For more, the user can get a free key at ${absoluteUrl(routes.keys())} after signing in and agreeing to the download terms at ${absoluteUrl(routes.terms())}. A key allows ${ACCOUNT_30_DAY_LIMIT.toLocaleString("en-US")} files per account over 30 days, counted across all the account's keys; over that, requests return 429 until older days drop out of the window. For more, the user can email help@docxcorp.us and say what they are building. Read the key from the DOCXCORPUS_KEY environment variable rather than writing it into code:
 
 - One file: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO ${documentUrl("{id}")}\`
 - Its extracted text: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO ${extractedTextUrl("{id}")}\`
@@ -50,6 +50,7 @@ If DOCXCORPUS_KEY isn't set and the task needs more than 100 files, ask the user
 - [Built on the corpus](${absoluteUrl(routes.builtOn())}): ${builtOnProjects.length} editors, converters, benchmarks, papers and companies that use docx-corpus, each with a link to public evidence
 - [The story behind the corpus](${absoluteUrl(routes.story())}): why SuperDoc built docx-corpus, how it was collected and labeled, and what comes next
 - [Privacy](${absoluteUrl(routes.privacy())}): what the site, downloads and download keys collect, the services that process it, retention and removal requests
+- [Download terms](${absoluteUrl(routes.terms())}): what people agree to when they get a key, including crediting the corpus in what they publish
 
 ## Document types
 

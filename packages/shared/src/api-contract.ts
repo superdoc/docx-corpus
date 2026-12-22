@@ -83,6 +83,8 @@ export interface ErrorResponse {
   parameter?: string;
 }
 
+export const TERMS_VERSION = "2026-12-22";
+
 export interface AccountDetails {
   email: string;
   name: string | null;
@@ -90,6 +92,7 @@ export interface AccountDetails {
   building: string;
   building_note: string | null;
   contact_opt_in: boolean;
+  terms_accepted: boolean;
   created_at: string;
 }
 

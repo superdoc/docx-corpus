@@ -7,7 +7,8 @@ import type {
 } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 
-export type Account = Omit<AccountDetails, "created_at">;
+export type Account = Omit<AccountDetails, "created_at" | "terms_accepted"> &
+  Partial<Pick<AccountDetails, "terms_accepted">>;
 
 export interface AccountResponse extends Pick<KeysAccountResponse, "keys" | "max_active_keys"> {
   account: Account | null;
@@ -27,7 +28,8 @@ function isAccount(value: unknown): value is Account {
     isStringOrNull(value.company) &&
     typeof value.building === "string" &&
     isStringOrNull(value.building_note) &&
-    typeof value.contact_opt_in === "boolean"
+    typeof value.contact_opt_in === "boolean" &&
+    (value.terms_accepted === undefined || typeof value.terms_accepted === "boolean")
   );
 }
 

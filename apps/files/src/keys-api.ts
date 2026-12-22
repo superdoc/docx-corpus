@@ -1,12 +1,13 @@
-import type {
-  AccountDetails,
-  AccountResponse,
-  CreatedKeyResponse,
-  ErrorResponse,
-  KeyDetails,
-  PreviewUrlResponse,
-  RevokedKeyResponse,
-  SavedAccountResponse,
+import {
+  type AccountDetails,
+  type AccountResponse,
+  type CreatedKeyResponse,
+  type ErrorResponse,
+  type KeyDetails,
+  type PreviewUrlResponse,
+  type RevokedKeyResponse,
+  type SavedAccountResponse,
+  TERMS_VERSION,
 } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import {
@@ -21,6 +22,7 @@ import {
   type AccountAnswers,
   type AccountStore,
   BUILDING_CHOICES,
+  type CreateKeyResult,
   type KeySummary,
   MAX_ACTIVE_KEYS,
 } from "./accounts";
@@ -50,6 +52,13 @@ export function previewExpiry(now: Date): number {
   return (Math.floor(now.getTime() / 1000 / DAY_SECONDS) + 2) * DAY_SECONDS;
 }
 
+const KEY_REFUSALS: Record<Extract<CreateKeyResult, { ok: false }>["reason"], string> = {
+  no_account: "Answer the questions on https://docxcorp.us/keys first",
+  terms_not_accepted:
+    "Agree to the download terms first. Reload https://docxcorp.us/keys, then create the key again.",
+  too_many_keys: `You can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first.`,
+};
+
 class BadRequest extends Error {
   constructor(
     message: string,
@@ -78,6 +87,7 @@ function accountJson(account: Account): AccountDetails {
     building: account.building,
     building_note: account.buildingNote,
     contact_opt_in: account.contactOptIn,
+    terms_accepted: account.termsAccepted,
     created_at: account.createdAt,
   };
 }
@@ -127,6 +137,20 @@ async function readText(request: Request): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
+function acceptsTerms(version: unknown): boolean {
+  if (version === undefined || version === null) return false;
+  if (typeof version !== "string") {
+    throw new BadRequest('"accept_terms" must be the version of the terms you accept');
+  }
+  if (version !== TERMS_VERSION) {
+    throw new BadRequest(
+      "The download terms have changed. Reload https://docxcorp.us/keys, then agree to the new version.",
+      409,
+    );
+  }
+  return true;
+}
+
 async function readAnswers(request: Request): Promise<AccountAnswers> {
   if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
     throw new BadRequest("Send the answers as application/json", 415);
@@ -155,6 +179,7 @@ async function readAnswers(request: Request): Promise<AccountAnswers> {
     building,
     buildingNote: optionalText(fields, "building_note"),
     contactOptIn: fields.contact_opt_in === true,
+    termsAccepted: acceptsTerms(fields.accept_terms),
   };
 }
 
@@ -195,11 +220,7 @@ export async function handleKeysApi(request: Request, deps: KeysApiDeps): Promis
       if (method !== "POST") return error("Method not allowed", 405, { Allow: "POST" });
       const { key, prefix } = generateKey();
       const result = await accounts.createKey(userId, prefix, await hashKey(key));
-      if (!result.ok) {
-        return result.reason === "no_account"
-          ? error("Answer the questions on https://docxcorp.us/keys first", 409)
-          : error(`You can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first.`, 409);
-      }
+      if (!result.ok) return error(KEY_REFUSALS[result.reason], 409);
       return json({ key, ...keyJson(result.key) } satisfies CreatedKeyResponse, 201);
     }
 

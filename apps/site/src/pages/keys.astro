@@ -1,6 +1,7 @@
 ---
 import WidePageLayout from '../layouts/WidePageLayout.astro';
 import CodeCard from '../components/CodeCard.astro';
+import { TERMS_VERSION } from '@docx-corpus/shared/api-contract';
 import { ACCOUNT_30_DAY_LIMIT } from '@docx-corpus/shared/download-keys';
 import { documentUrl } from '@docx-corpus/shared/storage/keys';
 import { routes } from '../lib/routes';
@@ -80,7 +81,7 @@ const BUILDING = [
             <button type="button" id="change-email" class="link-button">Use another email</button>
           </form>
           <p id="signin-error" class="error" role="alert"></p>
-          <p class="card-foot">Before your first key, we'll ask what you're building.<span id="oauth-note" hidden> With <span id="oauth-names">GitHub or Google</span>, your name is filled in for you.</span> This helps <a href={superdoc}>SuperDoc</a> understand who uses the corpus. Read our <a href={routes.privacy()}>privacy policy</a>.</p>
+          <p class="card-foot">Before your first key, we'll ask what you're building, which helps <a href={superdoc}>SuperDoc</a> understand who uses the corpus, and ask you to agree to the <a href={routes.terms()}>download terms</a>.<span id="oauth-note" hidden> With <span id="oauth-names">GitHub or Google</span>, your name is filled in for you.</span> Read our <a href={routes.privacy()}>privacy policy</a>.</p>
         </div>
       </div>
 
@@ -100,8 +101,9 @@ const BUILDING = [
       <div id="keys-answers" class="wide answers" hidden>
         <div class="answers-aside">
           <span class="label">Account details</span>
-          <h1>About you</h1>
+          <h1 id="answers-title" tabindex="-1">About you</h1>
           <p id="answers-intro" class="aside-lede">Tell us what you're building to create your first download key. SuperDoc uses your answers to understand who uses the corpus.</p>
+          <p id="answers-agree" class="aside-lede" hidden>To create a new key, agree to the download terms. Keys you already have keep working.</p>
           <p id="answers-account" class="account" hidden><span>Signed in as</span><span id="answers-email" class="email"></span></p>
           <p class="once-note"><span class="mark" aria-hidden="true"></span>Your new key will appear once. Save it when you create it. We store only a hash.</p>
         </div>
@@ -127,6 +129,11 @@ const BUILDING = [
             <textarea id="building_note" name="building_note" rows="3" maxlength="500"></textarea>
           </div>
           <label class="choice opt-in"><input type="checkbox" name="contact_opt_in" />SuperDoc may email me about what I'm building.</label>
+          <div id="terms" class="terms">
+            <label class="choice"><input type="checkbox" id="accept_terms" name="accept_terms" value={TERMS_VERSION} required aria-describedby="terms-note terms-error" />I agree to the download terms.</label>
+            <p id="terms-note" class="terms-note">They ask you to credit the corpus if you publish something that used it. <a href={routes.terms()} target="_blank" rel="noopener">Read the download terms (opens in a new tab)</a></p>
+            <p id="terms-error" class="error" role="alert"></p>
+          </div>
           <div class="form-actions">
             <button type="submit" id="answers-submit" class="button arrow">Get my key</button>
             <button type="button" id="answers-cancel" class="link-button" hidden>Cancel</button>
@@ -203,7 +210,7 @@ const BUILDING = [
         <h2 id="privacy-title">What we store</h2>
       </div>
       <div class="privacy-copy">
-        <p>The docx-corpus database stores your email, your answers, a hash of each key and daily download counts per key.</p>
+        <p>The docx-corpus database stores your email, your answers, the version of the download terms you accepted and when, a hash of each key and daily download counts per key.</p>
         <p>SuperDoc contacts you about your project only if you opt in. You can withdraw consent under Change your answers in the account menu.</p>
         <p>To delete your account, email <a href="mailto:help@docxcorp.us">help@docxcorp.us</a>.</p>
       </div>
@@ -679,7 +686,7 @@ const BUILDING = [
     line-height: 1.65;
     color: var(--muted);
   }
-  #keys-answers:has(#answers-intro[hidden]) .once-note {
+  #keys-answers:has(#answers-intro[hidden]):has(#answers-agree[hidden]) .once-note {
     display: none;
   }
   .answers-form {
@@ -722,6 +729,20 @@ const BUILDING = [
   .opt-in {
     font-size: 15px;
   }
+  .terms {
+    padding-top: 22px;
+    border-top: 1px solid var(--border);
+  }
+  .terms-note {
+    margin-top: 6px;
+    padding-left: 29px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .terms .error:not(:empty) {
+    margin-top: 10px;
+  }
   .form-actions {
     display: flex;
     align-items: center;
@@ -751,6 +772,7 @@ const BUILDING = [
     color: var(--muted);
     overflow-wrap: anywhere;
   }
+  #answers-title:focus,
   #keys-title:focus {
     outline: none;
   }

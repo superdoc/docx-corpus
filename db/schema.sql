@@ -671,12 +671,17 @@ CREATE TABLE IF NOT EXISTS download_accounts (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     download_limit INTEGER                             -- downloads allowed over 30 days, set only by the owner; NULL for the files Worker's default, 0 to suspend (migration 037)
       CONSTRAINT valid_download_limit CHECK (download_limit >= 0),
+    terms_version TEXT,                                -- the download terms they accepted; NULL if none
+    terms_accepted_at TIMESTAMP WITH TIME ZONE,        -- when they first accepted that version
     CONSTRAINT valid_building CHECK (building IN (
       'editor_or_renderer', 'document_ai_or_agent', 'research_or_ml', 'internal_tooling', 'other'
     )),
     CONSTRAINT short_account_fields CHECK (
       char_length(email) <= 320 AND char_length(name) <= 200
       AND char_length(company) <= 200 AND char_length(building_note) <= 500
+    ),
+    CONSTRAINT terms_acceptance_recorded CHECK (
+      (terms_version IS NULL) = (terms_accepted_at IS NULL)
     )
 );
 

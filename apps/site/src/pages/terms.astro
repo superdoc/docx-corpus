@@ -1,0 +1,154 @@
+---
+import { TERMS_VERSION } from '@docx-corpus/shared/api-contract';
+import WidePageLayout from '../layouts/WidePageLayout.astro';
+import PageIntro from '../components/PageIntro.astro';
+import { routes } from '../lib/routes';
+
+const title = 'Download terms · docx-corpus';
+const description =
+  'What you agree to when you create a docx-corpus download key: credit the corpus in what you publish, and follow the copyright and license of each document.';
+const help = 'mailto:help@docxcorp.us';
+const updated = new Date(TERMS_VERSION).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+---
+
+<WidePageLayout title={title} description={description} canonicalPath={routes.terms()} bare>
+  <div class="page">
+    <PageIntro eyebrow="Policy" title="Download terms">
+      What you agree to when you create a key to download Word files and extracted text from docx-corpus.
+      <p slot="action" class="updated">
+        <span class="updated-label">Last updated</span>
+        <time datetime={TERMS_VERSION}>{updated}</time>
+      </p>
+    </PageIntro>
+
+    <div class="policy">
+      <section aria-labelledby="scope-title">
+        <h2 id="scope-title">When these terms apply</h2>
+        <div class="copy">
+          <p>These terms apply to downloading files from docx-corpus with a download key, including through manifest links made with your key. We ask you to agree to them on <a href={routes.keys()}>Download keys</a> before you create a key. docx-corpus is built and maintained by SuperDoc.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="credit-title">
+        <h2 id="credit-title">Credit the corpus</h2>
+        <div class="copy">
+          <p>If you publish or release something that used the corpus, such as a product, paper, benchmark, dataset or model, credit it publicly as:</p>
+          <p class="credit">docx-corpus by SuperDoc (https://docxcorp.us)</p>
+          <p>Put the credit somewhere people can reasonably find it, such as a README, documentation, an about page or a citation.</p>
+          <p>If you use the corpus internally and publish nothing, you don't need to credit it publicly.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="documents-title">
+        <h2 id="documents-title">The documents</h2>
+        <div class="copy">
+          <p>SuperDoc doesn't own the documents in the corpus and gives you no rights in them. Each document keeps its original copyright status and any license it was published under, and you're responsible for following them.</p>
+          <p>The credit is for the corpus. It isn't a claim over any document.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="metadata-title">
+        <h2 id="metadata-title">The metadata</h2>
+        <div class="copy">
+          <p>The corpus metadata is available under <a href="https://opendatacommons.org/licenses/by/1-0/">ODC-BY 1.0</a>. These terms don't restrict anything that license allows.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="keys-title">
+        <h2 id="keys-title">Your keys</h2>
+        <div class="copy">
+          <p>Don't share your keys, and don't use several accounts to get around the download limit.</p>
+          <p>SuperDoc may pause or revoke keys that break these terms.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="removed-title">
+        <h2 id="removed-title">Removed documents</h2>
+        <div class="copy">
+          <p>Documents are sometimes taken down from the corpus. If SuperDoc tells you that a document has been taken down, stop distributing it.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="warranty-title">
+        <h2 id="warranty-title">No warranty</h2>
+        <div class="copy">
+          <p>The corpus is provided as is, without warranty of any kind.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="changes-title">
+        <h2 id="changes-title">Changes to these terms</h2>
+        <div class="copy">
+          <p>When these terms change, we update the date at the top of this page. We ask you to agree to the new version the next time you create a key. A change to the terms doesn't stop the keys you already have.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="help-title">
+        <h2 id="help-title">Questions and problems</h2>
+        <div class="copy">
+          <p>Email <a href={help}>help@docxcorp.us</a> if you have a question about these terms, want to report a problem or think we stopped your key by mistake.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</WidePageLayout>
+
+<style>
+  h2,
+  p {
+    margin: 0;
+  }
+  .updated {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 15px;
+  }
+  .updated-label {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .policy {
+    border-top: 1px solid var(--rule);
+  }
+  .policy section {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 680px);
+    align-items: start;
+    gap: 12px 56px;
+    padding: 30px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .policy h2 {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 450;
+    line-height: 1.25;
+    letter-spacing: -0.03em;
+  }
+  .copy {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .credit {
+    padding: 12px 16px;
+    background: var(--tint);
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 860px) {
+    .policy section {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 26px 0;
+    }
+  }
+</style>

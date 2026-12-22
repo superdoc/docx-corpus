@@ -28,6 +28,8 @@ import { track } from "./analytics";
 const STATES = ["loading", "unavailable", "signin", "answers", "keys"] as const;
 type State = (typeof STATES)[number];
 
+type AnswersPurpose = "first-key" | "edit" | "agree";
+
 type Kind<T> = abstract new (...args: never[]) => T;
 
 function instance<T>(value: unknown, kind: Kind<T>, what: string): T {
@@ -113,6 +115,19 @@ function companyGuess(clerk: Clerk): string {
   const fromMetadata = clerk.user?.unsafeMetadata?.company;
   if (typeof fromMetadata === "string") return fromMetadata;
   return clerk.user?.organizationMemberships?.[0]?.organization.name ?? "";
+}
+
+function showTermsError(terms: HTMLInputElement, text: string): void {
+  message("terms-error", text);
+  terms.setAttribute("aria-invalid", String(text !== ""));
+}
+
+function askForTerms(asking: boolean): void {
+  const terms = elementOf("accept_terms", HTMLInputElement);
+  terms.checked = false;
+  terms.disabled = !asking;
+  element("terms").hidden = !asking;
+  showTermsError(terms, "");
 }
 
 function fillAnswers(clerk: Clerk, account: Account | null): void {
@@ -424,12 +439,16 @@ async function start(): Promise<void> {
   let accountLoaded = false;
   let shownKeyPrefix: string | null = null;
   let signedInShown = false;
+  let purpose: AnswersPurpose = "first-key";
 
-  function editAnswers(editing: boolean): void {
-    fillAnswers(clerk, account);
-    element("answers-intro").hidden = editing;
-    element("answers-submit").textContent = editing ? "Save answers" : "Get my key";
-    element("answers-cancel").hidden = !editing;
+  function editAnswers(next: AnswersPurpose): void {
+    purpose = next;
+    if (element("keys-answers").hidden) fillAnswers(clerk, account);
+    askForTerms(purpose !== "edit");
+    element("answers-intro").hidden = purpose !== "first-key";
+    element("answers-agree").hidden = purpose !== "agree";
+    element("answers-submit").textContent = purpose === "edit" ? "Save answers" : "Get my key";
+    element("answers-cancel").hidden = purpose === "first-key";
     message("answers-error", "");
     show("answers");
   }
@@ -440,7 +459,7 @@ async function start(): Promise<void> {
     accountLoaded = true;
     const wantsAnswers = answersRequested();
     if (wantsAnswers) setAnswersRequested(false);
-    if (!account) return editAnswers(false);
+    if (!account) return editAnswers("first-key");
     renderKeys(clerk, data, refresh, (prefix) => {
       if (prefix !== shownKeyPrefix) return;
       element("new-key").hidden = true;
@@ -466,7 +485,7 @@ async function start(): Promise<void> {
 
   function openAnswers(): void {
     if (!account) return;
-    if (element("keys-answers").hidden) editAnswers(true);
+    if (element("keys-answers").hidden || purpose === "agree") editAnswers("edit");
     element("name").focus();
   }
 
@@ -488,6 +507,13 @@ async function start(): Promise<void> {
   }
 
   const answers = elementOf("answers-form", HTMLFormElement);
+  const terms = formField(answers, "accept_terms", HTMLInputElement);
+  terms.addEventListener("invalid", (event) => {
+    event.preventDefault();
+    showTermsError(terms, "Check the box to agree to the download terms.");
+    if (answers.querySelector("input:invalid") === terms) terms.focus();
+  });
+  terms.addEventListener("change", () => showTermsError(terms, ""));
   answers.addEventListener("submit", async (event) => {
     event.preventDefault();
     message("answers-error", "");
@@ -495,6 +521,7 @@ async function start(): Promise<void> {
     const button = submitButton(answers);
     if (button) button.disabled = true;
     const firstTime = account === null;
+    const createsKey = purpose !== "edit";
     try {
       await request(clerk, "PUT", "account", {
         name: data.get("name"),
@@ -502,9 +529,10 @@ async function start(): Promise<void> {
         building: data.get("building"),
         building_note: data.get("building_note"),
         contact_opt_in: data.get("contact_opt_in") === "on",
+        accept_terms: data.get("accept_terms"),
       });
       track("account_answers_saved", { first_time: firstTime });
-      if (firstTime) await createKey();
+      if (createsKey) await createKey();
       else {
         await refresh();
         element("keys-title").focus();
@@ -524,6 +552,11 @@ async function start(): Promise<void> {
   const createButton = elementOf("create-key", HTMLButtonElement);
   createButton.addEventListener("click", async () => {
     message("keys-error", "");
+    if (account?.terms_accepted === false) {
+      editAnswers("agree");
+      element("answers-title").focus();
+      return;
+    }
     createButton.disabled = true;
     try {
       await createKey();

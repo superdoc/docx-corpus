@@ -3,14 +3,14 @@
 Apply trained classifiers to the full corpus.
 
 Loads the trained models and classifies all unclassified documents, public
-and private. Fetches a public document's text from its public URL and a
-private document's from the R2 bucket (ml/stored_text.py), runs inference,
-records every label in labels and makes it the document's current label in
-documents (ml/label_store.py). A private document's label is never published:
-the published sets (ml/document_sets.py) hold only public documents.
+and private. Reads their text from the R2 bucket (ml/stored_text.py), or a
+public document's from EXTRACTED_TEXT_BASE_URL when a local run sets it, runs
+inference, records every label in labels and makes it the document's current
+label in documents (ml/label_store.py). A private document's label is never
+published: the published sets (ml/document_sets.py) hold only public documents.
 Supports resume — already-classified documents are skipped.
 
-Reading private text needs CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and
+Reading text from R2 needs CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and
 R2_SECRET_ACCESS_KEY, read-only on the bucket; --modal runs take them from the
 docx-r2-read Modal secret.
 
@@ -35,13 +35,14 @@ import torch
 from tqdm import tqdm
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+import common
 from common import (
     fetch_texts,
     get_db_connection,
     save_labels_to_db,
 )
 from label_store import COMPAT_TAXONOMY_VERSION, Labeler, sha256_json
-from stored_text import PrivateTextStore, fetch_by_visibility
+from stored_text import TextStore, fetch_by_visibility
 
 DEFAULT_BATCH_SIZE = 128
 DEFAULT_MAX_LENGTH = 512
@@ -267,10 +268,10 @@ def classify_batch(
 
 
 def fetch_batch_texts(
-    docs: list[dict], max_chars: int, private_store: PrivateTextStore | None
+    docs: list[dict], max_chars: int, private_store: TextStore | None
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Texts by document id and errors by document id: public documents' from
-    their public URL, private documents' from private_store."""
+    fetch_texts, private documents' from private_store."""
     return fetch_by_visibility(
         [(d["id"], d["visibility"], d.get("text_sha256")) for d in docs],
         max_chars,
@@ -281,7 +282,7 @@ def fetch_batch_texts(
 
 def process_batch(
     docs,
-    private_store: PrivateTextStore | None,
+    private_store: TextStore | None,
     type_tokenizer,
     type_model,
     topic_tokenizer,
@@ -371,11 +372,12 @@ def run_local(args):
         print("Nothing to classify!")
         return
     private_count = sum(1 for d in docs if d["visibility"] == "private")
-    private_store = None
     if private_count:
-        print(f"  {private_count:,} of them private, read from R2")
+        print(f"  {private_count:,} of them private")
+    store = None
+    if private_count or not common.TEXT_BASE_URL:
         try:
-            private_store = PrivateTextStore.from_env()
+            store = common.text_store()
         except ValueError as e:
             print(f"ERROR: {e}")
             sys.exit(1)
@@ -393,7 +395,7 @@ def run_local(args):
         batch_docs = docs[i : i + fetch_batch_size]
         labels, errors = process_batch(
             batch_docs,
-            private_store,
+            store,
             type_tokenizer,
             type_model,
             topic_tokenizer,
@@ -447,7 +449,7 @@ def run_modal(args):
     )
     model_volume = modal.Volume.from_name("classifier-models")
     db_secret = modal.Secret.from_name("docx-db")
-    # Read-only on the bucket, for private documents' text.
+    # Read-only on the bucket, for documents' text.
     r2_secret = modal.Secret.from_name("docx-r2-read")
 
     gpu_map = {"t4": "T4", "a10g": "a10g", "l4": "l4", "a100": "a100"}
@@ -470,9 +472,8 @@ def run_modal(args):
                 docs = [(r[0], r[1], r[2]) for r in cur.fetchall()]
         finally:
             conn.close()
-        if any(visibility == "private" for _, visibility, _ in docs):
-            # Fail before any worker writes a label if the secret is incomplete.
-            stored_text.PrivateTextStore.from_env()
+        # Fail before any worker writes a label if the secret is incomplete.
+        stored_text.TextStore.from_env()
         return docs
 
     @app.function(
@@ -493,8 +494,6 @@ def run_modal(args):
     ) -> dict:
         import os
         import time
-        import urllib.request
-        from concurrent.futures import ThreadPoolExecutor
 
         import psycopg2
         import torch
@@ -505,33 +504,7 @@ def run_modal(args):
 
         doc_of = {doc[0]: doc for doc in docs}
         doc_ids = [did for did, _, _ in docs]
-        private_store = (
-            stored_text.PrivateTextStore.from_env(max_connections=50)
-            if any(visibility == "private" for _, visibility, _ in docs)
-            else None
-        )
-
-        TEXT_BASE_URL = "https://docxcorp.us/extracted"
-
-        def fetch_text(did, mc=2000):
-            url = f"{TEXT_BASE_URL}/{did}.txt"
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "docx-classifier/2.0"})
-                with urllib.request.urlopen(req, timeout=15) as r:
-                    text = r.read().decode("utf-8")[:mc]
-                return text, None if text else "extracted text is empty"
-            except Exception as e:
-                return "", f"{url}: {type(e).__name__}: {e}"
-
-        def fetch_parallel(ids, mc):
-            res, errs = {}, {}
-            with ThreadPoolExecutor(max_workers=50) as ex:
-                for did, (txt, err) in ex.map(lambda d: (d, fetch_text(d, mc)), ids):
-                    if err:
-                        errs[did] = err
-                    else:
-                        res[did] = txt
-            return res, errs
+        store = stored_text.TextStore.from_env(max_connections=50)
 
         def save_batch(labels, labeler):
             conn = psycopg2.connect(os.environ["DATABASE_URL"])
@@ -589,12 +562,8 @@ def run_modal(args):
 
         for i in range(0, len(doc_ids), 100):
             batch = doc_ids[i : i + 100]
-            texts, errs = stored_text.fetch_by_visibility(
-                [doc_of[did] for did in batch],
-                max_chars,
-                fetch_parallel,
-                private_store,
-                max_workers=50,
+            texts, errs = store.fetch_texts(
+                [doc_of[did] for did in batch], max_chars, max_workers=50
             )
             total_errors += len(errs)
             error_examples.extend(f"{did}: {err}" for did, err in errs.items())
@@ -662,7 +631,7 @@ def run_modal(args):
         print(f"  Found {len(all_ids):,} documents to classify")
         private_count = sum(1 for _, visibility, _ in all_ids if visibility == "private")
         if private_count:
-            print(f"  {private_count:,} of them private, read from R2")
+            print(f"  {private_count:,} of them private")
         if not all_ids:
             print("Nothing to classify!")
             return

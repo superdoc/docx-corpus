@@ -11,9 +11,9 @@ The code that does this was maintained here, under the MIT license, until Decemb
 | [Common Crawl](https://commoncrawl.org) | Word files found on the public web. Most have no recorded license |
 | [End of Term Web Archive](https://eotarchive.org) | Files we identify as US Government works |
 | [EU Publications Office](https://op.europa.eu) | Files covered by the EU reuse notice |
-| [PubMed Central](https://pmc.ncbi.nlm.nih.gov), [Zenodo](https://zenodo.org), [Dataverse](https://dataverse.harvard.edu), [Internet Archive](https://archive.org) | Files whose record names a license on our list of open licenses |
+| [PubMed Central](https://pmc.ncbi.nlm.nih.gov), [Zenodo](https://zenodo.org), [Harvard Dataverse](https://dataverse.harvard.edu), [Internet Archive](https://archive.org) | Files whose record names a license on our list of open licenses |
 
-The API gives each file's source and, when the source recorded them, its license, attribution and page. A license comes from the source's record. We don't verify that whoever published the file had the right to.
+The API gives the source of each file it lists and, when we have them, its license, attribution and page. For the sources in the last row, the license comes from the file's record. For US Government works we go by the website the file came from, and for EU files by the institution that wrote it. We don't verify that whoever published the file had the right to.
 
 ## Checks
 
@@ -23,13 +23,13 @@ Some servers send a file with extra bytes after its end, or one or two bytes sho
 
 ## Identity and duplicates
 
-- `id` is the SHA-256 of the file as first collected. It never changes.
-- `sha256` is the hash of the file you download today. The two differ when a file was repaired after it was collected.
+- `id` is the SHA-256 of the file as we first stored it. It never changes.
+- `sha256` is the hash of the file you download today. The two differ when a file was repaired after it was stored. A file repaired before it was stored has the same value in both, which is not the hash of what the server sent.
 - Files with the same bytes are stored once, wherever they were found. Copies with small changes, such as a filled-in template or a re-saved file, stay separate.
 
 ## Text and language
 
-Text is read from the file's XML, not from a rendered page. It includes list labels, tables, headers, footers, footnotes and endnotes. Words inside images are not included. Page counts are the ones saved in the file, so they can be out of date.
+Text is read from the file's XML, not from a rendered page. It includes list labels, tables, headers, footers, footnotes and endnotes. Words inside images are not included.
 
 The language is detected with [Lingua](https://github.com/pemistahl/lingua-py) from the first 2,000 characters. With fewer than 50 characters it is `unknown`. Files we haven't read yet are also `unknown`.
 

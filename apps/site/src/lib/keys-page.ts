@@ -122,7 +122,7 @@ function showTermsError(terms: HTMLInputElement, text: string): void {
   terms.setAttribute("aria-invalid", String(text !== ""));
 }
 
-function fillAnswers(clerk: Clerk, account: Account | null): void {
+function fillAnswers(clerk: Clerk, account: Account | null, purpose: AnswersPurpose): void {
   const form = elementOf("answers-form", HTMLFormElement);
   formField(form, "name", HTMLInputElement).value = account
     ? (account.name ?? "")
@@ -134,7 +134,7 @@ function fillAnswers(clerk: Clerk, account: Account | null): void {
   formField(form, "contact_opt_in", HTMLInputElement).checked = account?.contact_opt_in ?? false;
   const terms = formField(form, "accept_terms", HTMLInputElement);
   terms.checked = false;
-  terms.disabled = account?.terms_accepted === true;
+  terms.disabled = purpose === "edit" || account?.terms_accepted === true;
   element("terms").hidden = terms.disabled;
   showTermsError(terms, "");
   const choice = form.querySelector<HTMLInputElement>(
@@ -440,7 +440,7 @@ async function start(): Promise<void> {
 
   function editAnswers(next: AnswersPurpose): void {
     purpose = next;
-    fillAnswers(clerk, account);
+    fillAnswers(clerk, account, purpose);
     element("answers-intro").hidden = purpose !== "first-key";
     element("answers-agree").hidden = purpose !== "agree";
     element("answers-submit").textContent = purpose === "edit" ? "Save answers" : "Get my key";

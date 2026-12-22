@@ -1,9 +1,0 @@
-Source: National Library of Medicine (NLM). These fixtures come from the NIH NLM NCBI PubMed Central
-(PMC) Article Datasets on AWS (s3://pmc-oa-opendata), accessed on 2026-12-13 from
-https://registry.opendata.aws/ncbi-pmc.
-
-- article.json: the metadata object metadata/PMC10079032.1.json (an article under CC BY).
-- inventory-listing.xml: the anonymous listing of inventory-reports/pmc-oa-opendata/metadata/.
-- inventory-manifest.json.txt and inventory-manifest.checksum: the 2026-12-13T01-00Z inventory
-  manifest, byte for byte (the .txt extension keeps the formatter from rewriting it).
-- inventory-rows.csv: twelve rows of that inventory.

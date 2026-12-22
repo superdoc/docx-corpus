@@ -1,0 +1,51 @@
+# How docx-corpus is made
+
+What happens to a file before it appears in the corpus, and what to be careful about when you use it.
+
+The code that does this was maintained here, under the MIT license, until December 2026. Those versions stay in this repository's history under that license. SuperDoc now maintains it privately. If something here is unclear or doesn't match what you see in the data, [open an issue](https://github.com/superdoc/docx-corpus/issues).
+
+## Sources
+
+| Source | Which files are published |
+| --- | --- |
+| [Common Crawl](https://commoncrawl.org) | Word files found on the public web. Most have no recorded license |
+| [End of Term Web Archive](https://eotarchive.org) | Files we identify as US Government works |
+| [EU Publications Office](https://op.europa.eu) | Files covered by the EU reuse notice |
+| [PubMed Central](https://pmc.ncbi.nlm.nih.gov), [Zenodo](https://zenodo.org), [Dataverse](https://dataverse.harvard.edu), [Internet Archive](https://archive.org) | Files whose record names a license on our list of open licenses |
+
+The API gives each file's source and, when the source recorded them, its license, attribution and page. A license comes from the source's record. We don't verify that whoever published the file had the right to.
+
+## Checks
+
+A file is kept when it is a complete ZIP archive, every part inside passes its integrity check, and it contains the parts that make it a Word document. Templates and macro-enabled files count. The name and the declared type are not trusted.
+
+Some servers send a file with extra bytes after its end, or one or two bytes short. We repair those two cases, and only when the repaired file passes every check.
+
+## Identity and duplicates
+
+- `id` is the SHA-256 of the file as first collected. It never changes.
+- `sha256` is the hash of the file you download today. The two differ when a file was repaired after it was collected.
+- Files with the same bytes are stored once, wherever they were found. Copies with small changes, such as a filled-in template or a re-saved file, stay separate.
+
+## Text and language
+
+Text is read from the file's XML, not from a rendered page. It includes list labels, tables, headers, footers, footnotes and endnotes. Words inside images are not included. Page counts are the ones saved in the file, so they can be out of date.
+
+The language is detected with [Lingua](https://github.com/pemistahl/lingua-py) from the first 2,000 characters. With fewer than 50 characters it is `unknown`. Files we haven't read yet are also `unknown`.
+
+## Labels
+
+Each labeled file has one type and one topic, defined in [taxonomy.json](taxonomy.json).
+
+1. Claude Haiku 4.5 labeled about 6,500 files in English, Russian, Czech, Polish and Spanish.
+2. Two XLM-RoBERTa models learned from those labels, one for type and one for topic.
+3. The models read up to the first 2,000 characters of a file and give each label a confidence score. `confidence` is the lower of the two.
+
+Very short files are not labeled. Most of the corpus has no labels yet: the API and the Hugging Face dataset list only labeled files.
+
+## Limits
+
+- **Labels are a model's guesses, learned from another model.** No set labeled by people has been published to measure them, and accuracy in other languages is unknown.
+- **Confidence is not accuracy.** Use it to rank files. A score of 0.8 does not mean 80% are right.
+- **It is not a sample of all Word documents.** It holds what people put online. Government and education are common, and private business documents are rare.
+- **Files are untrusted.** They come from the public web and can contain macros, personal data or offensive content.

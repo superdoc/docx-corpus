@@ -13,7 +13,7 @@ The code that does this was maintained here, under the MIT license, until Decemb
 | [EU Publications Office](https://op.europa.eu) | Files covered by the EU reuse notice |
 | [PubMed Central](https://pmc.ncbi.nlm.nih.gov), [Zenodo](https://zenodo.org), [Harvard Dataverse](https://dataverse.harvard.edu), [Internet Archive](https://archive.org) | Files whose record names a license on our list of open licenses |
 
-The API gives the source of each file it lists and, when we have them, its license, attribution and page. For the sources in the last row, the license comes from the file's record. For US Government works we go by the website the file came from, and for EU files by the institution that wrote it. We don't verify that whoever published the file had the right to.
+For each file in `/documents`, the API gives the source and, when we have them, the license, attribution and page. It does not give the page for Common Crawl files. For the sources in the last row, the license comes from the file's record. For US Government works we go by the website the file came from, and for EU files by the institution that wrote it. We don't verify that whoever published the file had the right to.
 
 ## Checks
 

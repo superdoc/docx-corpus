@@ -147,7 +147,9 @@ describe.skipIf(!url)("download key tables", () => {
       ok: false,
       reason: "terms_not_accepted",
     });
-    expect(await createKeyDirectory(query).isActive("000000000001")).toBe(true);
+    expect(await createKeyDirectory(query).findByPrefix("000000000001")).toMatchObject({
+      prefix: "000000000001",
+    });
     expect(await store.activeKey("user_1")).toBe("000000000001");
 
     const accepted = await store.saveAccount("user_1", "a@example.com", ANSWERS);

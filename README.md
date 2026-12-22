@@ -22,7 +22,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
-Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, downloads of Word files and extracted text are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests. A free key allows 100,000 files per account over 30 days; for more, email [help@docxcorp.us](mailto:help@docxcorp.us) and say what you are building.
+Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. The API's lists and the dataset cover only the files labeled so far, which is a small part of the corpus. Without a key, downloads of Word files and extracted text are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests. A free key allows 100,000 files per account over 30 days; for more, email [help@docxcorp.us](mailto:help@docxcorp.us) and say what you are building.
 
 ## Used by
 
@@ -38,6 +38,7 @@ Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets
 
 [See all 48 projects built on the corpus](https://docxcorp.us/built-on).
 <!-- used-by:end -->
+
 ## How it is made
 
 [METHODOLOGY.md](METHODOLOGY.md) says where the files come from, how they are checked, how text is extracted, how categories are assigned, and what to be careful about. [taxonomy.json](taxonomy.json) defines the categories.

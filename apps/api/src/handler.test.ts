@@ -533,6 +533,28 @@ describe("caching", () => {
     ]);
   });
 
+  test("every /documents filter has its own saved counts", async () => {
+    const { query } = catalogQuery();
+    const { cache, settle } = fakeCache();
+    const total = async (path: string) => {
+      const res = await handleRequest(request(path), deps({ query, cache }));
+      await settle();
+      return (await jsonBody(res)).total;
+    };
+    const paths = [
+      "/documents",
+      "/documents?type=legal",
+      "/documents?topic=government",
+      "/documents?lang=en",
+      "/documents?source=zenodo",
+      "/documents?min_confidence=0.8",
+      "/documents?min_confidence=0.9",
+    ];
+
+    for (const [index, path] of paths.entries()) expect(await total(path)).toBe(index + 1);
+    for (const [index, path] of paths.entries()) expect(await total(path)).toBe(index + 1);
+  });
+
   test("counts older than an hour are served while one request recounts them", async () => {
     let now = new Date("2026-12-22T12:00:00Z");
     let database = Promise.resolve();

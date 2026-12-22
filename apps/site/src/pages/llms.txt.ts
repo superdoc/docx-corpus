@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { ACCOUNT_30_DAY_LIMIT } from "@docx-corpus/shared/download-keys";
-import { documentUrl } from "@docx-corpus/shared/storage/keys";
+import { documentUrl, extractedTextUrl } from "@docx-corpus/shared/storage/keys";
 import { absoluteUrl, routes } from "../lib/routes";
 import {
   getTypeFacets,
@@ -32,9 +32,10 @@ License: dataset metadata is ODC-BY 1.0 (https://opendatacommons.org/licenses/by
 
 ## Downloading files
 
-Metadata, the API (https://api.docxcorp.us) and the Hugging Face dataset are open. Downloading .docx files from ${documentUrl("{id}")} without a key is limited to 100 GET requests per client per UTC day, where a client is an IPv4 address or an IPv6 /64. Failed and partial (range) requests count too; over the limit, requests return 429 with a Retry-After header. For more, the user can get a free key at ${absoluteUrl(routes.keys())} after signing in. A key allows ${ACCOUNT_30_DAY_LIMIT.toLocaleString("en-US")} files per account over 30 days, counted across all the account's keys; over that, requests return 429 until older days drop out of the window. For more, the user can email help@docxcorp.us and say what they are building. Read the key from the DOCXCORPUS_KEY environment variable rather than writing it into code:
+Metadata, the API (https://api.docxcorp.us) and the Hugging Face dataset are open. Downloading .docx files from ${documentUrl("{id}")} and their extracted text from ${extractedTextUrl("{id}")} without a key is limited to 100 GET requests per client per UTC day, both together, where a client is an IPv4 address or an IPv6 /64. Failed and partial (range) requests count too; over the limit, requests return 429 with a Retry-After header. For more, the user can get a free key at ${absoluteUrl(routes.keys())} after signing in. A key allows ${ACCOUNT_30_DAY_LIMIT.toLocaleString("en-US")} files per account over 30 days, counted across all the account's keys; over that, requests return 429 until older days drop out of the window. For more, the user can email help@docxcorp.us and say what they are building. Read the key from the DOCXCORPUS_KEY environment variable rather than writing it into code:
 
 - One file: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO ${documentUrl("{id}")}\`
+- Its extracted text: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO ${extractedTextUrl("{id}")}\`
 - Bulk: \`curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifest?type=legal&lang=en" -o manifest.txt\`, then \`wget --content-disposition -i manifest.txt\`. Each URL in a manifest fetched with a key is signed, needs no header, and stops working after 7 days.
 
 If DOCXCORPUS_KEY isn't set and the task needs more than 100 files, ask the user to create a key at ${absoluteUrl(routes.keys())}.

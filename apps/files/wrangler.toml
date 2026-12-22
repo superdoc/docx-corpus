@@ -4,6 +4,7 @@ compatibility_date = "2026-12-01"
 workers_dev = false
 routes = [
   { pattern = "docxcorp.us/documents/*", zone_name = "docxcorp.us" },
+  { pattern = "docxcorp.us/extracted/*", zone_name = "docxcorp.us" },
   { pattern = "docxcorp.us/keys/api/*", zone_name = "docxcorp.us" },
 ]
 

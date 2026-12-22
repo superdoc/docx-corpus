@@ -7,7 +7,7 @@ import {
   keyPrefix,
   verifyDocumentQuery,
 } from "@docx-corpus/shared/download-keys";
-import { documentKey } from "@docx-corpus/shared/storage/keys";
+import { documentKey, extractedJsonKey, extractedTextKey } from "@docx-corpus/shared/storage/keys";
 import { logWorkerError } from "@docx-corpus/shared/worker-log";
 import type { ActiveKey } from "./accounts";
 import type { KeyAccess } from "./key-access";
@@ -53,7 +53,14 @@ export interface HandlerDeps {
 
 type Downloader = { prefix: string } | null;
 
-const DOCUMENT_PATH = /^\/documents\/([0-9a-f]{64})\.docx$/;
+interface PublicFile {
+  id: string;
+  key: string;
+  cacheControl: string;
+  filename?: string;
+}
+
+const FILE_PATH = /^\/(documents|extracted)\/([0-9a-f]{64})\.(docx|txt|json)$/;
 const ALLOWED_ORIGINS = new Set([
   "https://docxcorp.us",
   "https://www.docxcorp.us",
@@ -61,6 +68,22 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 const CACHE_CONTROL = "max-age=14400";
 const IMMUTABLE = "private, max-age=604800, immutable";
+const REVALIDATE_SOON = "private, max-age=300";
+
+function publicFile(pathname: string): PublicFile | null {
+  const [, folder, id, extension] = FILE_PATH.exec(pathname) ?? [];
+  if (!id) return null;
+  switch (`${folder}/${extension}`) {
+    case "documents/docx":
+      return { id, key: documentKey(id), cacheControl: IMMUTABLE, filename: `${id}.docx` };
+    case "extracted/txt":
+      return { id, key: extractedTextKey(id), cacheControl: REVALIDATE_SOON };
+    case "extracted/json":
+      return { id, key: extractedJsonKey(id), cacheControl: REVALIDATE_SOON };
+    default:
+      return null;
+  }
+}
 
 export async function handleRequest(request: Request, deps: HandlerDeps): Promise<Response> {
   const url = new URL(request.url);
@@ -71,11 +94,11 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD, OPTIONS" } });
   }
-  const id = DOCUMENT_PATH.exec(pathname)?.[1];
-  if (!id) return notFound(request);
-  const downloader = await identify(request, url, id, deps);
+  const file = publicFile(pathname);
+  if (!file) return notFound(request);
+  const downloader = await identify(request, url, file.id, deps);
   if (downloader instanceof Response) return downloader;
-  return serveDocument(request, documentKey(id), deps, downloader);
+  return serveFile(request, file, deps, downloader);
 }
 
 async function keysApi(request: Request, deps: HandlerDeps): Promise<Response> {
@@ -141,9 +164,9 @@ function unauthorized(request: Request, message: string): Response {
   return new Response(request.method === "HEAD" ? null : message, { status: 401, headers });
 }
 
-async function serveDocument(
+async function serveFile(
   request: Request,
-  key: string,
+  file: PublicFile,
   deps: HandlerDeps,
   downloader: Downloader,
   metered = false,
@@ -159,37 +182,38 @@ async function serveDocument(
   onlyIf.delete("If-Unmodified-Since");
   let object: StoredObject | StoredObjectBody | null;
   try {
-    object = await deps.bucket.get(key, { onlyIf, range });
+    object = await deps.bucket.get(file.key, { onlyIf, range });
   } catch (error) {
     if (!range) throw error;
-    const whole = await deps.bucket.get(key, { onlyIf });
+    const whole = await deps.bucket.get(file.key, { onlyIf });
     if (!whole) return notFound(request);
-    if (!("body" in whole)) return notModified(request, whole);
+    if (!("body" in whole)) return notModified(request, whole, file);
     await whole.body.cancel();
-    if (preconditionFailed(request.headers, whole)) return notModified(request, whole);
+    if (preconditionFailed(request.headers, whole)) return notModified(request, whole, file);
     if (resolveRange(range, whole.size)) throw error;
     if (!ifRangeMatches(request.headers.get("If-Range"), whole)) {
-      return serveDocument(withoutRange(request), key, deps, downloader, metered);
+      return serveFile(withoutRange(request), file, deps, downloader, metered);
     }
     return rangeNotSatisfiable(request, whole);
   }
   if (!object) return notFound(request);
-  if (!("body" in object)) return notModified(request, object);
+  if (!("body" in object)) return notModified(request, object, file);
   if (preconditionFailed(request.headers, object)) {
     await object.body.cancel();
-    return notModified(request, object);
+    return notModified(request, object, file);
   }
 
   if (range && !ifRangeMatches(request.headers.get("If-Range"), object)) {
     await object.body.cancel();
-    return serveDocument(withoutRange(request), key, deps, downloader, metered);
+    return serveFile(withoutRange(request), file, deps, downloader, metered);
   }
 
   const headers = objectHeaders(request, object);
   object.writeHttpMetadata(headers);
-  headers.set("Cache-Control", IMMUTABLE);
-  const filename = key.slice(key.lastIndexOf("/") + 1);
-  headers.set("Content-Disposition", `attachment; filename="${filename}"`);
+  headers.set("Cache-Control", file.cacheControl);
+  if (file.filename) {
+    headers.set("Content-Disposition", `attachment; filename="${file.filename}"`);
+  }
   const span = range ? resolveRange(range, object.size) : null;
   if (downloader && !isHead && (!span || span.start === 0)) meterKey(downloader, deps);
   if (span) {
@@ -341,10 +365,10 @@ function withoutRange(request: Request): Request {
   return new Request(request.url, { method: request.method, headers });
 }
 
-function notModified(request: Request, object: StoredObject): Response {
+function notModified(request: Request, object: StoredObject, file: PublicFile): Response {
   const status = preconditionFailed(request.headers, object) ? 412 : 304;
   const headers = objectHeaders(request, object);
-  if (status === 304) headers.set("Cache-Control", IMMUTABLE);
+  if (status === 304) headers.set("Cache-Control", file.cacheControl);
   return new Response(null, { status, headers });
 }
 

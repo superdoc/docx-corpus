@@ -47,7 +47,7 @@ const description = 'Get docx-corpus: the Hugging Face Parquet dataset for metad
 >
   <div class="page">
     <PageIntro eyebrow="Data access" title="Download & API">
-      Access metadata and the public API without an account. Download up to {ANONYMOUS_DAILY_LIMIT} Word files a day per IP address, or up to {accountLimit} over 30 days with a free key.
+      Access metadata and the public API without an account. Download up to {ANONYMOUS_DAILY_LIMIT} files a day per IP address, or up to {accountLimit} over 30 days with a free key.
     </PageIntro>
 
     <nav class="paths" aria-label="Download options">
@@ -156,7 +156,7 @@ print(ds[0])</code></pre>
       <svg class="key-icon" width="40" height="40" viewBox="0 0 42 42" aria-hidden="true"><circle cx="14" cy="14" r="10"></circle><circle cx="12" cy="12" r="2.5"></circle><path d="M21 21L37 37M28 28L33 23M33 33L38 28"></path></svg>
       <div class="key-copy">
         <h2>Downloading more than {ANONYMOUS_DAILY_LIMIT} files a day?</h2>
-        <p>A free key allows {accountLimit} .docx downloads per account over 30 days. Sign in with an email code to get one.</p>
+        <p>A free key allows {accountLimit} downloads per account over 30 days, Word files and extracted text together. Sign in with an email code to get one.</p>
       </div>
       <a class="button" href={routes.keys()}>Get a free key <span aria-hidden="true">→</span></a>
     </aside>
@@ -173,7 +173,7 @@ print(ds[0])</code></pre>
         </dl>
         <div class="notes">
           <p>The ID is the SHA-256 of the file as first scraped. Files repaired on 2026-06-12 kept their ID but serve different bytes, so check a download against the <code>sha256</code> field from <a href={`${api}/documents`}>/documents</a>, not against the ID.</p>
-          <p>To download a Word file with your key, send it in the same Authorization header as the manifest request: <code class="command">curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO {docxUrl}</code></p>
+          <p>To download a Word file or its text with your key, send it in the same Authorization header as the manifest request: <code class="command">curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO {docxUrl}</code></p>
         </div>
       </div>
     </section>
@@ -183,8 +183,8 @@ print(ds[0])</code></pre>
         <h2 class="h2-small" id="limits-title">Download limits</h2>
       </div>
       <div class="main notes">
-        <p>Without a key, each IPv4 address or IPv6 /64 gets {ANONYMOUS_DAILY_LIMIT} .docx GET requests per UTC day. Failed and partial requests count. The limit resets at 00:00 UTC.</p>
-        <p>With a key, each account gets {accountLimit} downloads over the last 30 UTC days, counted across all its keys, including revoked ones. The limit frees up as older days drop out.</p>
+        <p>Without a key, each IPv4 address or IPv6 /64 gets {ANONYMOUS_DAILY_LIMIT} GET requests per UTC day for Word files and extracted text together. Failed and partial requests count. The limit resets at 00:00 UTC.</p>
+        <p>With a key, each account gets {accountLimit} downloads of Word files and extracted text over the last 30 UTC days, counted across all its keys, including revoked ones. The limit frees up as older days drop out.</p>
         <p>Requests over the limit return HTTP 429 with a Retry-After header. The metadata, API and Hugging Face dataset remain open.</p>
         <p>Need more? Email <a class="nowrap" href="mailto:help@docxcorp.us">help@docxcorp.us</a> and tell us what you're building.</p>
       </div>

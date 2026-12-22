@@ -24,7 +24,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
-Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, file downloads are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests. A free key allows 100,000 files per account over 30 days; for more, email [help@docxcorp.us](mailto:help@docxcorp.us) and say what you are building.
+Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, downloads of Word files and extracted text are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests. A free key allows 100,000 files per account over 30 days; for more, email [help@docxcorp.us](mailto:help@docxcorp.us) and say what you are building.
 
 ## Used by
 

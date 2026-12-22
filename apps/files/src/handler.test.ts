@@ -51,17 +51,20 @@ function preconditionsPass(headers: Headers, uploaded: Date): boolean {
   return Number.isNaN(ifModified) || seconds > ifModified;
 }
 
-function fakeBucket(objects: Record<string, Uint8Array> = { [`documents/${ID}.docx`]: BYTES }) {
+function fakeBucket(
+  objects: Record<string, Uint8Array> = { [`documents/${ID}.docx`]: BYTES },
+  contentType: (key: string) => string = () => DOCX,
+) {
   const calls: { method: string; key: string; range?: ByteRange }[] = [];
   const cancelled: string[] = [];
 
-  function metadata(size: number): StoredObject {
+  function metadata(key: string, size: number): StoredObject {
     return {
       size,
       httpEtag: ETAG,
       uploaded: UPLOADED,
       writeHttpMetadata(headers) {
-        headers.set("Content-Type", DOCX);
+        headers.set("Content-Type", contentType(key));
       },
     };
   }
@@ -74,7 +77,7 @@ function fakeBucket(objects: Record<string, Uint8Array> = { [`documents/${ID}.do
       if (range && "offset" in range && range.offset >= bytes.length) {
         throw new Error("get: The requested range is not satisfiable (10039)");
       }
-      const object = metadata(bytes.length);
+      const object = metadata(key, bytes.length);
       if (!preconditionsPass(onlyIf, object.uploaded)) return object;
       let slice = bytes;
       if (range && "suffix" in range) slice = bytes.slice(Math.max(bytes.length - range.suffix, 0));
@@ -175,6 +178,155 @@ describe("GET a document", () => {
     expect(response.headers.get("vary")).toBe("Origin");
     expect(response.headers.get("x-robots-tag")).toBe("noindex");
   });
+});
+
+describe("GET extracted text", () => {
+  const IP = "203.0.113.7";
+  const KEY = generateKey();
+  const NOW = new Date("2026-12-11T12:00:00Z");
+  const TEXT = `/extracted/${ID}.txt`;
+  const JSON_PATH = `/extracted/${ID}.json`;
+  const SOON = "private, max-age=300";
+  const TYPES: Record<string, string> = {
+    [TEXT]: "text/plain; charset=utf-8",
+    [JSON_PATH]: "application/json",
+  };
+
+  function extracted(count = 1, account: Partial<ActiveKey> = {}) {
+    const { bucket, calls } = fakeBucket(
+      {
+        [`documents/${ID}.docx`]: BYTES,
+        [`extracted/${ID}.txt`]: BYTES,
+        [`extracted/${ID}.json`]: BYTES,
+        [`private/extracted/${ID}.txt`]: BYTES,
+        [`private/extracted/${ID}/${ID}.txt`]: BYTES,
+      },
+      (key) => TYPES[`/${key}`] ?? DOCX,
+    );
+    const metered: Download[] = [];
+    const recorded: { prefix: string; day: string }[] = [];
+    const signing = importSigningKey("signing-secret");
+    const overrides = deps({
+      bucket,
+      meter: {
+        async record(download) {
+          metered.push(download);
+          return count;
+        },
+        usage: async () => ({ retention_days: 30, days: [] }),
+      },
+      keys: {
+        findByKey: async () => activeKey(KEY.prefix, account),
+        findByPrefix: async (prefix) => activeKey(prefix, account),
+      },
+      keyUsage: {
+        async record(prefix, day) {
+          recorded.push({ prefix, day });
+        },
+      },
+      signingKey: signing,
+      now: () => NOW,
+    });
+    async function get(path: string, init: RequestInit = {}) {
+      const headers = new Headers(init.headers);
+      headers.set("CF-Connecting-IP", IP);
+      const response = await handleRequest(request(path, { ...init, headers }), overrides);
+      await Promise.resolve();
+      return response;
+    }
+    async function signed(path: string, id = ID) {
+      const exp = NOW.getTime() / 1000 + 3600;
+      return get(`${path}?${await signDocumentQuery(await signing, id, exp, KEY.prefix)}`);
+    }
+    return { get, signed, calls, metered, recorded };
+  }
+
+  const bearer = { headers: { Authorization: `Bearer ${KEY.key}` } };
+
+  for (const path of [TEXT, JSON_PATH]) {
+    test(`${path.slice(-4)} is served inline with its stored type and a short cache`, async () => {
+      const { get, calls } = extracted();
+      const response = await get(path);
+      expect(response.status).toBe(200);
+      expect(await bytesOf(response)).toEqual(BYTES);
+      expect(calls.map((call) => call.key)).toEqual([path.slice(1)]);
+      expect(Object.fromEntries(response.headers)).toEqual({
+        "accept-ranges": "bytes",
+        "cache-control": SOON,
+        "content-type": TYPES[path] ?? "",
+        etag: ETAG,
+        "last-modified": LAST_MODIFIED,
+        vary: "Origin",
+        "x-robots-tag": "noindex",
+      });
+    });
+
+    test(`${path.slice(-4)} revalidates with its ETag`, async () => {
+      const { get } = extracted();
+      const response = await get(path, { headers: { "If-None-Match": ETAG } });
+      expect(response.status).toBe(304);
+      expect(response.headers.get("cache-control")).toBe(SOON);
+    });
+
+    test(`${path.slice(-4)} counts against the anonymous daily limit`, async () => {
+      const allowed = extracted(100);
+      expect((await allowed.get(path)).status).toBe(200);
+      expect(allowed.metered).toHaveLength(1);
+      const refused = extracted(101);
+      const response = await refused.get(path);
+      expect(response.status).toBe(429);
+      expect(await response.text()).toContain(`-fO https://docxcorp.us${path}\n`);
+      expect(refused.calls).toEqual([]);
+      expect((await refused.get(path, { method: "HEAD" })).status).toBe(200);
+      expect(refused.metered).toHaveLength(1);
+    });
+
+    test(`${path.slice(-4)} counts against the account of a key or a signed document link`, async () => {
+      const allowed = extracted(1, { accountDownloads: 99_999 });
+      expect((await allowed.get(path, bearer)).status).toBe(200);
+      expect((await allowed.signed(path)).status).toBe(200);
+      expect(allowed.metered).toEqual([]);
+      expect(allowed.recorded).toEqual([
+        { prefix: KEY.prefix, day: "2026-12-11" },
+        { prefix: KEY.prefix, day: "2026-12-11" },
+      ]);
+      const refused = extracted(1, { accountDownloads: 100_000 });
+      for (const response of [await refused.get(path, bearer), await refused.signed(path)]) {
+        expect(response.status).toBe(429);
+        expect(await response.text()).toStartWith("This account is limited to 100,000 files");
+      }
+      expect(refused.calls).toEqual([]);
+      expect((await refused.get(path, { ...bearer, method: "HEAD" })).status).toBe(200);
+    });
+  }
+
+  test("a link signed for another document is 401", async () => {
+    const { signed, calls } = extracted();
+    expect((await signed(TEXT, "b".repeat(64))).status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  for (const path of [
+    `/extracted/${ID}.docx`,
+    `/extracted/${ID}`,
+    `/extracted/${ID}.txt/`,
+    `/extracted/${ID}.xml`,
+    `/extracted/${ID.toUpperCase()}.txt`,
+    `/extracted/${ID.slice(1)}.txt`,
+    `/extracted/${ID}/${ID}.txt`,
+    `/extracted/../private/extracted/${ID}.txt`,
+    `/extracted/..%2Fprivate%2Fextracted%2F${ID}.txt`,
+    `/private/extracted/${ID}.txt`,
+    `/private/extracted/${ID}/${ID}.txt`,
+    `/documents/${ID}.json`,
+    "/extracted/",
+  ]) {
+    test(`404 without touching the bucket, even with a key: ${path}`, async () => {
+      const { get, calls } = extracted();
+      expect((await get(path, bearer)).status).toBe(404);
+      expect(calls).toEqual([]);
+    });
+  }
 });
 
 describe("id validation", () => {

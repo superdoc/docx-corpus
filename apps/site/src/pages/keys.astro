@@ -9,7 +9,7 @@ const superdoc = 'https://superdoc.dev/?utm_source=docxcorp.us&utm_medium=referr
 
 const accountLimit = ACCOUNT_30_DAY_LIMIT.toLocaleString('en-US');
 const title = 'Download keys · docx-corpus';
-const description = `Get a free key to download up to ${accountLimit} .docx files over 30 days from docx-corpus. Without one, downloads are limited to 100 files a day; metadata and the API stay open.`;
+const description = `Get a free key to download up to ${accountLimit} files over 30 days from docx-corpus, as .docx or extracted text. Without one, downloads are limited to 100 files a day; metadata and the API stay open.`;
 
 const BUILDING = [
   ['editor_or_renderer', 'A document editor or renderer'],
@@ -26,7 +26,7 @@ const BUILDING = [
       <div class="intro">
         <svg class="intro-icon" width="45" height="45" viewBox="0 0 42 42" aria-hidden="true"><circle cx="14" cy="14" r="10"></circle><circle cx="12" cy="12" r="2.5"></circle><path d="M21 21L37 37M28 28L33 23M33 33L38 28"></path></svg>
         <h1>Free download keys</h1>
-        <p class="lede">A free key raises the limit from 100 Word files a day to {accountLimit} over 30 days. You can have up to five active keys, and the limit covers all of them together.</p>
+        <p class="lede">A free key raises the limit from 100 files a day to {accountLimit} over 30 days, Word files and extracted text together. You can have up to five active keys, and the limit covers all of them together.</p>
         <p class="intro-note">Metadata, the public API and Hugging Face remain open without signing in.</p>
         <a class="text-link" href={routes.download()}>Read the download guide <span aria-hidden="true">→</span></a>
       </div>

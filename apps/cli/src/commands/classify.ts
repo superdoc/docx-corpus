@@ -43,14 +43,14 @@ Options
   --help, -h               Show this help
 
 Environment Variables
-  Public documents' text is fetched from docxcorp.us (or EXTRACTED_TEXT_BASE_URL
-  on local runs). Private documents' text is read from the bucket, and nothing
-  is written to it. --modal runs need the docx-r2-read Modal secret and take
-  the R2 variables from it.
+  Documents' text is read from the bucket, and nothing is written to it. On
+  local runs, EXTRACTED_TEXT_BASE_URL makes public documents' text come from
+  that address instead. --modal runs need the docx-r2-read Modal secret and
+  take the R2 variables from it.
   DATABASE_URL            PostgreSQL connection string (required)
-  CLOUDFLARE_ACCOUNT_ID   Cloudflare account ID (for private documents)
-  R2_ACCESS_KEY_ID        R2 access key; read-only is enough (for private documents)
-  R2_SECRET_ACCESS_KEY    R2 secret key (for private documents)
+  CLOUDFLARE_ACCOUNT_ID   Cloudflare account ID
+  R2_ACCESS_KEY_ID        R2 access key; read-only is enough
+  R2_SECRET_ACCESS_KEY    R2 secret key
   R2_BUCKET_NAME          R2 bucket (default: docx-corpus)
   R2_ENDPOINT             S3-compatible endpoint to use in place of R2 (e.g. local)
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ACCOUNT_LIMIT_COPY,
+  ACCOUNT_PAUSED_COPY,
   downloadHref,
   downloadPreview,
   type Fetch,
@@ -376,6 +377,26 @@ describe("showPreview", () => {
     expect(calls.map((call) => call.url)).toEqual([SIGNED]);
     expect(href()).toBeNull();
     expect(events).toEqual(["download off", "download off", `failed ${ACCOUNT_LIMIT_COPY}`]);
+  });
+
+  test("tells a visitor whose account is paused so, and doesn't fall back to the plain URL", async () => {
+    const { view, events, href } = recordingView();
+    const { fetch, calls } = fakeFetch({
+      [SIGNED]: () => new Response("This account's downloads are paused.", { status: 429 }),
+      [PLAIN]: docx,
+    });
+    await showPreview(
+      ID,
+      {
+        access: async () => ({ kind: "key", url: SIGNED }),
+        fetch,
+        viewer: async () => {},
+      },
+      view,
+    );
+    expect(calls.map((call) => call.url)).toEqual([SIGNED]);
+    expect(href()).toBeNull();
+    expect(events).toEqual(["download off", "download off", `failed ${ACCOUNT_PAUSED_COPY}`]);
   });
 
   test("leaves Download on the best URL when the document fails to load", async () => {

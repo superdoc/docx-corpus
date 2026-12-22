@@ -1055,6 +1055,12 @@ describe("downloads with a key", () => {
       expect(await response.text()).toStartWith("This account is limited to 2,500 files");
     });
 
+    test("tells a suspended account its downloads are paused", async () => {
+      const { get } = keyed(undefined, { accountDownloads: 0, downloadLimit: 0 });
+      const response = await get(URL_PATH, bearer(KEY.key));
+      expect(await response.text()).toStartWith("This account's downloads are paused.");
+    });
+
     test("refuses a resumed range, never a HEAD", async () => {
       for (const [, path, init] of await requests()) {
         const { get, recorded } = keyed(undefined, { accountDownloads: LIMIT });

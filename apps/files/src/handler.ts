@@ -252,6 +252,12 @@ docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdo
 }
 
 function accountLimitMessage(limit: number): string {
+  if (limit === 0) {
+    return `This account's downloads are paused.
+
+Think this is a mistake? Email help@docxcorp.us.
+`;
+  }
   return `This account is limited to ${limit.toLocaleString("en-US")} files over 30 days, counted across all its keys, and has reached the limit. Downloads stop counting 30 days after they were made, so the limit frees up as older days drop out.
 
 Need more? Email help@docxcorp.us and tell us what you are building.

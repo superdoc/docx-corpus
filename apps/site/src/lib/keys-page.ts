@@ -122,7 +122,15 @@ function showTermsError(terms: HTMLInputElement, text: string): void {
   terms.setAttribute("aria-invalid", String(text !== ""));
 }
 
-function fillAnswers(clerk: Clerk, account: Account | null, purpose: AnswersPurpose): void {
+function askForTerms(asking: boolean): void {
+  const terms = elementOf("accept_terms", HTMLInputElement);
+  terms.checked = false;
+  terms.disabled = !asking;
+  element("terms").hidden = !asking;
+  showTermsError(terms, "");
+}
+
+function fillAnswers(clerk: Clerk, account: Account | null): void {
   const form = elementOf("answers-form", HTMLFormElement);
   formField(form, "name", HTMLInputElement).value = account
     ? (account.name ?? "")
@@ -132,11 +140,6 @@ function fillAnswers(clerk: Clerk, account: Account | null, purpose: AnswersPurp
     : companyGuess(clerk);
   formField(form, "building_note", HTMLTextAreaElement).value = account?.building_note ?? "";
   formField(form, "contact_opt_in", HTMLInputElement).checked = account?.contact_opt_in ?? false;
-  const terms = formField(form, "accept_terms", HTMLInputElement);
-  terms.checked = false;
-  terms.disabled = purpose === "edit" || account?.terms_accepted === true;
-  element("terms").hidden = terms.disabled;
-  showTermsError(terms, "");
   const choice = form.querySelector<HTMLInputElement>(
     `input[name="building"][value="${account?.building ?? ""}"]`,
   );
@@ -440,7 +443,8 @@ async function start(): Promise<void> {
 
   function editAnswers(next: AnswersPurpose): void {
     purpose = next;
-    fillAnswers(clerk, account, purpose);
+    if (element("keys-answers").hidden) fillAnswers(clerk, account);
+    askForTerms(purpose !== "edit");
     element("answers-intro").hidden = purpose !== "first-key";
     element("answers-agree").hidden = purpose !== "agree";
     element("answers-submit").textContent = purpose === "edit" ? "Save answers" : "Get my key";
@@ -481,7 +485,7 @@ async function start(): Promise<void> {
 
   function openAnswers(): void {
     if (!account) return;
-    if (element("keys-answers").hidden) editAnswers("edit");
+    if (element("keys-answers").hidden || purpose === "agree") editAnswers("edit");
     element("name").focus();
   }
 
@@ -517,6 +521,7 @@ async function start(): Promise<void> {
     const button = submitButton(answers);
     if (button) button.disabled = true;
     const firstTime = account === null;
+    const createsKey = purpose !== "edit";
     try {
       await request(clerk, "PUT", "account", {
         name: data.get("name"),
@@ -527,7 +532,7 @@ async function start(): Promise<void> {
         accept_terms: data.get("accept_terms") === "on",
       });
       track("account_answers_saved", { first_time: firstTime });
-      if (purpose !== "edit") await createKey();
+      if (createsKey) await createKey();
       else {
         await refresh();
         element("keys-title").focus();

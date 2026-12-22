@@ -4,6 +4,7 @@ import PageIntro from '../components/PageIntro.astro';
 import CodeCard from '../components/CodeCard.astro';
 import { routes } from '../lib/routes';
 import { getCorpusStats } from '../lib/data';
+import { ACCOUNT_30_DAY_LIMIT } from '@docx-corpus/shared/download-keys';
 import { documentUrl, extractedTextUrl } from '@docx-corpus/shared/storage/keys';
 
 const { totalClassified } = await getCorpusStats();
@@ -12,6 +13,7 @@ const MANIFEST_LINE_BYTES = documentUrl('0'.repeat(64)).length + '\n'.length + S
 const manifestMB = Math.round((totalClassified * MANIFEST_LINE_BYTES) / 1_000_000);
 const MANIFEST_MAX_URLS = 2_000_000;
 const ANONYMOUS_DAILY_LIMIT = 100;
+const accountLimit = ACCOUNT_30_DAY_LIMIT.toLocaleString('en-US');
 
 const huggingFace = 'https://huggingface.co/datasets/superdoc-dev/docx-corpus';
 const api = 'https://api.docxcorp.us';
@@ -45,7 +47,7 @@ const description = 'Get docx-corpus: the Hugging Face Parquet dataset for metad
 >
   <div class="page">
     <PageIntro eyebrow="Data access" title="Download & API">
-      Access metadata and the public API without an account. Download up to {ANONYMOUS_DAILY_LIMIT} Word files a day per IP address, or get a free key for larger collections.
+      Access metadata and the public API without an account. Download up to {ANONYMOUS_DAILY_LIMIT} Word files a day per IP address, or up to {accountLimit} over 30 days with a free key.
     </PageIntro>
 
     <nav class="paths" aria-label="Download options">
@@ -154,7 +156,7 @@ print(ds[0])</code></pre>
       <svg class="key-icon" width="40" height="40" viewBox="0 0 42 42" aria-hidden="true"><circle cx="14" cy="14" r="10"></circle><circle cx="12" cy="12" r="2.5"></circle><path d="M21 21L37 37M28 28L33 23M33 33L38 28"></path></svg>
       <div class="key-copy">
         <h2>Downloading more than {ANONYMOUS_DAILY_LIMIT} files a day?</h2>
-        <p>A free key lifts the daily .docx download limit. Sign in with an email code to get one.</p>
+        <p>A free key allows {accountLimit} .docx downloads per account over 30 days. Sign in with an email code to get one.</p>
       </div>
       <a class="button" href={routes.keys()}>Get a free key <span aria-hidden="true">→</span></a>
     </aside>
@@ -182,8 +184,9 @@ print(ds[0])</code></pre>
       </div>
       <div class="main notes">
         <p>Without a key, each IPv4 address or IPv6 /64 gets {ANONYMOUS_DAILY_LIMIT} .docx GET requests per UTC day. Failed and partial requests count. The limit resets at 00:00 UTC.</p>
+        <p>With a key, each account gets {accountLimit} downloads over the last 30 UTC days, counted across all its keys, including revoked ones. The limit frees up as older days drop out.</p>
         <p>Requests over the limit return HTTP 429 with a Retry-After header. The metadata, API and Hugging Face dataset remain open.</p>
-        <p>Planning frequent large downloads? <a class="nowrap" href="mailto:help@docxcorp.us">Contact us first <span aria-hidden="true">↗</span></a></p>
+        <p>Need more? Email <a class="nowrap" href="mailto:help@docxcorp.us">help@docxcorp.us</a> and tell us what you're building.</p>
       </div>
     </section>
   </div>

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ACCOUNT_LIMIT_COPY,
   downloadHref,
   downloadPreview,
   type Fetch,
@@ -19,6 +20,9 @@ const PLAIN = `https://docxcorp.us/documents/${ID}.docx`;
 const SIGNED = `${PLAIN}?exp=1797120000&kid=0123456789ab&sig=AAAAAAAAAAAAAAAAAAAAAA`;
 const LIMIT_TEXT =
   "Downloads without a key are limited to 250 a day per IP address, counting every GET request.";
+
+const ACCOUNT_LIMIT_TEXT =
+  "This account is limited to 100,000 files over 30 days, counted across all its keys, and has reached the limit.";
 
 function fakeFetch(responses: Record<string, () => Response>) {
   const calls: { url: string; authorization: string | null }[] = [];
@@ -352,6 +356,26 @@ describe("showPreview", () => {
     );
     expect(href()).toBeNull();
     expect(events).toEqual(["download off", "download off", "limit 250 false"]);
+  });
+
+  test("tells a visitor whose account hit its limit so, and doesn't fall back to the plain URL", async () => {
+    const { view, events, href } = recordingView();
+    const { fetch, calls } = fakeFetch({
+      [SIGNED]: () => new Response(ACCOUNT_LIMIT_TEXT, { status: 429 }),
+      [PLAIN]: docx,
+    });
+    await showPreview(
+      ID,
+      {
+        access: async () => ({ kind: "key", url: SIGNED }),
+        fetch,
+        viewer: async () => {},
+      },
+      view,
+    );
+    expect(calls.map((call) => call.url)).toEqual([SIGNED]);
+    expect(href()).toBeNull();
+    expect(events).toEqual(["download off", "download off", `failed ${ACCOUNT_LIMIT_COPY}`]);
   });
 
   test("leaves Download on the best URL when the document fails to load", async () => {

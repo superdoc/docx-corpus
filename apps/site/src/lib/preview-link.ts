@@ -8,7 +8,8 @@ export type PreviewAccess =
 
 export type PreviewDownload =
   | { kind: "file"; blob: Blob; url: string }
-  | { kind: "limit"; limit: number | null; noKey: boolean };
+  | { kind: "limit"; limit: number | null; noKey: boolean }
+  | { kind: "account-limit" };
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -57,6 +58,9 @@ export function limitFromMessage(text: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+export const ACCOUNT_LIMIT_COPY =
+  "Your account has reached its download limit for the last 30 days, and previews count as downloads. The limit frees up as older days drop out. For more, email help@docxcorp.us and tell us what you are building.";
+
 export async function downloadPreview(
   id: string,
   access: PreviewAccess,
@@ -74,6 +78,7 @@ export async function downloadPreview(
 async function received(response: Response, url: string, noKey: boolean): Promise<PreviewDownload> {
   if (response.status === 429) {
     const text = await response.text().catch(() => "");
+    if (text.startsWith("This account is limited to")) return { kind: "account-limit" };
     return { kind: "limit", limit: limitFromMessage(text), noKey };
   }
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -110,8 +115,7 @@ export function downloadHref(
   access: PreviewAccess,
   download: PreviewDownload | null,
 ): string | null {
-  if (download?.kind === "limit") return null;
-  if (download) return download.url;
+  if (download) return download.kind === "file" ? download.url : null;
   return access.kind === "key" ? access.url : documentUrl(id);
 }
 
@@ -154,6 +158,10 @@ export async function showPreview(
   view.download(downloadHref(id, access, download));
   if (download.kind === "limit") {
     view.limit(download.limit, download.noKey);
+    return;
+  }
+  if (download.kind === "account-limit") {
+    view.failed(ACCOUNT_LIMIT_COPY);
     return;
   }
   const ready = await viewerReady;

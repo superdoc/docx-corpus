@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { generateKey, hashKey } from "@docx-corpus/shared/download-keys";
-import type { KeyDirectory } from "./accounts";
+import type { ActiveKey, KeyDirectory } from "./accounts";
 import {
   createKeyAccess,
   KEY_CACHE_STALE_MS,
@@ -123,16 +123,23 @@ describe("LookupCache", () => {
 });
 
 describe("createKeyAccess", () => {
+  const found = (prefix: string): ActiveKey => ({
+    prefix,
+    accountDownloads: 0,
+    downloadLimit: null,
+  });
+
   function directory(active: Map<string, string>) {
     const calls: string[] = [];
     const lookup: KeyDirectory = {
-      async prefixForHash(hash) {
+      async findByHash(hash) {
         calls.push(`hash:${hash}`);
-        return active.get(hash) ?? null;
+        const prefix = active.get(hash);
+        return prefix === undefined ? null : found(prefix);
       },
-      async isActive(prefix) {
+      async findByPrefix(prefix) {
         calls.push(`prefix:${prefix}`);
-        return [...active.values()].includes(prefix);
+        return [...active.values()].includes(prefix) ? found(prefix) : null;
       },
     };
     return { lookup, calls };
@@ -143,8 +150,8 @@ describe("createKeyAccess", () => {
     const hash = await hashKey(key);
     const { lookup, calls } = directory(new Map([[hash, prefix]]));
     const access = createKeyAccess(lookup, clock().now);
-    expect(await access.prefixForKey(key)).toBe(prefix);
-    expect(await access.prefixForKey(key)).toBe(prefix);
+    expect(await access.findByKey(key)).toEqual(found(prefix));
+    expect(await access.findByKey(key)).toEqual(found(prefix));
     expect(calls).toEqual([`hash:${hash}`]);
     expect(calls.join()).not.toContain(key);
   });
@@ -155,12 +162,12 @@ describe("createKeyAccess", () => {
     const hash = await hashKey(key);
     const active = new Map([[hash, prefix]]);
     const access = createKeyAccess(directory(active).lookup, time.now);
-    expect(await access.prefixForKey(key)).toBe(prefix);
-    expect(await access.isActive(prefix)).toBe(true);
+    expect(await access.findByKey(key)).toEqual(found(prefix));
+    expect(await access.findByPrefix(prefix)).toEqual(found(prefix));
     active.clear();
     time.advance(KEY_CACHE_TTL_MS);
-    expect(await access.prefixForKey(key)).toBeNull();
-    expect(await access.isActive(prefix)).toBe(false);
+    expect(await access.findByKey(key)).toBeNull();
+    expect(await access.findByPrefix(prefix)).toBeNull();
   });
 
   test("forget drops a revoked key from this isolate at once", async () => {
@@ -168,11 +175,11 @@ describe("createKeyAccess", () => {
     const hash = await hashKey(key);
     const active = new Map([[hash, prefix]]);
     const access = createKeyAccess(directory(active).lookup, clock().now);
-    await access.prefixForKey(key);
-    await access.isActive(prefix);
+    await access.findByKey(key);
+    await access.findByPrefix(prefix);
     active.clear();
     access.forget(prefix, hash);
-    expect(await access.prefixForKey(key)).toBeNull();
-    expect(await access.isActive(prefix)).toBe(false);
+    expect(await access.findByKey(key)).toBeNull();
+    expect(await access.findByPrefix(prefix)).toBeNull();
   });
 });

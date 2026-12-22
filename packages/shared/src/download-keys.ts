@@ -3,6 +3,7 @@ export const PREFIX_PATTERN = /^[0-9a-f]{12}$/;
 export const SIGNED_URL_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 export const KEYS_PAGE_URL = "https://docxcorp.us/keys";
+export const ACCOUNT_30_DAY_LIMIT = 100_000;
 
 const SIGNATURE_BYTES = 16;
 const encoder = new TextEncoder();

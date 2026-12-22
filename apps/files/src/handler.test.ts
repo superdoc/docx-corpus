@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import {
+  ACCOUNT_30_DAY_LIMIT,
   EXPIRED_LINK_MESSAGE,
   generateKey,
   INVALID_KEY_MESSAGE,
@@ -16,7 +17,7 @@ import {
   type StoredObject,
   type StoredObjectBody,
 } from "./handler";
-import type { AccountStore } from "./accounts";
+import type { AccountStore, ActiveKey } from "./accounts";
 import { handleKeysApi, previewExpiry } from "./keys-api";
 import type { Download, Meter } from "./metering";
 
@@ -119,14 +120,19 @@ function deps(overrides: Partial<HandlerDeps> = {}): HandlerDeps {
   return {
     bucket: fakeBucket().bucket,
     meter: fakeMeter().meter,
-    keys: { prefixForKey: async () => null, isActive: async () => false },
+    keys: { findByKey: async () => null, findByPrefix: async () => null },
     keyUsage: { record: async () => {} },
     keysApi: async () => new Response("keys api", { status: 418 }),
     anonymousLimit: 100,
+    accountLimit: 100_000,
     now: () => new Date("2026-12-11T12:00:00Z"),
     waitUntil: () => {},
     ...overrides,
   };
+}
+
+function activeKey(prefix: string, account: Partial<ActiveKey> = {}): ActiveKey {
+  return { prefix, accountDownloads: 0, downloadLimit: null, ...account };
 }
 
 async function bytesOf(response: Response): Promise<Uint8Array> {
@@ -648,7 +654,7 @@ describe("anonymous daily limit", () => {
       [
         "Downloads without a key are limited to 100 a day per IP address, counting every GET request, and this address has reached the limit. It resets at 00:00 UTC.",
         "",
-        "A free key lifts the limit. Get one at https://docxcorp.us/keys, then send it with each request:",
+        "A free key allows 100,000 files per account over 30 days. Get one at https://docxcorp.us/keys, then send it with each request:",
         "  export DOCXCORPUS_KEY=<your key>",
         `  curl -H "Authorization: Bearer $DOCXCORPUS_KEY" -fO https://docxcorp.us${URL_PATH}`,
         "",
@@ -699,7 +705,10 @@ describe("anonymous daily limit", () => {
     const keyed: Partial<HandlerDeps> = {
       meter,
       anonymousLimit: 0,
-      keys: { prefixForKey: async () => key.prefix, isActive: async () => true },
+      keys: {
+        findByKey: async () => activeKey(key.prefix),
+        findByPrefix: async () => activeKey(key.prefix),
+      },
       signingKey: signing,
     };
     const headers = { "CF-Connecting-IP": IP, Authorization: `Bearer ${key.key}` };
@@ -782,7 +791,7 @@ describe("downloads with a key", () => {
   const NOW_SECONDS = NOW.getTime() / 1000;
   const SIGNING = importSigningKey("signing-secret");
 
-  function keyed(active: Set<string> = new Set([KEY.prefix])) {
+  function keyed(active: Set<string> = new Set([KEY.prefix]), account: Partial<ActiveKey> = {}) {
     const recorded: { prefix: string; day: string }[] = [];
     const looked: string[] = [];
     const { meter, recorded: anonymous } = fakeMeter();
@@ -790,11 +799,11 @@ describe("downloads with a key", () => {
     const overrides: Partial<HandlerDeps> = {
       meter,
       keys: {
-        async prefixForKey(key) {
+        async findByKey(key) {
           looked.push(key);
-          return key === KEY.key && active.has(KEY.prefix) ? KEY.prefix : null;
+          return key === KEY.key && active.has(KEY.prefix) ? activeKey(KEY.prefix, account) : null;
         },
-        isActive: async (prefix) => active.has(prefix),
+        findByPrefix: async (prefix) => (active.has(prefix) ? activeKey(prefix, account) : null),
       },
       keyUsage: {
         async record(prefix, day) {
@@ -887,8 +896,8 @@ describe("downloads with a key", () => {
     const { get, recorded, anonymous } = keyed();
     const response = await get(URL_PATH, bearer(KEY.key), {
       keys: {
-        prefixForKey: () => Promise.reject(new Error("database unavailable")),
-        isActive: () => Promise.reject(new Error("database unavailable")),
+        findByKey: () => Promise.reject(new Error("database unavailable")),
+        findByPrefix: () => Promise.reject(new Error("database unavailable")),
       },
     });
     expect(response.status).toBe(200);
@@ -979,6 +988,83 @@ describe("downloads with a key", () => {
     const expires = previewExpiry(NOW) * 1000;
     expect((await get(path, {}, { now: () => new Date(expires - 1000) })).status).toBe(200);
     expect((await get(path, {}, { now: () => new Date(expires) })).status).toBe(401);
+  });
+
+  describe("account limit", () => {
+    const LIMIT = 100_000;
+    const requests = async (): Promise<[string, string, RequestInit][]> => [
+      ["a key", URL_PATH, bearer(KEY.key)],
+      ["a signed link", await signedPath(), {}],
+    ];
+
+    test("wrangler.toml sets the limit the site states", async () => {
+      const config: unknown = Bun.TOML.parse(
+        await Bun.file(new URL("../wrangler.toml", import.meta.url)).text(),
+      );
+      const vars = isRecord(config) && isRecord(config.vars) ? config.vars : {};
+      expect(vars.ACCOUNT_30_DAY_LIMIT).toBe(String(ACCOUNT_30_DAY_LIMIT));
+    });
+
+    const cases: [string, Partial<ActiveKey>, number][] = [
+      ["one under the default", { accountDownloads: LIMIT - 1 }, 200],
+      ["at the default", { accountDownloads: LIMIT }, 429],
+      ["over the default", { accountDownloads: LIMIT + 1 }, 429],
+      ["over the default, under its own", { accountDownloads: LIMIT, downloadLimit: 500_000 }, 200],
+      ["at its own higher limit", { accountDownloads: 500_000, downloadLimit: 500_000 }, 429],
+      ["at its own lower limit", { accountDownloads: 10, downloadLimit: 10 }, 429],
+      ["suspended", { accountDownloads: 0, downloadLimit: 0 }, 429],
+    ];
+    for (const [name, account, status] of cases) {
+      test(`an account ${name} gets ${status} with a key or a signed link`, async () => {
+        for (const [, path, init] of await requests()) {
+          const { get, recorded, anonymous } = keyed(undefined, account);
+          expect((await get(path, init)).status).toBe(status);
+          expect(recorded).toHaveLength(status === 200 ? 1 : 0);
+          expect(anonymous).toEqual([]);
+        }
+      });
+    }
+
+    test("the 429 says what the limit covers and how to get more, without reading the bucket", async () => {
+      const { bucket, calls } = fakeBucket();
+      const { get } = keyed(undefined, { accountDownloads: LIMIT });
+      const response = await get(URL_PATH, bearer(KEY.key), { bucket });
+      expect(calls).toEqual([]);
+      expect(Object.fromEntries(response.headers)).toEqual({
+        "cache-control": "no-store",
+        "content-type": "text/plain; charset=utf-8",
+        "retry-after": "43200",
+        vary: "Origin",
+        "x-robots-tag": "noindex",
+      });
+      expect(await response.text()).toBe(
+        [
+          "This account is limited to 100,000 files over 30 days, counted across all its keys, and has reached the limit. Downloads stop counting 30 days after they were made, so the limit frees up as older days drop out.",
+          "",
+          "Need more? Email help@docxcorp.us and tell us what you are building.",
+          "",
+          "docx-corpus is built by SuperDoc, the DOCX Editor and Agent SDK: https://superdoc.dev",
+          "",
+        ].join("\n"),
+      );
+    });
+
+    test("states the account's own limit", async () => {
+      const { get } = keyed(undefined, { accountDownloads: 2500, downloadLimit: 2500 });
+      const response = await get(URL_PATH, bearer(KEY.key));
+      expect(await response.text()).toStartWith("This account is limited to 2,500 files");
+    });
+
+    test("refuses a resumed range, never a HEAD", async () => {
+      for (const [, path, init] of await requests()) {
+        const { get, recorded } = keyed(undefined, { accountDownloads: LIMIT });
+        const headers = new Headers(init.headers);
+        headers.set("Range", "bytes=500-");
+        expect((await get(path, { headers })).status).toBe(429);
+        expect((await get(path, { ...init, method: "HEAD" })).status).toBe(200);
+        expect(recorded).toEqual([]);
+      }
+    });
   });
 
   test("without a signing secret, signed parameters are ignored", async () => {

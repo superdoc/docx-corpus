@@ -669,6 +669,8 @@ CREATE TABLE IF NOT EXISTS download_accounts (
     contact_opt_in_at TIMESTAMP WITH TIME ZONE,        -- when they agreed SuperDoc may contact them; NULL if not
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    download_limit INTEGER                             -- downloads allowed over 30 days, set only by the owner; NULL for the files Worker's default, 0 to suspend (migration 037)
+      CONSTRAINT valid_download_limit CHECK (download_limit >= 0),
     CONSTRAINT valid_building CHECK (building IN (
       'editor_or_renderer', 'document_ai_or_agent', 'research_or_ml', 'internal_tooling', 'other'
     )),

@@ -1053,12 +1053,13 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
   test("the API Worker's role can serve /stats, /documents and /manifest", async () => {
     const apiRole = `api_handler_test_${process.pid}`;
     const filesRole = `files_handler_test_${process.pid}`;
+    const teamRole = `team_handler_test_${process.pid}`;
     const login = `${apiRole}_a`;
     const id = "4".repeat(64);
     const url = testDatabaseUrl();
     if (!url) throw new Error("TEST_DATABASE_URL is not set");
     const admin = new SQL({ url, max: 1 });
-    await applyWorkerRoles(admin, { files: filesRole, api: apiRole });
+    await applyWorkerRoles(admin, { files: filesRole, api: apiRole, team: teamRole });
     await admin.unsafe(`CREATE ROLE ${login} LOGIN IN ROLE ${apiRole}`);
     const api = new SQL({ url, max: 1 });
     try {
@@ -1098,7 +1099,7 @@ describe.skipIf(!testDatabaseUrl())("published documents", () => {
       await sql`DELETE FROM removals WHERE source = 'dataverse' AND value = 'doi:10.1/other'`;
       await sql`DELETE FROM captures WHERE document_id = ${id}`;
       await sql`DELETE FROM documents WHERE id = ${id}`;
-      for (const role of [login, apiRole, filesRole]) {
+      for (const role of [login, apiRole, filesRole, teamRole]) {
         await admin.unsafe(`DROP OWNED BY ${role}`);
         await admin.unsafe(`DROP ROLE ${role}`);
       }

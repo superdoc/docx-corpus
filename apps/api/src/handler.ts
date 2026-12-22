@@ -38,6 +38,7 @@ import {
 } from "@docx-corpus/shared/taxonomy";
 import { documentUrl } from "@docx-corpus/shared/storage/keys";
 import { logWorkerError } from "@docx-corpus/shared/worker-log";
+import { handleTeamRequest, isTeamPath, type TeamDeps } from "./team";
 
 export type Row = Record<string, unknown>;
 export type QueryFn = (text: string, params?: unknown[]) => Promise<Row[]>;
@@ -52,6 +53,7 @@ export interface HandlerDeps {
   corsOrigin: string;
   cache?: { store: ResponseCache; waitUntil: (promise: Promise<unknown>) => void };
   signingKey?: Promise<CryptoKey>;
+  team?: TeamDeps;
   now?: () => Date;
 }
 
@@ -415,6 +417,9 @@ export async function handleRequest(request: Request, deps: HandlerDeps): Promis
   const origin = allowedOrigin(request.headers.get("Origin"), deps.corsOrigin);
   const isHead = request.method === "HEAD";
 
+  if (deps.team && isTeamPath(new URL(request.url).pathname)) {
+    return handleTeamRequest(request, deps.team);
+  }
   if (request.method === "OPTIONS") {
     return withHeaders(new Response(null, { status: 204 }), origin, false);
   }

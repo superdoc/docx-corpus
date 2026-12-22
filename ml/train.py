@@ -14,6 +14,9 @@ Usage:
     python train.py --input labeled_docs.jsonl
     python train.py --input labeled_docs.jsonl --epochs 5 --lr 2e-5
 
+    # On a set saved with the API's /team/sets, scored on its own test files
+    python train.py --set categories-v1 --labeler claude-haiku-4-5
+
     # Cloud training on Modal (GPU)
     python train.py --input labeled_docs.jsonl --modal
     python train.py --input labeled_docs.jsonl --modal --gpu a10g
@@ -41,6 +44,7 @@ from transformers import (
 
 from common import fetch_documents_text_parallel, load_taxonomy
 from label_records import is_failure
+from team_sets import load_set
 
 DEFAULT_MODEL = "xlm-roberta-base"
 DEFAULT_EPOCHS = 5
@@ -136,6 +140,26 @@ def compute_class_weights(labels: list[int], num_classes: int) -> torch.Tensor:
     total = len(labels)
     weights = [total / (num_classes * counts.get(i, 1)) for i in range(num_classes)]
     return torch.tensor(weights, dtype=torch.float32)
+
+
+def split_dataset(docs, texts, label_map, label_field, val_split, seed):
+    """Train and validation texts and labels: the split a set was saved with,
+    or a random one stratified by label."""
+    if docs and "split" in docs[0]:
+        train_t, train_l = prepare_dataset(
+            [d for d in docs if d["split"] == "train"], texts, label_map, label_field
+        )
+        val_t, val_l = prepare_dataset(
+            [d for d in docs if d["split"] == "test"], texts, label_map, label_field
+        )
+        return train_t, val_t, train_l, val_l
+    all_texts, labels = prepare_dataset(docs, texts, label_map, label_field)
+    return map(
+        list,
+        train_test_split(
+            all_texts, labels, test_size=val_split, random_state=seed, stratify=labels
+        ),
+    )
 
 
 class WeightedTrainer(Trainer):
@@ -293,37 +317,17 @@ def run_training_pipeline(
     seed,
 ):
     """Train both classifiers locally and write training_config.json."""
-    # Prepare datasets
     print("\nPreparing document_type dataset...")
-    type_texts, type_labels = prepare_dataset(docs, texts, type2id, "document_type")
-    print(f"  {len(type_texts)} examples across {len(set(type_labels))} classes")
+    type_train_t, type_val_t, type_train_l, type_val_l = split_dataset(
+        docs, texts, type2id, "document_type", val_split, seed
+    )
+    print(f"  {len(type_train_t)} train / {len(type_val_t)} val")
 
     print("Preparing topic dataset...")
-    topic_texts, topic_labels = prepare_dataset(docs, texts, topic2id, "document_topic")
-    print(f"  {len(topic_texts)} examples across {len(set(topic_labels))} classes")
-
-    print(f"\nSplitting: {1 - val_split:.0%} train / {val_split:.0%} val")
-
-    type_train_t, type_val_t, type_train_l, type_val_l = map(
-        list,
-        train_test_split(
-            type_texts,
-            type_labels,
-            test_size=val_split,
-            random_state=seed,
-            stratify=type_labels,
-        ),
+    topic_train_t, topic_val_t, topic_train_l, topic_val_l = split_dataset(
+        docs, texts, topic2id, "document_topic", val_split, seed
     )
-    topic_train_t, topic_val_t, topic_train_l, topic_val_l = map(
-        list,
-        train_test_split(
-            topic_texts,
-            topic_labels,
-            test_size=val_split,
-            random_state=seed,
-            stratify=topic_labels,
-        ),
-    )
+    print(f"  {len(topic_train_t)} train / {len(topic_val_t)} val")
 
     os.makedirs(output_dir, exist_ok=True)
 
@@ -412,7 +416,11 @@ def run_local(args):
     print(f"Taxonomy: {taxonomy['name']} v{taxonomy['version']}")
     print(f"  Document types: {len(type2id)}, Topics: {len(topic2id)}")
 
-    docs = load_labeled_data(args.input, min_confidence=args.min_confidence)
+    if args.set:
+        docs = load_set(args.set, args.labeler)
+        docs = [d for d in docs if (d["confidence"] or 0) >= args.min_confidence]
+    else:
+        docs = load_labeled_data(args.input, min_confidence=args.min_confidence)
     print(f"\nLoaded {len(docs)} labeled documents")
 
     all_texts = fetch_label_texts(docs, args.max_chars)
@@ -742,7 +750,10 @@ def run_modal(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Train classifiers on labeled documents")
-    parser.add_argument("--input", type=str, required=True, help="Labeled JSONL from label.py")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=str, help="Labeled JSONL from label.py")
+    source.add_argument("--set", type=str, help="Saved set to load from the API, with its split")
+    parser.add_argument("--labeler", type=str, help="Whose labels to learn from --set")
     parser.add_argument("--output-dir", type=str, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--model", type=str, default=DEFAULT_MODEL)
     parser.add_argument("--epochs", type=int, default=DEFAULT_EPOCHS)
@@ -757,7 +768,11 @@ def main():
     parser.add_argument("--gpu", type=str, default="T4", help="Modal GPU type: T4, a10g, l4, a100")
     args = parser.parse_args()
 
-    if not os.path.exists(args.input):
+    if args.set and not args.labeler:
+        parser.error("--set needs --labeler")
+    if args.set and args.modal:
+        parser.error("--set trains locally only for now")
+    if args.input and not os.path.exists(args.input):
         print(f"ERROR: Input file not found: {args.input}")
         sys.exit(1)
 

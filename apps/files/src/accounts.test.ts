@@ -18,6 +18,7 @@ const FILES_ROLE = `files_test_${process.pid}`;
 const API_ROLE = `api_test_${process.pid}`;
 const FILES_LOGIN = `${FILES_ROLE}_a`;
 const API_LOGIN = `${API_ROLE}_a`;
+const TEAM_ROLE = `${API_ROLE}_team`;
 const ANSWERS: AccountAnswers = {
   name: null,
   company: "Example Co",
@@ -47,7 +48,7 @@ describe.skipIf(!url)("download key tables", () => {
   }
 
   function runGrants(filesRole: string, apiRole: string): Promise<void> {
-    return applyWorkerRoles(admin, { files: filesRole, api: apiRole });
+    return applyWorkerRoles(admin, { files: filesRole, api: apiRole, team: TEAM_ROLE });
   }
 
   beforeAll(async () => {
@@ -76,7 +77,7 @@ describe.skipIf(!url)("download key tables", () => {
   afterAll(async () => {
     await files?.close();
     await api?.close();
-    for (const role of [FILES_LOGIN, API_LOGIN, FILES_ROLE, API_ROLE]) {
+    for (const role of [FILES_LOGIN, API_LOGIN, FILES_ROLE, API_ROLE, TEAM_ROLE]) {
       await admin.unsafe(`DROP OWNED BY ${role}`);
       await admin.unsafe(`DROP ROLE ${role}`);
     }

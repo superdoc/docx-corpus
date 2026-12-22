@@ -4,9 +4,10 @@
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
 --     -v api_role=docx_corpus_api -v files_role=docx_corpus_files \
+--     -v team_role=docx_corpus_team \
 --     -f db/worker-roles.sql
 --
--- Both are NOLOGIN group roles, created here if they don't exist. Nothing logs
+-- All are NOLOGIN group roles, created here if they don't exist. Nothing logs
 -- in as them: each has two LOGIN members, <role>_a and <role>_b, that inherit
 -- its privileges, so keypin can rotate a password by moving the connection
 -- string to the other member. Create the members yourself in SQL, not in the
@@ -15,7 +16,7 @@
 --
 --   CREATE ROLE docx_corpus_api_a WITH LOGIN INHERIT IN ROLE docx_corpus_api PASSWORD '...';
 --
--- and the same for docx_corpus_api_b, docx_corpus_files_a and docx_corpus_files_b.
+-- and the same for docx_corpus_api_b and the _a and _b members of the other two.
 --
 -- api_role is the read-only DATABASE_URL of the docx-corpus-api Worker and of
 -- the site build: it reads documents, the publishing captures (migration 033)
@@ -24,6 +25,9 @@
 -- time to sign manifests, and nothing about accounts. files_role is
 -- the docx-corpus-files Worker's FILES_DATABASE_URL: it records accounts and
 -- keys, revokes keys and writes download counts, and reads nothing else.
+-- team_role is the TEAM_DATABASE_URL behind the docx-corpus-api Worker's /team
+-- (migration 039): it also reads extractions, labels and which keys belong to a
+-- team account, and adds document sets, which it can't change or delete.
 --
 -- It first takes back whatever the roles had on every table, such as SELECT
 -- from ALTER DEFAULT PRIVILEGES, and whatever PUBLIC had on the download key
@@ -40,13 +44,15 @@ BEGIN;
 
 SET LOCAL worker_roles.api_role = :'api_role';
 SET LOCAL worker_roles.files_role = :'files_role';
+SET LOCAL worker_roles.team_role = :'team_role';
 
 DO $$
 DECLARE
   group_role text;
 BEGIN
   FOREACH group_role IN ARRAY ARRAY[current_setting('worker_roles.api_role'),
-                                    current_setting('worker_roles.files_role')] LOOP
+                                    current_setting('worker_roles.files_role'),
+                                    current_setting('worker_roles.team_role')] LOOP
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = group_role) THEN
       EXECUTE format('CREATE ROLE %I NOLOGIN', group_role);
     END IF;
@@ -54,10 +60,10 @@ BEGIN
 END
 $$;
 
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM :"api_role", :"files_role";
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM :"api_role", :"files_role";
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM :"api_role", :"files_role", :"team_role";
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM :"api_role", :"files_role", :"team_role";
 REVOKE ALL ON download_accounts, download_keys, download_key_usage FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO :"api_role", :"files_role";
+GRANT USAGE ON SCHEMA public TO :"api_role", :"files_role", :"team_role";
 
 GRANT SELECT ON documents TO :"api_role";
 GRANT SELECT (prefix, key_hash, revoked_at) ON download_keys TO :"api_role";
@@ -68,6 +74,12 @@ GRANT SELECT, INSERT, UPDATE ON download_accounts TO :"files_role";
 GRANT SELECT, INSERT ON download_keys TO :"files_role";
 GRANT UPDATE (last_used_on, revoked_at) ON download_keys TO :"files_role";
 GRANT SELECT, INSERT, UPDATE ON download_key_usage TO :"files_role";
+
+GRANT SELECT ON documents, extractions, labels TO :"team_role";
+GRANT SELECT (id, source, outcome, document_id, first_attempted_at) ON captures TO :"team_role";
+GRANT SELECT (key_hash, prefix, clerk_user_id, revoked_at) ON download_keys TO :"team_role";
+GRANT SELECT (clerk_user_id, team) ON download_accounts TO :"team_role";
+GRANT SELECT, INSERT ON document_sets, document_set_members TO :"team_role";
 
 DO $$
 DECLARE
@@ -82,7 +94,8 @@ DECLARE
                          THEN 'SET' ELSE 'MEMBER' END;
 BEGIN
   FOREACH group_role IN ARRAY ARRAY[current_setting('worker_roles.api_role'),
-                                    current_setting('worker_roles.files_role')] LOOP
+                                    current_setting('worker_roles.files_role'),
+                                    current_setting('worker_roles.team_role')] LOOP
     SELECT oid INTO group_oid FROM pg_roles WHERE rolname = group_role;
     IF (SELECT rolcanlogin FROM pg_roles WHERE oid = group_oid) THEN
       RAISE EXCEPTION 'role % can log in: make it NOLOGIN and connect as its members', group_role;

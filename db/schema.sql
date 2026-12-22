@@ -648,6 +648,28 @@ CREATE OR REPLACE TRIGGER labels_append_only
 BEFORE UPDATE OR DELETE ON labels
 FOR EACH ROW EXECUTE FUNCTION reject_label_change();
 
+-- Fixed, named lists of documents, each picked for one job (migration 039). The
+-- API's /team/sets writes them, and nothing changes a saved one. A takedown keeps
+-- the member row; readers join documents, so the file is no longer handed out.
+CREATE TABLE IF NOT EXISTS document_sets (
+    name TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    search TEXT,                                       -- the /team/documents query that picked it; NULL for a list of ids
+    size INTEGER NOT NULL,                             -- how many documents it was saved with
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT valid_set_name CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,79}$'),
+    CONSTRAINT short_set_purpose CHECK (purpose ~ '\S' AND char_length(purpose) <= 500),
+    CONSTRAINT set_has_documents CHECK (size > 0)
+);
+
+CREATE TABLE IF NOT EXISTS document_set_members (
+    set_name TEXT NOT NULL REFERENCES document_sets(name) ON DELETE CASCADE,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    split TEXT,                                        -- train | test; NULL for a set that is not for training
+    PRIMARY KEY (set_name, document_id),
+    CONSTRAINT valid_split CHECK (split IN ('train', 'test'))
+);
+
 -- One row per file in db/migrations/ that `corpus db migrate` ran or recorded
 -- with --baseline, with the SHA-256 of the file it ran.
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -673,6 +695,7 @@ CREATE TABLE IF NOT EXISTS download_accounts (
       CONSTRAINT valid_download_limit CHECK (download_limit >= 0),
     terms_version TEXT,                                -- the download terms they accepted; NULL if none
     terms_accepted_at TIMESTAMP WITH TIME ZONE,        -- when they first accepted that version
+    team BOOLEAN NOT NULL DEFAULT false,               -- set only by the owner: its keys may use the API's /team (migration 039)
     CONSTRAINT valid_building CHECK (building IN (
       'editor_or_renderer', 'document_ai_or_agent', 'research_or_ml', 'internal_tooling', 'other'
     )),

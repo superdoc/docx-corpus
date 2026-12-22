@@ -104,7 +104,7 @@ export function cuttableProxy(databaseUrl: string): CuttableProxy {
 
 export async function applyWorkerRoles(
   admin: SQL,
-  roles: { files: string; api: string },
+  roles: { files: string; api: string; team: string },
 ): Promise<void> {
   const grants = await Bun.file(new URL("../../../db/worker-roles.sql", import.meta.url)).text();
   try {
@@ -113,7 +113,9 @@ export async function applyWorkerRoles(
         .replaceAll(':"files_role"', roles.files)
         .replaceAll(":'files_role'", `'${roles.files}'`)
         .replaceAll(':"api_role"', roles.api)
-        .replaceAll(":'api_role'", `'${roles.api}'`),
+        .replaceAll(":'api_role'", `'${roles.api}'`)
+        .replaceAll(':"team_role"', roles.team)
+        .replaceAll(":'team_role'", `'${roles.team}'`),
     );
   } catch (error) {
     await admin.unsafe("ROLLBACK");

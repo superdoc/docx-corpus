@@ -197,6 +197,10 @@ const LANG_NAMES: Record<string, string> = {
 };
 
 const CACHE_CONTROL = "public, max-age=3600";
+const SAVED_COUNTS_URL = "https://api.docxcorp.us/saved-counts";
+const COUNTS_FRESH_MS = 60 * 60 * 1000;
+const COUNTS_KEPT_SECONDS = 24 * 60 * 60;
+const COUNTS_REFRESH_RETRY_MS = 60 * 1000;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
 const LANG_PATTERN = new RegExp(`^(?:[a-z]{2}|${UNKNOWN_LANGUAGE})$`);
 const SOURCE_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
@@ -350,21 +354,57 @@ function percentage(count: number, total: number): number {
   return total > 0 ? Math.round((1000 * count) / total) / 10 : 0;
 }
 
-async function cached(
-  request: Request,
+interface SavedCounts {
+  freshUntil: number;
+  rows: Row[][];
+}
+
+function isSavedCounts(value: unknown): value is SavedCounts {
+  return (
+    isRecord(value) &&
+    typeof value.freshUntil === "number" &&
+    Array.isArray(value.rows) &&
+    value.rows.every((rows) => Array.isArray(rows) && rows.every(isRecord))
+  );
+}
+
+async function savedCounts(
   deps: HandlerDeps,
-  build: () => Promise<Response>,
-): Promise<Response> {
-  if (!deps.cache) return build();
-  const url = new URL(request.url);
-  const key = new Request(`${url.origin}${url.pathname}`);
-  const hit = await deps.cache.store.match(key);
-  if (hit) return hit;
-  const response = await build();
-  if (response.status === 200) {
-    deps.cache.waitUntil(deps.cache.store.put(key, response.clone()));
+  name: string,
+  count: () => Promise<Row[][]>,
+): Promise<Row[][]> {
+  const { cache } = deps;
+  if (!cache) return count();
+  const key = new Request(`${SAVED_COUNTS_URL}/${name}`);
+  const now = () => (deps.now?.() ?? new Date()).getTime();
+  const save = (rows: Row[][], freshForMs: number) =>
+    cache.store.put(
+      key,
+      new Response(JSON.stringify({ freshUntil: now() + freshForMs, rows }), {
+        headers: { "Cache-Control": `public, max-age=${COUNTS_KEPT_SECONDS}` },
+      }),
+    );
+  const inBackground = (work: Promise<unknown>) =>
+    cache.waitUntil(
+      work.catch((err: unknown) =>
+        logWorkerError(`saving ${name} counts:`, err instanceof Error ? err.message : err),
+      ),
+    );
+
+  const saved: unknown = await (await cache.store.match(key))?.json();
+  if (isSavedCounts(saved)) {
+    if (saved.freshUntil <= now()) {
+      inBackground(
+        save(saved.rows, COUNTS_REFRESH_RETRY_MS)
+          .then(count)
+          .then((rows) => save(rows, COUNTS_FRESH_MS)),
+      );
+    }
+    return saved.rows;
   }
-  return response;
+  const counting = count();
+  inBackground(counting.then((rows) => save(rows, COUNTS_FRESH_MS)));
+  return counting;
 }
 
 export async function handleRequest(request: Request, deps: HandlerDeps): Promise<Response> {
@@ -401,12 +441,12 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
   switch (url.pathname) {
     case "/stats":
       if (isHead) return json(null, 200, true);
-      return cached(request, deps, () => handleStats(deps.query));
+      return handleStats(deps);
     case "/documents": {
       const filters = parseFilters(url.searchParams);
       const pagination = parsePagination(url.searchParams);
       if (isHead) return json(null, 200);
-      return handleDocuments(deps.query, filters, pagination);
+      return handleDocuments(deps, filters, pagination);
     }
     case "/manifest": {
       const filters = parseFilters(url.searchParams);
@@ -422,32 +462,12 @@ async function route(request: Request, deps: HandlerDeps, isHead: boolean): Prom
   }
 }
 
-async function handleStats(query: QueryFn): Promise<Response> {
-  const [heroRows, typeRows, topicRows, langRows] = await Promise.all([
-    query(`
-      SELECT
-        COUNT(*)::int AS total,
-        COUNT(DISTINCT language) FILTER (WHERE ${KNOWN_LANGUAGE_SQL})::int AS languages,
-        ROUND(AVG(classification_confidence)::numeric, 2)::float AS avg_confidence
-      FROM documents
-      WHERE ${UPLOADED}
-    `),
-    query(`
-      SELECT document_type AS id, COUNT(*)::int AS count
-      FROM documents WHERE ${CATALOG}
-      GROUP BY document_type ORDER BY count DESC, id
-    `),
-    query(`
-      SELECT document_topic AS id, COUNT(*)::int AS count
-      FROM documents WHERE ${CATALOG} AND document_topic IS NOT NULL
-      GROUP BY document_topic ORDER BY count DESC, id
-    `),
-    query(`
-      SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
-      FROM documents WHERE ${UPLOADED}
-      GROUP BY 1 ORDER BY count DESC, code LIMIT 20
-    `),
-  ]);
+async function handleStats(deps: HandlerDeps): Promise<Response> {
+  const [heroRows = [], typeRows = [], topicRows = [], langRows = []] = await savedCounts(
+    deps,
+    "stats",
+    () => countStats(deps.query),
+  );
 
   const [heroRow] = heroRows;
   const hero: HeroRow =
@@ -493,6 +513,34 @@ async function handleStats(query: QueryFn): Promise<Response> {
   );
 }
 
+async function countStats(query: QueryFn): Promise<Row[][]> {
+  return Promise.all([
+    query(`
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(DISTINCT language) FILTER (WHERE ${KNOWN_LANGUAGE_SQL})::int AS languages,
+        ROUND(AVG(classification_confidence)::numeric, 2)::float AS avg_confidence
+      FROM documents
+      WHERE ${UPLOADED}
+    `),
+    query(`
+      SELECT document_type AS id, COUNT(*)::int AS count
+      FROM documents WHERE ${CATALOG}
+      GROUP BY document_type ORDER BY count DESC, id
+    `),
+    query(`
+      SELECT document_topic AS id, COUNT(*)::int AS count
+      FROM documents WHERE ${CATALOG} AND document_topic IS NOT NULL
+      GROUP BY document_topic ORDER BY count DESC, id
+    `),
+    query(`
+      SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
+      FROM documents WHERE ${UPLOADED}
+      GROUP BY 1 ORDER BY count DESC, code LIMIT 20
+    `),
+  ]);
+}
+
 function buildFilters(
   filters: Filters,
   exclude?: "type" | "topic" | "lang" | "source",
@@ -517,20 +565,18 @@ function buildFilters(
 }
 
 async function handleDocuments(
-  query: QueryFn,
+  deps: HandlerDeps,
   filters: Filters,
   { page, limit }: Pagination,
 ): Promise<Response> {
   const offset = (page - 1) * limit;
   const { where, params, paramIndex } = buildFilters(filters);
-  const typeFacet = buildFilters(filters, "type");
-  const topicFacet = buildFilters(filters, "topic");
-  const langFacet = buildFilters(filters, "lang");
-  const sourceFacet = buildFilters(filters, "source");
 
-  const [countResult, rows, typeCounts, topicCounts, langCounts, sourceCounts] = await Promise.all([
-    query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
-    query(
+  const [counts, rows] = await Promise.all([
+    savedCounts(deps, `documents?${filterParams(filters)}`, () =>
+      countDocuments(deps.query, filters),
+    ),
+    deps.query(
       `SELECT d.id, d.sha256, d.filename, d.document_type, d.document_topic, d.language,
               d.word_count, d.classification_confidence, ${discoverySourceSql("d")} AS source,
               p.source AS publication_source, p.collection AS publication_collection,
@@ -550,36 +596,9 @@ async function handleDocuments(
        ORDER BY d.classification_confidence DESC NULLS LAST, d.id`,
       [...params, limit, offset],
     ),
-    query(
-      `SELECT document_type AS id, COUNT(*)::int AS count
-       FROM documents WHERE ${typeFacet.where}
-       GROUP BY document_type ORDER BY count DESC, id`,
-      typeFacet.params,
-    ),
-    query(
-      `SELECT document_topic AS id, COUNT(*)::int AS count
-       FROM documents WHERE ${topicFacet.where} AND document_topic IS NOT NULL
-       GROUP BY document_topic ORDER BY count DESC, id`,
-      topicFacet.params,
-    ),
-    query(
-      `SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
-       FROM documents WHERE ${langFacet.where}
-       GROUP BY 1 ORDER BY count DESC, code LIMIT 20`,
-      langFacet.params,
-    ),
-    query(
-      `SELECT source AS id, SUM(documents)::int AS count
-       FROM (
-         SELECT ${publishingSourcesSql("documents")} AS sources, COUNT(*) AS documents
-         FROM documents WHERE ${sourceFacet.where}
-         GROUP BY 1
-       ) AS publishing
-       CROSS JOIN LATERAL unnest(publishing.sources) AS source
-       GROUP BY 1 ORDER BY count DESC, id`,
-      sourceFacet.params,
-    ),
   ]);
+  const [countResult = [], typeCounts = [], topicCounts = [], langCounts = [], sourceCounts = []] =
+    counts;
 
   const [countRow] = countResult;
   const total = countRow === undefined ? 0 : checkRow(countRow, isTotalRow, "count").total;
@@ -630,6 +649,57 @@ async function handleDocuments(
     { source: SOURCE, documents, total, page, pages: Math.ceil(total / limit), facets },
     200,
   );
+}
+
+function filterParams(filters: Filters): string {
+  const params = new URLSearchParams();
+  if (filters.type) params.set("type", filters.type);
+  if (filters.topic) params.set("topic", filters.topic);
+  if (filters.lang) params.set("lang", filters.lang);
+  if (filters.source) params.set("source", filters.source);
+  if (filters.minConfidence) params.set("min_confidence", String(filters.minConfidence));
+  return params.toString();
+}
+
+async function countDocuments(query: QueryFn, filters: Filters): Promise<Row[][]> {
+  const { where, params } = buildFilters(filters);
+  const typeFacet = buildFilters(filters, "type");
+  const topicFacet = buildFilters(filters, "topic");
+  const langFacet = buildFilters(filters, "lang");
+  const sourceFacet = buildFilters(filters, "source");
+
+  return Promise.all([
+    query(`SELECT COUNT(*)::int AS total FROM documents WHERE ${where}`, params),
+    query(
+      `SELECT document_type AS id, COUNT(*)::int AS count
+       FROM documents WHERE ${typeFacet.where}
+       GROUP BY document_type ORDER BY count DESC, id`,
+      typeFacet.params,
+    ),
+    query(
+      `SELECT document_topic AS id, COUNT(*)::int AS count
+       FROM documents WHERE ${topicFacet.where} AND document_topic IS NOT NULL
+       GROUP BY document_topic ORDER BY count DESC, id`,
+      topicFacet.params,
+    ),
+    query(
+      `SELECT ${LANGUAGE_CODE_SQL} AS code, COUNT(*)::int AS count
+       FROM documents WHERE ${langFacet.where}
+       GROUP BY 1 ORDER BY count DESC, code LIMIT 20`,
+      langFacet.params,
+    ),
+    query(
+      `SELECT source AS id, SUM(documents)::int AS count
+       FROM (
+         SELECT ${publishingSourcesSql("documents")} AS sources, COUNT(*) AS documents
+         FROM documents WHERE ${sourceFacet.where}
+         GROUP BY 1
+       ) AS publishing
+       CROSS JOIN LATERAL unnest(publishing.sources) AS source
+       GROUP BY 1 ORDER BY count DESC, id`,
+      sourceFacet.params,
+    ),
+  ]);
 }
 
 function manifestFilename(filters: Filters): string {

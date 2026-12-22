@@ -529,7 +529,7 @@ async function start(): Promise<void> {
         building: data.get("building"),
         building_note: data.get("building_note"),
         contact_opt_in: data.get("contact_opt_in") === "on",
-        accept_terms: data.get("accept_terms") === "on",
+        accept_terms: data.get("accept_terms"),
       });
       track("account_answers_saved", { first_time: firstTime });
       if (createsKey) await createKey();

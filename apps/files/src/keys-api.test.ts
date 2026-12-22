@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { describe, expect, test } from "bun:test";
 import {
@@ -97,7 +98,7 @@ const ANSWERS = {
   building: "document_ai_or_agent",
   building_note: "Contract review agent",
   contact_opt_in: false,
-  accept_terms: true,
+  accept_terms: TERMS_VERSION,
 };
 
 describe("keys API", () => {
@@ -153,15 +154,29 @@ describe("keys API", () => {
     expect(accounts.get(USER)?.contactOptIn).toBe(true);
   });
 
-  test("the terms are accepted only when sent as true", async () => {
+  test("the terms are accepted only when their current version is sent", async () => {
     const { call, accounts } = setup();
-    for (const body of [{ building: "other" }, { building: "other", accept_terms: false }]) {
+    for (const body of [{ building: "other" }, { building: "other", accept_terms: null }]) {
       const response = await call("PUT", "/keys/api/account", body);
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ account: { terms_accepted: false } });
     }
-    await call("PUT", "/keys/api/account", { building: "other", accept_terms: true });
+    await call("PUT", "/keys/api/account", { building: "other", accept_terms: TERMS_VERSION });
     expect(accounts.get(USER)?.termsAccepted).toBe(true);
+  });
+
+  test("agreeing to another version of the terms saves nothing and asks for a reload", async () => {
+    const { call, accounts } = setup();
+    const response = await call("PUT", "/keys/api/account", {
+      ...ANSWERS,
+      accept_terms: "2000-01-01",
+    });
+    expect(response.status).toBe(409);
+    expect(await jsonBody(response)).toEqual({
+      error:
+        "The download terms have changed. Reload https://docxcorp.us/keys, then agree to the new version.",
+    });
+    expect(accounts.size).toBe(0);
   });
 
   test("the terms version and acceptance time can't be set from the form", async () => {
@@ -201,7 +216,7 @@ describe("keys API", () => {
     ["a long note", { building: "other", building_note: "x".repeat(501) }, 400],
     ["a non-string company", { building: "other", company: 5 }, 400],
     ["a string opt-in", { building: "other", contact_opt_in: "yes" }, 400],
-    ["a string for the terms", { building: "other", accept_terms: "yes" }, 400],
+    ["true for the terms", { building: "other", accept_terms: true }, 400],
     ["an array", [], 400],
     ["broken JSON", "{", 400],
     ["a huge body", { building: "other", padding: "x".repeat(5000) }, 413],
@@ -264,7 +279,7 @@ describe("keys API", () => {
 
   test("a key needs the current terms, and the refusal says where to accept them", async () => {
     const { call, keys } = setup();
-    await call("PUT", "/keys/api/account", { ...ANSWERS, accept_terms: false });
+    await call("PUT", "/keys/api/account", { ...ANSWERS, accept_terms: null });
     const refused = await call("POST", "/keys/api/keys");
     expect(refused.status).toBe(409);
     expect(await jsonBody(refused)).toEqual({

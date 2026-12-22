@@ -1,12 +1,13 @@
-import type {
-  AccountDetails,
-  AccountResponse,
-  CreatedKeyResponse,
-  ErrorResponse,
-  KeyDetails,
-  PreviewUrlResponse,
-  RevokedKeyResponse,
-  SavedAccountResponse,
+import {
+  type AccountDetails,
+  type AccountResponse,
+  type CreatedKeyResponse,
+  type ErrorResponse,
+  type KeyDetails,
+  type PreviewUrlResponse,
+  type RevokedKeyResponse,
+  type SavedAccountResponse,
+  TERMS_VERSION,
 } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import {
@@ -136,6 +137,20 @@ async function readText(request: Request): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
+function acceptsTerms(version: unknown): boolean {
+  if (version === undefined || version === null) return false;
+  if (typeof version !== "string") {
+    throw new BadRequest('"accept_terms" must be the version of the terms you accept');
+  }
+  if (version !== TERMS_VERSION) {
+    throw new BadRequest(
+      "The download terms have changed. Reload https://docxcorp.us/keys, then agree to the new version.",
+      409,
+    );
+  }
+  return true;
+}
+
 async function readAnswers(request: Request): Promise<AccountAnswers> {
   if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
     throw new BadRequest("Send the answers as application/json", 415);
@@ -158,16 +173,13 @@ async function readAnswers(request: Request): Promise<AccountAnswers> {
   if (fields.contact_opt_in !== undefined && typeof fields.contact_opt_in !== "boolean") {
     throw new BadRequest('"contact_opt_in" must be true or false');
   }
-  if (fields.accept_terms !== undefined && typeof fields.accept_terms !== "boolean") {
-    throw new BadRequest('"accept_terms" must be true or false');
-  }
   return {
     name: optionalText(fields, "name"),
     company: optionalText(fields, "company"),
     building,
     buildingNote: optionalText(fields, "building_note"),
     contactOptIn: fields.contact_opt_in === true,
-    termsAccepted: fields.accept_terms === true,
+    termsAccepted: acceptsTerms(fields.accept_terms),
   };
 }
 

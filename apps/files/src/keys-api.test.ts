@@ -30,12 +30,15 @@ function fakeStore() {
       return keys.findLast((key) => key.userId === userId && !key.revokedAt)?.prefix ?? null;
     },
     async saveAccount(userId, email, answers: AccountAnswers) {
-      const account = { ...answers, email, createdAt: "2026-12-11T12:00:00Z" };
+      const termsAccepted = answers.termsAccepted || accounts.get(userId)?.termsAccepted === true;
+      const account = { ...answers, termsAccepted, email, createdAt: "2026-12-11T12:00:00Z" };
       accounts.set(userId, account);
       return account;
     },
     async createKey(userId, prefix, hash) {
-      if (!accounts.has(userId)) return { ok: false, reason: "no_account" };
+      const account = accounts.get(userId);
+      if (!account) return { ok: false, reason: "no_account" };
+      if (!account.termsAccepted) return { ok: false, reason: "terms_not_accepted" };
       const active = keys.filter((key) => key.userId === userId && !key.revokedAt);
       if (active.length >= 5) return { ok: false, reason: "too_many_keys" };
       const key = { prefix, createdAt: "2026-12-11T12:00:00Z", lastUsedOn: null, revokedAt: null };
@@ -94,6 +97,7 @@ const ANSWERS = {
   building: "document_ai_or_agent",
   building_note: "Contract review agent",
   contact_opt_in: false,
+  accept_terms: true,
 };
 
 describe("keys API", () => {
@@ -129,6 +133,7 @@ describe("keys API", () => {
         building: "document_ai_or_agent",
         building_note: "Contract review agent",
         contact_opt_in: false,
+        terms_accepted: true,
         created_at: "2026-12-11T12:00:00Z",
       },
     });
@@ -148,12 +153,55 @@ describe("keys API", () => {
     expect(accounts.get(USER)?.contactOptIn).toBe(true);
   });
 
+  test("the terms are accepted only when sent as true", async () => {
+    const { call, accounts } = setup();
+    for (const body of [{ building: "other" }, { building: "other", accept_terms: false }]) {
+      const response = await call("PUT", "/keys/api/account", body);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ account: { terms_accepted: false } });
+    }
+    await call("PUT", "/keys/api/account", { building: "other", accept_terms: true });
+    expect(accounts.get(USER)?.termsAccepted).toBe(true);
+  });
+
+  test("the terms version and acceptance time can't be set from the form", async () => {
+    const saved: unknown[] = [];
+    const { store } = fakeStore();
+    const { call } = setup({
+      accounts: {
+        ...store,
+        saveAccount: (userId, email, answers) => {
+          saved.push(answers);
+          return store.saveAccount(userId, email, answers);
+        },
+      },
+    });
+    const response = await call("PUT", "/keys/api/account", {
+      building: "other",
+      terms_accepted: true,
+      terms_version: "2099-01-01",
+      terms_accepted_at: "2099-01-01T00:00:00Z",
+    });
+    expect(await response.json()).toMatchObject({ account: { terms_accepted: false } });
+    expect(saved).toEqual([
+      {
+        name: null,
+        company: null,
+        building: "other",
+        buildingNote: null,
+        contactOptIn: false,
+        termsAccepted: false,
+      },
+    ]);
+  });
+
   const invalid: [string, unknown, number][] = [
     ["an unknown building", { building: "crypto" }, 400],
     ["no building", { company: "x" }, 400],
     ["a long note", { building: "other", building_note: "x".repeat(501) }, 400],
     ["a non-string company", { building: "other", company: 5 }, 400],
     ["a string opt-in", { building: "other", contact_opt_in: "yes" }, 400],
+    ["a string for the terms", { building: "other", accept_terms: "yes" }, 400],
     ["an array", [], 400],
     ["broken JSON", "{", 400],
     ["a huge body", { building: "other", padding: "x".repeat(5000) }, 413],
@@ -214,6 +262,20 @@ describe("keys API", () => {
     expect(response.status).toBe(409);
   });
 
+  test("a key needs the current terms, and the refusal says where to accept them", async () => {
+    const { call, keys } = setup();
+    await call("PUT", "/keys/api/account", { ...ANSWERS, accept_terms: false });
+    const refused = await call("POST", "/keys/api/keys");
+    expect(refused.status).toBe(409);
+    expect(await jsonBody(refused)).toEqual({
+      error:
+        "Agree to the download terms first. Reload https://docxcorp.us/keys, then create the key again.",
+    });
+    expect(keys).toEqual([]);
+    await call("PUT", "/keys/api/account", ANSWERS);
+    expect((await call("POST", "/keys/api/keys")).status).toBe(201);
+  });
+
   test("creates a key, returns it once and stores only its hash", async () => {
     const { call, keys } = setup();
     await call("PUT", "/keys/api/account", ANSWERS);
@@ -256,6 +318,22 @@ describe("keys API", () => {
       account: { email: "person@example.com" },
       keys: [{ revoked_at: null }, { revoked_at: "2026-12-11T13:00:00Z" }],
     });
+  });
+
+  test("the site still reads an account from a Worker deployed before the terms", () => {
+    const account = {
+      email: "person@example.com",
+      name: null,
+      company: null,
+      building: "other",
+      building_note: null,
+      contact_opt_in: false,
+    };
+    const response = { account, keys: [], max_active_keys: 5 };
+    expect(isAccountResponse(response)).toBe(true);
+    expect(isAccountResponse({ ...response, account: { ...account, terms_accepted: "yes" } })).toBe(
+      false,
+    );
   });
 
   test("caps active keys", async () => {

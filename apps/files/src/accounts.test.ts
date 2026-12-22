@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from "@docx-corpus/shared/api-contract";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SQL } from "bun";
@@ -23,6 +24,7 @@ const ANSWERS: AccountAnswers = {
   building: "research_or_ml",
   buildingNote: null,
   contactOptIn: false,
+  termsAccepted: true,
 };
 const hash = (n: number) => n.toString(16).padStart(64, "0");
 
@@ -89,6 +91,13 @@ describe.skipIf(!url)("download key tables", () => {
     return row.at;
   }
 
+  async function acceptedTerms(): Promise<unknown> {
+    const rows: unknown = await admin`
+      SELECT terms_version AS version, terms_accepted_at::text AS at FROM download_accounts`;
+    if (!Array.isArray(rows)) throw new Error("Expected the account rows");
+    return rows[0];
+  }
+
   beforeEach(async () => {
     await admin.unsafe("DELETE FROM download_key_usage");
     await admin.unsafe("DELETE FROM download_keys");
@@ -119,6 +128,79 @@ describe.skipIf(!url)("download key tables", () => {
       buildingNote: "note",
       contactOptIn: false,
     });
+  });
+
+  test("an account that hasn't accepted the terms gets no new key and keeps its old ones", async () => {
+    const store = createAccountStore(query, transaction);
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    await store.createKey("user_1", "000000000001", hash(1));
+    await admin`UPDATE download_accounts SET terms_version = NULL, terms_accepted_at = NULL`;
+
+    expect(await store.account("user_1")).toMatchObject({ termsAccepted: false });
+    const declined = await store.saveAccount("user_1", "a@example.com", {
+      ...ANSWERS,
+      termsAccepted: false,
+    });
+    expect(declined.termsAccepted).toBe(false);
+    expect(await acceptedTerms()).toEqual({ version: null, at: null });
+    expect(await store.createKey("user_1", "000000000002", hash(2))).toEqual({
+      ok: false,
+      reason: "terms_not_accepted",
+    });
+    expect(await createKeyDirectory(query).isActive("000000000001")).toBe(true);
+    expect(await store.activeKey("user_1")).toBe("000000000001");
+
+    const accepted = await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    expect(accepted.termsAccepted).toBe(true);
+    expect(await acceptedTerms()).toMatchObject({ version: TERMS_VERSION });
+    expect((await store.createKey("user_1", "000000000002", hash(2))).ok).toBe(true);
+  });
+
+  test("the first acceptance of a version keeps its time when answers are saved again", async () => {
+    const store = createAccountStore(query, transaction);
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    await admin`UPDATE download_accounts SET terms_accepted_at = '2026-01-02T03:04:05Z'`;
+    const first = await acceptedTerms();
+    for (const termsAccepted of [true, false]) {
+      const saved = await store.saveAccount("user_1", "a@example.com", {
+        ...ANSWERS,
+        termsAccepted,
+      });
+      expect(saved.termsAccepted).toBe(true);
+      expect(await acceptedTerms()).toEqual(first);
+    }
+  });
+
+  test("an older version blocks new keys until the current one is accepted", async () => {
+    const store = createAccountStore(query, transaction);
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    await admin`
+      UPDATE download_accounts
+      SET terms_version = '2000-01-01', terms_accepted_at = '2000-01-01T00:00:00Z'`;
+    const older = await acceptedTerms();
+    expect(await store.account("user_1")).toMatchObject({ termsAccepted: false });
+    expect(await store.createKey("user_1", "000000000001", hash(1))).toEqual({
+      ok: false,
+      reason: "terms_not_accepted",
+    });
+    await store.saveAccount("user_1", "a@example.com", { ...ANSWERS, termsAccepted: false });
+    expect(await acceptedTerms()).toEqual(older);
+
+    await store.saveAccount("user_1", "a@example.com", ANSWERS);
+    const [row]: { version: string; recent: boolean }[] = await admin`
+      SELECT terms_version AS version, terms_accepted_at > NOW() - interval '1 hour' AS recent
+      FROM download_accounts`;
+    expect(row).toEqual({ version: TERMS_VERSION, recent: true });
+    expect((await store.createKey("user_1", "000000000001", hash(1))).ok).toBe(true);
+  });
+
+  test("the database rejects a terms version without its time, and a time without its version", async () => {
+    await createAccountStore(query, transaction).saveAccount("user_1", "a@example.com", ANSWERS);
+    for (const column of ["terms_version", "terms_accepted_at"]) {
+      await expect(query(`UPDATE download_accounts SET ${column} = NULL`)).rejects.toThrow(
+        "terms_acceptance_recorded",
+      );
+    }
   });
 
   test("the database rejects an unknown building", async () => {

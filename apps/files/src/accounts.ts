@@ -1,3 +1,5 @@
+import { TERMS_VERSION } from "@docx-corpus/shared/api-contract";
+
 export type QueryFn = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
 export type TransactionFn = (
   statements: { text: string; params: unknown[] }[],
@@ -21,6 +23,7 @@ export interface AccountAnswers {
   building: Building;
   buildingNote: string | null;
   contactOptIn: boolean;
+  termsAccepted: boolean;
 }
 
 export interface Account extends AccountAnswers {
@@ -37,7 +40,7 @@ export interface KeySummary {
 
 export type CreateKeyResult =
   | { ok: true; key: KeySummary }
-  | { ok: false; reason: "no_account" | "too_many_keys" };
+  | { ok: false; reason: "no_account" | "terms_not_accepted" | "too_many_keys" };
 
 export interface AccountStore {
   account(userId: string): Promise<Account | null>;
@@ -69,7 +72,8 @@ const ISO = (column: string) =>
   `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
 const ACCOUNT_COLUMNS = `email, name, company, building, building_note,
-  contact_opt_in_at IS NOT NULL AS contact_opt_in, ${ISO("created_at")} AS created_at`;
+  contact_opt_in_at IS NOT NULL AS contact_opt_in,
+  terms_version IS NOT DISTINCT FROM '${TERMS_VERSION}' AS terms_accepted, ${ISO("created_at")} AS created_at`;
 
 const KEY_COLUMNS = `prefix, ${ISO("created_at")} AS created_at,
   last_used_on::text AS last_used_on, ${ISO("revoked_at")} AS revoked_at`;
@@ -98,6 +102,7 @@ function toAccount(row: Record<string, unknown>): Account {
     building: BUILDING_CHOICES.find((choice) => choice === row.building) ?? "other",
     buildingNote: nullableText(row, "building_note"),
     contactOptIn: row.contact_opt_in === true,
+    termsAccepted: row.terms_accepted === true,
     createdAt: text(row, "created_at"),
   };
 }
@@ -142,13 +147,19 @@ export function createAccountStore(query: QueryFn, transaction: TransactionFn): 
     async saveAccount(userId, email, answers) {
       const [row] = await query(
         `INSERT INTO download_accounts AS a
-           (clerk_user_id, email, name, company, building, building_note, contact_opt_in_at)
-         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7::boolean THEN NOW() END)
+           (clerk_user_id, email, name, company, building, building_note, contact_opt_in_at,
+            terms_version, terms_accepted_at)
+         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7::boolean THEN NOW() END,
+                 CASE WHEN $8::boolean THEN $9::text END, CASE WHEN $8::boolean THEN NOW() END)
          ON CONFLICT (clerk_user_id) DO UPDATE SET
            email = EXCLUDED.email, name = EXCLUDED.name, company = EXCLUDED.company,
            building = EXCLUDED.building, building_note = EXCLUDED.building_note,
            contact_opt_in_at = CASE WHEN $7::boolean
              THEN COALESCE(a.contact_opt_in_at, NOW()) END,
+           terms_version = COALESCE(EXCLUDED.terms_version, a.terms_version),
+           terms_accepted_at = CASE WHEN a.terms_version = EXCLUDED.terms_version
+             THEN a.terms_accepted_at
+             ELSE COALESCE(EXCLUDED.terms_accepted_at, a.terms_accepted_at) END,
            updated_at = NOW()
          RETURNING ${ACCOUNT_COLUMNS}`,
         [
@@ -159,6 +170,8 @@ export function createAccountStore(query: QueryFn, transaction: TransactionFn): 
           answers.building,
           answers.buildingNote,
           answers.contactOptIn,
+          answers.termsAccepted,
+          TERMS_VERSION,
         ],
       );
       if (!row) throw new Error("Saving the account returned no row");
@@ -166,24 +179,29 @@ export function createAccountStore(query: QueryFn, transaction: TransactionFn): 
     },
 
     async createKey(userId, prefix, keyHash) {
-      const [account = [], inserted = []] = await transaction([
+      const [accounts = [], inserted = []] = await transaction([
         {
-          text: "SELECT 1 FROM download_accounts WHERE clerk_user_id = $1 FOR NO KEY UPDATE",
+          text: `SELECT ${ACCOUNT_COLUMNS} FROM download_accounts
+                 WHERE clerk_user_id = $1 FOR NO KEY UPDATE`,
           params: [userId],
         },
         {
           text: `INSERT INTO download_keys (prefix, key_hash, clerk_user_id)
                  SELECT $1, $2, $3
-                 WHERE EXISTS (SELECT 1 FROM download_accounts WHERE clerk_user_id = $3)
+                 WHERE EXISTS (SELECT 1 FROM download_accounts
+                               WHERE clerk_user_id = $3 AND terms_version = $5)
                    AND (SELECT COUNT(*) FROM download_keys
                         WHERE clerk_user_id = $3 AND revoked_at IS NULL) < $4
                  RETURNING ${KEY_COLUMNS}`,
-          params: [prefix, keyHash, userId, MAX_ACTIVE_KEYS],
+          params: [prefix, keyHash, userId, MAX_ACTIVE_KEYS, TERMS_VERSION],
         },
       ]);
       const [row] = inserted;
       if (row) return { ok: true, key: toKey(row) };
-      return { ok: false, reason: account.length > 0 ? "too_many_keys" : "no_account" };
+      const [account] = accounts;
+      if (!account) return { ok: false, reason: "no_account" };
+      if (!toAccount(account).termsAccepted) return { ok: false, reason: "terms_not_accepted" };
+      return { ok: false, reason: "too_many_keys" };
     },
 
     async revokeKey(userId, prefix) {

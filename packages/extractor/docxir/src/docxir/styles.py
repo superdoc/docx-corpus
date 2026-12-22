@@ -437,12 +437,12 @@ class Numbering:
             start = levels[il]["start"] if il in levels else None
             return 1 if start is None else start
 
-        for parent in range(ilvl):
-            if parent not in c and self.level(nid, parent):
+        for parent in {*levels, *n["ov"]}:
+            if parent < ilvl and parent not in c and self.level(nid, parent):
                 c[parent] = start_of(parent)
         override = (n["ov"].get(ilvl) or {}).get("start")
         if override is not None and (story, nid, ilvl) not in self.restarted:
-            self.restarted.update((story, nid, il) for il in range(ilvl + 1))
+            self.restarted.update((story, nid, il) for il in n["ov"] if il <= ilvl)
             c[ilvl] = self._start(nid, ilvl)
         elif ilvl in c:
             c[ilvl] += 1

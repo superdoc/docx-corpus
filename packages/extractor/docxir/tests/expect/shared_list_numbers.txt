@@ -1,0 +1,91 @@
+case: shared_list_numbers
+lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums share counters, a skipped level counts as started, a startOverride applies once per num and sets where its level starts again below a higher one
+
+== faithful
+1. Shareda
+2. Sharedb
+3. Sharedc
+3.1. Sharedd
+3.2. Sharede
+1.1. Skippeda
+1.2. Skippedb
+2. Skippedc
+2.1. Skippedd
+1. Parenta
+1.1. Parentb
+1.2. Parentc
+7. Parentd
+1. Childa
+1.4. Childb
+2. Childc
+2.1. Childd
+3. Childe
+3.4. Childf
+1. Replaceda
+9) Replacedb
+10) Replacedc
+11. Replacedd
+
+== markdown
+1. Shareda
+2. Sharedb
+3. Sharedc
+  - 3.1. Sharedd
+  - 3.2. Sharede
+  - 1.1. Skippeda
+  - 1.2. Skippedb
+2. Skippedc
+  - 2.1. Skippedd
+1. Parenta
+  - 1.1. Parentb
+  - 1.2. Parentc
+7. Parentd
+1. Childa
+  - 1.4. Childb
+2. Childc
+  - 2.1. Childd
+3. Childe
+  - 3.4. Childf
+1. Replaceda
+9) Replacedb
+10) Replacedc
+11. Replacedd
+
+== b_digest/2
+Profile: 23 words, 23 list items
+Text:
+1. Shareda
+2. Sharedb
+3. Sharedc
+  - 3.1. Sharedd
+  - 3.2. Sharede
+  - 1.1. Skippeda
+  - 1.2. Skippedb
+2. Skippedc
+  - 2.1. Skippedd
+1. Parenta
+  - 1.1. Parentb
+  - 1.2. Parentc
+7. Parentd
+1. Childa
+  - 1.4. Childb
+2. Childc
+  - 2.1. Childd
+3. Childe
+  - 3.4. Childf
+1. Replaceda
+9) Replacedb
+10) Replacedc
+11. Replacedd
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "list_items": 23,
+ "paragraphs": 23,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

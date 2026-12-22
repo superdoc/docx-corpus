@@ -7,7 +7,7 @@ Maintext
 == markdown
 Maintext
 
-== b_digest/1
+== b_digest/2
 Profile: 1 words
 Text:
 Maintext

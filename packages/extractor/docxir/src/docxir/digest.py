@@ -5,7 +5,7 @@ import re
 
 from .backends import cell_text, md_blocks, para_text, squash, story_lines, words
 
-DIGEST_VERSION = "b_digest/1"
+DIGEST_VERSION = "b_digest/2"
 VIEW_CHARS = 2000
 
 

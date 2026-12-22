@@ -34,7 +34,7 @@ Inlinebold text Lastline
 
 Afterchunk
 
-== b_digest/1
+== b_digest/2
 Profile: 12 words
 Text:
 Beforechunk

@@ -34,7 +34,7 @@ Sectiontwohdr
 
 Sectiontwobody
 
-== b_digest/1
+== b_digest/2
 Profile: 5 words, 2 sections
 Header: Firstpagehdr
 Text:

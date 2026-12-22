@@ -807,6 +807,57 @@ def _altchunk_section():
 
 
 @case(
+    "shared_list_numbers",
+    "lists that share an abstractNum count as Word for Mac 16.118 numbers them: nums share "
+    "counters, a skipped level counts as started, a startOverride applies once per num and sets "
+    "where its level starts again below a higher one",
+    [
+        {"contains": label}
+        for label in (
+            *("1. Shareda", "2. Sharedb", "3. Sharedc", "3.1. Sharedd", "3.2. Sharede"),
+            *("1.1. Skippeda", "1.2. Skippedb", "2. Skippedc", "2.1. Skippedd"),
+            *("1. Parenta", "1.1. Parentb", "1.2. Parentc", "7. Parentd"),
+            *("1. Childa", "1.4. Childb", "2. Childc", "2.1. Childd", "3. Childe", "3.4. Childf"),
+            *("1. Replaceda", "9) Replacedb", "10) Replacedc", "11. Replacedd"),
+        )
+    ],
+)
+def _shared_list_numbers():
+    def level(ilvl, text, start=1):
+        return (
+            f'<w:lvl w:ilvl="{ilvl}"><w:start w:val="{start}"/><w:numFmt w:val="decimal"/>'
+            f'<w:lvlText w:val="{text}"/></w:lvl>'
+        )
+
+    def override(ilvl, start, replaced=""):
+        return (
+            f'<w:lvlOverride w:ilvl="{ilvl}"><w:startOverride w:val="{start}"/>'
+            f"{replaced}</w:lvlOverride>"
+        )
+
+    lists = [
+        ("Shared", "", [(0, 0), (1, 0), (0, 0), (1, 1), (0, 1)]),
+        ("Skipped", "", [(0, 1), (0, 1), (0, 0), (0, 1)]),
+        ("Parent", override(0, 7), [(0, 0), (0, 1), (1, 1), (1, 0)]),
+        ("Child", override(1, 4), [(1, 0), (1, 1), (0, 0), (1, 1), (1, 0), (1, 1)]),
+        ("Replaced", override(0, 4, level(0, "%1)", 9)), [(0, 0), (1, 0), (1, 0), (0, 0)]),
+    ]
+    abstracts = nums = body = ""
+    for index, (name, second, items) in enumerate(lists):
+        abstracts += (
+            f'<w:abstractNum w:abstractNumId="{index}"><w:multiLevelType w:val="multilevel"/>'
+            f"{level(0, '%1.')}{level(1, '%1.%2.')}</w:abstractNum>"
+        )
+        ids = (2 * index + 1, 2 * index + 2)
+        for num_id, changes in zip(ids, ("", second), strict=True):
+            nums += f'<w:num w:numId="{num_id}"><w:abstractNumId w:val="{index}"/>{changes}</w:num>'
+        for letter, (which, ilvl) in zip("abcdef", items, strict=False):
+            num_pr = f'<w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{ids[which]}"/></w:numPr>'
+            body += p(name + letter, extra_ppr=num_pr)
+    return write_docx(doc(body), {"word/numbering.xml": story("numbering", abstracts + nums)})
+
+
+@case(
     "full_width_list",
     "decimalFullWidth list labels use full-width digits, which markdown does not read as "
     "ordered-list markers, so they stay in a bullet item",

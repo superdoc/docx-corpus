@@ -13,7 +13,7 @@ Backslashtext
 
 Backslashtext
 
-== b_digest/1
+== b_digest/2
 Profile: 3 words, 1 list items, 1 headings
 Text:
 ### Backslashclause

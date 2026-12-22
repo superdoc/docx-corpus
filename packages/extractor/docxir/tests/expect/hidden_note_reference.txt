@@ -10,7 +10,7 @@ Notebody[^1]
 
 [^1]: Shownnotetext
 
-== b_digest/1
+== b_digest/2
 Profile: 2 words, 1 footnotes
 Text:
 Notebody[^1]

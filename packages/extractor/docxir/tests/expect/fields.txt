@@ -19,7 +19,7 @@ Ifresult
 
 Simpleresult
 
-== b_digest/1
+== b_digest/2
 Profile: 7 words, 1 form fields, fields MERGEFIELD/FORMTEXT/DATE
 Text:
 Dear Mergeresult

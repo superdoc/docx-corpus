@@ -16,7 +16,7 @@ Chinese, Japanese, Korean text and ruby base
 
 漢字
 
-== b_digest/1
+== b_digest/2
 Profile: 5 words
 Text:
 中华人民共和国合同法

@@ -58,6 +58,7 @@ interface PublicFile {
   key: string;
   cacheControl: string;
   filename?: string;
+  contentType?: string;
 }
 
 const FILE_PATH = /^\/(documents|extracted)\/([0-9a-f]{64})\.(docx|txt|json)$/;
@@ -77,9 +78,19 @@ function publicFile(pathname: string): PublicFile | null {
     case "documents/docx":
       return { id, key: documentKey(id), cacheControl: IMMUTABLE, filename: `${id}.docx` };
     case "extracted/txt":
-      return { id, key: extractedTextKey(id), cacheControl: REVALIDATE_SOON };
+      return {
+        id,
+        key: extractedTextKey(id),
+        cacheControl: REVALIDATE_SOON,
+        contentType: "text/plain; charset=utf-8",
+      };
     case "extracted/json":
-      return { id, key: extractedJsonKey(id), cacheControl: REVALIDATE_SOON };
+      return {
+        id,
+        key: extractedJsonKey(id),
+        cacheControl: REVALIDATE_SOON,
+        contentType: "application/json",
+      };
     default:
       return null;
   }
@@ -213,6 +224,10 @@ async function serveFile(
   headers.set("Cache-Control", file.cacheControl);
   if (file.filename) {
     headers.set("Content-Disposition", `attachment; filename="${file.filename}"`);
+  }
+  if (file.contentType) {
+    headers.set("Content-Type", file.contentType);
+    headers.set("X-Content-Type-Options", "nosniff");
   }
   const span = range ? resolveRange(range, object.size) : null;
   if (downloader && !isHead && (!span || span.start === 0)) meterKey(downloader, deps);

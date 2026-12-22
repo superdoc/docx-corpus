@@ -201,7 +201,7 @@ describe("GET extracted text", () => {
         [`private/extracted/${ID}.txt`]: BYTES,
         [`private/extracted/${ID}/${ID}.txt`]: BYTES,
       },
-      (key) => TYPES[`/${key}`] ?? DOCX,
+      () => "application/octet-stream",
     );
     const metered: Download[] = [];
     const recorded: { prefix: string; day: string }[] = [];
@@ -244,7 +244,7 @@ describe("GET extracted text", () => {
   const bearer = { headers: { Authorization: `Bearer ${KEY.key}` } };
 
   for (const path of [TEXT, JSON_PATH]) {
-    test(`${path.slice(-4)} is served inline with its stored type and a short cache`, async () => {
+    test(`${path.slice(-4)} is served inline as its own type, whatever the bucket stored, with a short cache`, async () => {
       const { get, calls } = extracted();
       const response = await get(path);
       expect(response.status).toBe(200);
@@ -257,6 +257,7 @@ describe("GET extracted text", () => {
         etag: ETAG,
         "last-modified": LAST_MODIFIED,
         vary: "Origin",
+        "x-content-type-options": "nosniff",
         "x-robots-tag": "noindex",
       });
     });

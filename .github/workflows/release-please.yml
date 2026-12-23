@@ -19,9 +19,6 @@ jobs:
     steps:
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        with:
-          # A token from a person, not github.token, so the release PR runs CI and can merge.
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
   lambda-packages:
     needs: release-please

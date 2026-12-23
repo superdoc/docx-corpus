@@ -1,5 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "allowImportingTsExtensions": true, "noEmit": true, "types": ["bun"] },
-  "include": ["src/**/*.test.ts", "src/scripts", "src/lib/superdoc-style.d.ts"]
-}

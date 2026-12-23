@@ -28,4 +28,4 @@ jobs:
       - name: Mirror Hugging Face discussions into issues
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bun run sync-hf-discussions
+        run: bun scripts/sync-hf-discussions.ts

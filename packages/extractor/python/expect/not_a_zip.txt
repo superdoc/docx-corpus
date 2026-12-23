@@ -1,4 +1,0 @@
-{
- "success": false,
- "error": "Unreadable document: not a zip: File is not a zip file"
-}

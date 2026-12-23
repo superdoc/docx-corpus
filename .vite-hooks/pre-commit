@@ -1,3 +1,0 @@
-sh scripts/check-markdown.sh
-vp staged
-bun run typecheck

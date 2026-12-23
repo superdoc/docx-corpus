@@ -5,14 +5,12 @@
 <h1 align="center">docx-corpus</h1>
 
 <p align="center">
-  1.1M+ real Word documents from the public web, classified and open.
+  5M+ real Word documents from the public web, free to download.
   <br>
   Built by <a href="https://superdoc.dev">SuperDoc</a> · <a href="https://docxcorp.us">docxcorp.us</a> · <a href="https://huggingface.co/datasets/superdoc-dev/docx-corpus">Hugging Face</a> · <a href="https://api.docxcorp.us/stats">API</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/superdoc/docx-corpus/releases"><img src="https://img.shields.io/github/v/release/superdoc/docx-corpus?label=release" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/code-MIT-yellow.svg" alt="Code license: MIT"></a>
   <a href="https://opendatacommons.org/licenses/by/1-0/"><img src="https://img.shields.io/badge/data-ODC--BY_1.0-blue.svg" alt="Data license: ODC-BY 1.0"></a>
 </p>
 
@@ -24,7 +22,7 @@ curl -H "Authorization: Bearer $DOCXCORPUS_KEY" "https://api.docxcorp.us/manifes
 wget --content-disposition -i manifest.txt -P ./corpus/
 ```
 
-Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. Without a key, downloads of Word files and extracted text are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests. A free key allows 100,000 files per account over 30 days; for more, email [help@docxcorp.us](mailto:help@docxcorp.us) and say what you are building.
+Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets/superdoc-dev/docx-corpus) are open. The API's lists and the dataset cover only the files labeled so far, which is a small part of the corpus. Without a key, downloads of Word files and extracted text are limited to 100 requests per UTC day per IPv4 address or IPv6 /64, and every `GET` counts, including failed and range requests. A free key allows 100,000 files per account over 30 days; for more, email [help@docxcorp.us](mailto:help@docxcorp.us) and say what you are building.
 
 ## Used by
 
@@ -41,21 +39,22 @@ Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets
 [See all 48 projects built on the corpus](https://docxcorp.us/built-on).
 <!-- used-by:end -->
 
-## Verify the work
+## How it is made
 
-The pipeline runs on our infrastructure, and the code is here so you can check it. Requires [Bun](https://bun.sh). [CONTRIBUTING.md](CONTRIBUTING.md) says how to run the checks.
+[METHODOLOGY.md](METHODOLOGY.md) says where the files come from, how they are checked, how text is extracted, how categories are assigned, and what to be careful about. [taxonomy.json](taxonomy.json) defines the categories.
 
-```bash
-bun install
-bun run lint && bun run typecheck && bun test
-```
+## Questions and corrections
+
+[Open an issue](https://github.com/superdoc/docx-corpus/issues) if a label is wrong, a file is broken, or we are missing a source. Discussions on Hugging Face are copied here every hour.
+
+If you found this page through a request from `docx-corpus` in your server logs, that is our downloader. To have it stop, or to have files removed, write to the address below.
 
 ## Takedown requests
 
-To have a document removed, email [help@docxcorp.us](mailto:help@docxcorp.us) with its `id` or source URL. We delete the file and its extracted text, stop collecting it, and drop its row from the next version of the Hugging Face dataset.
+Email [help@docxcorp.us](mailto:help@docxcorp.us) with the document's `id` or source URL. We delete the file and its extracted text, stop collecting it, and drop its row from the next version of the Hugging Face dataset. Please don't put personal details in a public issue.
 
 ## License
 
-- Pipeline source code: [MIT](LICENSE).
+- Files in this repository: [MIT](LICENSE).
 - Dataset metadata: [ODC-BY 1.0](https://opendatacommons.org/licenses/by/1-0/). Credit it as "docx-corpus by SuperDoc (https://docxcorp.us)".
 - Individual documents: each keeps its original copyright status and any license it was published under.

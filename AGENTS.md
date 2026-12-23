@@ -1,4 +1,6 @@
 # Agents
 
-- This repository is public and holds only the corpus's methodology, its category list, its issues, and the script that copies Hugging Face discussions into them. The code that runs the corpus is in a private repository. Never copy code from there to here.
+- Run `bun run verify` and see it pass before you call work done. If it can't run, say which steps you skipped.
+- This repository is public. It holds the pipeline, its methodology and category list, and the script that copies Hugging Face discussions into issues. The website, API, team tools and model training are in a private repository. Never copy code from there to here.
+- The database and storage in production are shared with that repository. Never point a local run at them, and ask the owner before a migration.
 - Keep customer and employee names, customer quotes, Slack links and internal URLs out of everything you write here.

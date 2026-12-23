@@ -43,6 +43,8 @@ Metadata, the API and the [Hugging Face dataset](https://huggingface.co/datasets
 
 [METHODOLOGY.md](METHODOLOGY.md) says where the files come from, how they are checked, how text is extracted, how categories are assigned, and what to be careful about. [taxonomy.json](taxonomy.json) defines the categories.
 
+The pipeline that finds and checks the files and extracts their text is here too. [RUNNING.md](RUNNING.md) gets it collecting files on your machine in a few commands, with no cloud account.
+
 ## Questions and corrections
 
 [Open an issue](https://github.com/superdoc/docx-corpus/issues) if a label is wrong, a file is broken, or we are missing a source. Discussions on Hugging Face are copied here every hour.

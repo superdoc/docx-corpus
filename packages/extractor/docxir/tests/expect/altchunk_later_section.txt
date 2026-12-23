@@ -1,0 +1,49 @@
+case: altchunk_later_section
+altChunk in the second section: its text stays before that section's footer
+
+== faithful
+Sectiononebody
+Footerone
+Sectiontwobody
+Chunkline
+Sectiontwoend
+Footertwo
+
+== markdown
+Sectiononebody
+
+<!-- footer -->
+Footerone
+<!-- /footer -->
+
+Sectiontwobody
+
+Chunkline
+
+Sectiontwoend
+
+<!-- footer -->
+Footertwo
+<!-- /footer -->
+
+== b_digest/2
+Profile: 4 words, 2 sections
+Footer: Footerone
+Text:
+Sectiononebody
+Sectiontwobody
+Chunkline
+Sectiontwoend
+
+== stats
+{
+ "altchunks": {
+  "txt": 1
+ },
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 5,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 2
+}

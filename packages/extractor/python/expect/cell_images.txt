@@ -1,0 +1,207 @@
+{
+ "success": true,
+ "text": "Logocell\t[Innercell | ]\n\nAftertable\n",
+ "wordCount": 5,
+ "charCount": 36,
+ "tableCount": 2,
+ "imageCount": 3,
+ "language": "unknown",
+ "languageConfidence": 0.0,
+ "extraction": {
+  "schema_name": "DoclingDocument",
+  "version": "1.9.0",
+  "name": "cell_images",
+  "origin": {
+   "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "binary_hash": 16204290895299007470,
+   "filename": "cell_images.docx"
+  },
+  "furniture": {
+   "self_ref": "#/furniture",
+   "children": [],
+   "content_layer": "furniture",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "body": {
+   "self_ref": "#/body",
+   "children": [
+    {
+     "$ref": "#/tables/0"
+    },
+    {
+     "$ref": "#/pictures/0"
+    },
+    {
+     "$ref": "#/pictures/1"
+    },
+    {
+     "$ref": "#/pictures/2"
+    },
+    {
+     "$ref": "#/texts/0"
+    }
+   ],
+   "content_layer": "body",
+   "name": "_root_",
+   "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+   {
+    "self_ref": "#/texts/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "prov": [],
+    "orig": "Aftertable",
+    "text": "Aftertable"
+   }
+  ],
+  "pictures": [
+   {
+    "self_ref": "#/pictures/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "picture",
+    "prov": [],
+    "captions": [],
+    "references": [],
+    "footnotes": [],
+    "annotations": []
+   },
+   {
+    "self_ref": "#/pictures/1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "picture",
+    "prov": [],
+    "captions": [],
+    "references": [],
+    "footnotes": [],
+    "annotations": []
+   },
+   {
+    "self_ref": "#/pictures/2",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "picture",
+    "prov": [],
+    "captions": [],
+    "references": [],
+    "footnotes": [],
+    "annotations": []
+   }
+  ],
+  "tables": [
+   {
+    "self_ref": "#/tables/0",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "children": [],
+    "content_layer": "body",
+    "label": "table",
+    "prov": [],
+    "captions": [],
+    "references": [],
+    "footnotes": [],
+    "data": {
+     "table_cells": [
+      {
+       "row_span": 1,
+       "col_span": 1,
+       "start_row_offset_idx": 0,
+       "end_row_offset_idx": 1,
+       "start_col_offset_idx": 0,
+       "end_col_offset_idx": 1,
+       "text": "Logocell",
+       "column_header": false,
+       "row_header": false,
+       "row_section": false,
+       "fillable": false
+      },
+      {
+       "row_span": 1,
+       "col_span": 1,
+       "start_row_offset_idx": 0,
+       "end_row_offset_idx": 1,
+       "start_col_offset_idx": 1,
+       "end_col_offset_idx": 2,
+       "text": "[Innercell | ]",
+       "column_header": false,
+       "row_header": false,
+       "row_section": false,
+       "fillable": false
+      }
+     ],
+     "num_rows": 1,
+     "num_cols": 2,
+     "grid": [
+      [
+       {
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Logocell",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "[Innercell | ]",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       }
+      ]
+     ]
+    },
+    "annotations": []
+   }
+  ],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+ },
+ "pageCount": null,
+ "sectionCount": 1,
+ "facets": {
+  "hasTrackedChanges": false,
+  "hasMergedCells": false,
+  "hasNestedTables": true,
+  "hasContentControls": false,
+  "hasFields": false,
+  "hasTextBoxes": false,
+  "hasFootnotes": false,
+  "hasComments": false,
+  "hasRtl": false,
+  "hasEquations": false,
+  "isProtected": false
+ },
+ "docProps": {},
+ "extractor": "docxir/1.1.0"
+}

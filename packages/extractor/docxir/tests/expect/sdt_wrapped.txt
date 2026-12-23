@@ -1,0 +1,56 @@
+case: sdt_wrapped
+content controls at block, run, cell and row level
+
+== faithful
+Sdtblockone
+Sdtblocktwo
+Plainmiddle
+Name: Sdtrunvalue end
+Sdtcellvalue	Plaincell
+Sdtrowvalue	Rowtwo
+
+== markdown
+Sdtblockone
+
+Sdtblocktwo
+
+Plainmiddle
+
+Name: Sdtrunvalue end
+
+| Sdtcellvalue | Plaincell |
+|---|---|
+| Sdtrowvalue | Rowtwo |
+
+== b_digest/2
+Profile: 10 words, 1 tables, 4 content controls
+Text:
+Sdtblockone
+Sdtblocktwo
+Plainmiddle
+Name: Sdtrunvalue end
+| Sdtcellvalue | Plaincell |
+| Sdtrowvalue | Rowtwo |
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 8,
+ "sdt": 4,
+ "sdt_tags": {
+  "Body": 1,
+  "Cell": 1,
+  "Name": 1,
+  "Row": 1
+ },
+ "sdt_types": {
+  "richText": 3,
+  "text": 1
+ },
+ "sections": 1,
+ "table_cells": 4,
+ "table_rows": 2,
+ "tables": 1
+}

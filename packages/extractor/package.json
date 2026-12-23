@@ -1,0 +1,15 @@
+{
+  "name": "@docx-corpus/extractor",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "setup": "cd python && uv sync"
+  },
+  "dependencies": {
+    "@docx-corpus/shared": "workspace:*"
+  }
+}

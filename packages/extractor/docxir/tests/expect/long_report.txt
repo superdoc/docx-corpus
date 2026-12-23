@@ -1,0 +1,39 @@
+== b_digest/2
+Title: Metatitle Annual Report | Subject: Metasubject | Company: Metacompany | Template: Report.dotx
+Profile: 3 pages, 525 words, 1 tables, 13 headings
+Header: Letterheadname Example Agency
+Footer: Footerline
+Opening:
+# Reporttitle
+# Sectionhead1
+Sectionlead1 explains the findings of this part in plain words.
+Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work.
+# Sectionhead2
+Sectionlead2 explains the findings of this part in plain words.
+Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work.
+| Item | Amount | Owner |
+| Rowone | 12 | Team |
+# Sectionhead3
+Sectionlead3 explains the findings of this part in plain words.
+Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work.
+# Sectionhead4
+Sectionlead4 explains the findings of this part in plain words.
+Filler paragraph with more detail about the work. Filler paragraph with more…
+Outline (after 4 shown above):
+Sectionhead4
+Sectionhead5
+Sectionhead6
+Sectionhead7
+Sectionhead8
+Sectionhead9
+Sectionhead10
+Sectionhead11
+Sectionhead12
+Section leads:
+- Sectionhead5: Sectionlead5 explains the findings of this part in plain words.
+- Sectionhead6: Sectionlead6 explains the findings of this part in plain words.
+- Sectionhead7: Sectionlead7 explains the findings of this part in plain words.
+- Sectionhead8: Sectionlead8 explains the findings of this part in plain…
+Tables (1):
+- 2x3: Item | Amount | Owner
+Closing: …l about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. Filler paragraph with more detail about the work. / Signedby Closingname

@@ -1,0 +1,29 @@
+case: math
+OMML equation text kept
+
+== faithful
+Eqvar=2
+Aftermath
+
+== markdown
+Eqvar=2
+
+Aftermath
+
+== b_digest/2
+Profile: 2 words, 1 equations
+Text:
+Eqvar=2
+Aftermath
+
+== stats
+{
+ "altchunks": {},
+ "equations": 1,
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

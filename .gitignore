@@ -1,11 +1,27 @@
-# Secrets and data left over in checkouts from when the code was here
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+
+# Build output and coverage
+dist/
+function.zip
+coverage/
+
+# Environment
 .env
 .env.*
+!.env.example
 .dev.vars
 .mcp.json
+
+# Local corpus and data left in checkouts from when more code was here
 corpus/
 dev/
 ml/
 
-node_modules/
+# Editors and OS
+.idea/
+.vscode/
+*.swp
 .DS_Store

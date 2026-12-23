@@ -17,7 +17,7 @@ bun run corpus extract -b 10
 bun run corpus status
 ```
 
-Files are saved in `corpus/documents/` and their text in `corpus/extracted/`. Run the same commands again to continue where you stopped. `bun run corpus --help` lists every command, and each one has its own `--help`.
+Files you may publish are saved in `corpus/documents/`, with their text in `corpus/extracted/`. Every file, including those whose license doesn't allow it, is under `corpus/private/`. Run the same commands again to continue where you stopped. `bun run corpus --help` lists every command, and each one has its own `--help`.
 
 ## Other sources
 
@@ -38,17 +38,18 @@ Most of the corpus comes from Common Crawl. Its public website limits requests, 
 
 1. Create an R2 bucket and an API token that can read and write it. Set `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET_NAME` in `.env`.
 2. Create an IAM role for the Lambdas that can read `arn:aws:s3:::commoncrawl` and its objects (`s3:ListBucket`, `s3:GetObject`) and write CloudWatch logs.
-3. Create both functions in `us-east-1`, from `apps/cdx-filter` and `apps/cc-fetch`:
+3. Create both functions in `us-east-1`. This creates `cdx-filter`:
 
    ```bash
-   bun run build
+   bun run --cwd apps/cdx-filter build
    aws lambda create-function --region us-east-1 --function-name cdx-filter \
      --runtime nodejs22.x --architectures arm64 --handler index.handler \
-     --memory-size 2048 --timeout 900 --zip-file fileb://function.zip --role <role ARN> \
+     --memory-size 2048 --timeout 900 --role <role ARN> \
+     --zip-file fileb://apps/cdx-filter/function.zip \
      --environment "Variables={R2_ACCOUNT_ID=...,R2_ACCESS_KEY_ID=...,R2_SECRET_ACCESS_KEY=...,R2_BUCKET_NAME=...}"
    ```
 
-   For `cc-fetch`, change the name and use `--memory-size 1024 --timeout 300`.
+   For `cc-fetch`, change the name in all three places and use `--memory-size 1024 --timeout 300`.
 4. Filter one crawl, then download its files:
 
    ```bash

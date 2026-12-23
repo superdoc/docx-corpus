@@ -268,7 +268,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
     for (const key of [...served(keys), ...withdrawn, MANIFEST_KEY]) log(`  ${publicUrl(key)}`);
-    log("The next `corpus export --push` drops them from Hugging Face.");
+    log("If you publish a dataset of these documents, drop them from its next version.");
   } finally {
     await db.close();
   }

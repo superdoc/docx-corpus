@@ -38,7 +38,7 @@ async function latestMigrationDefining(name: string) {
   return latest;
 }
 
-describe("taxonomy CHECK constraints match ml/taxonomy.json", () => {
+describe("taxonomy CHECK constraints match taxonomy.json", () => {
   for (const [name, { column, ids }] of Object.entries(constraints)) {
     test(`${name} in db/schema.sql`, async () => {
       expect(allowedValues(await read("schema.sql"), name, column)).toEqual(ids);

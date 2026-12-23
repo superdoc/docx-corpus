@@ -35,7 +35,7 @@ Usage
 
 A document's files may sit under the public keys, documents/{id}.docx,
 extracted/{id}.txt and extracted/{id}.json, only while the database says the
-document is uploaded and public: the files Worker and the bucket serve them
+document is uploaded and public: a public bucket serves them
 without asking the database. Every writer publishes a file after the database
 makes its document public and deletes it if the document stopped being public
 meanwhile, and every takedown deletes the files after it commits. A crash

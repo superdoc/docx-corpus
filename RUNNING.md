@@ -21,7 +21,7 @@ Files are saved in `corpus/documents/` and their text in `corpus/extracted/`. Ru
 
 ## Other sources
 
-`bun run corpus sources` lists them. Add `--local` to store files in a folder, or set the R2 variables below.
+`bun run corpus sources` lists them. Add `--local` to store files in a folder, or set the R2 variables below to use a bucket. Don't mix the two in one database: `--local` refuses to run while the R2 variables are set.
 
 | Source | What it needs |
 | --- | --- |
@@ -30,7 +30,7 @@ Files are saved in `corpus/documents/` and their text in `corpus/extracted/`. Ru
 | `dataverse` | A network that Harvard Dataverse accepts. It answers some with HTTP 403 |
 | `pmc` | `PMC_INDEX_DIR`, a folder for its index |
 | `zenodo` | `ZENODO_INDEX_DIR`, a folder for its index |
-| `eot` | `EOT_INDEX_DIR`, filled by `uv run --script packages/scraper/src/sources/eot/prepare.py --help` |
+| `eot` | An index: `uv run --script packages/scraper/src/sources/eot/prepare.py EOT-2024`, then `EOT_INDEX_DIR=$HOME/.cache/docx-corpus/eot` |
 
 ## Common Crawl
 
@@ -59,5 +59,6 @@ Most of the corpus comes from Common Crawl. Its public website limits requests, 
 ## Before you run it at scale
 
 - Requests identify themselves as `docx-corpus`. Put your own name and contact in `USER_AGENT` in `packages/scraper/src/sources/types.ts` and `packages/scraper/src/warc/range.ts`, so site owners reach you.
+- `manifest.txt` and `corpus takedown` print docxcorp.us addresses. Put your own in `PUBLIC_ORIGIN` in `packages/shared/src/storage/keys.ts`.
 - Files are untrusted and can contain personal data. If you publish them, handle removal requests: `bun run corpus takedown --help`.
 - Categories are not part of this code. [METHODOLOGY.md](METHODOLOGY.md#labels) says how ours are made.

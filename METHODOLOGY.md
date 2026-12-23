@@ -2,7 +2,7 @@
 
 What happens to a file before it appears in the corpus, and what to be careful about when you use it.
 
-The code that does this was maintained here, under the MIT license, until December 2026. Those versions stay in this repository's history under that license. SuperDoc now maintains it privately. If something here is unclear or doesn't match what you see in the data, [open an issue](https://github.com/superdoc/docx-corpus/issues).
+The code that does this was maintained here until December 2026. You can still read and reuse [the last public version](https://github.com/superdoc/docx-corpus/tree/85c7f4a187bd4cf4b2c8f91dc2a461a18b90096c) under the MIT license. SuperDoc now maintains it privately, so later changes are not in it. If something here is unclear or doesn't match what you see in the data, [open an issue](https://github.com/superdoc/docx-corpus/issues).
 
 ## Sources
 

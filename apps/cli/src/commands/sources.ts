@@ -23,7 +23,9 @@ import {
   writeErrorLine,
   writeLine,
 } from "@docx-corpus/shared";
-import { boolean, rows } from "@docx-corpus/shared/rows";
+import { STORED } from "@docx-corpus/shared/document-sets";
+import { boolean, rows, text } from "@docx-corpus/shared/rows";
+import { documentKeys, VISIBILITIES } from "@docx-corpus/shared/storage/keys";
 import { SQL } from "bun";
 import { parseFlags } from "../flags";
 
@@ -64,8 +66,9 @@ Options
                     per collection, plus a final status. Reviewed items
                     include previously settled keys in this run.
   --retry-failed    Also refetch failed items whose failure may pass
-  --local           Store files in STORAGE_PATH and ignore R2 credentials.
-                    Give a local run its own database.
+  --local           Store files in STORAGE_PATH instead of R2. Give a local
+                    run its own database. Refused while R2 credentials are
+                    set, because the other commands would look in R2.
   --help, -h        Show this help
 
 For example, 'corpus run dataverse --refresh' walks the catalog again and
@@ -93,7 +96,7 @@ and stops. Press it again to quit at once.
 
 Captures, removals and each collection's cursor are recorded in the tables
 migration 025 adds. Every file is stored first in private/documents/, outside
-what the Workers and the bucket's domain serve. It is copied to documents/ only
+what a public bucket should serve. It is copied to documents/ only
 after the database records it as public, when its capture or a later capture of
 the same bytes may be published, and the copy is deleted again if the document
 stopped being public meanwhile. 'corpus publish --repair --apply' copies what a
@@ -202,6 +205,7 @@ export async function runEnumerate(
 
 export interface OpenStore {
   store: CaptureStore & DocumentPromotions;
+  anyStoredId: () => Promise<string | null>;
   close: () => Promise<void>;
 }
 
@@ -317,7 +321,30 @@ export async function openPostgresStore(
     await close();
     throw err;
   }
-  return { store, close };
+  const anyStoredId = async () => {
+    const [document] = rows(
+      "a stored document",
+      { id: text },
+      await lockSession`SELECT id FROM documents WHERE ${lockSession.unsafe(STORED)} LIMIT 1`,
+    );
+    return document?.id ?? null;
+  };
+  return { store, anyStoredId, close };
+}
+
+async function requireLocalFiles(
+  anyStoredId: OpenStore["anyStoredId"],
+  files: SourceStorage,
+): Promise<void> {
+  const id = await anyStoredId();
+  if (id === null) return;
+  for (const visibility of VISIBILITIES) {
+    if (await files.exists(documentKeys(id, visibility).document)) return;
+  }
+  throw new ConfigError(
+    `The database lists document ${id}, but STORAGE_PATH does not hold its file. ` +
+      "Give a local run its own database, and keep using the same folder with it.",
+  );
 }
 
 export async function runSourceCommand(
@@ -343,14 +370,20 @@ export async function runSourceCommand(
   });
   const collections = flags.collection === undefined ? undefined : collectionList(flags.collection);
   const source = readySource(id, RUN_HELP, find);
-  const config = flags.local ? null : r2();
+  const config = r2();
+  if (config && flags.local) {
+    throw new ConfigError(
+      "--local needs the R2 credentials unset: corpus extract would look for these files in R2. " +
+        "Give a local run its own database too.",
+    );
+  }
   if (!config && !flags.local) {
     throw new ConfigError(
       "corpus run needs R2 credentials to store documents, or --local to store them in a folder.",
     );
   }
   const files = config ? storage(config) : localStorage();
-  const { store, close } = await openStore(source.id);
+  const { store, anyStoredId, close } = await openStore(source.id);
   const controller = new AbortController();
   const unsubscribe = onStopSignal(() => {
     if (controller.signal.aborted) return;
@@ -358,6 +391,7 @@ export async function runSourceCommand(
     warn("Stopping after in-flight captures are recorded. Press Ctrl-C again to quit now.");
   });
   try {
+    if (flags.local) await requireLocalFiles(anyStoredId, files);
     let nextReport = 0;
     let latest = { pages: 0, reviewed: 0 };
     const started = performance.now();

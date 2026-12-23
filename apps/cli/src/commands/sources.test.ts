@@ -191,7 +191,11 @@ describe("corpus run", () => {
       find: registry.find,
       openStore: async () => {
         opened.push("open");
-        return { store: memoryCaptureStore(), close: async () => void opened.push("close") };
+        return {
+          store: memoryCaptureStore(),
+          anyStoredId: async () => null,
+          close: async () => void opened.push("close"),
+        };
       },
       r2: () => R2,
       storage: () => {
@@ -244,7 +248,7 @@ describe("corpus run", () => {
     const collect = (...flags: string[]) =>
       runSourceCommand(["fake", "--collection", "a", ...flags], {
         find: registry.find,
-        openStore: async () => ({ store, close: async () => {} }),
+        openStore: async () => ({ store, anyStoredId: async () => null, close: async () => {} }),
         r2: () => R2,
         storage: createMemoryStorage,
         warn: (line) => logs.push(line),
@@ -280,7 +284,7 @@ describe("corpus run", () => {
     const collect = (...flags: string[]) =>
       runSourceCommand(["fake", "--collection", "a", ...flags], {
         find: registry.find,
-        openStore: async () => ({ store, close: async () => {} }),
+        openStore: async () => ({ store, anyStoredId: async () => null, close: async () => {} }),
         r2: () => R2,
         storage: () => files,
         write: (line) => lines.push(line),
@@ -343,16 +347,17 @@ describe("corpus run", () => {
     expect(stored).toEqual([`private/documents/a${"0".repeat(63)}.docx`]);
   });
 
-  test("--local stores documents in the local folder even when R2 credentials are set", async () => {
+  test("--local stores documents in the local folder without R2 credentials", async () => {
     const files = createMemoryStorage();
     const lines: string[] = [];
     await runSourceCommand(["fake", "--collection", "a", "--local"], {
       find: fakeRegistry().find,
-      openStore: async () => ({ store: memoryCaptureStore(), close: async () => {} }),
-      r2: () => R2,
-      storage: () => {
-        throw new Error("--local must not open R2");
-      },
+      openStore: async () => ({
+        store: memoryCaptureStore(),
+        anyStoredId: async () => null,
+        close: async () => {},
+      }),
+      r2: () => null,
       localStorage: () => files,
       write: (line) => lines.push(line),
     });
@@ -364,6 +369,48 @@ describe("corpus run", () => {
     ]);
   });
 
+  test("--local refuses a database whose files are not in the folder", async () => {
+    const id = "c".repeat(64);
+    const files = createMemoryStorage();
+    const collect = () => {
+      const registry = fakeRegistry();
+      const result = runSourceCommand(["fake", "--collection", "a", "--local"], {
+        find: registry.find,
+        openStore: async () => ({
+          store: memoryCaptureStore(),
+          anyStoredId: async () => id,
+          close: async () => {},
+        }),
+        r2: () => null,
+        localStorage: () => files,
+        write: () => {},
+      });
+      return { result, log: registry.log };
+    };
+    const refused = collect();
+    await expect(refused.result).rejects.toThrow("Give a local run its own database");
+    expect(refused.log).toEqual([]);
+    await files.write(`private/documents/${id}.docx`, new Uint8Array(1));
+    const accepted = collect();
+    await accepted.result;
+    expect(accepted.log).toContain("open");
+  });
+
+  test("--local refuses R2 credentials before it opens the database or a store", async () => {
+    const refused = runSourceCommand(["fake", "--local"], {
+      find: fakeRegistry().find,
+      openStore: () => Promise.reject(new Error("opened the database")),
+      r2: () => R2,
+      storage: () => {
+        throw new Error("opened R2");
+      },
+      localStorage: () => {
+        throw new Error("opened the folder");
+      },
+    });
+    await expect(refused).rejects.toThrow("--local needs the R2 credentials unset");
+  });
+
   test("refuses a planned source, and opens no capture store without R2 credentials", async () => {
     await expect(runSourceCommand(["figshare"])).rejects.toThrow("is planned");
     const opened: string[] = [];
@@ -373,7 +420,11 @@ describe("corpus run", () => {
         r2: () => null,
         openStore: async () => {
           opened.push("open");
-          return { store: memoryCaptureStore(), close: async () => {} };
+          return {
+            store: memoryCaptureStore(),
+            anyStoredId: async () => null,
+            close: async () => {},
+          };
         },
       }),
     ).rejects.toThrow("needs R2 credentials");

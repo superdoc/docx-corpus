@@ -1,0 +1,42 @@
+case: textbox
+DrawingML text box with VML fallback once, at its anchor; legacy VML box
+
+== faithful
+Beforebox 
+Boxtext
+Afterbox
+
+Vmlboxtext
+Endtext
+
+== markdown
+Beforebox
+
+Boxtext
+
+Afterbox
+
+Vmlboxtext
+
+Endtext
+
+== b_digest/2
+Profile: 5 words, 2 text boxes
+Text:
+Beforebox
+Boxtext
+Afterbox
+Vmlboxtext
+Endtext
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 6,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1,
+ "textboxes": 2
+}

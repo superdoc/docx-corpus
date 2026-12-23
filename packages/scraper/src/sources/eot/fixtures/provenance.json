@@ -1,0 +1,24 @@
+{
+  "past-performance-questionnaire.warc.gz": {
+    "source": "End of Term Web Archive, s3://eotarchive (AWS Open Data, CC0 dataset; End of Term Web Archive Dataset was accessed on 2026-12-13 from https://registry.opendata.aws/eot-web-archive)",
+    "work": "US federal government work (usaid.gov), public domain under 17 U.S.C. 105",
+    "crawl": "EOT-2016",
+    "url": "https://www.usaid.gov/sites/default/files/documents/1868/J.4%20%20Past%20Performance%20Questionnaire.docx",
+    "warc_filename": "crawl-data/EOT-2016/segments/IA-004/warc/EOT-2016-PATCH-20170131193518977-08992-09001-wbgrp-crawl009_EOT-2016-PATCH-20170131194304807-08996-12271~wbgrp-crawl009.us.archive.org~8443.warc.gz",
+    "offset": 86877836,
+    "length": 17673,
+    "index_digest": "sha1:T3FLCHFXS7PE36ZQVVKZDJFDYO3XHZJV",
+    "changes": [
+      "docProps/core.xml: dc:creator and cp:lastModifiedBy set to \"Author\"",
+      "docProps/app.xml: Company set to \"Agency\"",
+      "every zip part rewritten with one fixed timestamp and deflate",
+      "HTTP Set-Cookie header removed; HTTP and WARC Content-Length updated",
+      "WARC-Payload-Digest recomputed for the rewritten payload",
+      "record gzipped again as one member with mtime 0"
+    ],
+    "bytes": 15365,
+    "payload_bytes": 16068,
+    "payload_sha256": "1bd66c1d53eb80dd2b8331a4ca876010a98687731f53b76947d0b2d1f9283c1b",
+    "payload_digest": "sha1:IYIAFAJSKFSUU3RYU3IAWUG4MLWCNPFW"
+  }
+}

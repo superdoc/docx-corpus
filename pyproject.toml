@@ -1,0 +1,24 @@
+# Ruff and pyright settings for the extractor's server and docxir. `bun run check:python` runs both
+# from the repo root. The Python projects are packages/extractor/python and packages/extractor/docxir.
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["."]
+# Ruff also formats Python blocks in Markdown; docs are left to the docs tooling.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]
+
+[tool.pyright]
+include = ["packages/extractor/python", "packages/extractor/docxir"]
+exclude = ["**/.venv", "**/__pycache__"]
+typeCheckingMode = "standard"
+executionEnvironments = [
+    # docling-core, lingua and docxir live in the extractor's own environment,
+    # which pyright does not load.
+    { root = "packages/extractor/python", pythonVersion = "3.10", reportMissingImports = "none" },
+    # lxml lives in docxir's own environment, which pyright does not load.
+    { root = "packages/extractor/docxir", pythonVersion = "3.10", reportMissingImports = "none", extraPaths = ["packages/extractor/docxir/src", "packages/extractor/docxir/tests"] },
+]

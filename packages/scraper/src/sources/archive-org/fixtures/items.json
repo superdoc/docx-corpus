@@ -1,0 +1,684 @@
+[
+  {
+    "scrape": {
+      "identifier": "1913-november-20-atlanta-journal-18-pages-georgia",
+      "publicdate": "2024-08-22T11:33:50Z",
+      "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/"
+    },
+    "metadata": {
+      "created": 1797205385,
+      "d1": "ia601805.us.archive.org",
+      "d2": "ia801805.us.archive.org",
+      "dir": "/4/items/1913-november-20-atlanta-journal-18-pages-georgia",
+      "files_count": 4,
+      "item_last_updated": 1751350715,
+      "item_size": 133268749,
+      "server": "ia601805.us.archive.org",
+      "uniq": 656580335,
+      "workable_servers": ["ia601805.us.archive.org", "ia801805.us.archive.org"],
+      "metadata": {
+        "identifier": "1913-november-20-atlanta-journal-18-pages-georgia",
+        "collection": ["newspapers_miscellaneous", "newsstand", "newspapers"],
+        "creator": "Atlanta Journal",
+        "title": "1913 November 20 Atlanta Journal 18 Pages Georgia",
+        "date": "1913-11-20",
+        "language": "eng",
+        "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/",
+        "mediatype": "texts",
+        "publicdate": "2024-08-22 11:33:50",
+        "uploader": "redacted@example.org"
+      },
+      "files": [
+        {
+          "name": "1913 November 20 Atlanta Journal 18 Pages Georgia_djvu.txt",
+          "source": "derivative",
+          "format": "DjVuTXT",
+          "original": "1913 November 20 Atlanta Journal 18 Pages Georgia_djvu.xml",
+          "mtime": "1724330728",
+          "size": "465014",
+          "md5": "f753a565d60f6459e3a6889a971d414f",
+          "crc32": "e0e97293",
+          "sha1": "e2365edc2324e20ee544926da752e3c12149cd76"
+        },
+        {
+          "name": "atlanta-journal-1913-11-20-full-pages.docx",
+          "source": "original",
+          "mtime": "1727321231",
+          "size": "14612",
+          "md5": "59dacb8705b93f76f48fda4f5d80ce36",
+          "crc32": "09596297",
+          "sha1": "6d04d0862522a3c710b08007ebb8a0bf6db07795",
+          "format": "Word Document",
+          "viruscheck": "1727321391"
+        },
+        {
+          "name": "atlanta-journal-1913-11-20-full-pages.pdf",
+          "source": "derivative",
+          "pdf_module_version": "0.0.25",
+          "format": "Text PDF",
+          "original": "atlanta-journal-1913-11-20-full-pages.docx",
+          "mtime": "1727321269",
+          "size": "25826",
+          "md5": "9218fede31bd761e7dfc2bdb4af23cd7",
+          "crc32": "cecad7bf",
+          "sha1": "640c1801aa7bf0beff3f175a51017b7eb9c0bccd"
+        },
+        {
+          "name": "atlanta-journal-1913-11-20-full-pages_djvu.txt",
+          "source": "derivative",
+          "format": "DjVuTXT",
+          "original": "atlanta-journal-1913-11-20-full-pages_djvu.xml",
+          "mtime": "1727321345",
+          "size": "706",
+          "md5": "cf8be5a371cd342a2cc43473176306fb",
+          "crc32": "10d6e74a",
+          "sha1": "192510b55a644fe3db490c746e52e99bce76bbdd"
+        }
+      ]
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "decaringian-grimoire-large-print",
+      "publicdate": "2026-10-13T06:38:13Z",
+      "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "metadata": {
+      "created": 1797205351,
+      "d1": "ia600405.us.archive.org",
+      "d2": "ia800405.us.archive.org",
+      "dir": "/3/items/decaringian-grimoire-large-print",
+      "files_count": 4,
+      "item_last_updated": 1791876315,
+      "item_size": 13445009,
+      "server": "ia600405.us.archive.org",
+      "uniq": 1846287929,
+      "workable_servers": ["ia600405.us.archive.org", "ia800405.us.archive.org"],
+      "metadata": {
+        "identifier": "decaringian-grimoire-large-print",
+        "collection": "opensource",
+        "creator": "Example Author",
+        "title": "Decaringian Grimoire Large Print",
+        "date": "2026-10-13",
+        "language": "eng",
+        "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "mediatype": "texts",
+        "publicdate": "2026-10-13 06:38:13",
+        "uploader": "redacted@example.org"
+      },
+      "files": [
+        {
+          "name": "Decaringian_Grimoire_Editable.docx",
+          "source": "original",
+          "mtime": "1791873447",
+          "size": "44882",
+          "md5": "cff73fb625d6b033a967ac6e9d0df184",
+          "crc32": "bbe32923",
+          "sha1": "6884910062eef516ba630d2fe26d4bfd2d41a410",
+          "format": "Word Document",
+          "viruscheck": "1791873926"
+        },
+        {
+          "name": "Decaringian_Grimoire_Editable.pdf",
+          "source": "derivative",
+          "pdf_module_version": "0.0.25",
+          "format": "Text PDF",
+          "original": "Decaringian_Grimoire_Editable.epub",
+          "mtime": "1791874563",
+          "size": "152645",
+          "md5": "047732b580dd783d106dc75b04799cb5",
+          "crc32": "627aab9c",
+          "sha1": "912ef938ba0f403c3e6b20209fa4d87e0a2bd032"
+        },
+        {
+          "name": "Decaringian_Grimoire_Editable_djvu.txt",
+          "source": "derivative",
+          "format": "DjVuTXT",
+          "original": "Decaringian_Grimoire_Editable_djvu.xml",
+          "mtime": "1791876154",
+          "size": "17682",
+          "md5": "c33c3e3c0d2a3bf4d351544d5f0fd987",
+          "crc32": "9a6f990f",
+          "sha1": "926dbeb14c4a8ee6b04517c7018093893a8f8a5f"
+        },
+        {
+          "name": "Decaringian_Grimoire_Large_Print_djvu.txt",
+          "source": "derivative",
+          "format": "DjVuTXT",
+          "original": "Decaringian_Grimoire_Large_Print_djvu.xml",
+          "mtime": "1791876138",
+          "size": "19135",
+          "md5": "6a6a0a5388fdd7521e016024d94880f3",
+          "crc32": "9afc6e0c",
+          "sha1": "3f660de695fa27c3d6bd099976b9e2af6c375bfe"
+        }
+      ]
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "rudolf-steiner-ga-058",
+      "publicdate": "2014-01-14T01:21:07Z",
+      "licenseurl": "http://creativecommons.org/publicdomain/mark/1.0/"
+    },
+    "metadata": {
+      "created": 1797203877,
+      "d1": "ia601603.us.archive.org",
+      "d2": "ia801603.us.archive.org",
+      "dir": "/11/items/rudolf-steiner-ga-058",
+      "files_count": 2,
+      "item_last_updated": 1680227985,
+      "item_size": 95105661,
+      "server": "ia801603.us.archive.org",
+      "uniq": 156505020,
+      "workable_servers": ["ia801603.us.archive.org", "ia601603.us.archive.org"],
+      "metadata": {
+        "identifier": "rudolf-steiner-ga-058",
+        "collection": ["example_inbox", "the_stacks"],
+        "creator": "Rudolf Steiner",
+        "title": "Metamorphosen des Seelenlebens - Pfade der Seelenerlebnisse. Erster Teil",
+        "language": "de",
+        "licenseurl": "http://creativecommons.org/publicdomain/mark/1.0/",
+        "mediatype": "texts",
+        "publicdate": "2014-01-14 01:21:07",
+        "uploader": "redacted@example.org"
+      },
+      "files": [
+        {
+          "name": "rudolf-steiner-ga-058.doc",
+          "source": "original",
+          "format": "Word Document",
+          "mtime": "1389664618",
+          "size": "793600",
+          "md5": "1b19a54aa23f92c30ca73471f87ad7a8",
+          "crc32": "4f6ee86f",
+          "sha1": "3dfe9d8711c5ef702e62dca4c5fb3c5a1a268fed"
+        },
+        {
+          "name": "rudolf-steiner-ga-058_djvu.txt",
+          "source": "derivative",
+          "format": "DjVuTXT",
+          "original": "rudolf-steiner-ga-058.djvu",
+          "mtime": "1389667819",
+          "size": "605544",
+          "md5": "af5a315523d04f4a1f1b1f361b8dde1e",
+          "crc32": "68f75f79",
+          "sha1": "669f496ed440d15116ece734a7fe4d731e3be13c"
+        }
+      ]
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "voa-newscasts-2025-01-04",
+      "publicdate": "2025-03-17T20:54:32Z",
+      "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "d1": "ia903208.us.archive.org",
+      "d2": "ia803208.us.archive.org",
+      "dir": "/5/items/voa-newscasts-2025-01-04",
+      "files_count": 4,
+      "item_last_updated": 1742245213,
+      "item_size": 6701325,
+      "server": "ia803208.us.archive.org",
+      "uniq": 269790056,
+      "workable_servers": ["ia803208.us.archive.org", "ia903208.us.archive.org"],
+      "metadata": {
+        "identifier": "voa-newscasts-2025-01-04",
+        "collection": ["VOANewscasts", "audio_news"],
+        "creator": "Voice of America",
+        "title": "VOA Newscast 2025-01-04",
+        "date": "2025-01-04",
+        "language": "eng",
+        "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/",
+        "mediatype": "audio",
+        "publicdate": "2025-03-17 20:54:32",
+        "uploader": "redacted@example.org"
+      },
+      "files": [
+        {
+          "name": "250104.docx",
+          "source": "original",
+          "mtime": "1742244881",
+          "size": "18297",
+          "md5": "f0c38e56bac4aba08fea8c68573bf033",
+          "crc32": "eac4321b",
+          "sha1": "c24dc7572d402ecf67624298ec511bfb11722eaa",
+          "format": "Word Document"
+        },
+        {
+          "name": "250104.mp3",
+          "source": "original",
+          "mtime": "1742244878",
+          "size": "4801977",
+          "md5": "691f8d134991375306dc69aeb93a079b",
+          "crc32": "90535329",
+          "sha1": "f9d0e912b61779f986f166fb80591f87f014afc3",
+          "format": "VBR MP3",
+          "length": "300.09",
+          "track": "01"
+        },
+        {
+          "name": "250104.pdf",
+          "source": "original",
+          "mtime": "1742244858",
+          "size": "81400",
+          "md5": "1dda4500bcfe101162fe3fa288531321",
+          "crc32": "310b3bdf",
+          "sha1": "c0552a127c8d6b6fb476858919d1d084deca98cc",
+          "format": "Text PDF"
+        },
+        {
+          "name": "250104_djvu.txt",
+          "source": "derivative",
+          "format": "DjVuTXT",
+          "original": "250104_djvu.xml",
+          "mtime": "1742245177",
+          "size": "4963",
+          "md5": "528def139124fba4579317fde4d0e6c5",
+          "crc32": "77ac6d4a",
+          "sha1": "adaaabbc537bd6475c2977d450e8ab3b6e4925e8"
+        }
+      ]
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-by",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "https://creativecommons.org/licenses/by/4.0/deed.en"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-by",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-by",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "An example under CC BY",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "https://creativecommons.org/licenses/by/4.0/deed.en"
+      },
+      "files": [
+        {
+          "name": "chapters/part one.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "44882",
+          "md5": "cff73fb625d6b033a967ac6e9d0df184",
+          "sha1": "6884910062eef516ba630d2fe26d4bfd2d41a410",
+          "crc32": "00000000",
+          "format": "Word Document"
+        },
+        {
+          "name": "cover.pdf",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "10",
+          "md5": "00000000000000000000000000000000",
+          "sha1": "0000000000000000000000000000000000000000",
+          "crc32": "00000000",
+          "format": "Text PDF"
+        }
+      ],
+      "files_count": 2
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-by-sa-ported",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "http://creativecommons.org/licenses/by-sa/3.0/us/"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-by-sa-ported",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-by-sa-ported",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "An example under a ported CC BY-SA",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "http://creativecommons.org/licenses/by-sa/3.0/us/"
+      },
+      "files": [
+        {
+          "name": "ported.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "14612",
+          "md5": "59dacb8705b93f76f48fda4f5d80ce36",
+          "sha1": "6d04d0862522a3c710b08007ebb8a0bf6db07795",
+          "crc32": "00000000",
+          "format": "Word Document"
+        }
+      ],
+      "files_count": 1
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-dark",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-dark",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-dark",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "A dark item",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "files": [
+        {
+          "name": "dark.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "44882",
+          "md5": "cff73fb625d6b033a967ac6e9d0df184",
+          "sha1": "6884910062eef516ba630d2fe26d4bfd2d41a410",
+          "crc32": "00000000",
+          "format": "Word Document"
+        }
+      ],
+      "files_count": 1,
+      "is_dark": true
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-derivative-only",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-derivative-only",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-derivative-only",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "Only a derived docx",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "files": [
+        {
+          "name": "made.docx",
+          "source": "derivative",
+          "mtime": "1767225600",
+          "size": "44882",
+          "md5": "cff73fb625d6b033a967ac6e9d0df184",
+          "sha1": "6884910062eef516ba630d2fe26d4bfd2d41a410",
+          "crc32": "00000000",
+          "format": "Word Document",
+          "original": "made.odt"
+        },
+        {
+          "name": "made.odt",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "10",
+          "md5": "11111111111111111111111111111111",
+          "sha1": "1111111111111111111111111111111111111111",
+          "crc32": "00000000",
+          "format": "OpenDocument Text"
+        }
+      ],
+      "files_count": 2
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-noncommercial",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-noncommercial",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-noncommercial",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "An example under CC BY-NC-ND",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+      },
+      "files": [
+        {
+          "name": "nc.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "14612",
+          "md5": "59dacb8705b93f76f48fda4f5d80ce36",
+          "sha1": "6d04d0862522a3c710b08007ebb8a0bf6db07795",
+          "crc32": "00000000",
+          "format": "Word Document"
+        }
+      ],
+      "files_count": 1
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-private-file",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "https://creativecommons.org/licenses/by-sa/4.0/legalcode"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-private-file",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-private-file",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "One public file, one private",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "https://creativecommons.org/licenses/by-sa/4.0/legalcode"
+      },
+      "files": [
+        {
+          "name": "public.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "44882",
+          "md5": "cff73fb625d6b033a967ac6e9d0df184",
+          "sha1": "6884910062eef516ba630d2fe26d4bfd2d41a410",
+          "crc32": "00000000",
+          "format": "Word Document"
+        },
+        {
+          "name": "draft.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "14612",
+          "md5": "59dacb8705b93f76f48fda4f5d80ce36",
+          "sha1": "6d04d0862522a3c710b08007ebb8a0bf6db07795",
+          "crc32": "00000000",
+          "format": "Word Document",
+          "private": "true"
+        }
+      ],
+      "files_count": 2
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-restricted",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-restricted",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-restricted",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "A lending-library item",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/",
+        "access-restricted-item": "true"
+      },
+      "files": [
+        {
+          "name": "lent.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "14612",
+          "md5": "59dacb8705b93f76f48fda4f5d80ce36",
+          "sha1": "6d04d0862522a3c710b08007ebb8a0bf6db07795",
+          "crc32": "00000000",
+          "format": "Word Document"
+        }
+      ],
+      "files_count": 1
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-unlisted-sha1",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-unlisted-sha1",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-unlisted-sha1",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "A file listed without a SHA-1",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "files": [
+        {
+          "name": "Upper.DOCX",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "44882",
+          "md5": "cff73fb625d6b033a967ac6e9d0df184",
+          "format": "Word Document"
+        }
+      ],
+      "files_count": 1
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-municipal-policy",
+      "publicdate": "2026-01-01T00:00:00Z",
+      "licenseurl": "http://mfma.treasury.gov.za"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-municipal-policy",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-municipal-policy",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "A policy under a non-CC license URL",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org",
+        "licenseurl": "http://mfma.treasury.gov.za"
+      },
+      "files": [
+        {
+          "name": "policy.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "14612",
+          "md5": "59dacb8705b93f76f48fda4f5d80ce36",
+          "sha1": "6d04d0862522a3c710b08007ebb8a0bf6db07795",
+          "crc32": "00000000",
+          "format": "Word Document"
+        }
+      ],
+      "files_count": 1
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-no-license",
+      "publicdate": "2026-01-01T00:00:00Z"
+    },
+    "metadata": {
+      "created": 1797205363,
+      "dir": "/1/items/example-no-license",
+      "server": "ia800100.us.archive.org",
+      "metadata": {
+        "identifier": "example-no-license",
+        "collection": ["opensource"],
+        "creator": "Example Author",
+        "title": "No license at all",
+        "mediatype": "texts",
+        "publicdate": "2026-01-01 00:00:00",
+        "uploader": "redacted@example.org"
+      },
+      "files": [
+        {
+          "name": "notes.docx",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "44882",
+          "md5": "cff73fb625d6b033a967ac6e9d0df184",
+          "sha1": "6884910062eef516ba630d2fe26d4bfd2d41a410",
+          "crc32": "00000000",
+          "format": "Word Document"
+        },
+        {
+          "name": "notes.doc",
+          "source": "original",
+          "mtime": "1767225600",
+          "size": "10",
+          "md5": "22222222222222222222222222222222",
+          "sha1": "2222222222222222222222222222222222222222",
+          "crc32": "00000000",
+          "format": "Word Document"
+        }
+      ],
+      "files_count": 2
+    }
+  },
+  {
+    "scrape": {
+      "identifier": "example-gone",
+      "publicdate": "2022-01-01T00:00:00Z"
+    },
+    "metadata": {}
+  }
+]

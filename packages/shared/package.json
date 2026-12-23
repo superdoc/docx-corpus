@@ -1,0 +1,23 @@
+{
+  "name": "@docx-corpus/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./document-sets": "./src/document-sets.ts",
+    "./document-source": "./src/document-source.ts",
+    "./failure-reasons": "./src/failure-reasons.ts",
+    "./is-record": "./src/is-record.ts",
+    "./language": "./src/language.ts",
+    "./rows": "./src/rows.ts",
+    "./psql": "./src/psql.ts",
+    "./storage/keys": "./src/storage/keys.ts",
+    "./test-database": "./src/test-database.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.971.0"
+  }
+}

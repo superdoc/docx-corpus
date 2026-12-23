@@ -1,0 +1,28 @@
+case: customxml_smarttag
+customXml (block and run) and smartTag wrappers
+
+== faithful
+Customxmlblock
+Start Customxmlrun Smarttagrun
+
+== markdown
+Customxmlblock
+
+Start Customxmlrun Smarttagrun
+
+== b_digest/2
+Profile: 4 words
+Text:
+Customxmlblock
+Start Customxmlrun Smarttagrun
+
+== stats
+{
+ "altchunks": {},
+ "fields": {},
+ "inferred_headings": 0,
+ "paragraphs": 2,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

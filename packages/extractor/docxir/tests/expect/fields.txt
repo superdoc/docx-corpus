@@ -1,0 +1,47 @@
+case: fields
+field results kept, field codes dropped (incl. nested IF/MERGEFIELD, FORMTEXT, fldSimple)
+
+== faithful
+Dear Mergeresult
+Linkresult
+Field: Formvalue
+Ifresult
+Simpleresult
+
+== markdown
+Dear Mergeresult
+
+Linkresult
+
+Field: Formvalue
+
+Ifresult
+
+Simpleresult
+
+== b_digest/2
+Profile: 7 words, 1 form fields, fields MERGEFIELD/FORMTEXT/DATE
+Text:
+Dear Mergeresult
+Linkresult
+Field: Formvalue
+Ifresult
+Simpleresult
+
+== stats
+{
+ "altchunks": {},
+ "fields": {
+  "DATE": 1,
+  "FORMTEXT": 1,
+  "HYPERLINK": 1,
+  "IF": 1,
+  "MERGEFIELD": 2
+ },
+ "form_fields": 1,
+ "inferred_headings": 0,
+ "paragraphs": 5,
+ "sdt_tags": {},
+ "sdt_types": {},
+ "sections": 1
+}

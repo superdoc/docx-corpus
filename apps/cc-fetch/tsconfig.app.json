@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "lib": ["ESNext"], "types": ["node"] },
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@docx-corpus/cc-fetch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.test.json",
+    "test": "bun test",
+    "build": "rm -rf dist function.zip && bun build src/index.ts --target node --format cjs --outfile dist/index.js && cd dist && zip -qr ../function.zip .",
+    "deploy": "bun run build && bun ../../scripts/check-lambda-runtime.ts cc-fetch && aws lambda update-function-code --function-name cc-fetch --region us-east-1 --zip-file fileb://function.zip --query LastUpdateStatus --output text"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.971.0",
+    "@docx-corpus/scraper": "workspace:*",
+    "@docx-corpus/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8"
+  },
+  "lambdaRuntime": "nodejs22.x"
+}

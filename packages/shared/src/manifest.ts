@@ -8,6 +8,7 @@ import { createR2Client, type R2Config, r2TextWriter, type TextWriter } from "./
 export const MANIFEST_KEY = "manifest.txt";
 
 const PAGE_ROWS = 50_000;
+const PLAN_FOR_EVERY_ROW = "SET LOCAL cursor_tuple_fraction = 1";
 
 export async function eachManifestPage(
   databaseUrl: string,
@@ -17,6 +18,7 @@ export async function eachManifestPage(
   const sql = new SQL({ url: databaseUrl, max: 1 });
   try {
     await sql.begin("read only", async (tx) => {
+      await tx.unsafe(PLAN_FOR_EVERY_ROW);
       await tx.unsafe(
         `DECLARE manifest NO SCROLL CURSOR FOR SELECT id FROM documents WHERE ${UPLOADED} ORDER BY id`,
       );

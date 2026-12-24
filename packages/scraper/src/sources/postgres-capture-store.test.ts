@@ -1,13 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { boolean, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
-import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { cuttableProxy, manifestIds, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import {
   askPublic,
   createDb,
   createMemoryStorage,
   isTransientDbError,
-  manifestIds,
   type MemoryStorage,
   publish,
 } from "@docx-corpus/shared";

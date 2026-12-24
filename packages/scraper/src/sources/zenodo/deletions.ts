@@ -1,7 +1,8 @@
+import type { TextWriter } from "@docx-corpus/shared";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import type { CaptureStore, Removal } from "../capture-store";
 import { csvRows, DumpError } from "./dump";
-import { deletionsName, type TextWriter, type ZenodoIndex } from "./shards";
+import { deletionsName, type ZenodoIndex } from "./shards";
 
 export interface Deletion {
   recid: string;

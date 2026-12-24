@@ -27,7 +27,7 @@ export {
   type UnpublishedDocument,
 } from "./db";
 export { isLostConnection, isTransientDbError } from "./db-errors";
-export { generateManifest, MANIFEST_KEY, manifestIds, publishManifest } from "./manifest";
+export { generateManifest, MANIFEST_KEY, publishManifest } from "./manifest";
 export {
   askPublic,
   type CommittedPublication,
@@ -56,7 +56,9 @@ export {
   type ListedKey,
   type MemoryStorage,
   type R2Config,
+  r2TextWriter,
   type Storage,
+  type TextWriter,
 } from "./storage";
 export {
   blank,

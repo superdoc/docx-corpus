@@ -3,7 +3,6 @@ import {
   ConfigError,
   createDb,
   type DbClient,
-  manifestIds,
   type TakedownPlan,
   type UnpublishedDocument,
 } from "@docx-corpus/shared";
@@ -11,7 +10,7 @@ import { postgresCaptureStore } from "@docx-corpus/scraper";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
-import { testDatabaseUrl } from "@docx-corpus/shared/test-database";
+import { manifestIds, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { publicUrl } from "@docx-corpus/shared/storage/keys";
 
 const URL_A = "https://a.example/1.docx";

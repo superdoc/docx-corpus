@@ -1,4 +1,5 @@
 import type { SQL } from "bun";
+import { eachManifestPage } from "./manifest";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -10,6 +11,12 @@ export function testDatabaseUrl(): string | undefined {
   throw new Error(
     `TEST_DATABASE_URL points at ${hostname}${pathname}. The tests delete rows, so use a local database or one whose name contains "test".`,
   );
+}
+
+export async function manifestIds(databaseUrl: string): Promise<string[]> {
+  const ids: string[] = [];
+  await eachManifestPage(databaseUrl, async (page) => void ids.push(...page));
+  return ids;
 }
 
 export interface CuttableProxy {

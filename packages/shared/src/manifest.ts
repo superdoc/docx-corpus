@@ -16,6 +16,7 @@ export async function eachManifestPage(
   pageRows = PAGE_ROWS,
 ): Promise<void> {
   const sql = new SQL({ url: databaseUrl, max: 1 });
+  let visiting = Promise.resolve();
   try {
     await sql.begin("read only", async (tx) => {
       await tx.unsafe(PLAN_FOR_EVERY_ROW);
@@ -29,11 +30,13 @@ export async function eachManifestPage(
           await tx.unsafe(`FETCH ${pageRows} FROM manifest`),
         );
         if (page.length === 0) return;
-        await visit(page.map((r) => r.id));
+        visiting = visit(page.map((r) => r.id));
+        await visiting;
       }
     });
   } finally {
     await sql.close();
+    await visiting.catch(() => {});
   }
 }
 

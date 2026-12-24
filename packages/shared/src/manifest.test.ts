@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { eachManifestPage, generateManifest, publishManifest } from "./manifest";
-import { testDatabaseUrl } from "./test-database";
+import { cuttableProxy, testDatabaseUrl } from "./test-database";
 
 const url = testDatabaseUrl() ?? "";
 
@@ -87,6 +87,27 @@ describe.skipIf(!url)("publishManifest", () => {
     const pages: string[][] = [];
     await eachManifestPage(url, async (ids) => void pages.push(ids), 2);
     expect(pages).toEqual([["a", "b"], ["c", "d"], ["e"]]);
+  });
+
+  test("waits for the page being written before reporting a lost connection", async () => {
+    await upload("a", "b", "c");
+    const proxy = cuttableProxy(url);
+    const written: string[][] = [];
+    try {
+      const reading = eachManifestPage(
+        proxy.url,
+        async (ids) => {
+          proxy.cut();
+          await Bun.sleep(100);
+          written.push(ids);
+        },
+        2,
+      );
+      await expect(reading).rejects.toThrow("Connection closed");
+      expect(written).toEqual([["a", "b"]]);
+    } finally {
+      proxy.stop();
+    }
   });
 
   test("writes the same list locally and to R2, and keeps the old one when the upload fails", async () => {

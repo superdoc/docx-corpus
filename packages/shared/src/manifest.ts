@@ -1,45 +1,101 @@
+import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { PutObjectCommand } from "@aws-sdk/client-s3";
-import { SQL } from "bun";
+import { type FileSink, SQL } from "bun";
 import { UPLOADED } from "./document-sets";
 import { rows, text } from "./rows";
-import { createR2Client, type R2Config } from "./storage";
+import { createR2Client, type R2Config, r2TextWriter, type TextWriter } from "./storage";
 
 export const MANIFEST_KEY = "manifest.txt";
 
-export async function manifestIds(databaseUrl: string): Promise<string[]> {
-  const sql = new SQL({ url: databaseUrl });
+const PAGE_ROWS = 50_000;
+
+export async function eachManifestPage(
+  databaseUrl: string,
+  visit: (ids: string[]) => Promise<void>,
+  pageRows = PAGE_ROWS,
+): Promise<void> {
+  const sql = new SQL({ url: databaseUrl, max: 1 });
   try {
-    const uploaded = rows(
-      "manifestIds",
-      { id: text },
-      await sql`SELECT id FROM documents WHERE ${sql.unsafe(UPLOADED)} ORDER BY id`,
-    );
-    return uploaded.map((r) => r.id);
+    await sql.begin("read only", async (tx) => {
+      await tx.unsafe(
+        `DECLARE manifest NO SCROLL CURSOR FOR SELECT id FROM documents WHERE ${UPLOADED} ORDER BY id`,
+      );
+      for (;;) {
+        const page = rows(
+          "eachManifestPage",
+          { id: text },
+          await tx.unsafe(`FETCH ${pageRows} FROM manifest`),
+        );
+        if (page.length === 0) return;
+        await visit(page.map((r) => r.id));
+      }
+    });
   } finally {
     await sql.close();
   }
 }
 
-function manifestContent(ids: string[]): string {
-  return ids.map((id) => `${id}\n`).join("");
+function localWriter(dir: string, name: string): TextWriter {
+  const path = join(dir, name);
+  const partial = `${path}.partial`;
+  let sink: FileSink | null = null;
+  return {
+    async write(part) {
+      if (sink === null) {
+        await mkdir(dir, { recursive: true });
+        await Bun.write(partial, "");
+        sink = Bun.file(partial).writer();
+      }
+      await sink.write(part);
+      await sink.flush();
+    },
+    async end() {
+      if (sink === null) return;
+      await sink.end();
+      await rename(partial, path);
+    },
+    async abort() {
+      try {
+        await sink?.end();
+      } finally {
+        await rm(partial, { force: true });
+      }
+    },
+  };
 }
 
-async function putManifest(r2: R2Config, content: string): Promise<void> {
-  await createR2Client(r2).send(
-    new PutObjectCommand({
-      Bucket: r2.bucket,
-      Key: MANIFEST_KEY,
-      Body: content,
-      ContentType: "text/plain",
-    }),
-  );
+function r2Writer(r2: R2Config): TextWriter {
+  return r2TextWriter(createR2Client(r2), {
+    bucket: r2.bucket,
+    key: MANIFEST_KEY,
+    contentType: "text/plain",
+  });
+}
+
+async function writeManifest(
+  databaseUrl: string,
+  writers: TextWriter[],
+  { keepWhenEmpty }: { keepWhenEmpty: boolean },
+): Promise<number> {
+  let count = 0;
+  const abort = () => Promise.allSettled(writers.map((writer) => writer.abort()));
+  try {
+    await eachManifestPage(databaseUrl, async (ids) => {
+      const lines = ids.map((id) => `${id}\n`).join("");
+      for (const writer of writers) await writer.write(lines);
+      count += ids.length;
+    });
+    if (count === 0 && keepWhenEmpty) await abort();
+    else for (const writer of writers) await writer.end();
+  } catch (err) {
+    await abort();
+    throw err;
+  }
+  return count;
 }
 
 export async function publishManifest(databaseUrl: string, r2: R2Config): Promise<number> {
-  const ids = await manifestIds(databaseUrl);
-  await putManifest(r2, manifestContent(ids));
-  return ids.length;
+  return writeManifest(databaseUrl, [r2Writer(r2)], { keepWhenEmpty: false });
 }
 
 export async function generateManifest(
@@ -47,12 +103,7 @@ export async function generateManifest(
   localPath: string,
   r2: R2Config,
 ): Promise<{ count: number; path: string } | null> {
-  const ids = await manifestIds(databaseUrl);
-  if (ids.length === 0) return null;
-
-  const path = join(localPath, MANIFEST_KEY);
-  const content = manifestContent(ids);
-  await Bun.write(path, content);
-  await putManifest(r2, content);
-  return { count: ids.length, path };
+  const writers = [r2Writer(r2), localWriter(localPath, MANIFEST_KEY)];
+  const count = await writeManifest(databaseUrl, writers, { keepWhenEmpty: true });
+  return count === 0 ? null : { count, path: join(localPath, MANIFEST_KEY) };
 }

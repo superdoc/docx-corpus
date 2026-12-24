@@ -27,7 +27,7 @@ export {
   type UnpublishedDocument,
 } from "./db";
 export { isLostConnection, isTransientDbError } from "./db-errors";
-export { eachManifestPage, generateManifest, MANIFEST_KEY, publishManifest } from "./manifest";
+export { generateManifest, MANIFEST_KEY, publishManifest } from "./manifest";
 export {
   askPublic,
   type CommittedPublication,

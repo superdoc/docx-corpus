@@ -42,7 +42,7 @@ export function parseWarcRecord(
   { maxDecodedBytes = DEFAULT_MAX_DECODED_BYTES }: { maxDecodedBytes?: number } = {},
 ): WarcResult {
   const arc = httpReplyInArcRecord(data);
-  if (arc !== null) return parseHttpReply(arc, { maxDecodedBytes, crawlerDecodedBody: true });
+  if (arc !== null) return parseHttpReply(arc, { maxDecodedBytes, lengthMayPredateDecoding: true });
 
   const decoder = new TextDecoder("utf-8", { fatal: false });
 
@@ -74,7 +74,7 @@ export function parseWarcRecord(
   return {
     ...parseHttpReply(data.slice(httpStart, warcBlockEnd), {
       maxDecodedBytes,
-      crawlerDecodedBody: false,
+      lengthMayPredateDecoding: false,
     }),
     ...(truncated === undefined ? {} : { truncated }),
   };
@@ -82,7 +82,10 @@ export function parseWarcRecord(
 
 function parseHttpReply(
   httpData: Uint8Array,
-  { maxDecodedBytes, crawlerDecodedBody }: { maxDecodedBytes: number; crawlerDecodedBody: boolean },
+  {
+    maxDecodedBytes,
+    lengthMayPredateDecoding,
+  }: { maxDecodedBytes: number; lengthMayPredateDecoding: boolean },
 ): WarcResult {
   const httpHeaderEnd = findPattern(httpData, [13, 10, 13, 10]);
   if (httpHeaderEnd === -1) {
@@ -114,7 +117,7 @@ function parseHttpReply(
   const bodyStart = httpHeaderEnd + 4;
   const availableInHttp = httpData.length - bodyStart;
   const sliceEnd =
-    !crawlerDecodedBody &&
+    !lengthMayPredateDecoding &&
     transferCodings.length === 0 &&
     httpContentLength !== null &&
     httpContentLength >= 0 &&
@@ -123,7 +126,7 @@ function parseHttpReply(
       : httpData.length;
   const content = decodeHttpBody(
     httpData.slice(bodyStart, sliceEnd),
-    crawlerDecodedBody ? [] : [...contentCodings, ...transferCodings],
+    [...contentCodings, ...transferCodings],
     maxDecodedBytes,
   );
 

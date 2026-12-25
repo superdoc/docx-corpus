@@ -320,6 +320,11 @@ describe("parseWarcRecord on the ARC records of crawls up to 2012", () => {
     expect(parseWarcRecord(arcRecord(chunked, docx)).content).toEqual(docx);
   });
 
+  test("decodes a body that is still encoded", () => {
+    const header = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n";
+    expect(parseWarcRecord(arcRecord(header, gzipSync(docx))).content).toEqual(docx);
+  });
+
   test("drops only one newline from a body that ends in one", () => {
     const record = arcRecord("HTTP/1.1 200 OK\r\n\r\n", "text\n");
     expect(text(parseWarcRecord(record).content)).toBe("text\n");

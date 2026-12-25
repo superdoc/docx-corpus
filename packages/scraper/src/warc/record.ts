@@ -114,7 +114,9 @@ function parseHttpReply(
     }
   }
 
-  const bodyStart = httpHeaderEnd + 4;
+  const headersEnd = httpHeaderEnd + 4;
+  const bodyStart =
+    headersEnd + (hasStrayCrlfBeforeBody(httpData, headersEnd, httpContentLength) ? 2 : 0);
   const availableInHttp = httpData.length - bodyStart;
   const sliceEnd =
     !lengthMayPredateDecoding &&
@@ -135,6 +137,18 @@ function parseHttpReply(
     contentLength: content.length,
     ...(contentDisposition ? { contentDisposition } : {}),
   };
+}
+
+function hasStrayCrlfBeforeBody(
+  httpData: Uint8Array,
+  headersEnd: number,
+  httpContentLength: number | null,
+): boolean {
+  return (
+    httpContentLength === httpData.length - headersEnd - 2 &&
+    httpData[headersEnd] === 13 &&
+    httpData[headersEnd + 1] === 10
+  );
 }
 
 function codings(value: string): string[] {

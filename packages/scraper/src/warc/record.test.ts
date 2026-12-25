@@ -145,6 +145,16 @@ describe("parseWarcRecord", () => {
     expect(text(parseWarcRecord(data).content)).toBe("hello");
   });
 
+  test("drops the stray CRLF that CC-MAIN-2018-34 stores before the body", () => {
+    const header = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n";
+    expect(text(parseWarcRecord(warcRecord(header, "\r\nhello", true)).content)).toBe("hello");
+  });
+
+  test("keeps a leading CRLF that HTTP Content-Length counts as part of the body", () => {
+    const header = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n";
+    expect(text(parseWarcRecord(warcRecord(header, "\r\nhello", true)).content)).toBe("\r\nhello");
+  });
+
   test("reads HTTP Content-Length case-insensitively", () => {
     const data = warcRecord("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n", "hello+extra");
     expect(text(parseWarcRecord(data).content)).toBe("hello");

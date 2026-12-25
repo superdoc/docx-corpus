@@ -12,7 +12,7 @@
 -- scrape's failed- rows for both. getPermanentlyFailedUrlHashes then no longer
 -- counts their URLs, and
 -- `corpus scrape --crawl <id> --fetch lambda --retry-failed` fetches them.
--- Later crawls rarely have such a mark on a whole file, so their rows are left.
+-- Other crawls rarely have such a mark on a whole file, so their rows are left.
 --
 -- Most files marked WARC-Truncated really are cut. The new validator rejects
 -- those again with the same code, so each is fetched once more and not again.
@@ -24,8 +24,8 @@
 -- corpus backfill skips the crawls its --state file records complete, so
 -- remove the crawls below from that file, or scrape them one by one.
 --
--- Captures are left as they are: `corpus captures backfill` rewrites Common
--- Crawl's from documents, so run that after the re-fetch.
+-- Captures are left as they are: `corpus captures backfill` records Common
+-- Crawl's from documents, so run that after the re-fetch, not before it.
 --
 -- Count first, read-only:
 --   SELECT crawl_id, count(*) FROM documents

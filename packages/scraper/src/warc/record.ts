@@ -24,10 +24,26 @@ export function decodeWarcBytes(data: Uint8Array): Uint8Array {
 
 const DEFAULT_MAX_DECODED_BYTES = 512 * 1024 * 1024;
 
+const NEWLINE = 10;
+const MAX_ARC_HEADER_LINE = 16 * 1024;
+const ARC_URL_IP_DATE_TYPE_LENGTH = /^[a-z][a-z0-9+.-]*:.* \d{14} .*\d$/i;
+
+function httpReplyInArcRecord(data: Uint8Array): Uint8Array | null {
+  const lineEnd = data.subarray(0, MAX_ARC_HEADER_LINE).indexOf(NEWLINE);
+  if (lineEnd === -1) return null;
+  if (!ARC_URL_IP_DATE_TYPE_LENGTH.test(new TextDecoder().decode(data.subarray(0, lineEnd))))
+    return null;
+  const recordEnd = data.at(-1) === NEWLINE ? -1 : undefined;
+  return data.subarray(lineEnd + 1, recordEnd);
+}
+
 export function parseWarcRecord(
   data: Uint8Array,
   { maxDecodedBytes = DEFAULT_MAX_DECODED_BYTES }: { maxDecodedBytes?: number } = {},
 ): WarcResult {
+  const arc = httpReplyInArcRecord(data);
+  if (arc !== null) return parseHttpReply(arc, { maxDecodedBytes, crawlerDecodedBody: true });
+
   const decoder = new TextDecoder("utf-8", { fatal: false });
 
   const doubleCrlf = findPattern(data, [13, 10, 13, 10]);
@@ -55,8 +71,19 @@ export function parseWarcRecord(
     warcContentLength <= availableFromHttpStart
       ? httpStart + warcContentLength
       : data.length;
-  const httpData = data.slice(httpStart, warcBlockEnd);
+  return {
+    ...parseHttpReply(data.slice(httpStart, warcBlockEnd), {
+      maxDecodedBytes,
+      crawlerDecodedBody: false,
+    }),
+    ...(truncated === undefined ? {} : { truncated }),
+  };
+}
 
+function parseHttpReply(
+  httpData: Uint8Array,
+  { maxDecodedBytes, crawlerDecodedBody }: { maxDecodedBytes: number; crawlerDecodedBody: boolean },
+): WarcResult {
   const httpHeaderEnd = findPattern(httpData, [13, 10, 13, 10]);
   if (httpHeaderEnd === -1) {
     throw new Error("Invalid WARC record: no HTTP header separator found");
@@ -87,6 +114,7 @@ export function parseWarcRecord(
   const bodyStart = httpHeaderEnd + 4;
   const availableInHttp = httpData.length - bodyStart;
   const sliceEnd =
+    !crawlerDecodedBody &&
     transferCodings.length === 0 &&
     httpContentLength !== null &&
     httpContentLength >= 0 &&
@@ -95,7 +123,7 @@ export function parseWarcRecord(
       : httpData.length;
   const content = decodeHttpBody(
     httpData.slice(bodyStart, sliceEnd),
-    [...contentCodings, ...transferCodings],
+    crawlerDecodedBody ? [] : [...contentCodings, ...transferCodings],
     maxDecodedBytes,
   );
 
@@ -103,7 +131,6 @@ export function parseWarcRecord(
     content,
     contentLength: content.length,
     ...(contentDisposition ? { contentDisposition } : {}),
-    ...(truncated === undefined ? {} : { truncated }),
   };
 }
 

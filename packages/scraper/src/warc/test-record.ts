@@ -24,4 +24,18 @@ export function warcRecord(
   );
 }
 
+export function arcRecord(
+  httpHeader: string | Uint8Array,
+  body: string | Uint8Array,
+  { countsNewline = true } = {},
+) {
+  const block = bytes(httpHeader, body);
+  const length = block.length + (countsNewline ? 1 : 0);
+  return bytes(
+    `http://example.com/a.docx 192.0.2.1 20120128141606 application/msword ${length}\n`,
+    block,
+    "\n",
+  );
+}
+
 export const text = (data: Uint8Array) => new TextDecoder().decode(data);

@@ -816,14 +816,23 @@ describe("validateDocx", () => {
 });
 
 describe("inspectDocx", () => {
-  test("rejects a record Common Crawl marked truncated, even when the zip reads", async () => {
-    const check = await inspectDocx(docxBytes(), {
+  test("accepts a record Common Crawl marked truncated when the whole docx arrived", async () => {
+    const data = docxBytes();
+    expect(await inspectDocx(data, { warcTruncated: "length" })).toMatchObject({
+      valid: true,
+      content: data,
+    });
+  });
+
+  test("rejects a record Common Crawl marked truncated when the docx is cut", async () => {
+    const cut = docxBytes().subarray(0, -30);
+    const check = await inspectDocx(cut, {
       warcTruncated: "length",
       archive: COMMON_CRAWL,
     });
     expect(check).toEqual({
       valid: false,
-      sizeBytes: docxBytes().length,
+      sizeBytes: cut.length,
       code: "invalid_warc_truncated",
       error: "File is truncated: Common Crawl cut the record short (WARC-Truncated: length)",
     });
@@ -832,7 +841,9 @@ describe("inspectDocx", () => {
   });
 
   test("names no archive when the caller does not say which one cut the record", async () => {
-    expect(await inspectDocx(docxBytes(), { warcTruncated: "time" })).toMatchObject({
+    expect(
+      await inspectDocx(docxBytes().subarray(0, -30), { warcTruncated: "time" }),
+    ).toMatchObject({
       code: "invalid_warc_truncated",
       error: "File is truncated: the archive cut the record short (WARC-Truncated: time)",
     });

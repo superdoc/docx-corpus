@@ -145,6 +145,25 @@ describe("parseWarcRecord", () => {
     expect(text(parseWarcRecord(data).content)).toBe("hello");
   });
 
+  const sha1OfHello = "VL2MMHO4YXUKFWV63YHTWSBM3GXKSQ2N";
+  const sha1OfCrlfHello = "GKMUSIVESPEJHVU64GKADPY6LQYNISMX";
+  const sha1OfNothing = "3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ";
+
+  test.each([
+    ["drops the stray CRLF of CC-MAIN-2018-34", 5, "\r\nhello", sha1OfHello, "hello"],
+    ["drops it when there is no HTTP Content-Length", null, "\r\nhello", sha1OfHello, "hello"],
+    ["drops it from an empty body", 0, "\r\n", sha1OfNothing, ""],
+    ["keeps a leading CRLF the digest covers", null, "\r\nhello", sha1OfCrlfHello, "\r\nhello"],
+  ])("%s", (_, length, stored, digest, body) => {
+    const lengthHeader = length === null ? "" : `Content-Length: ${length}\r\n`;
+    const record = warcRecord(`HTTP/1.1 200 OK\r\n${lengthHeader}\r\n`, stored, true);
+    const digested = bytes(
+      `WARC/1.0\r\nWARC-Payload-Digest: sha1:${digest}\r\n`,
+      record.subarray("WARC/1.0\r\n".length),
+    );
+    expect(text(parseWarcRecord(digested).content)).toBe(body);
+  });
+
   test("reads HTTP Content-Length case-insensitively", () => {
     const data = warcRecord("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n", "hello+extra");
     expect(text(parseWarcRecord(data).content)).toBe("hello");

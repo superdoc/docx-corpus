@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { originalFilename } from "../filename";
 import { decodeWarcBytes, findPattern, parseWarcRecord, warcRange } from "./record";
-import { bytes, CRLF2, text, warcRecord } from "./test-record";
+import { arcRecord, bytes, CRLF2, text, warcRecord } from "./test-record";
 
 describe("findPattern", () => {
   test("finds pattern at start of data", () => {
@@ -293,5 +293,46 @@ describe("parseWarcRecord HTTP body encodings", () => {
     const zipped = new Uint8Array(gzipSync(new Uint8Array(1000)));
     const record = warcRecord("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n", zipped);
     expect(parseWarcRecord(record, { maxDecodedBytes: 100 }).content).toEqual(zipped);
+  });
+});
+
+describe("parseWarcRecord on the ARC records of crawls up to 2012", () => {
+  const docx = bytes("PK\x03\x04", "the rest of the file");
+
+  test.each([true, false])(
+    "returns the body without the closing newline, whether the length counts it: %p",
+    (countsNewline) => {
+      const header =
+        "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=a.docx\r\n" +
+        `Content-Length: ${docx.length}\r\n\r\n`;
+      expect(parseWarcRecord(arcRecord(header, docx, { countsNewline }))).toEqual({
+        content: docx,
+        contentLength: docx.length,
+        contentDisposition: "attachment; filename=a.docx",
+      });
+    },
+  );
+
+  test("keeps the whole body when its headers describe the bytes before the crawler decoded them", () => {
+    const gzip = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 5\r\n\r\n";
+    const chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    expect(parseWarcRecord(arcRecord(gzip, docx)).content).toEqual(docx);
+    expect(parseWarcRecord(arcRecord(chunked, docx)).content).toEqual(docx);
+  });
+
+  test("decodes a body that is still encoded", () => {
+    const header = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n";
+    expect(parseWarcRecord(arcRecord(header, gzipSync(docx))).content).toEqual(docx);
+  });
+
+  test("drops only one newline from a body that ends in one", () => {
+    const record = arcRecord("HTTP/1.1 200 OK\r\n\r\n", "text\n");
+    expect(text(parseWarcRecord(record).content)).toBe("text\n");
+  });
+
+  test("throws when the HTTP headers do not end", () => {
+    expect(() => parseWarcRecord(arcRecord("HTTP/1.1 200 OK\r\n", ""))).toThrow(
+      "Invalid WARC record: no HTTP header separator found",
+    );
   });
 });

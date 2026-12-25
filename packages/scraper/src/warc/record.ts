@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
 
 export interface WarcResult {
@@ -54,6 +55,7 @@ export function parseWarcRecord(
   const warcHeaderText = decoder.decode(data.slice(0, doubleCrlf));
   let warcContentLength: number | null = null;
   let truncated: string | undefined;
+  let payloadSha1: string | undefined;
   for (const line of warcHeaderText.split("\r\n")) {
     const digits = line.match(/^Content-Length:\s*(\d+)/i)?.[1];
     if (digits !== undefined && warcContentLength === null) {
@@ -61,6 +63,7 @@ export function parseWarcRecord(
     }
     const reason = line.match(/^WARC-Truncated:\s*(.*?)\s*$/i)?.[1];
     if (reason !== undefined && truncated === undefined) truncated = reason || "unspecified";
+    payloadSha1 ??= line.match(/^WARC-Payload-Digest:\s*sha1:([A-Z2-7]{32})\s*$/i)?.[1];
   }
 
   const httpStart = doubleCrlf + 4;
@@ -75,6 +78,7 @@ export function parseWarcRecord(
     ...parseHttpReply(data.slice(httpStart, warcBlockEnd), {
       maxDecodedBytes,
       lengthMayPredateDecoding: false,
+      payloadSha1,
     }),
     ...(truncated === undefined ? {} : { truncated }),
   };
@@ -85,7 +89,8 @@ function parseHttpReply(
   {
     maxDecodedBytes,
     lengthMayPredateDecoding,
-  }: { maxDecodedBytes: number; lengthMayPredateDecoding: boolean },
+    payloadSha1,
+  }: { maxDecodedBytes: number; lengthMayPredateDecoding: boolean; payloadSha1?: string },
 ): WarcResult {
   const httpHeaderEnd = findPattern(httpData, [13, 10, 13, 10]);
   if (httpHeaderEnd === -1) {
@@ -116,7 +121,7 @@ function parseHttpReply(
 
   const headersEnd = httpHeaderEnd + 4;
   const bodyStart =
-    headersEnd + (hasStrayCrlfBeforeBody(httpData, headersEnd, httpContentLength) ? 2 : 0);
+    headersEnd + (hasStrayCrlfBeforePayload(httpData.subarray(headersEnd), payloadSha1) ? 2 : 0);
   const availableInHttp = httpData.length - bodyStart;
   const sliceEnd =
     !lengthMayPredateDecoding &&
@@ -139,16 +144,21 @@ function parseHttpReply(
   };
 }
 
-function hasStrayCrlfBeforeBody(
-  httpData: Uint8Array,
-  headersEnd: number,
-  httpContentLength: number | null,
-): boolean {
+function hasStrayCrlfBeforePayload(stored: Uint8Array, payloadSha1: string | undefined): boolean {
   return (
-    httpContentLength === httpData.length - headersEnd - 2 &&
-    httpData[headersEnd] === 13 &&
-    httpData[headersEnd + 1] === 10
+    payloadSha1 !== undefined &&
+    stored[0] === 13 &&
+    stored[1] === 10 &&
+    sha1Base32(stored.subarray(2)) === payloadSha1.toUpperCase()
   );
+}
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function sha1Base32(data: Uint8Array): string {
+  const hash = BigInt(`0x${createHash("sha1").update(data).digest("hex")}`);
+  const digits = hash.toString(32).padStart(32, "0");
+  return Array.from(digits, (digit) => BASE32[parseInt(digit, 32)]).join("");
 }
 
 function codings(value: string): string[] {

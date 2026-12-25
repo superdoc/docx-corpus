@@ -15,10 +15,11 @@ export function warcRecord(
   httpHeader: string | Uint8Array,
   body: string | Uint8Array,
   terminator = false,
+  warcHeaders = "",
 ) {
   const block = bytes(httpHeader, body);
   return bytes(
-    `WARC/1.0\r\nWARC-Type: response\r\nContent-Length: ${block.length}\r\n\r\n`,
+    `WARC/1.0\r\nWARC-Type: response\r\n${warcHeaders}Content-Length: ${block.length}\r\n\r\n`,
     block,
     terminator ? CRLF2 : new Uint8Array(),
   );

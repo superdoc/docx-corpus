@@ -120,16 +120,15 @@ const PARTIAL_OF = (init: RequestInit) => {
   return { status: 206, headers: { "Content-Range": `bytes ${start}-${end}/9999999999` } };
 };
 
-const truncatedRecord = () => {
-  const plain = new TextDecoder().decode(
-    new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", docxBytes("cut"))),
+const truncatedRecord = () =>
+  new Uint8Array(
+    warcRecord(
+      "HTTP/1.1 200 OK\r\n\r\n",
+      docxBytes("cut").subarray(0, -30),
+      false,
+      "WARC-Truncated: length\r\n",
+    ),
   );
-  const flagged = plain.replace(
-    "WARC-Type: response\r\n",
-    "WARC-Type: response\r\nWARC-Truncated: length\r\n",
-  );
-  return new Uint8Array(Bun.gzipSync(new TextEncoder().encode(flagged)));
-};
 
 const BODIES: Record<string, () => Uint8Array | number> = {
   "missing.warc.gz": () => 404,

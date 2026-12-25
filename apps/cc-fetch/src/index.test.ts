@@ -229,6 +229,17 @@ describe("cc-fetch", () => {
     expect(calls.puts).toEqual([]);
   });
 
+  test("stages a whole docx from a record Common Crawl marked truncated", async () => {
+    const { deps, calls } = fakeDeps({
+      getRange: async () => gzippedWarc(DOCX, "", "WARC-Truncated: length\r\n"),
+    });
+    expect(first((await run(deps)).results)).toMatchObject({
+      status: "staged",
+      sizeBytes: DOCX.length,
+    });
+    expect(calls.puts.map(({ body }) => body)).toEqual([DOCX]);
+  });
+
   test("reports a docx Common Crawl cut short as invalid and uploads nothing", async () => {
     const { deps, calls } = fakeDeps({
       getRange: async () => gzippedWarc(DOCX.subarray(0, -30), "", "WARC-Truncated: length\r\n"),

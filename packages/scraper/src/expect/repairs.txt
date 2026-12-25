@@ -14,7 +14,7 @@ a CRC error, then a newline: rejected invalid_excess_bytes
 a stored part whose CRC was written as zero, then a newline: rejected invalid_excess_bytes
 a CRC error and no tail: rejected invalid_integrity
 a truncated file: rejected invalid_truncated
-a newline on a record Common Crawl marked truncated: rejected invalid_warc_truncated
+a newline on a record Common Crawl marked truncated: stored 878 bytes, the archive, trimmed_appended_bytes 1, fetched sha256 of the served bytes
 a truncated file, then a newline: rejected invalid_truncated
 a zip entry before the archive: stored 916 bytes, as served, not repaired
 a zip entry before the archive and a newline after it: rejected invalid_excess_bytes
@@ -29,7 +29,7 @@ a CRC error, then a 200 KB HTML page: rejected invalid_excess_bytes
 1 byte short of an end record with a comment: rejected invalid_truncated
 1 byte short, with a CRC error: rejected invalid_truncated
 1 byte short of an end record that counts another number of entries: rejected invalid_truncated
-1 byte short on a record Common Crawl marked truncated: rejected invalid_warc_truncated
+1 byte short on a record Common Crawl marked truncated: stored 878 bytes, the archive, padded_end_record 1, fetched sha256 of the served bytes
 a zip64 archive 1 byte short of its end record: stored 954 bytes, the archive, padded_end_record 1, fetched sha256 of the served bytes
 15 end records in the tail: stored 878 bytes, the archive, trimmed_appended_bytes 330, fetched sha256 of the served bytes
 16 end records in the tail, more than are tried: rejected invalid_bad_central_directory

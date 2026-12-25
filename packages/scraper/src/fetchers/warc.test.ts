@@ -44,17 +44,24 @@ describe("fetching a docx from a WARC range", () => {
     );
   });
 
-  test("names no archive when the record was cut short", async () => {
-    const { ctx } = context(() => {
-      const body = new Uint8Array(warcRecord("HTTP/1.1 200 OK\r\n\r\n", docxBytes()));
-      const withFlag = new TextDecoder()
-        .decode(body)
-        .replace("WARC-Type: response\r\n", "WARC-Type: response\r\nWARC-Truncated: length\r\n");
-      return new Response(
-        new Uint8Array(Bun.gzipSync(new TextEncoder().encode(withFlag))),
-        PARTIAL,
-      );
+  const marked = (body: Uint8Array) =>
+    new Response(
+      new Uint8Array(
+        warcRecord("HTTP/1.1 200 OK\r\n\r\n", body, false, "WARC-Truncated: length\r\n"),
+      ),
+      PARTIAL,
+    );
+
+  test("keeps a whole docx from a record marked truncated", async () => {
+    const { ctx } = context(() => marked(docxBytes()));
+    expect(await fetchDocxFromWarc(location, {}, ctx, fast)).toMatchObject({
+      kind: "docx",
+      sizeBytes: docxBytes().length,
     });
+  });
+
+  test("names no archive when the record was cut short", async () => {
+    const { ctx } = context(() => marked(docxBytes().subarray(0, -30)));
     expect(await fetchDocxFromWarc(location, {}, ctx, fast)).toMatchObject({
       kind: "invalid",
       reason: "invalid_warc_truncated",

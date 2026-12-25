@@ -515,7 +515,8 @@ export async function inspectDocx(
     archive = GENERIC_ARCHIVE,
   }: { warcTruncated?: string; archive?: ArchiveProfile } = {},
 ): Promise<DocxCheck> {
-  if (warcTruncated !== undefined) {
+  const validation = await validateDocx(content, { archive });
+  if (!validation.isValid && warcTruncated !== undefined) {
     return {
       valid: false,
       sizeBytes: content.length,
@@ -523,7 +524,6 @@ export async function inspectDocx(
       error: `File is truncated: ${archive.name} cut the record short (WARC-Truncated: ${warcTruncated})`,
     };
   }
-  const validation = await validateDocx(content, { archive });
   if (!validation.isValid) {
     const { code, error } = validation;
     return { valid: false, sizeBytes: content.length, code, error };

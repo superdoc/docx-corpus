@@ -127,7 +127,7 @@ describe("httpsSource", () => {
     });
   });
 
-  test("never stores a record Common Crawl marked truncated", async () => {
+  test("never stores a docx Common Crawl cut short", async () => {
     const writes: string[] = [];
     const source = httpsSource(
       {
@@ -137,7 +137,10 @@ describe("httpsSource", () => {
         },
       },
       1,
-      async () => ({ content: DOCX, contentLength: DOCX.length, truncated: "length" }),
+      async () => {
+        const content = DOCX.subarray(0, -30);
+        return { content, contentLength: content.length, truncated: "length" };
+      },
     );
 
     expect(await source.fetch(record, { crawlId: "C" })).toMatchObject({

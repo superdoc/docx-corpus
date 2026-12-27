@@ -316,6 +316,26 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         expect(keys(files)).toEqual([`documents/${id}.docx`, `private/documents/${id}.docx`]);
         expect(await visibility()).toEqual({ status: "uploaded", visibility: "public" });
       });
+
+      test("a publishable duplicate matched by the served hash publishes the document that holds it", async () => {
+        const holder = hex("a");
+        await db`INSERT INTO documents (id, source_url, crawl_id, status, served_sha256, visibility)
+          VALUES (${holder}, 'https://x.example/holder.docx', 'pmc', 'uploaded', ${id}, 'private')`;
+        const files = createMemoryStorage();
+        await files.write(`private/documents/${holder}.docx`, "held");
+        const { entry } = fakeSource({
+          collections: { c1: [{ itemKey: "licensed", bytes, license: "CC0-1.0" }] },
+        });
+        await runSource(entry, {
+          store,
+          context: createSourceContext({ env: {}, storage: files }),
+        });
+        expect(keys(files)).toEqual([
+          `documents/${holder}.docx`,
+          `private/documents/${holder}.docx`,
+        ]);
+        expect(await store.isPublic(holder)).toBe(true);
+      });
     });
 
     const legacyDocument = (id: string, status: string, message: string | null = null) => db`

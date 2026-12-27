@@ -106,6 +106,16 @@ export const storedPublicly = (writes: readonly CaptureWrite[]): string[] => [
   ),
 ];
 
+export const publishableDuplicates = (writes: readonly CaptureWrite[]): string[] => [
+  ...new Set(
+    writes.flatMap((w) =>
+      w.outcome === "duplicate" && w.publishable && w.documentId !== undefined
+        ? [w.documentId]
+        : [],
+    ),
+  ),
+];
+
 export interface CaptureStore {
   collectionState(source: SourceId, collection: string): Promise<CollectionState | null>;
   saveCursor(
@@ -130,6 +140,7 @@ export interface CaptureStore {
 
 export interface DocumentPromotions {
   pendingPromotions(limit: number, after?: string): Promise<string[]>;
+  pendingAmong(ids: readonly string[]): Promise<string[]>;
   promoteDocument(id: string): Promise<PromotionResult>;
   isPublic(id: string): Promise<boolean>;
   committedExtraction(id: string): Promise<ExtractionHashes | null>;
@@ -259,6 +270,11 @@ export function memoryCaptureStore(): MemoryCaptureStore {
         .map(([id]) => id)
         .sort()
         .slice(0, limit);
+    },
+    async pendingAmong(ids) {
+      return [...new Set(ids)]
+        .filter((id) => visibility.get(id) === "private" && publishable(id))
+        .sort();
     },
     async isPublic(id) {
       return visibility.get(id) === "public";

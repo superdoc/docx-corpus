@@ -17,6 +17,7 @@ import {
   isSettled,
   type PriorCapture,
   type PriorCaptures,
+  publishableDuplicates,
   storedPublicly,
 } from "./capture-store";
 import {
@@ -193,22 +194,28 @@ interface Promoter extends Publisher {
   signal: AbortSignal;
 }
 
-async function promoteKeptCopies(promoter: Promoter) {
+async function promoteEach(pending: readonly string[], promoter: Promoter) {
   const { storage, promotions, storeGuard, signal } = promoter;
+  for (const id of pending) {
+    if (signal.aborted) return;
+    const kept = documentKeys(id, "private").document;
+    const published = documentKeys(id, "public").document;
+    const stored = await storeGuard.run(
+      async () => (await storage.exists(kept)) || storage.exists(published),
+    );
+    if (!stored) continue;
+    const result = await promotions.promoteDocument(id);
+    if (result === "promoted" || result === "public") await publishKept([id], promoter);
+  }
+}
+
+async function promoteKeptCopies(promoter: Promoter) {
+  const { promotions, signal } = promoter;
   let after = "";
   for (;;) {
     const pending = await promotions.pendingPromotions(PROMOTION_PAGE, after);
-    for (const id of pending) {
-      if (signal.aborted) return;
-      const kept = documentKeys(id, "private").document;
-      const published = documentKeys(id, "public").document;
-      const stored = await storeGuard.run(
-        async () => (await storage.exists(kept)) || storage.exists(published),
-      );
-      if (!stored) continue;
-      const result = await promotions.promoteDocument(id);
-      if (result === "promoted" || result === "public") await publishKept([id], promoter);
-    }
+    await promoteEach(pending, promoter);
+    if (signal.aborted) return;
     const last = pending.at(-1);
     if (last === undefined || pending.length < PROMOTION_PAGE) return;
     after = last;
@@ -248,13 +255,13 @@ async function collectionRun<L extends Locator>(
     refresh = false,
     retryFailed = false,
     storeGuard,
-    promote,
+    promoteDuplicates,
     publishStored,
     onProgress,
   }: Omit<RunOptions, "store"> & {
     store: CaptureStore;
     storeGuard: RetryGuard;
-    promote: () => Promise<void>;
+    promoteDuplicates: (ids: readonly string[]) => Promise<void>;
     publishStored: (ids: readonly string[]) => Promise<void>;
   },
 ): Promise<CollectionRun> {
@@ -284,7 +291,6 @@ async function collectionRun<L extends Locator>(
   });
 
   const fetcher = adapter.open(ctx);
-  let publishedDuplicate = false;
 
   const settle = async (candidate: Candidate<L>, outcome: FetchOutcome): Promise<CaptureWrite> => {
     const row = base(candidate);
@@ -329,7 +335,6 @@ async function collectionRun<L extends Locator>(
       return { ...found, outcome: "removed", detail: removal.reason };
     }
     if (existing) {
-      if (row.publishable) publishedDuplicate = true;
       await outcome.discard();
       return { ...found, outcome: "duplicate", documentId: existing.id };
     }
@@ -362,10 +367,7 @@ async function collectionRun<L extends Locator>(
     } catch (err) {
       return unrecorded(err);
     }
-    if (!inserted) {
-      if (row.publishable) publishedDuplicate = true;
-      return { ...found, outcome: "duplicate", documentId: sha256 };
-    }
+    if (!inserted) return { ...found, outcome: "duplicate", documentId: sha256 };
     return {
       ...found,
       outcome: "stored",
@@ -415,10 +417,7 @@ async function collectionRun<L extends Locator>(
     writes.push(...results);
     if (writes.length > 0) await store.recordCaptures(writes);
     await publishStored(storedPublicly(writes));
-    if (publishedDuplicate) {
-      publishedDuplicate = false;
-      await promote();
-    }
+    await promoteDuplicates(publishableDuplicates(writes));
     if (errors.length > 0) throw errors[0];
     writes.forEach(count);
     return results.length === fetchable.length && !results.some((w) => w.outcome === "interrupted");
@@ -499,10 +498,13 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
     signal: options.context.signal,
     ...(options.publicationRetry === undefined ? {} : { retry: options.publicationRetry }),
   };
-  const promote = () => promoteKeptCopies(promoter);
+  const promoteDuplicates = async (ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    await promoteEach(await promoter.promotions.pendingAmong(ids), promoter);
+  };
   const publishStored = (ids: readonly string[]) => publishKept(ids, promoter);
   return entry.use(async (adapter) => {
-    await promote();
+    await promoteKeptCopies(promoter);
     const runs: CollectionRun[] = [];
     const collections = options.collections ?? (await adapter.collections(options.context));
     for (const collection of collections) {
@@ -511,7 +513,7 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
         ...options,
         store,
         storeGuard,
-        promote,
+        promoteDuplicates,
         publishStored,
       });
       options.onCollection?.(collection, run.status, run.tally);

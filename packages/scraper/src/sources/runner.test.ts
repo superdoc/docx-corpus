@@ -1093,6 +1093,37 @@ describe("publishing a file kept privately", () => {
     expect(files.objects.has(`documents/${last}.docx`)).toBe(true);
   });
 
+  test("searches every document once per run, and after a batch only the documents its publishable duplicates name", async () => {
+    const memory = memoryCaptureStore();
+    const files = createMemoryStorage();
+    const calls: string[] = [];
+    const store = {
+      ...memory,
+      pendingPromotions: async (limit: number, after?: string) => {
+        calls.push("every document");
+        return memory.pendingPromotions(limit, after);
+      },
+      pendingAmong: async (ids: readonly string[]) => {
+        calls.push(ids.join());
+        return memory.pendingAmong(ids);
+      },
+    };
+    const { entry } = fakeSource({
+      collections: {
+        c1: [{ itemKey: "kept", bytes: kept }],
+        c2: [{ itemKey: "unlicensed", bytes: kept }],
+        c3: [
+          { itemKey: "licensed", bytes: kept, license: "CC0-1.0" },
+          { itemKey: "licensed-again", bytes: kept, license: "CC0-1.0" },
+        ],
+      },
+    });
+    await runSource(entry, { store, context: createSourceContext({ env: {}, storage: files }) });
+    expect(calls).toEqual(["every document", id]);
+    expect(memory.visibility.get(id)).toBe("public");
+    expect(files.objects.has(`documents/${id}.docx`)).toBe(true);
+  });
+
   test("copies nothing for a duplicate that may not be published", async () => {
     const { memory, run, keys } = harness();
     await run("c1");

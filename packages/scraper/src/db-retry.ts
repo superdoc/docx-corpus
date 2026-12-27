@@ -57,6 +57,7 @@ export function guardPromotions(
   return {
     pendingPromotions: (limit, after) =>
       guard.run(() => promotions.pendingPromotions(limit, after)),
+    pendingAmong: (ids) => guard.run(() => promotions.pendingAmong(ids)),
     promoteDocument: (id) => guard.run(() => promotions.promoteDocument(id)),
     isPublic: (id) => promotions.isPublic(id),
     committedPublication: (id) => promotions.committedPublication(id),

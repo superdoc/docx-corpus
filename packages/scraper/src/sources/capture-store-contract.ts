@@ -252,6 +252,26 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.pendingPromotions(2, hex("c"))).toEqual([]);
     });
 
+    test("lists only the given documents that wait for promotion", async () => {
+      const [waiting, unpublishable, published, other] = [hex("a"), hex("b"), hex("c"), hex("d")];
+      for (const id of [waiting, unpublishable, published, other]) {
+        await store.insertDocument(document(id));
+      }
+      await store.recordCaptures([
+        stored(unpublishable, { itemKey: "unpublishable" }),
+        stored(published, { itemKey: "published", publishable: true }),
+        ...[waiting, other].flatMap((id) => [
+          stored(id, { itemKey: id }),
+          write("duplicate", { itemKey: `copy-${id}`, documentId: id, publishable: true }),
+        ]),
+      ]);
+      const asked = [published, waiting, unpublishable, waiting, hex("e")];
+      expect(await store.pendingAmong(asked)).toEqual([waiting]);
+      expect(await store.pendingAmong([])).toEqual([]);
+      await harness.removeContent(waiting, "Owner request");
+      expect(await store.pendingAmong(asked)).toEqual([]);
+    });
+
     test("makes a document public with the publishable capture that stored it, unless it was taken down", async () => {
       const [a, b] = [hex("a"), hex("b")];
       await store.insertDocument(document(a));

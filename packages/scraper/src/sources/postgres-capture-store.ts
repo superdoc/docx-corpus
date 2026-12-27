@@ -484,11 +484,31 @@ export function postgresCaptureStore(
         { id: text },
         await onPool(
           (db) => db`
+            WITH pending AS MATERIALIZED (
+              SELECT id FROM publishable_documents
+              WHERE id > ${after}
+                AND id IN (SELECT id FROM documents WHERE visibility = 'private')
+            )
+            SELECT id FROM pending ORDER BY id LIMIT ${limit}
+          `,
+        ),
+      );
+      return pending.map((row) => row.id);
+    },
+
+    async pendingAmong(ids) {
+      if (ids.length === 0) return [];
+      const pending = rows(
+        "pending promotions among documents",
+        { id: text },
+        await onPool(
+          (db) => db`
             SELECT id FROM publishable_documents
-            WHERE id > ${after}
-              AND id IN (SELECT id FROM documents WHERE visibility = 'private')
+            WHERE id IN (
+              SELECT id FROM documents
+              WHERE id = ANY(${db.array([...ids], "TEXT")}) AND visibility = 'private'
+            )
             ORDER BY id
-            LIMIT ${limit}
           `,
         ),
       );

@@ -2,6 +2,11 @@ import { Readable, Writable } from "node:stream";
 
 const UPLOAD_PIECE_BYTES = 64 * 1024;
 
+export interface QuietLimits {
+  idleMs: number;
+  uploadIdleMs: number;
+}
+
 interface HttpMessage {
   body?: unknown;
 }
@@ -64,7 +69,7 @@ function downloadThatGivesUp(body: Readable, idleMs: number): Readable {
   return watched;
 }
 
-export function giveUpWhenQuiet(handler: HttpHandler, idleMs: number): void {
+export function giveUpWhenQuiet(handler: HttpHandler, { idleMs, uploadIdleMs }: QuietLimits): void {
   const handle = handler.handle.bind(handler);
   handler.handle = async (request, options = {}) => {
     const controller = new AbortController();
@@ -72,14 +77,16 @@ export function giveUpWhenQuiet(handler: HttpHandler, idleMs: number): void {
     if (options.abortSignal instanceof AbortSignal) signals.push(options.abortSignal);
     let quiet: Error | undefined;
     let settled = false;
-    const watch = watchdog(idleMs, (err) => {
+    const sent = request.clone();
+    const { body } = sent;
+    const large = body instanceof Uint8Array && body.length > UPLOAD_PIECE_BYTES;
+    const watch = watchdog(large ? uploadIdleMs : idleMs, (err) => {
       quiet = err;
       controller.abort(err);
     });
-    const sent = request.clone();
-    if (sent.body instanceof Uint8Array && sent.body.length > UPLOAD_PIECE_BYTES) {
+    if (large) {
       sent.body = Readable.from(
-        piecesOf(sent.body, () => {
+        piecesOf(body, () => {
           if (!settled) watch.moved();
         }),
         { objectMode: false },

@@ -157,6 +157,7 @@ describe("createR2Storage with an endpoint", () => {
 
 describe("createR2Storage when the store goes quiet", () => {
   const IDLE_MS = 500;
+  const UPLOAD_IDLE_MS = 3 * IDLE_MS;
   const TIMED_OUT = { name: "TimeoutError" };
   const BODY = "0123456789";
   const CHECKSUM = "x-amz-checksum-crc32: poTHxg==\r\n";
@@ -185,7 +186,12 @@ describe("createR2Storage when the store goes quiet", () => {
       endpoint: `http://127.0.0.1:${address.port}`,
     };
     try {
-      await check(createR2Storage(config, createR2Client(config, { idleMs: IDLE_MS })));
+      await check(
+        createR2Storage(
+          config,
+          createR2Client(config, { idleMs: IDLE_MS, uploadIdleMs: UPLOAD_IDLE_MS }),
+        ),
+      );
     } finally {
       for (const socket of sockets) socket.destroy();
       server.close();
@@ -269,6 +275,21 @@ describe("createR2Storage when the store goes quiet", () => {
     );
   }, 40_000);
 
+  test("waits longer for a large upload that may still be leaving the socket buffer", async () => {
+    const size = 1 << 20;
+    await against(
+      (socket, received) => {
+        if (received < 2000) socket.write(CONTINUE);
+        if (received >= size) setTimeout(() => socket.write(head(0)), 2 * IDLE_MS);
+      },
+      async (storage) => {
+        const startedAt = performance.now();
+        await storage.write("a", new Uint8Array(size));
+        expect(performance.now() - startedAt).toBeLessThan(2 * UPLOAD_IDLE_MS);
+      },
+    );
+  }, 20_000);
+
   test("lets a slow file finish while bytes keep arriving", async () => {
     await against(
       (socket) => {
@@ -294,14 +315,14 @@ describe("createR2Storage when the store goes quiet", () => {
           socket.write(head(0));
           return;
         }
-        const dueAt = (starts.at(-1) ?? 0) + (received / size) * 3 * IDLE_MS;
+        const dueAt = (starts.at(-1) ?? 0) + (received / size) * 2 * UPLOAD_IDLE_MS;
         socket.pause();
         setTimeout(() => socket.resume(), Math.max(0, dueAt - performance.now()));
       },
       async (storage) => {
         await storage.write("a", new Uint8Array(size));
         expect(starts).toHaveLength(1);
-        expect(performance.now() - (starts[0] ?? 0)).toBeGreaterThan(2 * IDLE_MS);
+        expect(performance.now() - (starts[0] ?? 0)).toBeGreaterThan(1.5 * UPLOAD_IDLE_MS);
       },
     );
   }, 40_000);

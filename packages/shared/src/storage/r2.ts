@@ -7,7 +7,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import { giveUpWhenQuiet } from "./quiet";
+import { giveUpWhenQuiet, type QuietLimits } from "./quiet";
 import type { KeyAges, KeyListing, R2Config, Storage } from "./types";
 
 export function isMissingObjectError(err: unknown, name: string): boolean {
@@ -24,12 +24,9 @@ export function isMissingObjectError(err: unknown, name: string): boolean {
 }
 
 const R2_CONNECT_MS = 10_000;
-const R2_IDLE_MS = 60_000;
+const R2_QUIET: QuietLimits = { idleMs: 60_000, uploadIdleMs: 300_000 };
 
-export function createR2Client(
-  config: R2Config,
-  { idleMs = R2_IDLE_MS }: { idleMs?: number } = {},
-): S3Client {
+export function createR2Client(config: R2Config, quiet: QuietLimits = R2_QUIET): S3Client {
   const client = new S3Client({
     region: "auto",
     endpoint: config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`,
@@ -40,7 +37,7 @@ export function createR2Client(
     },
     requestHandler: { connectionTimeout: R2_CONNECT_MS },
   });
-  giveUpWhenQuiet(client.config.requestHandler, idleMs);
+  giveUpWhenQuiet(client.config.requestHandler, quiet);
   return client;
 }
 

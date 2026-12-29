@@ -43,9 +43,11 @@ interface CapturePlan {
 
 const DRAIN_SECONDS = 30;
 const PUBLICATION_READ_MS = 20_000;
+const QUERY_MS = 300_000;
+const SEARCH_MS = 900_000;
 
-class PublicationReadTimeout extends Error {
-  override name = "PublicationReadTimeout";
+class QueryTimeout extends Error {
+  override name = "QueryTimeout";
   readonly code = "ERR_POSTGRES_CONNECTION_TIMEOUT";
 }
 
@@ -174,47 +176,46 @@ export function postgresCaptureStore(
   {
     max = 4,
     publicationReadMs = PUBLICATION_READ_MS,
-  }: { max?: number; publicationReadMs?: number } = {},
+    queryMs = QUERY_MS,
+    searchMs = SEARCH_MS,
+  }: { max?: number; publicationReadMs?: number; queryMs?: number; searchMs?: number } = {},
 ): PostgresCaptureStore {
   let sql = new SQL({ url: databaseUrl, max });
   let closed = false;
-  let publicationReads = 0;
   const draining = new Set<Promise<void>>();
 
-  const onPool = async <T>(run: (db: SQL) => Promise<T>): Promise<T> => {
+  const drain = (pool: SQL, seconds: number) => {
+    const drained = pool
+      .close({ timeout: seconds })
+      .catch(() => {})
+      .finally(() => draining.delete(drained));
+    draining.add(drained);
+  };
+
+  const within = async <T>(limitMs: number, run: (db: SQL) => Promise<T>): Promise<T> => {
     const used = sql;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new QueryTimeout(`The database did not answer within ${limitMs} ms`)),
+        limitMs,
+      );
+    });
     try {
-      return await run(used);
+      return await Promise.race([run(used), deadline]);
     } catch (err) {
-      if (!closed && used === sql && isLostConnection(err)) {
-        sql = new SQL({ url: databaseUrl, max });
-        const drained = used
-          .close({ timeout: err instanceof PublicationReadTimeout ? 0 : DRAIN_SECONDS })
-          .catch(() => {})
-          .finally(() => draining.delete(drained));
-        draining.add(drained);
-      }
+      const silent = err instanceof QueryTimeout;
+      const replace = !closed && used === sql && isLostConnection(err);
+      if (replace) sql = new SQL({ url: databaseUrl, max });
+      if (replace || silent) drain(used, silent ? 0 : DRAIN_SECONDS);
       throw err;
+    } finally {
+      clearTimeout(timer);
     }
   };
 
-  const publicationRead = <T>(run: (db: SQL) => Promise<T>) =>
-    onPool(async (db) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new PublicationReadTimeout("Timed out reading publication state")),
-          publicationReadMs,
-        );
-      });
-      publicationReads++;
-      try {
-        return await Promise.race([run(db), deadline]);
-      } finally {
-        publicationReads--;
-        clearTimeout(timer);
-      }
-    });
+  const onPool = <T>(run: (db: SQL) => Promise<T>) => within(queryMs, run);
+  const publicationRead = <T>(run: (db: SQL) => Promise<T>) => within(publicationReadMs, run);
 
   const saveCollection = (
     source: string,
@@ -482,7 +483,8 @@ export function postgresCaptureStore(
       const pending = rows(
         "pending promotions",
         { id: text },
-        await onPool(
+        await within(
+          searchMs,
           (db) => db`
             WITH pending AS MATERIALIZED (
               SELECT id FROM publishable_documents
@@ -635,9 +637,7 @@ export function postgresCaptureStore(
 
     async close() {
       closed = true;
-      const closing =
-        publicationReads > 0 ? sql.close({ timeout: publicationReadMs / 1000 }) : sql.close();
-      await Promise.all([...draining, closing]);
+      await Promise.all([...draining, sql.close()]);
     },
   };
 }

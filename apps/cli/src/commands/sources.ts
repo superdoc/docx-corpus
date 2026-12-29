@@ -254,6 +254,8 @@ async function ownsSourceLock(session: SQL, source: string) {
   return result?.owned === true;
 }
 
+const LOCK_OPEN_MS = 60_000;
+
 export async function openPostgresStore(
   source: string,
   databaseUrl = loadDatabaseUrl(),
@@ -261,7 +263,10 @@ export async function openPostgresStore(
     writeErrorLine(`Cannot confirm the database lock for ${source}. Stopping the run.`);
     process.exit(1);
   },
-  heartbeat = { intervalMs: 30_000, timeoutMs: 10_000 },
+  heartbeat: { intervalMs: number; timeoutMs: number; openMs?: number } = {
+    intervalMs: 30_000,
+    timeoutMs: 10_000,
+  },
 ): Promise<OpenStore> {
   let state: "opening" | "held" | "closed" = "opening";
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -293,7 +298,12 @@ export async function openPostgresStore(
     timer = setTimeout(check, heartbeat.intervalMs);
   };
   const store = postgresCaptureStore(databaseUrl);
+  const opening = setTimeout(
+    () => void lockSession.close({ timeout: 0 }),
+    heartbeat.openMs ?? LOCK_OPEN_MS,
+  );
   const close = async () => {
+    clearTimeout(opening);
     try {
       await store.close();
     } finally {
@@ -308,6 +318,7 @@ export async function openPostgresStore(
       { acquired: boolean },
       await lockSession`SELECT pg_try_advisory_lock(hashtext('corpus run'), hashtext(${source})) AS acquired`,
     );
+    clearTimeout(opening);
     if (!result?.acquired) throw new ConfigError(`Another run of ${source} is already active.`);
     startHeartbeat();
     const missing = await store.missingTables();

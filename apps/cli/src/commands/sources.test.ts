@@ -6,7 +6,7 @@ import {
   type SourceAdapter,
   SourceHalt,
 } from "@docx-corpus/scraper";
-import { ConfigError, createMemoryStorage } from "@docx-corpus/shared";
+import { ConfigError, createMemoryStorage, isTransientDbError } from "@docx-corpus/shared";
 import { cuttableProxy, testDatabaseUrl } from "@docx-corpus/shared/test-database";
 import { SQL } from "bun";
 import {
@@ -475,6 +475,24 @@ describe.skipIf(!testDatabaseUrl())("corpus run's capture store", () => {
       } finally {
         await worker.close();
       }
+    } finally {
+      proxy.stop();
+    }
+  });
+
+  test("gives up taking the lock when the database never answers", async () => {
+    const proxy = cuttableProxy(testDatabaseUrl() ?? "");
+    let losses = 0;
+    try {
+      void proxy.dropReplies();
+      const opened = openPostgresStore("dataverse", proxy.url, () => losses++, {
+        intervalMs: 20,
+        timeoutMs: 200,
+        openMs: 200,
+      }).catch((err: unknown) => err);
+      const result = await Promise.race([opened, Bun.sleep(3000).then(() => "still waiting")]);
+      expect(isTransientDbError(result)).toBe(true);
+      expect(losses).toBe(0);
     } finally {
       proxy.stop();
     }

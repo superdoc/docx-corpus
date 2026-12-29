@@ -11,7 +11,7 @@ import {
   publish,
 } from "@docx-corpus/shared";
 import { documentKeys, promotionCopies, type Visibility } from "@docx-corpus/shared/storage/keys";
-import { createDbGuard, guardPromotions } from "../db-retry";
+import { createDbGuard, guardCaptureStore, guardPromotions } from "../db-retry";
 import { docxBytes } from "../test-zip";
 import type { CaptureWrite } from "./capture-store";
 import { createSourceContext } from "./context";
@@ -707,6 +707,131 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       await expect(
         store.insertDocument({ id: hex("a"), source: "pmc", collection: "c1", sizeBytes: 1 }),
       ).rejects.toThrow("needs a source URL");
+    });
+
+    test("gives up on any query the database never answers, and closes", async () => {
+      const calls: Record<string, (silent: typeof store) => Promise<unknown>> = {
+        collectionState: (s) => s.collectionState("pmc", "C1"),
+        saveCursor: (s) => s.saveCursor("pmc", "C1", 1, "next"),
+        completeCollection: (s) => s.completeCollection("pmc", "C1", 1),
+        priorCaptures: (s) => s.priorCaptures("pmc", "C1", ["k"]),
+        removedItems: (s) => s.removedItems("pmc", [{ itemKey: "k", urls: [] }]),
+        removedContent: (s) => s.removedContent(hex("a")),
+        findDocument: (s) => s.findDocument(hex("a")),
+        insertDocument: (s) =>
+          s.insertDocument({
+            id: hex("a"),
+            source: "pmc",
+            collection: "C1",
+            sizeBytes: 1,
+            sourceUrl: "https://example.org/a",
+          }),
+        recordCaptures: (s) => s.recordCaptures([write({ itemKey: "k" })]),
+        interruptedCount: (s) => s.interruptedCount("pmc", "C1"),
+        pendingPromotions: (s) => s.pendingPromotions(10),
+        pendingAmong: (s) => s.pendingAmong([hex("a")]),
+        promoteDocument: (s) => s.promoteDocument(hex("a")),
+        missingTables: (s) => s.missingTables(),
+      };
+      const gaveUp = await Promise.all(
+        Object.entries(calls).map(async ([name, call]) => {
+          const proxy = cuttableProxy(scratchUrl());
+          const silent = postgresCaptureStore(proxy.url, { max: 1, queryMs: 300, searchMs: 300 });
+          try {
+            void proxy.dropReplies();
+            const outcome = await Promise.race([
+              call(silent).then(
+                () => "answered",
+                (err: unknown) => (isTransientDbError(err) ? "gave up" : err),
+              ),
+              Bun.sleep(3000).then(() => "still waiting"),
+            ]);
+            const closed = await Promise.race([
+              silent.close().then(() => "closed"),
+              Bun.sleep(1000).then(() => "not closed"),
+            ]);
+            return [name, outcome, closed];
+          } finally {
+            proxy.stop();
+          }
+        }),
+      );
+      expect(gaveUp).toEqual(Object.keys(calls).map((name) => [name, "gave up", "closed"]));
+    });
+
+    test("saves once on a fresh connection after the database goes silent", async () => {
+      const proxy = cuttableProxy(scratchUrl());
+      const flaky = postgresCaptureStore(proxy.url, { max: 1, queryMs: 300 });
+      const guard = createDbGuard({ attempts: 2, sleep: async () => proxy.resumeReplies() });
+      const guarded = guardCaptureStore(flaky, guard);
+      try {
+        await flaky.recordCaptures([write({ itemKey: "warm" })]);
+        const lost = proxy.dropReplies();
+        const saved = guarded.recordCaptures([write({ itemKey: "k" })]);
+        await lost;
+        await saved;
+        const [captures] = rows(
+          "captures",
+          { n: integer },
+          await db`SELECT count(*)::int AS n FROM captures WHERE item_key = 'k'`,
+        );
+        expect(captures?.n).toBe(1);
+      } finally {
+        await flaky.close();
+        proxy.stop();
+      }
+    });
+
+    test("keeps one document when the database saves it but its reply is lost", async () => {
+      const proxy = cuttableProxy(scratchUrl());
+      const flaky = postgresCaptureStore(proxy.url, { max: 1, queryMs: 300 });
+      const guard = createDbGuard({ attempts: 2, sleep: async () => proxy.resumeReplies() });
+      const guarded = guardCaptureStore(flaky, guard);
+      const document = (id: string) => ({
+        id,
+        source: "pmc" as const,
+        collection: "C1",
+        sizeBytes: 1,
+        sourceUrl: `https://example.org/${id}`,
+      });
+      const saved = async () =>
+        rows(
+          "documents",
+          { id: text, status: text },
+          await db`SELECT id, status FROM documents WHERE id = ${hex("b")}`,
+        );
+      try {
+        expect(await flaky.insertDocument(document(hex("a")))).toBe(true);
+        const lost = proxy.dropReplies();
+        const inserted = guarded.insertDocument(document(hex("b")));
+        await lost;
+        expect(await saved()).toEqual([{ id: hex("b"), status: "uploaded" }]);
+        expect(await inserted).toBe(false);
+        expect(await saved()).toEqual([{ id: hex("b"), status: "uploaded" }]);
+      } finally {
+        await flaky.close();
+        proxy.stop();
+      }
+    });
+
+    test("lets the search for waiting documents take longer than other queries", async () => {
+      const patient = postgresCaptureStore(scratchUrl(), { max: 2, queryMs: 200, searchMs: 5000 });
+      const blocker = new SQL({ url: scratchUrl(), max: 1 });
+      const locked = Promise.withResolvers<void>();
+      try {
+        expect(await patient.pendingPromotions(10)).toEqual([]);
+        const held = blocker.begin(async (tx) => {
+          await tx`LOCK TABLE documents IN ACCESS EXCLUSIVE MODE`;
+          locked.resolve();
+          await Bun.sleep(600);
+        });
+        await locked.promise;
+        expect(await patient.pendingPromotions(10)).toEqual([]);
+        await held;
+      } finally {
+        await blocker.close();
+        await patient.close();
+      }
     });
 
     test("reconnects after the database drops the connection", async () => {

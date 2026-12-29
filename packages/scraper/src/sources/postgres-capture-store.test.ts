@@ -759,6 +759,25 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       expect(gaveUp).toEqual(Object.keys(calls).map((name) => [name, "gave up", "closed"]));
     });
 
+    test("closes once a query still waiting on a silent database reaches its limit", async () => {
+      const proxy = cuttableProxy(scratchUrl());
+      const silent = postgresCaptureStore(proxy.url, { max: 1, queryMs: 500 });
+      try {
+        expect(await silent.interruptedCount("pmc", "C1")).toBe(0);
+        const lost = proxy.dropReplies();
+        const query = silent.interruptedCount("pmc", "C1").catch((err: unknown) => err);
+        await lost;
+        const closed = await Promise.race([
+          silent.close().then(() => "closed"),
+          Bun.sleep(3000).then(() => "still closing"),
+        ]);
+        expect(closed).toBe("closed");
+        expect(isTransientDbError(await query)).toBe(true);
+      } finally {
+        proxy.stop();
+      }
+    });
+
     test("saves once on a fresh connection after the database goes silent", async () => {
       const proxy = cuttableProxy(scratchUrl());
       const flaky = postgresCaptureStore(proxy.url, { max: 1, queryMs: 300 });

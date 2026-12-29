@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createServer, type Socket } from "node:net";
 import { describeR2, loadR2Config, loadStorage } from "./config";
-import { createR2Storage } from "./storage/r2";
+import { createR2Client, createR2Storage } from "./storage/r2";
 
 const KEYS = [
   "CLOUDFLARE_ACCOUNT_ID",
@@ -152,4 +153,177 @@ describe("createR2Storage with an endpoint", () => {
       await server.stop(true);
     }
   });
+});
+
+describe("createR2Storage when the store goes quiet", () => {
+  const IDLE_MS = 500;
+  const UPLOAD_IDLE_MS = 3 * IDLE_MS;
+  const TIMED_OUT = { name: "TimeoutError" };
+  const BODY = "0123456789";
+  const CHECKSUM = "x-amz-checksum-crc32: poTHxg==\r\n";
+
+  const CONTINUE = "HTTP/1.1 100 Continue\r\n\r\n";
+
+  async function against(
+    onData: (socket: Socket, received: number) => void,
+    check: (storage: ReturnType<typeof createR2Storage>) => Promise<void>,
+  ) {
+    const sockets = new Set<Socket>();
+    const server = createServer((socket) => {
+      let received = 0;
+      sockets.add(socket);
+      socket.on("error", () => {});
+      socket.on("data", (data) => onData(socket, (received += data.length)));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("no port");
+    const config = {
+      accountId: "",
+      accessKeyId: "key",
+      secretAccessKey: "secret",
+      bucket: "corpus",
+      endpoint: `http://127.0.0.1:${address.port}`,
+    };
+    try {
+      await check(
+        createR2Storage(
+          config,
+          createR2Client(config, { idleMs: IDLE_MS, uploadIdleMs: UPLOAD_IDLE_MS }),
+        ),
+      );
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    }
+  }
+
+  const head = (length: number, headers = "") =>
+    `HTTP/1.1 200 OK\r\nContent-Length: ${length}\r\n${headers}\r\n`;
+
+  const expectFailure = async (work: Promise<unknown>, expected: object) => {
+    const outcome = await work.then(
+      () => "it finished",
+      (err: unknown) => err,
+    );
+    expect(outcome).toMatchObject(expected);
+  };
+
+  const drain = async (keys: AsyncIterable<unknown>) => {
+    for await (const key of keys) expect(key).toBeUndefined();
+  };
+
+  test("gives up on requests that are never answered", async () => {
+    await against(
+      () => {},
+      async (storage) => {
+        await Promise.all([
+          expectFailure(storage.exists("a"), TIMED_OUT),
+          expectFailure(storage.write("a", "text"), TIMED_OUT),
+          expectFailure(storage.copy("a", "b"), TIMED_OUT),
+          expectFailure(storage.read("a"), TIMED_OUT),
+        ]);
+      },
+    );
+  }, 20_000);
+
+  test.each([
+    ["without a checksum", ""],
+    ["with a checksum", CHECKSUM],
+  ])("gives up on a file %s that stops partway", async (_, headers) => {
+    await against(
+      (socket) => socket.write(head(100, headers) + BODY),
+      async (storage) => {
+        await expectFailure(storage.read("a"), TIMED_OUT);
+      },
+    );
+  });
+
+  test("reports a file with a checksum whose connection drops partway", async () => {
+    await against(
+      (socket) => {
+        socket.write(head(100, CHECKSUM) + BODY);
+        setTimeout(() => socket.destroy(), 50);
+      },
+      async (storage) => {
+        await expectFailure(storage.read("a"), { code: "ECONNRESET" });
+      },
+    );
+  });
+
+  test("gives up on a listing or copy whose reply stops partway", async () => {
+    await against(
+      (socket) => socket.write(`${head(100)}<?xml `),
+      async (storage) => {
+        await Promise.all([
+          expectFailure(drain(storage.list("a")), TIMED_OUT),
+          expectFailure(storage.copy("a", "b"), TIMED_OUT),
+        ]);
+      },
+    );
+  }, 20_000);
+
+  test("gives up on an upload the store stops reading", async () => {
+    await against(
+      (socket, received) => {
+        if (received < 2000) socket.write(CONTINUE);
+        else if (received > 1 << 20) socket.pause();
+      },
+      async (storage) => {
+        await expectFailure(storage.write("a", new Uint8Array(32 << 20)), TIMED_OUT);
+      },
+    );
+  }, 40_000);
+
+  test("waits longer for a large upload that may still be leaving the socket buffer", async () => {
+    const size = 1 << 20;
+    await against(
+      (socket, received) => {
+        if (received < 2000) socket.write(CONTINUE);
+        if (received >= size) setTimeout(() => socket.write(head(0)), 2 * IDLE_MS);
+      },
+      async (storage) => {
+        const startedAt = performance.now();
+        await storage.write("a", new Uint8Array(size));
+        expect(performance.now() - startedAt).toBeLessThan(2 * UPLOAD_IDLE_MS);
+      },
+    );
+  }, 20_000);
+
+  test("lets a slow file finish while bytes keep arriving", async () => {
+    await against(
+      (socket) => {
+        socket.write(head(BODY.length, CHECKSUM));
+        BODY.split("").forEach((char, i) => setTimeout(() => socket.write(char), i * 100));
+      },
+      async (storage) => {
+        expect(new TextDecoder().decode((await storage.read("a")) ?? undefined)).toBe(BODY);
+      },
+    );
+  });
+
+  test("lets a slow upload finish while the store keeps reading", async () => {
+    const size = 128 << 20;
+    const starts: number[] = [];
+    await against(
+      (socket, received) => {
+        if (received < 2000) {
+          starts.push(performance.now());
+          socket.write(CONTINUE);
+        }
+        if (received >= size) {
+          socket.write(head(0));
+          return;
+        }
+        const dueAt = (starts.at(-1) ?? 0) + (received / size) * 2 * UPLOAD_IDLE_MS;
+        socket.pause();
+        setTimeout(() => socket.resume(), Math.max(0, dueAt - performance.now()));
+      },
+      async (storage) => {
+        await storage.write("a", new Uint8Array(size));
+        expect(starts).toHaveLength(1);
+        expect(performance.now() - (starts[0] ?? 0)).toBeGreaterThan(1.5 * UPLOAD_IDLE_MS);
+      },
+    );
+  }, 40_000);
 });

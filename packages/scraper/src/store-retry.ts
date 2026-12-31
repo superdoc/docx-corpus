@@ -25,6 +25,7 @@ const TRANSIENT_CODES = new Set([
   "EAI_AGAIN",
   "ConnectionRefused",
   "ConnectionClosed",
+  "ERR_SOCKET_CLOSED",
 ]);
 
 const TRANSIENT_MESSAGE =

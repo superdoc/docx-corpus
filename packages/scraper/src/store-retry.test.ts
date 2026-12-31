@@ -1,4 +1,6 @@
+import { createR2Storage } from "@docx-corpus/shared";
 import { describe, expect, test } from "bun:test";
+import { createServer } from "node:net";
 import { BREAKER_MAX_PAUSE_MS, BREAKER_PAUSE_MS, BREAKER_THRESHOLD, RETRY_ATTEMPTS } from "./retry";
 import { createStoreGuard, isTransientStagingFailure, isTransientStoreError } from "./store-retry";
 
@@ -47,6 +49,30 @@ describe("a transient store error", () => {
       plain: false,
       string: false,
     });
+  });
+
+  test("is a connection that drops during the TLS handshake", async () => {
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => socket.destroy());
+    });
+    await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
+    const address = server.address();
+    const port = typeof address === "object" ? address?.port : undefined;
+    const storage = createR2Storage({
+      accountId: "acct",
+      accessKeyId: "key",
+      secretAccessKey: "secret",
+      bucket: "b",
+      endpoint: `https://localhost:${port}`,
+    });
+    try {
+      const err: unknown = await storage.read("a").catch((err: unknown) => err);
+      expect(err).toMatchObject({ code: "ERR_SOCKET_CLOSED" });
+      expect(isTransientStoreError(err)).toBe(true);
+    } finally {
+      server.close();
+    }
   });
 });
 

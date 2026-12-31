@@ -56,15 +56,15 @@ describe("a transient store error", () => {
       socket.on("error", () => {});
       socket.once("data", () => socket.destroy());
     });
-    await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-    const port = typeof address === "object" ? address?.port : undefined;
+    if (address === null || typeof address === "string") throw new Error("no port");
     const storage = createR2Storage({
       accountId: "acct",
       accessKeyId: "key",
       secretAccessKey: "secret",
       bucket: "b",
-      endpoint: `https://localhost:${port}`,
+      endpoint: `https://127.0.0.1:${address.port}`,
     });
     try {
       const err: unknown = await storage.read("a").catch((err: unknown) => err);

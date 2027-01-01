@@ -90,7 +90,7 @@ test.skipIf(!testDatabaseUrl())(
         await runStatus(["--sources"], deps);
         expect(lines).toContain("  failed warc_network   1 total, 1 in last hour");
         expect(lines.join("\n")).toContain("1/2 tracked collections");
-        expect(lines.join("\n")).toContain("1 interrupted captures the source no longer lists");
+        expect(lines.join("\n")).toContain("1 interrupted capture the source no longer lists");
         expect(lines.join("\n")).not.toContain("private");
         await expect(runStatus(["--json"], deps)).rejects.toThrow("--json requires --sources");
       } finally {

@@ -151,7 +151,7 @@ export async function printSourceStatus(url: string, json: boolean, write: (line
     }
     if (unlisted.length > 0) {
       write(
-        `  Unlisted    ${unlisted.length} interrupted captures the source no longer lists (--json names them)`,
+        `  Unlisted    ${unlisted.length} interrupted ${unlisted.length === 1 ? "capture" : "captures"} the source no longer lists (--json names them)`,
       );
     }
   }

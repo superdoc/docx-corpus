@@ -694,7 +694,9 @@ export function postgresCaptureStore(
         { name: text },
         await onPool(
           (db) => db`
-            SELECT wanted AS name FROM unnest(${db.array(TABLES, "TEXT")}::text[]) wanted
+            SELECT CASE WHEN to_regclass(split_part(wanted, '.', 1)) IS NULL
+                        THEN split_part(wanted, '.', 1) ELSE wanted END AS name
+            FROM unnest(${db.array(TABLES, "TEXT")}::text[]) wanted
             WHERE NOT EXISTS (
               SELECT FROM pg_attribute
               WHERE attrelid = to_regclass(split_part(wanted, '.', 1))
@@ -703,7 +705,7 @@ export function postgresCaptureStore(
           `,
         ),
       );
-      return [...new Set(found.map((row) => row.name.split(".")[0] ?? row.name))];
+      return [...new Set(found.map((row) => row.name))];
     },
 
     async close() {

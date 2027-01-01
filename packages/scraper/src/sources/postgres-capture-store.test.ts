@@ -703,6 +703,15 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       }
     });
 
+    test("names the column a run needs when the table predates it", async () => {
+      await db.unsafe("ALTER TABLE captures RENAME COLUMN unlisted TO unlisted_gone");
+      try {
+        expect(await store.missingTables()).toEqual(["captures.unlisted"]);
+      } finally {
+        await db.unsafe("ALTER TABLE captures RENAME COLUMN unlisted_gone TO unlisted");
+      }
+    });
+
     test("owes each source only what its own run made public", async () => {
       const other = postgresCaptureStore(scratchUrl(), "zenodo", { max: 1 });
       try {

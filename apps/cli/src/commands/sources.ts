@@ -88,8 +88,10 @@ fails or takes longer than 10 seconds.
 Each collection resumes from its saved cursor and completes once nothing the
 source still lists is interrupted. An interrupted item the source dropped is
 left for review in 'corpus status --sources', and fetched again if it is
-listed again (migration 041). A transient R2 error on a store is retried, then the item
-is left interrupted and the run goes on. A database call that fails with a
+listed again (migration 041).
+
+A transient R2 error on a store is retried, then the item is left
+interrupted and the run goes on. A database call that fails with a
 transient error is retried too; an item it leaves unrecorded is interrupted,
 and a failed batch write stops the run. Captures are saved in batches of up
 to 100. The cursor advances after a full page. On restart the runner reads

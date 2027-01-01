@@ -1,7 +1,7 @@
 import { SQL } from "bun";
 import { listSources } from "@docx-corpus/scraper";
 import { COMMON_CRAWL } from "@docx-corpus/shared/document-source";
-import { integer, nullable, rows, text } from "@docx-corpus/shared/rows";
+import { boolean, integer, nullable, rows, text } from "@docx-corpus/shared/rows";
 
 async function snapshot(db: SQL) {
   return db.begin(async (tx) => {
@@ -67,14 +67,31 @@ async function snapshot(db: SQL) {
         ORDER BY 1, 2, 3
       `,
     );
-    return { outcomes, collections, unlisted };
+    const deleted = rows(
+      "upstream deletions",
+      { source: text, itemKey: text, reason: text, documentId: text, public: boolean },
+      await tx`
+        SELECT DISTINCT u.source, u.item_key AS "itemKey", u.reason, d.id AS "documentId",
+               d.visibility = 'public' AS public
+        FROM upstream_deletions u
+        JOIN captures c ON c.source = u.source AND c.item_key = u.item_key
+         AND c.outcome IN ('stored', 'duplicate')
+        JOIN documents d ON d.id = c.document_id AND d.status <> 'removed'
+        WHERE NOT EXISTS (
+          SELECT FROM removals r
+          WHERE r.match = 'item' AND r.source = u.source AND r.value = u.item_key
+        )
+        ORDER BY 1, 2, 4
+      `,
+    );
+    return { outcomes, collections, unlisted, deleted };
   });
 }
 
 export async function sourceStatus(url: string) {
   const db = new SQL({ url, max: 1 });
   try {
-    const { outcomes, collections, unlisted } = await snapshot(db);
+    const { outcomes, collections, unlisted, deleted } = await snapshot(db);
     return listSources()
       .filter((source) => source.status === "ready")
       .map(({ id }) => {
@@ -114,6 +131,14 @@ export async function sourceStatus(url: string) {
           unlisted: unlisted
             .filter((row) => row.source === id)
             .map(({ collection, itemKey }) => ({ collection, itemKey })),
+          deletedUpstream: deleted
+            .filter((row) => row.source === id)
+            .map(({ itemKey, reason, documentId, public: isPublic }) => ({
+              itemKey,
+              reason,
+              documentId,
+              public: isPublic,
+            })),
         };
       });
   } finally {
@@ -137,6 +162,7 @@ export async function printSourceStatus(url: string, json: boolean, write: (line
   }
   for (const entry of sources) {
     const { source, unit, lastActivity, totals, lastHour, failures, collections, unlisted } = entry;
+    const { deletedUpstream } = entry;
     write(`${source} (${unit})   last activity ${lastActivity ?? "unknown"}`);
     write(`  Total       ${counts(totals)}`);
     write(`  Last hour   ${counts(lastHour)}`);
@@ -153,6 +179,12 @@ export async function printSourceStatus(url: string, json: boolean, write: (line
     if (unlisted.length > 0) {
       write(
         `  Unlisted    ${unlisted.length} interrupted ${unlisted.length === 1 ? "capture" : "captures"} the source no longer lists (--json names them)`,
+      );
+    }
+    if (deletedUpstream.length > 0) {
+      const open = deletedUpstream.filter((item) => item.public).length;
+      write(
+        `  Deleted     ${deletedUpstream.length} stored files the source has since deleted, ${open} of them public (--json names them)`,
       );
     }
   }

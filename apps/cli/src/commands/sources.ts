@@ -73,10 +73,10 @@ Options
 
 For example, 'corpus run dataverse --refresh' walks the catalog again and
 downloads new items. It resumes an unfinished walk from its saved cursor.
-It skips settled item keys even if the file or license changed, and does
-not detect upstream deletions. Failed items still require --retry-failed.
-With --refresh, an unfinished walk exits nonzero. To check for changed
-or missing listings before a refresh, use 'corpus audit dataverse'.
+It skips settled item keys even if the file or license changed. Failed
+items still require --retry-failed. With --refresh, an unfinished walk
+exits nonzero. To check for changed or missing listings before a refresh,
+use 'corpus audit dataverse'.
 
 Only one run per source can hold the database lock, across all collections.
 A concurrent run exits nonzero before fetching anything. The lock requires
@@ -107,6 +107,12 @@ stopped being public meanwhile. Each run first copies the files an earlier run
 of the source left unpublished when it stopped (migration 040).
 'corpus publish --repair' previews anything else that differs from the
 database, and --apply copies it.
+
+Zenodo and PubMed Central say what they deleted. A run of either downloads
+nothing they deleted, and lists the stored items they have deleted since in
+'corpus status --sources' (migration 042). It never withdraws a file. Review
+each one, then use 'corpus takedown --item <source>:<item key>'.
+
 For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 
 Environment Variables
@@ -330,7 +336,7 @@ export async function openPostgresStore(
     const missing = await store.missingTables();
     if (missing.length > 0) {
       throw new ConfigError(
-        `corpus run needs the tables of migrations 025, 040 and 041, and the database has no ` +
+        `corpus run needs the tables of migrations 025 and 040 to 042, and the database has no ` +
           `${missing.join(", ")}. Run 'corpus db migrate'.`,
       );
     }
@@ -460,6 +466,12 @@ export async function runSourceCommand(
         write(
           `  ${run.unlisted} interrupted ${run.unlisted === 1 ? "item is" : "items are"} no longer in the source's listing. ` +
             `'corpus status --sources --json' names them.`,
+        );
+      }
+      if (run.deletedUpstream !== undefined) {
+        write(
+          `  ${run.deletedUpstream} stored ${run.deletedUpstream === 1 ? "item was" : "items were"} deleted by the source since. Nothing was withdrawn. ` +
+            `Review them in 'corpus status --sources --json'.`,
         );
       }
     }

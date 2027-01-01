@@ -13,7 +13,7 @@ The code that finds, checks and stores files and extracts their text is in this 
 | [EU Publications Office](https://op.europa.eu) | Files covered by the EU reuse notice |
 | [PubMed Central](https://pmc.ncbi.nlm.nih.gov), [Zenodo](https://zenodo.org), [Harvard Dataverse](https://dataverse.harvard.edu), [Internet Archive](https://archive.org) | Files whose record names a license on our list of open licenses |
 
-For each file in `/documents`, the API gives the source and, when we have them, the license, attribution and page. It does not give the page for Common Crawl files. For the sources in the last row, the license comes from the file's record. For US Government works we go by the website the file came from, and for EU files by the institution that wrote it. We don't verify that whoever published the file had the right to.
+For each file in `/documents`, the API gives the source and, when we have them, the license, attribution and page. It does not give the page for Common Crawl files. For the sources in the last row, the license comes from the file's record. For US Government works we go by the website the file came from, and for EU files by the institution that wrote it. We don't verify that whoever published the file had the right to. When we check Zenodo and PubMed Central for new files, we also list the files we hold that they have since deleted. A person reviews that list, so such a file can stay available for a while. We don't check the other sources for deletions this way.
 
 ## Checks
 

@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./core": "./src/core.ts",
     "./test-dataverse": "./src/sources/dataverse/fake-dataverse.ts",
+    "./test-zenodo": "./src/sources/zenodo/fake-zenodo.ts",
     "./test-zip": "./src/test-zip.ts"
   },
   "scripts": {

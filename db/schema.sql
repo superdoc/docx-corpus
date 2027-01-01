@@ -288,6 +288,16 @@ CREATE TABLE IF NOT EXISTS source_collections (
     CONSTRAINT completed_has_no_cursor CHECK (completed_at IS NULL OR cursor IS NULL)
 );
 
+-- Stored items whose source has since deleted them (migration 042), for a
+-- person to review. corpus run adds them and never withdraws a file for one.
+CREATE TABLE IF NOT EXISTS upstream_deletions (
+    source TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    reason TEXT NOT NULL,                              -- what the source says, in the words a removal would use
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (source, item_key)
+);
+
 -- Public documents whose public file a source run has not confirmed yet
 -- (migration 040). The run adds a row in the transaction that makes the
 -- document public and deletes it once the file is copied; the next run of that

@@ -36,7 +36,9 @@ let admin: SQL;
 let db: SQL;
 
 const reset = () =>
-  db.unsafe(`TRUNCATE captures, removals, source_collections, documents RESTART IDENTITY CASCADE`);
+  db.unsafe(
+    `TRUNCATE captures, removals, source_collections, upstream_deletions, documents RESTART IDENTITY CASCADE`,
+  );
 
 describe.skipIf(!url)("the PostgreSQL capture store", () => {
   beforeAll(async () => {
@@ -712,6 +714,30 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       }
     });
 
+    test("keeps when a deletion was first seen, and drops it once the source no longer lists it", async () => {
+      const listed = async () =>
+        rows(
+          "upstream deletions",
+          { item_key: text, reason: text, old: boolean },
+          await db`
+            SELECT item_key, reason, first_seen_at < now() - interval '1 day' AS old
+            FROM upstream_deletions WHERE source = 'pmc' ORDER BY item_key
+          `,
+        );
+      await store.recordDeletionChecks("pmc", [
+        { itemKey: "a", reason: "gone" },
+        { itemKey: "b", reason: "gone" },
+        { itemKey: "c", reason: null },
+      ]);
+      await db`UPDATE upstream_deletions SET first_seen_at = now() - interval '2 days'`;
+      await store.recordDeletionChecks("zenodo", [{ itemKey: "a", reason: null }]);
+      await store.recordDeletionChecks("pmc", [
+        { itemKey: "a", reason: "gone again" },
+        { itemKey: "b", reason: null },
+      ]);
+      expect(await listed()).toEqual([{ item_key: "a", reason: "gone again", old: true }]);
+    });
+
     test("owes each source only what its own run made public", async () => {
       const other = postgresCaptureStore(scratchUrl(), "zenodo", { max: 1 });
       try {
@@ -758,6 +784,9 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         startListing: (s) => s.startListing("pmc", "C1"),
         interruptedCount: (s) => s.interruptedCount("pmc", "C1"),
         unlistedCount: (s) => s.unlistedCount("pmc", "C1"),
+        heldItems: (s) => s.heldItems("pmc", "C1", 10),
+        recordDeletionChecks: (s) =>
+          s.recordDeletionChecks("pmc", [{ itemKey: "k", reason: "gone" }]),
         pendingPromotions: (s) => s.pendingPromotions(10),
         pendingAmong: (s) => s.pendingAmong([hex("a")]),
         promoteDocument: (s) => s.promoteDocument(hex("a")),

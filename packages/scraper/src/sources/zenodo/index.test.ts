@@ -10,10 +10,10 @@ import { describeSourceContract } from "../contract";
 import { findSource } from "../registry";
 import { runSource } from "../runner";
 import { defineSource, type FetchOutcome } from "../types";
-import { loadDeletions, withDeletions } from "./deletions";
 import {
   DELETIONS_URL,
   deletionsOf,
+  deletionsUrl,
   DUMP_URL,
   DUMP_VERSION,
   dumpOf,
@@ -25,7 +25,14 @@ import {
 import { HOST, LOW_REMAINING, mentionsDocx, type ZenodoOptions, zenodoAdapter } from "./index";
 import { candidateFor, contentUrl, type ZenodoLocator } from "./records";
 import { EXPORTER } from "./dump";
-import { formatCursor, INDEX_HELP, memoryIndex, parseCursor, parseManifest } from "./shards";
+import {
+  deletionsName,
+  formatCursor,
+  INDEX_HELP,
+  memoryIndex,
+  parseCursor,
+  parseManifest,
+} from "./shards";
 
 let files = 0;
 const docx = (recid: number, key: string): FileSpec => ({
@@ -71,6 +78,13 @@ const dump = dumpOf(records);
 const deletions = deletionsOf([
   "2013,10.5281/zenodo.2013,2012,10.5281/zenodo.2012,a note,spam,2026-03-04 05:06:07,a citation\n",
 ]);
+const NEXT_DUMP = "0a0a0a0a-0000-4000-8000-000000000001";
+const NEXT_DELETIONS = "0b0b0b0b-0000-4000-8000-000000000002";
+const laterDeletions = deletionsOf([
+  "2013,10.5281/zenodo.2013,2012,10.5281/zenodo.2012,a note,spam,2026-03-04 05:06:07,a citation\n",
+  "2001,10.5281/zenodo.2001,2000,10.5281/zenodo.2000,a note,copyright,2026-12-01 05:06:07,a citation\n",
+  "2011,10.5281/zenodo.2011,2010,10.5281/zenodo.2010,,,,a citation\n",
+]);
 const servedFiles: [number, FileSpec][] = [
   [2001, OPEN],
   [2003, TWO_A],
@@ -91,9 +105,12 @@ const ORDER = [
   keyOf(2015, MISSING),
 ];
 
-function setup(server: Partial<FakeZenodoOptions> = {}, options: ZenodoOptions = {}) {
+function setup(
+  server: Partial<FakeZenodoOptions> = {},
+  options: ZenodoOptions = {},
+  index = memoryIndex(),
+) {
   const fake = fakeZenodo({ dump, deletions, files: served, ...server });
-  const index = memoryIndex();
   let clock = 0;
   const adapter = zenodoAdapter({
     index: () => index,
@@ -178,9 +195,12 @@ describe("the Zenodo source", () => {
       skipped: { restricted: 1, "old-version": 1, deleted: 1, "no-docx": 1 },
       deletions: { records: 1 },
     });
-    expect([...(await loadDeletions(run.index, DUMP_VERSION)).values()]).toEqual([
-      { recid: "2013", parent_id: "2012", reason: "spam", date: "2026-03-04" },
-    ]);
+    expect(run.index.files.get(deletionsName(DUMP_VERSION))).toBe(
+      `${JSON.stringify({ recid: "2013", parent_id: "2012", reason: "spam", date: "2026-03-04" })}\n`,
+    );
+    const listed = await run.adapter.deletions?.(run.ctx);
+    expect(listed?.reasonFor("2013:some-file")).toBe("deleted from Zenodo (spam) on 2026-03-04");
+    expect(listed?.reasonFor("2001:some-file")).toBeUndefined();
     expect(run.fake.requests.map((r) => r.url)).toEqual([EXPORTER, DELETIONS_URL, DUMP_URL]);
   });
 
@@ -342,22 +362,91 @@ describe("the Zenodo source", () => {
     expect(stored?.md5).toBe(new Bun.CryptoHasher("md5").update(OPEN.bytes).digest("hex"));
   });
 
-  test("lets the runner treat files of records Zenodo deleted as removed", async () => {
-    const run = await prepared();
+  test("resumes an older snapshot without the records deleted since, and lists the stored ones", async () => {
+    const first = setup();
     const store = memoryCaptureStore();
-    const gone = new Map([
-      ["2003", { recid: "2003", parent_id: "2002", reason: "copyright", date: "2026-12-01" }],
-    ]);
-    await runSource(defineSource(run.adapter), {
-      store: { ...store, ...withDeletions(store, gone) },
-      context: run.ctx,
+    const controller = new AbortController();
+    const [stopped] = await runSource(defineSource(first.adapter), {
+      store,
+      context: { ...first.ctx, signal: controller.signal },
+      onProgress: () => controller.abort(),
     });
-    const removed = [...store.captures.values()].find((c) => c.itemKey === keyOf(2003, TWO_B));
-    expect(removed).toMatchObject({
+    expect(stopped?.status).toBe("stopped");
+    expect(store.captures.size).toBe(2);
+
+    const next = setup(
+      {
+        dump: dumpOf(records.filter((r) => r["id"] !== "2001" && r["id"] !== "2011")),
+        dumpVersion: NEXT_DUMP,
+        deletions: laterDeletions,
+        deletionsVersion: NEXT_DELETIONS,
+      },
+      {},
+      first.index,
+    );
+    const [resumed] = await runSource(defineSource(next.adapter), { store, context: next.ctx });
+    expect(resumed).toMatchObject({ status: "complete", deletedUpstream: 1 });
+    expect(next.fake.requests.some((r) => r.url.includes("/records/2011/"))).toBe(false);
+    const byKey = new Map([...store.captures.values()].map((c) => [c.itemKey, c]));
+    expect([...byKey.keys()].sort()).toEqual([...ORDER].sort());
+    expect(byKey.get(keyOf(2011, FREE_TEXT))).toMatchObject({
       outcome: "removed",
-      detail: "deleted from Zenodo (copyright) on 2026-12-01",
+      detail: "deleted from Zenodo (no reason given)",
     });
-    expect(run.fake.requests.some((r) => r.url.includes("/records/2003/"))).toBe(false);
+    expect(Object.fromEntries(store.upstreamDeletions)).toEqual({
+      [`zenodo:${keyOf(2001, OPEN)}`]: "deleted from Zenodo (copyright) on 2026-12-01",
+    });
+    const kept = byKey.get(keyOf(2001, OPEN));
+    expect(kept?.outcome).toBe("stored");
+    expect(store.visibility.get(kept?.documentId ?? "")).toBe("public");
+  });
+
+  test("reads a newer deletions list without downloading the same records dump again", async () => {
+    const run = await prepared();
+    const server = { deletions: laterDeletions, deletionsVersion: NEXT_DELETIONS };
+    const later = await prepared(setup(server, {}, run.index));
+    expect(later.fake.requests.map((r) => r.url)).toEqual([EXPORTER, deletionsUrl(NEXT_DELETIONS)]);
+    expect((await later.adapter.deletions?.(later.ctx))?.reasonFor("2001:x")).toBeDefined();
+    const again = await prepared(setup(server, {}, run.index));
+    expect(again.fake.requests.map((r) => r.url)).toEqual([EXPORTER]);
+
+    const unlisted = await prepared(setup({ deletions: undefined }, {}, run.index));
+    expect((await unlisted.adapter.deletions?.(unlisted.ctx))?.reasonFor("2001:x")).toBeDefined();
+  });
+
+  test("is not ready when a newer deletions list cannot be read, and reads it on the next run", async () => {
+    const run = await prepared();
+    const server = { deletions: laterDeletions, deletionsVersion: NEXT_DELETIONS };
+    const cut = setup(
+      {
+        ...server,
+        onRequest: (url) =>
+          url === deletionsUrl(NEXT_DELETIONS) ? new Response("gone", { status: 404 }) : undefined,
+      },
+      {},
+      run.index,
+    );
+    expect(await cut.adapter.prepare?.("records", cut.ctx)).toMatchObject({ ready: false });
+    const later = await prepared(setup(server, {}, run.index));
+    expect((await later.adapter.deletions?.(later.ctx))?.reasonFor("2001:x")).toBeDefined();
+  });
+
+  test("refuses a deletions list that is missing or short, and says when Zenodo published none", async () => {
+    const run = await prepared();
+    run.index.files.set(deletionsName(DUMP_VERSION), "");
+    await expect(run.adapter.deletions?.(run.ctx)).rejects.toThrow(
+      "lists 0, but its manifest counts 1 deleted records",
+    );
+    run.index.files.delete(deletionsName(DUMP_VERSION));
+    await expect(run.adapter.deletions?.(run.ctx)).rejects.toThrow("is missing");
+
+    const none = setup({ deletions: undefined });
+    const [result] = await runSource(defineSource(none.adapter), {
+      store: memoryCaptureStore(),
+      context: none.ctx,
+    });
+    expect(result).toMatchObject({ status: "complete" });
+    expect(result?.detail).toContain("stored files were not checked");
   });
 
   test("spaces every request to zenodo.org at least 3 seconds apart", async () => {

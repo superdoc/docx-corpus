@@ -116,6 +116,11 @@ export const publishableDuplicates = (writes: readonly CaptureWrite[]): string[]
   ),
 ];
 
+export interface DeletionCheck {
+  itemKey: string;
+  reason: string | null;
+}
+
 export interface CaptureStore {
   collectionState(source: SourceId, collection: string): Promise<CollectionState | null>;
   saveCursor(
@@ -138,6 +143,8 @@ export interface CaptureStore {
   startListing(source: SourceId, collection: string): Promise<void>;
   interruptedCount(source: SourceId, collection: string): Promise<number>;
   unlistedCount(source: SourceId, collection: string): Promise<number>;
+  heldItems(source: SourceId, collection: string, limit: number, after?: string): Promise<string[]>;
+  recordDeletionChecks(source: SourceId, checks: readonly DeletionCheck[]): Promise<void>;
 }
 
 export interface DocumentPromotions {
@@ -161,6 +168,7 @@ export interface MemoryCaptureStore extends CaptureStore, DocumentPromotions {
   readonly documents: ReadonlyMap<string, NewDocument>;
   readonly visibility: ReadonlyMap<string, Visibility>;
   readonly collections: ReadonlyMap<string, CollectionState>;
+  readonly upstreamDeletions: ReadonlyMap<string, string>;
   remove(removal: { kind: "content" | "url"; value: string; reason: string }): void;
   removeItem(source: SourceId, itemKey: string, reason: string): void;
 }
@@ -193,6 +201,7 @@ export function memoryCaptureStore(): MemoryCaptureStore {
   const removals = new Map<string, Removal>();
   const visibility = new Map<string, Visibility>();
   const unlisted = new Set<string>();
+  const upstreamDeletions = new Map<string, string>();
   const owed = new Set<string>();
   const makePublic = (id: string) => {
     visibility.set(id, "public");
@@ -228,6 +237,7 @@ export function memoryCaptureStore(): MemoryCaptureStore {
     documents,
     visibility,
     collections,
+    upstreamDeletions,
     remove({ kind, value, reason }) {
       removals.set(removalKey(kind, value), { match: kind, reason });
       unpublishRemoved();
@@ -328,6 +338,25 @@ export function memoryCaptureStore(): MemoryCaptureStore {
     },
     async unlistedCount(source, collection) {
       return interruptedIn(source, collection).filter((key) => unlisted.has(key)).length;
+    },
+    async heldItems(source, collection, limit, after = "") {
+      const held = [...captures.values()].filter(
+        (c) =>
+          c.source === source &&
+          c.collection === collection &&
+          c.itemKey > after &&
+          (c.outcome === "stored" || c.outcome === "duplicate") &&
+          !removals.has(removalKey("item", c.itemKey, source)) &&
+          !removals.has(removalKey("content", c.documentId ?? "")),
+      );
+      return [...new Set(held.map((c) => c.itemKey))].sort().slice(0, limit);
+    },
+    async recordDeletionChecks(source, checks) {
+      for (const { itemKey, reason } of checks) {
+        const key = `${source}:${itemKey}`;
+        if (reason === null) upstreamDeletions.delete(key);
+        else upstreamDeletions.set(key, reason);
+      }
     },
     async recordCaptures(writes) {
       for (const write of writes) {

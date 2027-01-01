@@ -474,6 +474,22 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       });
     });
 
+    test("lists the items it holds files for, a page at a time, without those taken down", async () => {
+      const ids = ["a", "b", "c", "d"].map((c) => hex(c));
+      for (const id of ids) await store.insertDocument(document(id));
+      await store.recordCaptures([
+        ...ids.map((id) => stored(id, { itemKey: id.slice(0, 1) })),
+        write("duplicate", { itemKey: "e", documentId: hex("a") }),
+        write("failed", { itemKey: "f" }),
+        write("duplicate", { itemKey: "g", collection: "2025-12", documentId: hex("a") }),
+      ]);
+      await harness.removeItem("pmc", "b", "Owner request");
+      expect(await store.heldItems("pmc", "2026-01", 2)).toEqual(["a", "c"]);
+      expect(await store.heldItems("pmc", "2026-01", 2, "c")).toEqual(["d", "e"]);
+      expect(await store.heldItems("pmc", "2026-01", 2, "e")).toEqual([]);
+      expect(await store.heldItems("zenodo", "2026-01", 2)).toEqual([]);
+    });
+
     test("owes a public file to each document it makes public, until that is settled", async () => {
       const [a, b, c] = [hex("a"), hex("b"), hex("c")];
       for (const id of [a, b, c]) await store.insertDocument(document(id));

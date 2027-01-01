@@ -9,7 +9,7 @@ import {
   type SourceAdapter,
   type SourceContext,
 } from "../types";
-import { type RecordIds, writeDeletions } from "./deletions";
+import { loadDeletions, type RecordIds, writeDeletions } from "./deletions";
 import {
   DELETIONS_DUMP,
   DumpError,
@@ -196,31 +196,43 @@ async function prepareSnapshot(
   const dump = heads.get(RECORDS_DUMP);
   if (dump === undefined) return { ready: false, reason: "Zenodo lists no records-json dump" };
   const head = JSON.stringify({ version_id: dump.versionId });
-  if (parseManifest(await index.read(manifestName(dump.versionId))) !== null) {
+  const deletionsDump = heads.get(DELETIONS_DUMP);
+  const saveDeletions = () =>
+    writeDeletions(
+      async function* () {
+        if (deletionsDump) yield* gunzip(verifiedBytes(deletionsDump, ctx, stream));
+      },
+      () => index.writer(deletionsName(dump.versionId)),
+    );
+  const summaryOf = (deletions: RecordIds): Manifest["deletions"] =>
+    deletionsDump
+      ? {
+          version_id: deletionsDump.versionId,
+          created: deletionsDump.created,
+          records: deletions.size,
+        }
+      : null;
+  const saveManifest = (manifest: Manifest) =>
+    index.write(manifestName(dump.versionId), `${JSON.stringify(manifest)}\n`);
+  const prepared = parseManifest(await index.read(manifestName(dump.versionId)));
+  if (prepared !== null) {
+    if (deletionsDump && deletionsDump.versionId !== prepared.deletions?.version_id) {
+      await saveManifest({ ...prepared, deletions: summaryOf(await saveDeletions()) });
+    }
     if ((await headVersion(index)) !== dump.versionId) await index.write(HEAD, head);
     return { ready: true };
   }
-  const deletionsDump = heads.get(DELETIONS_DUMP);
-  const writer = () => index.writer(deletionsName(dump.versionId));
-  const deletions = await writeDeletions(async function* () {
-    if (deletionsDump) yield* gunzip(verifiedBytes(deletionsDump, ctx, stream));
-  }, writer);
+  const deletions = await saveDeletions();
   const written = await writeShards({ dump, deletions, index, shardSize, stream, ctx });
   const manifest: Manifest = {
     version_id: dump.versionId,
     created: dump.created,
     md5: dump.md5,
     ...written,
-    deletions: deletionsDump
-      ? {
-          version_id: deletionsDump.versionId,
-          created: deletionsDump.created,
-          records: deletions.size,
-        }
-      : null,
+    deletions: summaryOf(deletions),
     prepared_at: new Date().toISOString(),
   };
-  await index.write(manifestName(dump.versionId), `${JSON.stringify(manifest)}\n`);
+  await saveManifest(manifest);
   await index.write(HEAD, head);
   return { ready: true };
 }
@@ -285,6 +297,15 @@ export function zenodoAdapter({
         }
         throw err;
       }
+    },
+    async deletions(ctx) {
+      const index = requireIndex(indexOf(ctx));
+      const version = await headVersion(index);
+      const manifest =
+        version === null ? null : parseManifest(await index.read(manifestName(version)));
+      const loaded = manifest === null ? null : await loadDeletions(index, manifest);
+      if (loaded === null) return null;
+      return { reasonFor: (itemKey) => loaded.reasonFor(itemKey.split(":")[0] ?? "") };
     },
     async *enumerate(collection, cursor, ctx) {
       if (collection !== COLLECTION) throw new Error(`Zenodo has no collection ${collection}`);

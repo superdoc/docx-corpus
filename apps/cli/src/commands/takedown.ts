@@ -173,12 +173,11 @@ async function deleteFiles(
   for (const key of ids.flatMap(everyDocumentKey)) await remove(key);
   for (const id of ids) {
     const prefix = keptExtractionPrefix(id);
-    const kept = await attempt(`every file under ${prefix}`, async () => {
-      const keys: string[] = [];
-      for await (const { key } of storage.list(prefix)) keys.push(key);
-      return keys;
+    const kept = new Set<string>();
+    await attempt(`every file under ${prefix}`, async () => {
+      for await (const { key } of storage.list(prefix)) kept.add(key);
     });
-    for (const key of kept ?? []) await remove(key);
+    for (const key of kept) await remove(key);
   }
   return deleted;
 }

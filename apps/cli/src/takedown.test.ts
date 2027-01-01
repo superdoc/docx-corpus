@@ -29,12 +29,14 @@ function fakeDeps(
     hiccups = 0,
     unpublished = [],
     failManifest = false,
+    failListing = false,
   }: {
     r2?: boolean;
     failDelete?: string;
     hiccups?: number;
     unpublished?: UnpublishedDocument[];
     failManifest?: boolean;
+    failListing?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -75,6 +77,7 @@ function fakeDeps(
         async *list(prefix) {
           calls.push(`list ${prefix}`);
           yield { key: `${prefix}${KEPT_HASH}.txt`, modified: 1, etag: '"1"' };
+          if (failListing) throw new Error("listing cut short");
         },
       };
     },
@@ -287,6 +290,14 @@ describe("corpus takedown", () => {
     );
     expect(calls).toContain("delete extracted/gone.json");
     expect(output).toContain("Deleted 6 files.");
+  });
+
+  test("deletes the files a listing named before it failed, then fails", async () => {
+    const { deps, calls } = fakeDeps(plan, { failListing: true });
+    await expect(runTakedown(["--sweep", "--delete"], deps)).rejects.toThrow(
+      "Not done (1):\n  every file under private/extracted/gone/",
+    );
+    expect(calls).toContain(`delete private/extracted/gone/${KEPT_HASH}.txt`);
   });
 
   test("changes nothing when --delete has no R2 credentials", async () => {

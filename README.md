@@ -49,7 +49,7 @@ The pipeline that finds and checks the files and extracts their text is here too
 
 ## Questions and corrections
 
-[Open an issue](https://github.com/superdoc/docx-corpus/issues) if a label is wrong, a file is broken, or we are missing a source. Discussions on Hugging Face are copied here every hour.
+[Open an issue](https://github.com/superdoc/docx-corpus/issues) if a label is wrong, a file is broken, or we are missing a source. When a person opens a new discussion on Hugging Face, an issue here links to it within about an hour, without its text.
 
 If you found this page through a request from `docx-corpus` in your server logs, that is our downloader. To have it stop, or to have files removed, write to the address below.
 

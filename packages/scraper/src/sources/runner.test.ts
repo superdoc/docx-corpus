@@ -812,6 +812,17 @@ describe("publishing a file kept privately", () => {
     expect(await memory.owedPublications(10)).toEqual([id]);
   });
 
+  test("stops owing a published file whose recorded text and JSON are missing, and asks for a repair", async () => {
+    const { memory, run, keys } = harness({ extracted: true });
+
+    const failed = await run("c2").catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(PublicationFailed);
+    expect(String(failed)).toContain(`corpus extract --ids ${id}`);
+    expect(String(failed)).not.toContain("run the source again");
+    expect(keys()).toEqual([`documents/${id}.docx`, `private/documents/${id}.docx`]);
+    expect(await memory.owedPublications(10)).toEqual([]);
+  });
+
   test("stops owing a file once its document is no longer public", async () => {
     const { memory, run, keys } = harness({ failCopies: 2 });
     await run("c2").catch(() => {});
@@ -1031,6 +1042,8 @@ describe("publishing a file kept privately", () => {
     expect(failed.message).toContain("public files may still need removal");
     expect(failed.message).toContain("unreadable extraction row");
     expect(failed.message).toContain(leaked);
+    expect(failed.message).toContain("corpus publish --repair --apply");
+    expect(failed.message).not.toContain("run the source again");
     expect(isTransientStoreError(failed.cause)).toBe(false);
   });
 

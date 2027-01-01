@@ -139,8 +139,11 @@ export class PublicationFailed extends Error {
     const details = [cause, ...related]
       .map((err) => (err instanceof Error ? err.message : String(err)))
       .join(". ");
+    const rerunHelps = ![cause, ...related].some(
+      (err) => err instanceof PublicationLeak || err instanceof ExtractionMissing,
+    );
     super(
-      `could not publish the files of ${ids.join(", ")}: ${details}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run the source again or \`corpus publish --repair --apply\`${cause instanceof ExtractionMissing || cause instanceof StoredFileMissing || cause instanceof AggregateError ? "" : " once R2 answers"}`,
+      `could not publish the files of ${ids.join(", ")}: ${details}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run ${rerunHelps ? "the source again or " : ""}\`corpus publish --repair --apply\`${cause instanceof ExtractionMissing || cause instanceof StoredFileMissing || cause instanceof AggregateError ? "" : " once R2 answers"}`,
       { cause },
     );
   }

@@ -1,24 +1,18 @@
 export const HF_REPO = "superdoc-dev/docx-corpus";
 export const HF_DISCUSSIONS_URL = `https://huggingface.co/datasets/${HF_REPO}/discussions`;
 export const MIRROR_LABEL = "hugging-face";
-export const MAX_QUOTED_CHARS = 60_000;
-export const MAX_TITLE_CHARS = 256;
 
 const KNOWN_BOTS = new Set(["parquet-converter", "librarian-bot", "sfconvertbot"]);
 const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const ACTIONS_BOT_LOGIN = "github-actions[bot]";
-const ZWJ = "‍";
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 const SAFE_USERNAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 const MARKER = /<!-- hf-(discussion|comment|status):(\S+) -->/g;
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-const INVISIBLE_CONTROLS = /(?![\t\n\r])[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
 
 export type HfAuthor = { name: string; fullname: string; type: string };
 
 export type HfDiscussionSummary = {
   num: number;
-  title: string;
   status: string;
   isPullRequest: boolean;
   createdAt: string;
@@ -29,7 +23,6 @@ export type HfComment = {
   id: string;
   author: HfAuthor | null;
   createdAt: string;
-  raw: string;
   hidden: boolean;
 };
 
@@ -136,7 +129,6 @@ function parseSummary(value: unknown, where: string): HfDiscussionSummary {
   const record = requireRecord(value, where);
   return {
     num: numberField(record, "num", where),
-    title: stringField(record, "title", where),
     status: stringField(record, "status", where),
     isPullRequest: booleanField(record, "isPullRequest", where),
     createdAt: stringField(record, "createdAt", where),
@@ -172,12 +164,10 @@ export function parseDiscussion(value: unknown): HfDiscussion {
     const createdAt = stringField(event, "createdAt", at);
     const data = recordField(event, "data", at);
     if (type === "comment") {
-      const latest = recordField(data, "latest", `${at}.data`);
       comments.push({
         id,
         author,
         createdAt,
-        raw: stringField(latest, "raw", `${at}.data.latest`),
         hidden: booleanField(data, "hidden", `${at}.data`),
       });
     } else {
@@ -217,40 +207,6 @@ export function isClosedStatus(status: string): boolean {
   return status === "closed" || status === "merged";
 }
 
-export function sanitize(text: string): string {
-  return text
-    .replace(LONE_SURROGATE, "\uFFFD")
-    .replace(INVISIBLE_CONTROLS, "")
-    .replace(/&(?=#\d+;|#x[0-9a-f]+;|[a-z][a-z0-9]*;)/gi, `&${ZWJ}`)
-    .replace(/<(?=[A-Za-z/!?])(?![A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>)/g, `<${ZWJ}`)
-    .replace(/\[(?=\^)/g, `[${ZWJ}`)
-    .replace(/@(?=[A-Za-z0-9_-])/g, `@${ZWJ}`)
-    .replace(/#(?=\d)/g, `#${ZWJ}`)
-    .replace(/\b(GH)-(?=\d)/gi, `$1${ZWJ}-`)
-    .replace(
-      /github\.com(?=(?::\d+)?\/[^\s/]+\/[^\s/]+\/(?:issues|pull|discussions)\/\d)/gi,
-      `github${ZWJ}.com`,
-    );
-}
-
-export function truncate(text: string, max: number, suffix: string): string {
-  if (text.length <= max) return text;
-  let cut = text.slice(0, Math.max(0, max - suffix.length));
-  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
-  return `${cut}${suffix}`;
-}
-
-export function quote(text: string): string {
-  const safe = sanitize(text).trim();
-  if (safe === "") return "> (No text.)";
-  const quoted = safe
-    .split(/\r\n|\r|\n/)
-    .map((line) => (line === "" ? ">" : `> ${line}`))
-    .join("\n");
-  if (quoted.length <= MAX_QUOTED_CHARS) return quoted;
-  return `${truncate(quoted, MAX_QUOTED_CHARS, "").trimEnd()}\n>\n> (Truncated. Read the full text on Hugging Face.)`;
-}
-
 export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "an unknown date";
@@ -278,10 +234,12 @@ function statusMarker(key: string): string {
   return `<!-- hf-status:${key} -->`;
 }
 
+const nounOf = (discussion: HfDiscussionSummary): string =>
+  discussion.isPullRequest ? "pull request" : "discussion";
+
 export function issueTitle(discussion: HfDiscussionSummary): string {
-  const title = sanitize(discussion.title.replace(/\s+/g, " ").trim()) || "Untitled";
-  const kind = discussion.isPullRequest ? "Pull request: " : "";
-  return truncate(`[Hugging Face] ${kind}${title}`, MAX_TITLE_CHARS, "…");
+  const kind = discussion.isPullRequest ? "Pull request" : "Discussion";
+  return `[Hugging Face] ${kind} ${discussion.num}`;
 }
 
 export function statusKey(discussion: HfDiscussion): string {
@@ -290,27 +248,18 @@ export function statusKey(discussion: HfDiscussion): string {
 }
 
 export function issueBody(discussion: HfDiscussion): string {
-  const opening = discussion.comments[0];
-  const what = discussion.isPullRequest ? "a pull request" : "a discussion";
-  const text =
-    opening === undefined || opening.hidden
-      ? "> (The opening post is hidden on Hugging Face.)"
-      : quote(opening.raw);
   const markers = [discussionMarker(discussion.num)];
   if (!isClosedStatus(discussion.status)) markers.push(statusMarker(statusKey(discussion)));
   return [
-    `${userLink(discussion.author)} opened [${what}](${discussionUrl(discussion.num)}) on the Hugging Face dataset on ${formatDate(discussion.createdAt)}:`,
-    text,
-    "---",
-    "Reply on Hugging Face; this issue mirrors the discussion.",
+    `${userLink(discussion.author)} opened [a ${nounOf(discussion)}](${discussionUrl(discussion.num)}) on the Hugging Face dataset on ${formatDate(discussion.createdAt)}.`,
+    "Read it and reply on Hugging Face. This issue only links to it, so that text edited or hidden there does not stay here.",
     markers.join("\n"),
   ].join("\n\n");
 }
 
 export function commentBody(discussionNum: number, comment: HfComment): string {
   return [
-    `${userLink(comment.author)} [commented on Hugging Face](${discussionUrl(discussionNum)}#${comment.id}) on ${formatDate(comment.createdAt)}:`,
-    quote(comment.raw),
+    `${userLink(comment.author)} [commented on Hugging Face](${discussionUrl(discussionNum)}#${comment.id}) on ${formatDate(comment.createdAt)}.`,
     commentMarker(comment.id),
   ].join("\n\n");
 }
@@ -319,11 +268,10 @@ export function statusBody(discussion: HfDiscussion): string {
   const latest = discussion.statusChanges.at(-1);
   const status = latest?.status ?? discussion.status;
   const verb = status === "merged" ? "merged" : isClosedStatus(status) ? "closed" : "reopened";
-  const what = discussion.isPullRequest ? "pull request" : "discussion";
   const by = latest === undefined ? "" : ` by ${userLink(latest.author)}`;
   const when = latest === undefined ? "" : ` on ${formatDate(latest.createdAt)}`;
   return [
-    `The [${what}](${discussionUrl(discussion.num)}) was ${verb} on Hugging Face${by}${when}.`,
+    `The [${nounOf(discussion)}](${discussionUrl(discussion.num)}) was ${verb} on Hugging Face${by}${when}.`,
     statusMarker(statusKey(discussion)),
   ].join("\n\n");
 }

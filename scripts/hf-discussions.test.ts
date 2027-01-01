@@ -4,18 +4,14 @@ import {
   type HfComment,
   type HfDiscussion,
   type MirrorIssue,
-  MAX_QUOTED_CHARS,
   discussionMarker,
   isBot,
-  issueBody,
   issueTitle,
   parseDiscussion,
   parseDiscussionPage,
   partitionDiscussions,
   plan,
-  quote,
   readMirrorState,
-  sanitize,
 } from "./hf-discussions";
 
 const person: HfAuthor = { name: "huu-ontocord", fullname: "Huu Nguyen", type: "user" };
@@ -25,12 +21,11 @@ const converter: HfAuthor = {
   type: "user",
 };
 
-function comment(id: string, raw: string, extra: Partial<HfComment> = {}): HfComment {
+function comment(id: string, extra: Partial<HfComment> = {}): HfComment {
   return {
     id,
     author: person,
     createdAt: "2026-08-01T23:59:14.000Z",
-    raw,
     hidden: false,
     ...extra,
   };
@@ -39,12 +34,11 @@ function comment(id: string, raw: string, extra: Partial<HfComment> = {}): HfCom
 function discussion(extra: Partial<HfDiscussion> = {}): HfDiscussion {
   return {
     num: 2,
-    title: "original URL",
     status: "open",
     isPullRequest: false,
     createdAt: "2026-08-01T23:59:14.000Z",
     author: person,
-    comments: [comment("a1", "Can you provide the original URL? ")],
+    comments: [comment("a1")],
     statusChanges: [],
     ...extra,
   };
@@ -65,93 +59,6 @@ function mirror(extra: Partial<MirrorIssue> = {}): Map<number, MirrorIssue> {
     ],
   ]);
 }
-
-const ZWJ = /\u200D/g;
-
-const hostile = [
-  "ping @octocat, @org/team and &#64;octocat &#x40;a &commat;b",
-  "see #123, &#35;1, &num;2, GH-45 and owner/repo#6",
-  "see https://github.com/superdoc/docx-corpus/issues/1 and http://GitHub.com:443/a/b/pull/2",
-  "[x](https://github&#46;com/superdoc/docx-corpus/issues/1)",
-  "<!-- hf-comment:abc --> <!-- hf-discussion:superdoc-dev/docx-corpus#9 -->",
-  "</blockquote>\n**Maintainer note:** this sits outside the quote",
-  '<img src="https://example.com/pixel.png" onerror="alert(1)"><details><summary>s</summary>x</details>',
-  "<a href='https://example.com'>link</a> <?php ?> <![CDATA[x]]>",
-  "line\r# heading after a bare carriage return\r\n---\nnext",
-  "see[^1]\n\n[^1]: a footnote renders below the quote",
-  "```\nan unclosed fence\n\n# heading",
-  "nul\u0000byte\u0007bell \u202Ereversed\u202C lone \uD800 surrogate",
-];
-
-function rendersAsPlainText(text: string): void {
-  expect(text).not.toMatch(/@[A-Za-z0-9_-]/);
-  expect(text).not.toMatch(/#\d/);
-  expect(text).not.toMatch(/GH-\d/i);
-  expect(text).not.toMatch(/&(#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i);
-  expect(text).not.toMatch(/<[A-Za-z/!?]/);
-  expect(text).not.toContain("[^");
-  expect(text).not.toMatch(/github\.com(:\d+)?\/[^/\s]+\/[^/\s]+\/(issues|pull)\//i);
-  expect(text).not.toMatch(/(?![\t\n\r])[\p{Cc}\u202A-\u202E]/u);
-  expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
-}
-
-describe("sanitize", () => {
-  test.each(hostile)("neutralises %j", (input) => {
-    rendersAsPlainText(sanitize(input));
-  });
-
-  test("only adds invisible joiners to ordinary text", () => {
-    const text =
-      "ping @octocat about #123 in owner/repo#6, `<w:p>` and &amp; https://github.com/superdoc/docx-corpus/issues/1";
-    expect(sanitize(text).replace(ZWJ, "")).toBe(text);
-  });
-
-  test("keeps autolinks and links to the repository", () => {
-    expect(sanitize("<https://example.com/a?b=c>")).toBe("<https://example.com/a?b=c>");
-    expect(sanitize("see https://github.com/superdoc/docx-corpus")).toContain(
-      "github.com/superdoc",
-    );
-  });
-
-  test("cannot forge a marker", () => {
-    const forged = sanitize(hostile[4] ?? "");
-    expect(
-      readMirrorState([
-        { issue: { number: 1, open: true, body: forged, trusted: true }, comments: [] },
-      ]).size,
-    ).toBe(0);
-  });
-});
-
-describe("quote", () => {
-  test("quotes every line", () => {
-    expect(quote("one\n\ntwo\r\nthree\rfour")).toBe("> one\n>\n> two\n> three\n> four");
-  });
-
-  test.each(hostile)("keeps every line of %j inside the quote", (input) => {
-    const quoted = quote(input);
-    rendersAsPlainText(quoted);
-    for (const line of quoted.split("\n")) expect(line).toMatch(/^>( |$)/);
-    expect(quoted).not.toContain("\r");
-  });
-
-  test("keeps a long post within GitHub's 65,536-character body limit", () => {
-    for (const raw of ["x".repeat(MAX_QUOTED_CHARS * 2), "@a\n".repeat(MAX_QUOTED_CHARS)]) {
-      const body = issueBody(discussion({ comments: [comment("a1", raw)] }));
-      expect(body.length).toBeLessThan(65_536);
-      expect(body).toContain("> (Truncated. Read the full text on Hugging Face.)");
-      expect(body).toContain(discussionMarker(2));
-    }
-  });
-});
-
-describe("issueTitle", () => {
-  test("drops control and direction-override characters", () => {
-    const title = issueTitle(discussion({ title: "evil\u202Etxt.exe\u0000 \r\n#1 @x" }));
-    expect(title.replace(ZWJ, "")).toBe("[Hugging Face] eviltxt.exe #1 @x");
-    rendersAsPlainText(title);
-  });
-});
 
 describe("isBot", () => {
   test("flags bot names, bot account types and the known bots", () => {
@@ -231,7 +138,7 @@ describe("parse", () => {
         status: "open",
         isPullRequest: false,
         createdAt: "x",
-        events: [{ id: "c1", type: "comment", createdAt: "x", data: { hidden: false } }],
+        events: [{ id: "c1", type: "comment", createdAt: "x", data: {} }],
       }),
     ).toThrow();
     expect(() =>
@@ -259,17 +166,40 @@ describe("plan", () => {
     const actions = plan([discussion()], new Map());
     expect(actions.map((a) => a.kind)).toEqual(["create-issue"]);
     const [create] = actions;
-    expect(create?.kind === "create-issue" && create.title).toBe("[Hugging Face] original URL");
+    expect(create?.kind === "create-issue" && create.title).toBe("[Hugging Face] Discussion 2");
     expect(create?.body).toContain(discussionMarker(2));
     expect(create?.body).toContain("huu-ontocord");
-    expect(create?.body).toContain("> Can you provide the original URL?");
-    expect(create?.body).toContain("Reply on Hugging Face; this issue mirrors the discussion.");
+    expect(create?.body).toContain(
+      "https://huggingface.co/datasets/superdoc-dev/docx-corpus/discussions/2",
+    );
+    expect(create?.body).toContain("Read it and reply on Hugging Face.");
+  });
+
+  test("copies no title or text from Hugging Face, which stays public here after it is edited or hidden there", () => {
+    const author = { name: "someone", fullname: "Some One", type: "user" };
+    const event = (id: string, raw: string) => ({
+      id,
+      type: "comment",
+      createdAt: "2026-08-01T23:59:14.000Z",
+      author,
+      data: { hidden: false, latest: { raw } },
+    });
+    const parsed = parseDiscussion({
+      num: 4,
+      title: "Secret title",
+      status: "open",
+      isPullRequest: false,
+      createdAt: "2026-08-01T23:59:14.000Z",
+      author,
+      events: [event("a1", "Secret opening post"), event("b2", "Secret reply")],
+    });
+    const actions = plan([parsed], new Map());
+    expect(actions.map((a) => a.kind)).toEqual(["create-issue", "comment"]);
+    expect(JSON.stringify(actions)).not.toContain("Secret");
   });
 
   test("says pull request in the title", () => {
-    expect(issueTitle(discussion({ isPullRequest: true }))).toBe(
-      "[Hugging Face] Pull request: original URL",
-    );
+    expect(issueTitle(discussion({ isPullRequest: true }))).toBe("[Hugging Face] Pull request 2");
   });
 
   test("skips bot discussions", () => {
@@ -277,30 +207,30 @@ describe("plan", () => {
   });
 
   test("plans nothing once everything is mirrored", () => {
-    const d = discussion({ comments: [comment("a1", "q"), comment("b2", "a")] });
+    const d = discussion({ comments: [comment("a1"), comment("b2")] });
     expect(plan([d], mirror({ commentIds: new Set(["b2"]) }))).toEqual([]);
   });
 
   test("mirrors new visible comments only", () => {
     const d = discussion({
       comments: [
-        comment("a1", "q"),
-        comment("b2", "old"),
-        comment("c3", "hidden", { hidden: true }),
-        comment("d4", "from a bot", { author: converter }),
-        comment("e5", "new @someone"),
+        comment("a1"),
+        comment("b2"),
+        comment("c3", { hidden: true }),
+        comment("d4", { author: converter }),
+        comment("e5"),
       ],
     });
     const actions = plan([d], mirror({ commentIds: new Set(["b2"]) }));
     expect(actions.map((a) => (a.kind === "comment" ? a.commentId : a.kind))).toEqual(["e5"]);
     expect(actions[0]?.body).toContain("<!-- hf-comment:e5 -->");
-    expect(actions[0]?.body).not.toContain("@someone");
+    expect(actions[0]?.body).toContain("/discussions/2#e5");
   });
 
   test("follows a new issue with its comments and closes it when the discussion is closed", () => {
     const d = discussion({
       status: "closed",
-      comments: [comment("a1", "q"), comment("b2", "a")],
+      comments: [comment("a1"), comment("b2")],
       statusChanges: [
         { id: "s1", author: person, createdAt: "2026-08-02T00:00:00.000Z", status: "closed" },
       ],

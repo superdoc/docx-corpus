@@ -703,6 +703,15 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       }
     });
 
+    test("names the column a run needs when the table predates it", async () => {
+      await db.unsafe("ALTER TABLE captures RENAME COLUMN unlisted TO unlisted_gone");
+      try {
+        expect(await store.missingTables()).toEqual(["captures.unlisted"]);
+      } finally {
+        await db.unsafe("ALTER TABLE captures RENAME COLUMN unlisted_gone TO unlisted");
+      }
+    });
+
     test("owes each source only what its own run made public", async () => {
       const other = postgresCaptureStore(scratchUrl(), "zenodo", { max: 1 });
       try {
@@ -746,7 +755,9 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
             sourceUrl: "https://example.org/a",
           }),
         recordCaptures: (s) => s.recordCaptures([write({ itemKey: "k" })]),
+        startListing: (s) => s.startListing("pmc", "C1"),
         interruptedCount: (s) => s.interruptedCount("pmc", "C1"),
+        unlistedCount: (s) => s.unlistedCount("pmc", "C1"),
         pendingPromotions: (s) => s.pendingPromotions(10),
         pendingAmong: (s) => s.pendingAmong([hex("a")]),
         promoteDocument: (s) => s.promoteDocument(hex("a")),

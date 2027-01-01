@@ -135,7 +135,9 @@ export interface CaptureStore {
   findDocument(sha256: string): Promise<{ id: string } | null>;
   insertDocument(document: NewDocument): Promise<boolean>;
   recordCaptures(writes: readonly CaptureWrite[]): Promise<void>;
+  startListing(source: SourceId, collection: string): Promise<void>;
   interruptedCount(source: SourceId, collection: string): Promise<number>;
+  unlistedCount(source: SourceId, collection: string): Promise<number>;
 }
 
 export interface DocumentPromotions {
@@ -190,6 +192,7 @@ export function memoryCaptureStore(): MemoryCaptureStore {
   const collections = new Map<string, CollectionState>();
   const removals = new Map<string, Removal>();
   const visibility = new Map<string, Visibility>();
+  const unlisted = new Set<string>();
   const owed = new Set<string>();
   const makePublic = (id: string) => {
     visibility.set(id, "public");
@@ -207,6 +210,13 @@ export function memoryCaptureStore(): MemoryCaptureStore {
         !removals.has(removalKey("item", c.itemKey, c.source)) &&
         (c.sourceUrl === undefined || !removals.has(removalKey("url", c.sourceUrl))),
     );
+  const interruptedIn = (source: string, collection: string) =>
+    [...captures]
+      .filter(
+        ([, c]) =>
+          c.source === source && c.collection === collection && c.outcome === "interrupted",
+      )
+      .map(([key]) => key);
   const unpublishRemoved = () => {
     for (const [id, seen] of visibility) {
       if (seen === "public" && !publishable(id)) visibility.set(id, "private");
@@ -310,10 +320,14 @@ export function memoryCaptureStore(): MemoryCaptureStore {
     async settlePublications(ids) {
       for (const id of ids) owed.delete(id);
     },
+    async startListing(source, collection) {
+      for (const key of interruptedIn(source, collection)) unlisted.add(key);
+    },
     async interruptedCount(source, collection) {
-      return [...captures.values()].filter(
-        (c) => c.source === source && c.collection === collection && c.outcome === "interrupted",
-      ).length;
+      return interruptedIn(source, collection).filter((key) => !unlisted.has(key)).length;
+    },
+    async unlistedCount(source, collection) {
+      return interruptedIn(source, collection).filter((key) => unlisted.has(key)).length;
     },
     async recordCaptures(writes) {
       for (const write of writes) {
@@ -325,6 +339,7 @@ export function memoryCaptureStore(): MemoryCaptureStore {
           continue;
         }
         captures.set(key, { ...write, attempts });
+        unlisted.delete(key);
       }
       for (const id of storedPublicly(writes)) {
         if (visibility.get(id) === "private" && publishable(id)) makePublic(id);

@@ -9,7 +9,7 @@ import type {
   DocumentPromotions,
 } from "./capture-store";
 import { createSourceContext } from "./context";
-import { fakeSource } from "./fake-source";
+import { type FakeItem, fakeSource } from "./fake-source";
 import { runSource } from "./runner";
 import { SourceHalt, type SourceId } from "./types";
 
@@ -412,6 +412,66 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.pendingPromotions(10)).toEqual([]);
       expect(await store.promoteDocument(keptId)).toBe("public");
       expect(files.objects.has(`documents/${keptId}.docx`)).toBe(true);
+    });
+
+    describe("with an interrupted item its source stops listing", () => {
+      const gone: FakeItem = { itemKey: "gone", fails: "warc_network", interrupted: true };
+      const item = (itemKey: string): FakeItem => ({ itemKey, bytes: docxBytes(itemKey) });
+      const walk = async (
+        items: readonly FakeItem[],
+        options: { refresh?: boolean; signal?: AbortSignal } = {},
+      ) => {
+        const { signal, ...rest } = options;
+        const fake = fakeSource({ collections: { c1: items }, pageSize: 1, concurrency: 1 });
+        const context = createSourceContext({
+          env: {},
+          storage: createMemoryStorage(),
+          ...(signal === undefined ? {} : { signal }),
+        });
+        const [run] = await runSource(fake.entry, { store, context, ...rest });
+        return { run, fetched: fake.fetched };
+      };
+
+      test("completes after a whole listing without it, and keeps it for review", async () => {
+        expect((await walk([item("a"), gone])).run?.status).toBe("incomplete");
+        expect((await walk([item("a")])).run).toMatchObject({ status: "complete", unlisted: 1 });
+        expect((await walk([item("a")])).run?.status).toBe("done-before");
+        expect(await outcomeOf("gone", "c1")).toEqual({ outcome: "interrupted", retryable: true });
+        expect(await store.unlistedCount("pmc", "c1")).toBe(1);
+      });
+
+      test("fetches it again once it is listed again", async () => {
+        await walk([gone]);
+        await walk([item("a")]);
+        const again = await walk([item("a"), gone], { refresh: true });
+        expect(again).toMatchObject({ run: { status: "incomplete" }, fetched: ["c1/gone"] });
+        expect(await store.unlistedCount("pmc", "c1")).toBe(0);
+
+        const settled = await walk([item("a"), item("gone")]);
+        expect(settled.run).toMatchObject({ status: "complete", tally: { stored: 1 } });
+        expect(settled.run?.unlisted).toBeUndefined();
+        expect(await outcomeOf("gone", "c1")).toMatchObject({ outcome: "stored" });
+      });
+
+      test("still retries a listed item that is interrupted again", async () => {
+        await walk([gone]);
+        expect((await walk([gone])).run?.status).toBe("incomplete");
+        expect((await walk([gone])).fetched).toEqual(["c1/gone"]);
+        expect(await store.interruptedCount("pmc", "c1")).toBe(1);
+      });
+
+      test("counts what a stopped listing met before it was resumed", async () => {
+        await walk([gone, item("a")]);
+        const halted = await walk([gone, { itemKey: "a2", halts: "unavailable" }]).catch(
+          (err: unknown) => err,
+        );
+        expect(halted).toBeInstanceOf(SourceHalt);
+        expect(await store.collectionState("pmc", "c1")).toMatchObject({ cursor: "1" });
+
+        const resumed = await walk([gone, item("a2")]);
+        expect(resumed.fetched).toEqual(["c1/a2"]);
+        expect(resumed.run?.status).toBe("incomplete");
+      });
     });
 
     test("owes a public file to each document it makes public, until that is settled", async () => {

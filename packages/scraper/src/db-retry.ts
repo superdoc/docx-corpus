@@ -45,8 +45,10 @@ export function guardCaptureStore(store: CaptureStore, guard: RetryGuard): Captu
     findDocument: (sha256) => guard.run(() => store.findDocument(sha256)),
     insertDocument: (document) => guard.run(() => store.insertDocument(document)),
     recordCaptures: (writes) => guard.run(() => store.recordCaptures(writes)),
+    startListing: (source, collection) => guard.run(() => store.startListing(source, collection)),
     interruptedCount: (source, collection) =>
       guard.run(() => store.interruptedCount(source, collection)),
+    unlistedCount: (source, collection) => guard.run(() => store.unlistedCount(source, collection)),
   };
 }
 

@@ -50,14 +50,31 @@ async function snapshot(db: SQL) {
         FROM source_collections WHERE source <> ${COMMON_CRAWL} GROUP BY source
       `,
     );
-    return { outcomes, collections };
+    const unlisted = rows(
+      "unlisted captures",
+      { source: text, collection: text, itemKey: text },
+      await tx`
+        SELECT c.source, c.collection, c.item_key AS "itemKey"
+        FROM captures c JOIN source_collections s USING (source, collection)
+        WHERE c.source <> ${COMMON_CRAWL} AND c.unlisted AND c.outcome = 'interrupted'
+          AND s.completed_at IS NOT NULL
+          AND NOT EXISTS (
+            SELECT FROM captures settled
+            WHERE settled.source = c.source AND settled.collection = c.collection
+              AND settled.item_key = c.item_key
+              AND settled.outcome IN ('stored', 'duplicate', 'removed')
+          )
+        ORDER BY 1, 2, 3
+      `,
+    );
+    return { outcomes, collections, unlisted };
   });
 }
 
 export async function sourceStatus(url: string) {
   const db = new SQL({ url, max: 1 });
   try {
-    const { outcomes, collections } = await snapshot(db);
+    const { outcomes, collections, unlisted } = await snapshot(db);
     return listSources()
       .filter((source) => source.status === "ready")
       .map(({ id }) => {
@@ -94,6 +111,9 @@ export async function sourceStatus(url: string) {
                 lastCompletion: progress.lastCompletion,
               }
             : null,
+          unlisted: unlisted
+            .filter((row) => row.source === id)
+            .map(({ collection, itemKey }) => ({ collection, itemKey })),
         };
       });
   } finally {
@@ -115,7 +135,8 @@ export async function printSourceStatus(url: string, json: boolean, write: (line
     write(JSON.stringify({ sources }));
     return;
   }
-  for (const { source, unit, lastActivity, totals, lastHour, failures, collections } of sources) {
+  for (const entry of sources) {
+    const { source, unit, lastActivity, totals, lastHour, failures, collections, unlisted } = entry;
     write(`${source} (${unit})   last activity ${lastActivity ?? "unknown"}`);
     write(`  Total       ${counts(totals)}`);
     write(`  Last hour   ${counts(lastHour)}`);
@@ -127,6 +148,11 @@ export async function printSourceStatus(url: string, json: boolean, write: (line
     for (const failure of failures ?? []) {
       write(
         `  ${failure.outcome} ${failure.reason}   ${failure.total} total, ${failure.lastHour} in last hour`,
+      );
+    }
+    if (unlisted.length > 0) {
+      write(
+        `  Unlisted    ${unlisted.length} interrupted ${unlisted.length === 1 ? "capture" : "captures"} the source no longer lists (--json names them)`,
       );
     }
   }

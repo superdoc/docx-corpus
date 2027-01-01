@@ -28,6 +28,7 @@ export interface PostgresCaptureStore extends CaptureStore, DocumentPromotions {
 
 const TABLES = [
   "captures.item_key",
+  "captures.unlisted",
   "removals.match",
   "source_collections.cursor",
   "pending_publications.source",
@@ -171,7 +172,7 @@ UPDATE captures c SET
   first_attempted_at = CASE WHEN w.attempted THEN COALESCE(c.first_attempted_at, NOW())
                             ELSE c.first_attempted_at END,
   last_attempted_at = CASE WHEN w.attempted THEN NOW() ELSE c.last_attempted_at END,
-  attempts = c.attempts + CASE WHEN w.attempted THEN 1 ELSE 0 END
+  attempts = c.attempts + CASE WHEN w.attempted THEN 1 ELSE 0 END, unlisted = false
 FROM ${RECORDSET}
 WHERE c.id = w.id
 `;
@@ -222,6 +223,26 @@ export function postgresCaptureStore(
 
   const onPool = <T>(run: (db: SQL) => Promise<T>) => within(queryMs, run);
   const publicationRead = <T>(run: (db: SQL) => Promise<T>) => within(publicationReadMs, run);
+
+  const unsettledCount = async (source: string, collection: string, unlisted: boolean) => {
+    const [row] = rows(
+      "interrupted count",
+      { n: integer },
+      await onPool(
+        (db) => db`
+          SELECT count(*)::int AS n FROM captures c
+          WHERE c.source = ${source} AND c.collection = ${collection}
+            AND c.outcome = 'interrupted' AND c.unlisted = ${unlisted}
+            AND NOT EXISTS (
+              SELECT FROM captures s
+              WHERE s.source = c.source AND s.collection = c.collection
+                AND s.item_key = c.item_key AND s.outcome IN ('stored', 'duplicate', 'removed')
+            )
+        `,
+      ),
+    );
+    return row?.n ?? 0;
+  };
 
   const saveCollection = (
     source: string,
@@ -653,25 +674,19 @@ export function postgresCaptureStore(
       return { text: document.text_sha256, json: document.json_sha256 };
     },
 
-    async interruptedCount(source, collection) {
-      const [row] = rows(
-        "interrupted count",
-        { n: integer },
-        await onPool(
-          (db) => db`
-            SELECT count(*)::int AS n FROM captures c
-            WHERE c.source = ${source} AND c.collection = ${collection}
-              AND c.outcome = 'interrupted'
-              AND NOT EXISTS (
-                SELECT FROM captures s
-                WHERE s.source = c.source AND s.collection = c.collection
-                  AND s.item_key = c.item_key AND s.outcome IN ('stored', 'duplicate', 'removed')
-              )
-          `,
-        ),
-      );
-      return row?.n ?? 0;
+    async startListing(source, collection) {
+      await onPool(async (db) => {
+        await db`
+          UPDATE captures SET unlisted = true
+          WHERE source = ${source} AND collection = ${collection}
+            AND outcome = 'interrupted' AND NOT unlisted
+        `;
+      });
     },
+
+    interruptedCount: (source, collection) => unsettledCount(source, collection, false),
+
+    unlistedCount: (source, collection) => unsettledCount(source, collection, true),
 
     async missingTables() {
       const found = rows(
@@ -679,7 +694,9 @@ export function postgresCaptureStore(
         { name: text },
         await onPool(
           (db) => db`
-            SELECT wanted AS name FROM unnest(${db.array(TABLES, "TEXT")}::text[]) wanted
+            SELECT CASE WHEN to_regclass(split_part(wanted, '.', 1)) IS NULL
+                        THEN split_part(wanted, '.', 1) ELSE wanted END AS name
+            FROM unnest(${db.array(TABLES, "TEXT")}::text[]) wanted
             WHERE NOT EXISTS (
               SELECT FROM pg_attribute
               WHERE attrelid = to_regclass(split_part(wanted, '.', 1))
@@ -688,7 +705,7 @@ export function postgresCaptureStore(
           `,
         ),
       );
-      return found.map((row) => row.name.split(".")[0] ?? row.name);
+      return [...new Set(found.map((row) => row.name))];
     },
 
     async close() {

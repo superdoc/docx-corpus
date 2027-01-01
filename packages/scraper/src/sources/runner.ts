@@ -64,6 +64,7 @@ export interface CollectionRun {
   status: "complete" | "incomplete" | "done-before" | "not-ready" | "stopped";
   detail?: string;
   tally: RunTally;
+  unlisted?: number;
 }
 
 const emptyTally = (): RunTally => ({
@@ -479,9 +480,9 @@ async function collectionRun<L extends Locator>(
   let pages: AsyncIterator<Page<L>> | undefined;
   try {
     await fetcher.preflight?.();
-    pages = adapter
-      .enumerate(collection, sameVersion ? state.cursor : null, ctx)
-      [Symbol.asyncIterator]();
+    const cursor = sameVersion ? state.cursor : null;
+    if (cursor === null) await store.startListing(adapter.id, collection);
+    pages = adapter.enumerate(collection, cursor, ctx)[Symbol.asyncIterator]();
     for (;;) {
       let next: IteratorResult<Page<L>>;
       try {
@@ -532,8 +533,9 @@ async function collectionRun<L extends Locator>(
     await store.saveCursor(adapter.id, collection, version, null);
     return { collection, status: "incomplete", tally };
   }
+  const unlisted = await store.unlistedCount(adapter.id, collection);
   await store.completeCollection(adapter.id, collection, version);
-  return { collection, status: "complete", tally };
+  return { collection, status: "complete", tally, ...(unlisted === 0 ? {} : { unlisted }) };
 }
 
 export function runSource(entry: ReadySource, options: RunOptions): Promise<CollectionRun[]> {

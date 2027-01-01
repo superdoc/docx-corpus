@@ -85,9 +85,13 @@ endpoint. For other providers use a session connection in DATABASE_URL.
 The worker checks lock ownership every 30 seconds. It exits if the check
 fails or takes longer than 10 seconds.
 
-Each collection resumes from its saved cursor and completes once nothing in
-it is interrupted. A transient R2 error on a store is retried, then the item
-is left interrupted and the run goes on. A database call that fails with a
+Each collection resumes from its saved cursor and completes once nothing the
+source still lists is interrupted. An interrupted item the source dropped is
+left for review in 'corpus status --sources', and fetched again if it is
+listed again (migration 041).
+
+A transient R2 error on a store is retried, then the item is left
+interrupted and the run goes on. A database call that fails with a
 transient error is retried too; an item it leaves unrecorded is interrupted,
 and a failed batch write stops the run. Captures are saved in batches of up
 to 100. The cursor advances after a full page. On restart the runner reads
@@ -326,7 +330,7 @@ export async function openPostgresStore(
     const missing = await store.missingTables();
     if (missing.length > 0) {
       throw new ConfigError(
-        `corpus run needs the tables of migrations 025 and 040, and the database has no ` +
+        `corpus run needs the tables of migrations 025, 040 and 041, and the database has no ` +
           `${missing.join(", ")}. Run 'corpus db migrate'.`,
       );
     }
@@ -452,6 +456,12 @@ export async function runSourceCommand(
           `${removed} removed, ${skipped} skipped, ${failed} failed, ${interrupted} interrupted` +
           (run.detail === undefined ? "" : `. ${run.detail}`),
       );
+      if (run.unlisted !== undefined) {
+        write(
+          `  ${run.unlisted} interrupted ${run.unlisted === 1 ? "item is" : "items are"} no longer in the source's listing. ` +
+            `'corpus status --sources --json' names them.`,
+        );
+      }
     }
     if (
       flags.refresh &&

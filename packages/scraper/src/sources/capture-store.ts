@@ -346,8 +346,10 @@ export function memoryCaptureStore(): MemoryCaptureStore {
           c.collection === collection &&
           c.itemKey > after &&
           (c.outcome === "stored" || c.outcome === "duplicate") &&
+          c.documentId !== undefined &&
+          documents.has(c.documentId) &&
           !removals.has(removalKey("item", c.itemKey, source)) &&
-          !removals.has(removalKey("content", c.documentId ?? "")),
+          !removals.has(removalKey("content", c.documentId)),
       );
       return [...new Set(held.map((c) => c.itemKey))].sort().slice(0, limit);
     },

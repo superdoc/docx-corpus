@@ -488,6 +488,8 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(await store.heldItems("pmc", "2026-01", 2, "c")).toEqual(["d", "e"]);
       expect(await store.heldItems("pmc", "2026-01", 2, "e")).toEqual([]);
       expect(await store.heldItems("zenodo", "2026-01", 2)).toEqual([]);
+      await harness.removeContent(hex("a"), "Owner request");
+      expect(await store.heldItems("pmc", "2026-01", 9)).toEqual(["c", "d"]);
     });
 
     test("owes a public file to each document it makes public, until that is settled", async () => {

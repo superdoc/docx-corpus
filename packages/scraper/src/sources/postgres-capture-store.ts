@@ -701,7 +701,8 @@ export function postgresCaptureStore(
               AND c.outcome IN ('stored', 'duplicate') AND d.status <> 'removed'
               AND NOT EXISTS (
                 SELECT FROM removals r
-                WHERE r.match = 'item' AND r.source = c.source AND r.value = c.item_key
+                WHERE (r.match = 'item' AND r.source = c.source AND r.value = c.item_key)
+                   OR (r.match = 'content' AND r.source IS NULL AND r.value = c.document_id)
               )
             ORDER BY c.item_key LIMIT ${limit}
           `,

@@ -493,13 +493,17 @@ async function collectionRun<L extends Locator>(
       })),
     );
     const fetchable = todo.filter((candidate) => {
-      const reason =
-        removed.get(candidate.itemKey)?.reason ??
-        deletions?.reasonFor(candidate.itemKey, candidate.locator);
-      if (reason !== undefined) {
-        writes.push({ ...base(candidate), outcome: "removed", detail: reason });
+      const removal = removed.get(candidate.itemKey);
+      if (removal !== undefined) {
+        writes.push({ ...base(candidate), outcome: "removed", detail: removal.reason });
+        return false;
       }
-      return reason === undefined;
+      const deletion = deletions?.reasonFor(candidate.itemKey, candidate.locator);
+      if (deletion !== undefined) {
+        writes.push({ ...base(candidate), outcome: "skipped", detail: deletion });
+        return false;
+      }
+      return true;
     });
     const { results, errors } = await pooled(
       fetchable,

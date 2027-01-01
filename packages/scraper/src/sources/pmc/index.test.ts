@@ -373,7 +373,7 @@ describe("the PMC source", () => {
     });
     expect(resumed).toMatchObject({ status: "complete", deletedUpstream: 1 });
     const reason = `removed from the PMC bucket: its article version is not in the ${DATE} inventory`;
-    const removed = [...store.captures.values()].filter((c) => c.outcome === "removed");
+    const removed = [...store.captures.values()].filter((c) => c.outcome === "skipped");
     expect(removed).toMatchObject([{ itemKey: "PMC100.1/waiting.docx", detail: reason }]);
     expect(second.fake.requests.some((r) => r.url.endsWith("/waiting.docx"))).toBe(false);
     expect(Object.fromEntries(store.upstreamDeletions)).toEqual({
@@ -392,6 +392,12 @@ describe("the PMC source", () => {
     const relisted = await candidateOf(run, "PMC103.1/cc0.docx");
     expect(deletions?.reasonFor(relisted.itemKey)).toContain("removed from the PMC bucket");
     expect(deletions?.reasonFor(relisted.itemKey, relisted.locator)).toBeUndefined();
+
+    const store = memoryCaptureStore();
+    await runSource(defineSource(run.adapter), { store, context: run.ctx });
+    const capture = [...store.captures.values()].find((c) => c.itemKey === relisted.itemKey);
+    expect(capture?.outcome).toBe("stored");
+    expect(run.fake.requests.some((r) => r.url.endsWith("/cc0.docx"))).toBe(true);
   });
 
   test("stops calling an article version removed once a later inventory lists it again", async () => {

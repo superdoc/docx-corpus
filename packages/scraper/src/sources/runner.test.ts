@@ -823,6 +823,44 @@ describe("publishing a file kept privately", () => {
     expect(await memory.owedPublications(10)).toEqual([]);
   });
 
+  test("asks for the file, not another extraction, when both are missing", async () => {
+    const { files, memory, run } = harness({ extracted: true, failCopies: 2 });
+    await run("c2").catch(() => {});
+    await files.delete(`private/documents/${id}.docx`);
+
+    const failed = await run("c2").catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(PublicationFailed);
+    expect(String(failed)).toContain("restore the file or take the document down");
+    expect(String(failed)).not.toContain("corpus extract");
+    expect(await memory.owedPublications(10)).toEqual([id]);
+  });
+
+  test("leaves a file another source has published alone when the database cannot confirm it", async () => {
+    const { files, memory, run } = harness();
+    await run("c1");
+    const other = {
+      ...memory,
+      promoteDocument: async (document: string) => {
+        await memory.promoteDocument(document);
+        await files.copy(`private/documents/${document}.docx`, `documents/${document}.docx`);
+        await memory.settlePublications([document]);
+        return memory.promoteDocument(document);
+      },
+      isPublic: async (): Promise<boolean> => {
+        throw new Error("connection lost");
+      },
+    };
+    const { entry } = fakeSource({ collections: items });
+    await runSource(entry, {
+      store: other,
+      context: createSourceContext({ env: {}, storage: files }),
+      collections: ["c2"],
+      publicationRetry: { giveUpMs: 0 },
+    });
+    expect(files.objects.has(`documents/${id}.docx`)).toBe(true);
+    expect(memory.visibility.get(id)).toBe("public");
+  });
+
   test("stops owing a file once its document is no longer public", async () => {
     const { memory, run, keys } = harness({ failCopies: 2 });
     await run("c2").catch(() => {});

@@ -60,6 +60,7 @@ export function guardPromotions(
     pendingAmong: (ids) => guard.run(() => promotions.pendingAmong(ids)),
     promoteDocument: (id) => guard.run(() => promotions.promoteDocument(id)),
     owedPublications: (limit) => guard.run(() => promotions.owedPublications(limit)),
+    owedAmong: (ids) => guard.run(() => promotions.owedAmong(ids)),
     settlePublications: (ids) => guard.run(() => promotions.settlePublications(ids)),
     isPublic: (id) => promotions.isPublic(id),
     committedPublication: (id) => promotions.committedPublication(id),

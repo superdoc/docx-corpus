@@ -569,6 +569,22 @@ export function postgresCaptureStore(
       return owed.map((row) => row.document_id);
     },
 
+    async owedAmong(ids) {
+      if (ids.length === 0) return [];
+      const owed = rows(
+        "owed publications among documents",
+        { document_id: text },
+        await onPool(
+          (db) => db`
+            SELECT document_id FROM pending_publications
+            WHERE source = ${owner} AND document_id = ANY(${db.array([...ids], "TEXT")})
+            ORDER BY document_id
+          `,
+        ),
+      );
+      return owed.map((row) => row.document_id);
+    },
+
     async settlePublications(ids) {
       if (ids.length === 0) return;
       await onPool(async (db) => {

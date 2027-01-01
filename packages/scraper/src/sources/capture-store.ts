@@ -143,6 +143,7 @@ export interface DocumentPromotions {
   pendingAmong(ids: readonly string[]): Promise<string[]>;
   promoteDocument(id: string): Promise<PromotionResult>;
   owedPublications(limit: number): Promise<string[]>;
+  owedAmong(ids: readonly string[]): Promise<string[]>;
   settlePublications(ids: readonly string[]): Promise<void>;
   isPublic(id: string): Promise<boolean>;
   committedExtraction(id: string): Promise<ExtractionHashes | null>;
@@ -302,6 +303,9 @@ export function memoryCaptureStore(): MemoryCaptureStore {
     },
     async owedPublications(limit) {
       return [...owed].sort().slice(0, limit);
+    },
+    async owedAmong(ids) {
+      return [...new Set(ids)].filter((id) => owed.has(id)).sort();
     },
     async settlePublications(ids) {
       for (const id of ids) owed.delete(id);

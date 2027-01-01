@@ -428,6 +428,7 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       await store.promoteDocument(c);
       expect(await store.owedPublications(10)).toEqual([a, b]);
       expect(await store.owedPublications(1)).toEqual([a]);
+      expect(await store.owedAmong([b, c, hex("e")])).toEqual([b]);
       await store.settlePublications([a]);
       await store.promoteDocument(a);
       expect(await store.owedPublications(10)).toEqual([b]);

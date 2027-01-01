@@ -465,7 +465,7 @@ describe.skipIf(!url)("the public text and JSON are the extraction the database 
     const source = defineSource(adapter);
 
     const collect = async (files: Storage, collection: string) => {
-      const store = postgresCaptureStore(url, "pmc", { max: 2 });
+      const store = postgresCaptureStore(url, adapter.id, { max: 2 });
       try {
         await runSource(source, {
           store,

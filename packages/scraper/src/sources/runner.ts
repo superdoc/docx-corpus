@@ -185,7 +185,9 @@ async function publishKept(
         },
         extraction,
       ).catch(async (err: unknown) => {
-        if (err instanceof ExtractionMissing && (await exists())) copied.push(id);
+        if (!(err instanceof ExtractionMissing)) throw err;
+        if (!(await exists())) throw new StoredFileMissing(id);
+        copied.push(id);
         throw err;
       });
       if (state === "unconfirmed") throw new PublicationUnconfirmed([id]);
@@ -233,8 +235,18 @@ async function promoteEach(pending: readonly string[], promoter: Promoter) {
     );
     if (!stored) continue;
     const result = await promotions.promoteDocument(id);
-    if (result === "promoted" || result === "public") await publishKept([id], promoter);
+    if (result === "promoted") await publishKept([id], promoter);
+    if (result === "public") await publishIfOwed([id], promoter);
   }
+}
+
+async function publishIfOwed(ids: readonly string[], promoter: Promoter) {
+  const owed = new Set(await promoter.promotions.owedAmong(ids));
+  if (owed.size === 0) return;
+  await publishKept(
+    ids.filter((id) => owed.has(id)),
+    promoter,
+  );
 }
 
 async function publishOwed(promoter: Promoter) {
@@ -539,7 +551,7 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
     if (ids.length === 0) return;
     await promoteEach(await promoter.promotions.pendingAmong(ids), promoter);
   };
-  const publishStored = (ids: readonly string[]) => publishKept(ids, promoter);
+  const publishStored = (ids: readonly string[]) => publishIfOwed(ids, promoter);
   return entry.use(async (adapter) => {
     await publishOwed(promoter);
     await promoteKeptCopies(promoter);

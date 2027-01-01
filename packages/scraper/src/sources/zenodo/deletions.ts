@@ -163,6 +163,19 @@ export async function loadDeletions(
   return loaded;
 }
 
+export async function carryDeletions(
+  index: ZenodoIndex,
+  from: Pick<Manifest, "version_id" | "deletions">,
+  version: string,
+): Promise<DeletionReasons | null> {
+  const loaded = await loadDeletions(index, from);
+  if (loaded === null) return null;
+  const text = await index.read(deletionsName(from.version_id));
+  if (text === null) throw new Error(`${deletionsName(from.version_id)} is missing`);
+  await index.write(deletionsName(version), text);
+  return loaded;
+}
+
 function phraseOf({ reason, date }: Deletion): string {
   return `deleted from Zenodo (${reason ?? "no reason given"})${date === null ? "" : ` on ${date}`}`;
 }

@@ -9,7 +9,7 @@ import {
   type Storage,
   type TextWriter,
 } from "@docx-corpus/shared";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isRecord } from "@docx-corpus/shared/is-record";
 import type { FileSink } from "bun";
@@ -74,14 +74,15 @@ export function localIndex(dir: string): ZenodoIndex {
     ...storageIndex(createLocalStorage(dir)),
     writer(name) {
       const path = join(dir, `${INDEX_PREFIX}${name}`);
+      const partial = `${path}.partial`;
       let sink: FileSink | null = null;
       let parts: string[] = [];
       let size = 0;
       const flush = async () => {
         if (sink === null) {
           await mkdir(dirname(path), { recursive: true });
-          await Bun.write(path, "");
-          sink = Bun.file(path).writer();
+          await Bun.write(partial, "");
+          sink = Bun.file(partial).writer();
         }
         await sink.write(parts.join(""));
         await sink.flush();
@@ -100,13 +101,14 @@ export function localIndex(dir: string): ZenodoIndex {
           } finally {
             await sink?.end();
           }
+          await rename(partial, path);
         },
         async abort() {
           parts = [];
           try {
             await sink?.end();
           } finally {
-            await rm(path, { force: true });
+            await rm(partial, { force: true });
           }
         },
       };

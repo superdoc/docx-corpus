@@ -9,7 +9,7 @@ import {
   type SourceAdapter,
   type SourceContext,
 } from "../types";
-import { loadDeletions, type RecordIds, writeDeletions } from "./deletions";
+import { carryDeletions, loadDeletions, type RecordIds, writeDeletions } from "./deletions";
 import {
   DELETIONS_DUMP,
   DumpError,
@@ -116,7 +116,7 @@ async function exportsOf(ctx: SourceContext, options: ObjectFetchOptions) {
 
 interface ShardRun {
   dump: Export;
-  deletions: RecordIds;
+  isDeleted: (recid: string) => boolean;
   index: ZenodoIndex;
   shardSize: number;
   stream: StreamOptions;
@@ -125,7 +125,7 @@ interface ShardRun {
 
 async function writeShards({
   dump,
-  deletions,
+  isDeleted,
   index,
   shardSize,
   stream,
@@ -166,7 +166,7 @@ async function writeShards({
       skip(reading.skip);
       continue;
     }
-    if (reading.locators.some((locator) => deletions.has(locator.recid))) {
+    if (reading.locators.some((locator) => isDeleted(locator.recid))) {
       skip("deleted");
       continue;
     }
@@ -185,6 +185,11 @@ interface PrepareOptions {
   shardSize: number;
   stream: StreamOptions;
   fetch: ObjectFetchOptions;
+}
+
+async function headManifest(index: ZenodoIndex): Promise<Manifest | null> {
+  const version = await headVersion(index);
+  return version === null ? null : parseManifest(await index.read(manifestName(version)));
 }
 
 async function prepareSnapshot(
@@ -222,14 +227,17 @@ async function prepareSnapshot(
     if ((await headVersion(index)) !== dump.versionId) await index.write(HEAD, head);
     return { ready: true };
   }
-  const deletions = await saveDeletions();
-  const written = await writeShards({ dump, deletions, index, shardSize, stream, ctx });
+  const last = deletionsDump ? null : await headManifest(index);
+  const carried = last === null ? null : await carryDeletions(index, last, dump.versionId);
+  const saved = carried === null ? await saveDeletions() : null;
+  const isDeleted = (recid: string) => saved?.has(recid) ?? carried?.reasonFor(recid) !== undefined;
+  const written = await writeShards({ dump, isDeleted, index, shardSize, stream, ctx });
   const manifest: Manifest = {
     version_id: dump.versionId,
     created: dump.created,
     md5: dump.md5,
     ...written,
-    deletions: summaryOf(deletions),
+    deletions: saved === null ? (last?.deletions ?? null) : summaryOf(saved),
     prepared_at: new Date().toISOString(),
   };
   await saveManifest(manifest);
@@ -300,9 +308,7 @@ export function zenodoAdapter({
     },
     async deletions(ctx) {
       const index = requireIndex(indexOf(ctx));
-      const version = await headVersion(index);
-      const manifest =
-        version === null ? null : parseManifest(await index.read(manifestName(version)));
+      const manifest = await headManifest(index);
       const loaded = manifest === null ? null : await loadDeletions(index, manifest);
       if (loaded === null) return null;
       return { reasonFor: (itemKey) => loaded.reasonFor(itemKey.split(":")[0] ?? "") };

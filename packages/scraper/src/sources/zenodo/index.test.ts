@@ -27,6 +27,7 @@ import { candidateFor, contentUrl, type ZenodoLocator } from "./records";
 import { EXPORTER } from "./dump";
 import {
   deletionsName,
+  localIndex,
   formatCursor,
   INDEX_HELP,
   memoryIndex,
@@ -390,7 +391,7 @@ describe("the Zenodo source", () => {
     const byKey = new Map([...store.captures.values()].map((c) => [c.itemKey, c]));
     expect([...byKey.keys()].sort()).toEqual([...ORDER].sort());
     expect(byKey.get(keyOf(2011, FREE_TEXT))).toMatchObject({
-      outcome: "removed",
+      outcome: "skipped",
       detail: "deleted from Zenodo (no reason given)",
     });
     expect(Object.fromEntries(store.upstreamDeletions)).toEqual({
@@ -399,6 +400,61 @@ describe("the Zenodo source", () => {
     const kept = byKey.get(keyOf(2001, OPEN));
     expect(kept?.outcome).toBe("stored");
     expect(store.visibility.get(kept?.documentId ?? "")).toBe("public");
+
+    const restored = setup(
+      {
+        dumpVersion: "0a0a0a0a-0000-4000-8000-000000000003",
+        deletionsVersion: "0b0b0b0b-0000-4000-8000-000000000004",
+      },
+      {},
+      first.index,
+    );
+    await runSource(defineSource(restored.adapter), {
+      store,
+      context: restored.ctx,
+      refresh: true,
+    });
+    const back = [...store.captures.values()].find((c) => c.itemKey === keyOf(2011, FREE_TEXT));
+    expect(back?.outcome).toBe("stored");
+    expect(store.upstreamDeletions.size).toBe(0);
+  });
+
+  test("keeps the last deletions list when a new records dump comes without one", async () => {
+    const later = { deletions: laterDeletions, deletionsVersion: NEXT_DELETIONS };
+    const run = await prepared(setup(later));
+    const next = await prepared(
+      setup({ dumpVersion: NEXT_DUMP, deletions: undefined }, {}, run.index),
+    );
+    expect((await next.adapter.deletions?.(next.ctx))?.reasonFor("2011:x")).toBeDefined();
+    const listed = (await enumerateAll(next)).flatMap((page) => page.keys);
+    expect(listed).toEqual(ORDER.filter((key) => !/^20(01|11):/.test(key)));
+
+    const back = await prepared(setup({ ...later, dumpVersion: NEXT_DUMP }, {}, run.index));
+    expect(back.fake.requests.map((r) => r.url)).toEqual([EXPORTER]);
+  });
+
+  test("keeps the last deletions file on disk when a newer one cannot be read", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zenodo-index-"));
+    try {
+      const local = { index: () => localIndex(dir) };
+      await prepared(setup({}, local));
+      const cut = setup(
+        {
+          deletions: laterDeletions,
+          deletionsVersion: NEXT_DELETIONS,
+          onRequest: (url) =>
+            url === deletionsUrl(NEXT_DELETIONS)
+              ? new Response("gone", { status: 404 })
+              : undefined,
+        },
+        local,
+      );
+      expect(await cut.adapter.prepare?.("records", cut.ctx)).toMatchObject({ ready: false });
+      const after = await prepared(setup({ deletions: undefined }, local));
+      expect((await after.adapter.deletions?.(after.ctx))?.reasonFor("2013:x")).toBeDefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("reads a newer deletions list without downloading the same records dump again", async () => {

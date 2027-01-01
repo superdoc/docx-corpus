@@ -16,6 +16,7 @@ import {
   withdraw,
   writeLine,
 } from "@docx-corpus/shared";
+import { createStoreGuard, type RetryGuard } from "@docx-corpus/scraper";
 import {
   everyDocumentKey,
   keptExtractionPrefix,
@@ -69,6 +70,10 @@ anything from a removed URL or item. Rerunning a takedown is safe. Stop
 running scrapes before passing --delete: a scrape already past its removal
 check can store the file again after it is deleted.
 
+A file R2 fails to delete is tried again, and the rest are still deleted. The
+command then lists what is left and exits nonzero: run it again to finish.
+Until then, those files may still be downloadable.
+
 --sweep deletes those files for every document already marked removed,
 and for its corrected bytes unless an uploaded document still serves them, in
 case a run that was interrupted before cleaning up stored one again after its
@@ -107,6 +112,7 @@ export interface TakedownDeps {
   openStorage: () => Pick<Storage, "delete" | "copy"> & KeyAges & KeyListing;
   publishManifest: () => Promise<number>;
   log: (line: string) => void;
+  storeGuard?: RetryGuard;
 }
 
 function requireR2(): R2Config {
@@ -131,18 +137,58 @@ const isServed = (key: string) => !key.startsWith(PRIVATE_PREFIX);
 const served = (keys: string[]) => keys.filter(isServed);
 const servedKeys = (ids: string[]) => served(ids.flatMap(everyDocumentKey));
 
-async function deleteKeptExtractions(
+const patientGuard = (): RetryGuard =>
+  createStoreGuard({ breakerThreshold: Number.POSITIVE_INFINITY });
+
+type Attempt = <T>(name: string, work: () => Promise<T>) => Promise<T | undefined>;
+
+function trackFailures(guard: RetryGuard, log: (line: string) => void) {
+  const failed: string[] = [];
+  const attempt: Attempt = async (name, work) => {
+    try {
+      return await guard.run(work);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      log(`Failed: ${name}: ${detail}`);
+      failed.push(name);
+      return undefined;
+    }
+  };
+  return { failed, attempt };
+}
+
+async function deleteFiles(
   storage: Pick<Storage, "delete"> & KeyListing,
   ids: readonly string[],
+  attempt: Attempt,
 ): Promise<number> {
   let deleted = 0;
+  const remove = async (key: string) => {
+    const done = await attempt(key, async () => {
+      await storage.delete(key);
+      return true;
+    });
+    if (done) deleted++;
+  };
+  for (const key of ids.flatMap(everyDocumentKey)) await remove(key);
   for (const id of ids) {
-    const keys: string[] = [];
-    for await (const { key } of storage.list(keptExtractionPrefix(id))) keys.push(key);
-    for (const key of keys) await storage.delete(key);
-    deleted += keys.length;
+    const prefix = keptExtractionPrefix(id);
+    const kept = new Set<string>();
+    await attempt(`every file under ${prefix}`, async () => {
+      for await (const { key } of storage.list(prefix)) kept.add(key);
+    });
+    for (const key of kept) await remove(key);
   }
   return deleted;
+}
+
+function requireFinished(failed: readonly string[]) {
+  if (failed.length === 0) return;
+  throw new ConfigError(
+    `some files may still be public. Not done (${failed.length}):\n` +
+      `${failed.map((name) => `  ${name}`).join("\n")}\n` +
+      "Run the same command again to finish, then purge the URLs it prints.",
+  );
 }
 
 const logKeptExtractions = (log: (line: string) => void, ids: readonly string[]) => {
@@ -243,17 +289,12 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
       plan.removals,
     );
     const unpublished = othersThan(marked.unpublished, plan.fileIds);
-    let listed: number;
-    let deleted = keys.length;
-    try {
-      for (const key of keys) await storage.delete(key);
-      deleted += await deleteKeptExtractions(storage, plan.fileIds);
-      for (const { id, stored } of unpublished) {
-        await withdraw(id, storage, { keepPrivately: stored });
-      }
-    } finally {
-      listed = await deps.publishManifest();
+    const { failed, attempt } = trackFailures(deps.storeGuard ?? patientGuard(), log);
+    const deleted = await deleteFiles(storage, plan.fileIds, attempt);
+    for (const { id, stored } of unpublished) {
+      await withdraw(id, storage, { keepPrivately: stored, attempt });
     }
+    const listed = await attempt(MANIFEST_KEY, deps.publishManifest);
 
     log("");
     log(
@@ -261,14 +302,18 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
         `and deleted ${deleted} files.`,
     );
     const withdrawn = servedKeys(unpublished.map(({ id }) => id));
-    if (unpublished.length > 0) {
-      log(`Withdrew the public files of ${unpublished.length} documents left private:`);
-      for (const { id } of unpublished) log(`  ${id}`);
+    const done = unpublished.filter(({ id }) => !servedKeys([id]).some((k) => failed.includes(k)));
+    if (done.length > 0) {
+      log(`Withdrew the public files of ${done.length} documents left private:`);
+      for (const { id } of done) log(`  ${id}`);
     }
-    log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
+    if (listed !== undefined) log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
     for (const key of [...served(keys), ...withdrawn, MANIFEST_KEY]) log(`  ${publicUrl(key)}`);
-    log("If you publish a dataset of these documents, drop them from its next version.");
+    log(
+      "If you publish a dataset or a website that lists these documents, drop them from its next version and rebuild the site.",
+    );
+    requireFinished(failed);
   } finally {
     await db.close();
   }
@@ -288,11 +333,11 @@ async function sweep(apply: boolean, deps: TakedownDeps) {
       logKeptExtractions(log, ids);
       return;
     }
-    for (const key of keys) await storage.delete(key);
-    const kept = await deleteKeptExtractions(storage, ids);
-    log(`Deleted ${keys.length + kept} files.`);
+    const { failed, attempt } = trackFailures(deps.storeGuard ?? patientGuard(), log);
+    log(`Deleted ${await deleteFiles(storage, ids, attempt)} files.`);
     log("Purge these URLs from the CDN cache:");
     for (const key of served(keys)) log(`  ${publicUrl(key)}`);
+    requireFinished(failed);
   } finally {
     await db.close();
   }

@@ -50,6 +50,8 @@ export {
   type DocumentPromotions,
   memoryCaptureStore,
 } from "./sources/capture-store";
+export type { RetryGuard } from "./retry";
+export { createStoreGuard } from "./store-retry";
 export { dataverseAdapter, HARVARD } from "./sources/dataverse";
 export { createSourceContext, contextFor } from "./sources/context";
 export { type PostgresCaptureStore, postgresCaptureStore } from "./sources/postgres-capture-store";

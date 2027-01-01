@@ -26,7 +26,12 @@ export interface PostgresCaptureStore extends CaptureStore, DocumentPromotions {
   close(): Promise<void>;
 }
 
-const TABLES = ["captures.item_key", "removals.match", "source_collections.cursor"];
+const TABLES = [
+  "captures.item_key",
+  "removals.match",
+  "source_collections.cursor",
+  "pending_publications.source",
+];
 
 interface ExistingCapture {
   id: string;
@@ -173,6 +178,7 @@ WHERE c.id = w.id
 
 export function postgresCaptureStore(
   databaseUrl: string,
+  owner: string,
   {
     max = 4,
     publicationReadMs = PUBLICATION_READ_MS,
@@ -470,9 +476,15 @@ export function postgresCaptureStore(
           if (published.length > 0) {
             const ids = tx.array(published, "TEXT");
             await tx`
-              UPDATE documents SET visibility = 'public'
-              WHERE id = ANY(${ids}) AND visibility = 'private'
-                AND id IN (SELECT id FROM publishable_documents WHERE id = ANY(${ids}))
+              WITH published AS (
+                UPDATE documents SET visibility = 'public'
+                WHERE id = ANY(${ids}) AND visibility = 'private'
+                  AND id IN (SELECT id FROM publishable_documents WHERE id = ANY(${ids}))
+                RETURNING id
+              )
+              INSERT INTO pending_publications (source, document_id)
+              SELECT ${owner}, id FROM published
+              ON CONFLICT DO NOTHING
             `;
           }
         }),
@@ -534,9 +546,53 @@ export function postgresCaptureStore(
           );
           if (publishable.length === 0) return "unpublishable";
           await tx`UPDATE documents SET visibility = 'public' WHERE id = ${id}`;
+          await tx`
+            INSERT INTO pending_publications (source, document_id) VALUES (${owner}, ${id})
+            ON CONFLICT DO NOTHING
+          `;
           return "promoted";
         }),
       );
+    },
+
+    async owedPublications(limit) {
+      const owed = rows(
+        "owed publications",
+        { document_id: text },
+        await onPool(
+          (db) => db`
+            SELECT document_id FROM pending_publications
+            WHERE source = ${owner} ORDER BY document_id LIMIT ${limit}
+          `,
+        ),
+      );
+      return owed.map((row) => row.document_id);
+    },
+
+    async owedAmong(ids) {
+      if (ids.length === 0) return [];
+      const owed = rows(
+        "owed publications among documents",
+        { document_id: text },
+        await onPool(
+          (db) => db`
+            SELECT document_id FROM pending_publications
+            WHERE source = ${owner} AND document_id = ANY(${db.array([...ids], "TEXT")})
+            ORDER BY document_id
+          `,
+        ),
+      );
+      return owed.map((row) => row.document_id);
+    },
+
+    async settlePublications(ids) {
+      if (ids.length === 0) return;
+      await onPool(async (db) => {
+        await db`
+          DELETE FROM pending_publications
+          WHERE source = ${owner} AND document_id = ANY(${db.array([...ids], "TEXT")})
+        `;
+      });
     },
 
     async isPublic(id) {

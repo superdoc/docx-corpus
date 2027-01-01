@@ -238,7 +238,7 @@ describe.skipIf(!url)("corpus publish --repair", () => {
       }),
     };
     const files = createMemoryStorage();
-    const store = postgresCaptureStore(url, { max: 2 });
+    const store = postgresCaptureStore(url, adapter.id, { max: 2 });
     try {
       const entry = defineSource(adapter);
       await runSource(entry, {

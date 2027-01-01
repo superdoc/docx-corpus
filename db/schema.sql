@@ -287,6 +287,19 @@ CREATE TABLE IF NOT EXISTS source_collections (
     CONSTRAINT completed_has_no_cursor CHECK (completed_at IS NULL OR cursor IS NULL)
 );
 
+-- Public documents whose public file a source run has not confirmed yet
+-- (migration 040). The run adds a row in the transaction that makes the
+-- document public and deletes it once the file is copied; the next run of that
+-- source starts with the rows left.
+CREATE TABLE IF NOT EXISTS pending_publications (
+    source TEXT NOT NULL,                              -- the source whose run made the document public
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    queued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (source, document_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pending_publications_document_id
+  ON pending_publications (document_id);
+
 -- The captures that may publish their document (migration 033): publishable,
 -- stored or duplicate, and not taken down by a URL or item removal.
 CREATE OR REPLACE VIEW publishing_captures AS

@@ -76,7 +76,7 @@ function stubSource(id: "pmc" | "zenodo", collections: Record<string, StubItem[]
             kind: "docx",
             sha256,
             sizeBytes: 10,
-            save: () => ctx.storage.writeIfNotExists(sha256, new Uint8Array(10)),
+            save: (key) => ctx.storage.writeIfNotExists(key, new Uint8Array(10)),
             discard: async () => {},
           };
         },
@@ -157,7 +157,7 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
   beforeEach(async () => {
     db ??= await createDb(url);
     sql ??= new SQL({ url });
-    store ??= postgresCaptureStore(url, { max: 2 });
+    store ??= postgresCaptureStore(url, "pmc", { max: 2 });
     await sql`DELETE FROM captures`;
     await sql`DELETE FROM removals`;
     await sql`DELETE FROM source_collections`;

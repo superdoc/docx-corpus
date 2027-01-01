@@ -557,7 +557,7 @@ describe.skipIf(!testDatabaseUrl())("corpus run's capture store", () => {
     expect(losses).toBe(0);
   });
 
-  test("opens on a database with migration 025's tables, and names them on one without", async () => {
+  test("opens on a database with the tables it needs, and names them on one without", async () => {
     const url = testDatabaseUrl() ?? "";
     const { store, close } = await openPostgresStore("pmc", url);
     expect(await store.interruptedCount("pmc", "none")).toBe(0);
@@ -571,7 +571,7 @@ describe.skipIf(!testDatabaseUrl())("corpus run's capture store", () => {
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await admin.unsafe(`CREATE DATABASE ${name}`);
       await expect(openPostgresStore("pmc", bare.toString())).rejects.toThrow(
-        "the database has no captures, removals, source_collections. Run 'corpus db migrate'.",
+        "the database has no captures, removals, source_collections, pending_publications. Run 'corpus db migrate'.",
       );
     } finally {
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

@@ -445,7 +445,7 @@ describe.skipIf(!url)("getTakedownPlan and markRemoved on documents alone", () =
     ]);
 
     expect(await db.findRemoved(OTHER_CLEAN, URL_B)).toMatchObject({ match: "url" });
-    const store = postgresCaptureStore(url, { max: 1 });
+    const store = postgresCaptureStore(url, "pmc", { max: 1 });
     try {
       const removed = await store.removedItems("zenodo", [{ itemKey: "z1", urls: [URL_B] }]);
       expect(removed.get("z1")?.match).toBe("url");

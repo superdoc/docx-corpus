@@ -4,7 +4,7 @@ import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing, type FetchOptions, fetchWarcRecord } from "./commoncrawl/warc";
 import type { WarcResult } from "./warc/record";
 import { documentKey } from "@docx-corpus/shared/storage/keys";
-import { COMMON_CRAWL, type DocxRepair, inspectDocx } from "./validation";
+import { COMMON_CRAWL, type DocxRepair, inspectDocx, MAX_INFLATED_BYTES } from "./validation";
 
 export type FetchWarcRecord = (record: CdxRecord, options: FetchOptions) => Promise<WarcResult>;
 
@@ -55,6 +55,7 @@ export function httpsSource(
   storage: Pick<Storage, "writeIfNotExists">,
   concurrency: number,
   fetchRecord: FetchWarcRecord = fetchWarcRecord,
+  maxInflatedBytes = MAX_INFLATED_BYTES,
 ): WarcSource {
   return {
     concurrency,
@@ -67,6 +68,7 @@ export function httpsSource(
       const check = await inspectDocx(result.content, {
         warcTruncated: result.truncated,
         archive: COMMON_CRAWL,
+        maxInflatedBytes,
       });
       if (!check.valid) {
         return {

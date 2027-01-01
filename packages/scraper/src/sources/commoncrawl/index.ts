@@ -270,16 +270,20 @@ export function commonCrawlAdapter({
       });
       const { maxDownloadBytes, maxInflatedBytes, timeoutMs } = ctx.limits;
       const sourceFor = (signal: AbortSignal) =>
-        httpsSource(ctx.storage, concurrency, (record, options) =>
-          fetchWarcRecord(record, {
-            ...warc,
-            ...options,
-            fetch: ctx.http,
-            userAgent: ctx.userAgent,
-            signal,
-            maxBytes: maxDownloadBytes,
-            maxInflatedBytes,
-          }),
+        httpsSource(
+          ctx.storage,
+          concurrency,
+          (record, options) =>
+            fetchWarcRecord(record, {
+              ...warc,
+              ...options,
+              fetch: ctx.http,
+              userAgent: ctx.userAgent,
+              signal,
+              maxBytes: maxDownloadBytes,
+              maxInflatedBytes,
+            }),
+          maxInflatedBytes,
         );
       return {
         concurrency,

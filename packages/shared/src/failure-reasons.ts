@@ -55,6 +55,7 @@ export const INVALID_DOCX = {
   invalid_integrity: "File is corrupt: zip integrity check failed",
   invalid_no_content_types: "Missing [Content_Types].xml - not a valid Office document",
   invalid_no_document: "Missing word/document.xml - not a valid Word document",
+  invalid_inflate_limit: "File inflates past the decompression limit",
 } as const satisfies Partial<Record<FailureReason, string>>;
 
 export type InvalidDocx = keyof typeof INVALID_DOCX;

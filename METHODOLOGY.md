@@ -17,7 +17,7 @@ For each file in `/documents`, the API gives the source and, when we have them, 
 
 ## Checks
 
-A file is kept when it is a complete ZIP archive, every part inside passes its integrity check, and it contains the parts that make it a Word document. Templates and macro-enabled files count. The name and the declared type are not trusted.
+A file is kept when it is a complete ZIP archive, every part inside passes its integrity check, and it contains the parts that make it a Word document. Templates and macro-enabled files count. The name and the declared type are not trusted. A file that unpacks to more than 512 MiB is rejected, but Common Crawl files collected before this check was added may be larger.
 
 Some servers send a file with extra bytes after its end, or one or two bytes short. We repair those two cases, and only when the repaired file passes every check.
 

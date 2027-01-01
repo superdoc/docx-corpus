@@ -122,6 +122,14 @@ export function buildZip(entries: ZipEntry[], comment = ""): Uint8Array {
   return zip;
 }
 
+export function declaringInflatedBytes(zip: Uint8Array, bytes: number): Uint8Array {
+  const out = zip.slice();
+  const view = new DataView(out.buffer);
+  const directory = view.getUint32(out.length - 22 + 16, true);
+  view.setUint32(directory + 24, bytes, true);
+  return out;
+}
+
 export const CONTENT_TYPES =
   '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
 

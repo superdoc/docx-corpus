@@ -156,7 +156,9 @@ export function withDeletions(store: CaptureStore, deletions: Deletions): Captur
     findDocument: (sha256) => store.findDocument(sha256),
     insertDocument: (document) => store.insertDocument(document),
     recordCaptures: (writes) => store.recordCaptures(writes),
+    startListing: (source, collection) => store.startListing(source, collection),
     interruptedCount: (source, collection) => store.interruptedCount(source, collection),
+    unlistedCount: (source, collection) => store.unlistedCount(source, collection),
     async removedItems(source, probes) {
       const found = await store.removedItems(source, probes);
       if (source !== "zenodo") return found;

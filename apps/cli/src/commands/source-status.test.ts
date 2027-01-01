@@ -37,6 +37,13 @@ test.skipIf(!testDatabaseUrl())(
         VALUES ('pmc','a',1,'private cursor',NULL), ('pmc','b',1,NULL,now()),
                ('zenodo','a',1,NULL,now())
       `;
+        await db`
+        INSERT INTO captures (source, collection, item_key, outcome, failure_reason, publishable,
+                              unlisted)
+        VALUES ('zenodo','a','gone','interrupted','warc_network',false,true),
+               ('zenodo','a','still listed','interrupted','warc_network',false,false)
+      `;
+        await db`UPDATE captures SET unlisted = true WHERE item_key = 'three'`;
         const lines: string[] = [];
         const deps = { url: url.toString(), write: (line: string) => lines.push(line) };
         await runStatus(["--sources", "--json"], deps);
@@ -51,6 +58,7 @@ test.skipIf(!testDatabaseUrl())(
           totals: { failed: 2, interrupted: 1 },
           lastHour: { failed: 1, interrupted: 1 },
           collections: { completed: 1, tracked: 2 },
+          unlisted: [],
           failures: [
             { outcome: "failed", reason: "invalid_not_zip", total: 1, lastHour: 0 },
             { outcome: "failed", reason: "warc_network", total: 1, lastHour: 1 },
@@ -71,6 +79,7 @@ test.skipIf(!testDatabaseUrl())(
         expect(byId.get("zenodo")).toMatchObject({
           lastActivity: null,
           collections: { completed: 1, tracked: 1 },
+          unlisted: [{ collection: "a", itemKey: "gone" }],
         });
         expect(byId.get("cellar")).toMatchObject({
           lastActivity: null,
@@ -81,6 +90,7 @@ test.skipIf(!testDatabaseUrl())(
         await runStatus(["--sources"], deps);
         expect(lines).toContain("  failed warc_network   1 total, 1 in last hour");
         expect(lines.join("\n")).toContain("1/2 tracked collections");
+        expect(lines.join("\n")).toContain("1 interrupted captures the source no longer lists");
         expect(lines.join("\n")).not.toContain("private");
         await expect(runStatus(["--json"], deps)).rejects.toThrow("--json requires --sources");
       } finally {

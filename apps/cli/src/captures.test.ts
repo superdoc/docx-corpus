@@ -408,6 +408,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
       "030_refused_again_reasons.sql",
       "033_publishing_sources.sql",
       "035_repaired_files.sql",
+      "041_unlisted_captures.sql",
     ]) {
       await runWithPsql(legacyUrl, join(repoDb, "migrations", file));
     }

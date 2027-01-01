@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS captures (
     repair TEXT,                                       -- how the bytes fetched were repaired before storing or matching them (migration 035): trimmed_appended_bytes or padded_end_record; NULL when stored as fetched
     repair_bytes BIGINT,                               -- bytes the repair cut after the zip archive, or added to complete its end record
     fetched_sha256 TEXT,                               -- SHA-256 of the bytes as fetched, before the repair
+    unlisted BOOLEAN NOT NULL DEFAULT false,           -- interrupted, and not met since the collection's listing last started over (migration 041); once that completes, the source no longer lists it
     CONSTRAINT one_capture_per_document
       UNIQUE NULLS NOT DISTINCT (source, collection, item_key, document_id),
     CONSTRAINT valid_capture_source CHECK (source ~ '^[a-z][a-z0-9-]{0,39}$'),

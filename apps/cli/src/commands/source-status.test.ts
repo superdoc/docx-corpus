@@ -41,6 +41,7 @@ test.skipIf(!testDatabaseUrl())(
         INSERT INTO captures (source, collection, item_key, outcome, failure_reason, publishable,
                               unlisted)
         VALUES ('zenodo','a','gone','interrupted','warc_network',false,true),
+               ('commoncrawl','CC','gone','interrupted','warc_network',false,true),
                ('zenodo','a','still listed','interrupted','warc_network',false,false)
       `;
         await db`UPDATE captures SET unlisted = true WHERE item_key = 'three'`;
@@ -71,6 +72,7 @@ test.skipIf(!testDatabaseUrl())(
           lastHour: { failed: 0 },
           failures: null,
           collections: null,
+          unlisted: [],
         });
         expect(byId.get("dataverse")).toMatchObject({
           lastHour: { duplicate: 1 },

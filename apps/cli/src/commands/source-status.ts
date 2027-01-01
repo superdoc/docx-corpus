@@ -56,7 +56,8 @@ async function snapshot(db: SQL) {
       await tx`
         SELECT c.source, c.collection, c.item_key AS "itemKey"
         FROM captures c JOIN source_collections s USING (source, collection)
-        WHERE c.unlisted AND c.outcome = 'interrupted' AND s.completed_at IS NOT NULL
+        WHERE c.source <> ${COMMON_CRAWL} AND c.unlisted AND c.outcome = 'interrupted'
+          AND s.completed_at IS NOT NULL
           AND NOT EXISTS (
             SELECT FROM captures settled
             WHERE settled.source = c.source AND settled.collection = c.collection

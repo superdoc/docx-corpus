@@ -414,6 +414,66 @@ export function describeCaptureStore(name: string, open: () => Promise<StoreHarn
       expect(files.objects.has(`documents/${keptId}.docx`)).toBe(true);
     });
 
+    test("owes a public file to each document it makes public, until that is settled", async () => {
+      const [a, b, c] = [hex("a"), hex("b"), hex("c")];
+      for (const id of [a, b, c]) await store.insertDocument(document(id));
+      await store.recordCaptures([
+        stored(a, { itemKey: "a", publishable: true }),
+        stored(b, { itemKey: "b" }),
+        stored(c, { itemKey: "c" }),
+        write("duplicate", { itemKey: "b2", documentId: b, publishable: true }),
+      ]);
+      expect(await store.owedPublications(10)).toEqual([a]);
+      await store.promoteDocument(b);
+      await store.promoteDocument(c);
+      expect(await store.owedPublications(10)).toEqual([a, b]);
+      expect(await store.owedPublications(1)).toEqual([a]);
+      await store.settlePublications([a]);
+      await store.promoteDocument(a);
+      expect(await store.owedPublications(10)).toEqual([b]);
+    });
+
+    for (const [made, collections] of [
+      ["recorded", ["c2"]],
+      ["promoted", ["c1", "c2"]],
+    ] as const) {
+      test(`publishes on the next run a document a stopped run ${made} as public, with nothing left to fetch`, async () => {
+        const bytes = docxBytes("kept");
+        const id = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+        const fake = fakeSource({
+          collections: {
+            c1: [{ itemKey: "kept", bytes }],
+            c2: [{ itemKey: "licensed", bytes, license: "CC0-1.0" }],
+            done: [],
+          },
+        });
+        const files = createMemoryStorage();
+        const context = createSourceContext({ env: {}, storage: files });
+        const stopping = {
+          ...store,
+          committedExtraction: async () => {
+            throw new Error("stopped");
+          },
+        };
+        await runSource(fake.entry, { store, context, collections: ["done"] });
+        const stopped = await runSource(fake.entry, {
+          store: stopping,
+          context,
+          collections: [...collections],
+        }).catch((err: unknown) => err);
+        expect(stopped).toBeInstanceOf(Error);
+        expect(await store.promoteDocument(id)).toBe("public");
+        expect(files.objects.has(`documents/${id}.docx`)).toBe(false);
+
+        fake.fetched.length = 0;
+        const [run] = await runSource(fake.entry, { store, context, collections: ["done"] });
+        expect(run?.status).toBe("done-before");
+        expect(fake.fetched).toEqual([]);
+        expect(files.objects.get(`documents/${id}.docx`)).toEqual(bytes);
+        expect(await store.owedPublications(10)).toEqual([]);
+      });
+    }
+
     test("a refresh resumes after a halt and deduplicates a new item against another source", async () => {
       const context = createSourceContext({ env: {}, storage: createMemoryStorage() });
       const bytes = docxBytes("shared");

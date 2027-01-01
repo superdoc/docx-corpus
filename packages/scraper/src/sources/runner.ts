@@ -113,7 +113,17 @@ export class PublicationUnconfirmed extends Error {
 
   constructor(readonly ids: readonly string[]) {
     super(
-      `the database could not confirm that ${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} public, so no public file was left for ${ids.length === 1 ? "it" : "them"}; run \`corpus publish --repair --apply\` once it answers`,
+      `the database could not confirm that ${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} public, so no public file was left for ${ids.length === 1 ? "it" : "them"}; run the source again or \`corpus publish --repair --apply\` once it answers`,
+    );
+  }
+}
+
+class StoredFileMissing extends Error {
+  override name = "StoredFileMissing";
+
+  constructor(id: string) {
+    super(
+      `neither ${documentKeys(id, "private").document} nor ${documentKeys(id, "public").document} exists, so restore the file or take the document down`,
     );
   }
 }
@@ -130,7 +140,7 @@ export class PublicationFailed extends Error {
       .map((err) => (err instanceof Error ? err.message : String(err)))
       .join(". ");
     super(
-      `could not publish the files of ${ids.join(", ")}: ${details}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run \`corpus publish --repair --apply\`${cause instanceof ExtractionMissing || cause instanceof AggregateError ? "" : " once R2 answers"}`,
+      `could not publish the files of ${ids.join(", ")}: ${details}. The database may list ${ids.length === 1 ? "it" : "them"} as public without ${ids.length === 1 ? "its" : "their"} public files; run the source again or \`corpus publish --repair --apply\`${cause instanceof ExtractionMissing || cause instanceof StoredFileMissing || cause instanceof AggregateError ? "" : " once R2 answers"}`,
       { cause },
     );
   }
@@ -138,7 +148,10 @@ export class PublicationFailed extends Error {
 
 interface Publisher {
   storage: SourceStorage;
-  promotions: Pick<DocumentPromotions, "isPublic" | "committedExtraction" | "committedPublication">;
+  promotions: Pick<
+    DocumentPromotions,
+    "isPublic" | "committedExtraction" | "committedPublication" | "settlePublications"
+  >;
   storeGuard: RetryGuard;
   retry?: Partial<PublicationRetry>;
 }
@@ -147,13 +160,16 @@ async function publishKept(
   ids: readonly string[],
   { storage, promotions, storeGuard, retry }: Publisher,
 ) {
+  const copied: string[] = [];
   const { results, errors } = await pooled(
     ids,
     PUBLICATION_CONCURRENCY,
     () => false,
     async (id) => {
       const extraction = await promotions.committedExtraction(id);
-      const { state } = await publish(
+      const published = documentKeys(id, "public").document;
+      const exists = () => storeGuard.run(() => storage.exists(published));
+      const { state, written } = await publish(
         id,
         promotionCopies(id, extraction),
         {
@@ -165,12 +181,21 @@ async function publishKept(
           ...(retry === undefined ? {} : { retry }),
         },
         extraction,
-      );
+      ).catch(async (err: unknown) => {
+        if (err instanceof ExtractionMissing && (await exists())) copied.push(id);
+        throw err;
+      });
       if (state === "unconfirmed") throw new PublicationUnconfirmed([id]);
+      if (state === "published" && !written.includes(published) && !(await exists())) {
+        throw new StoredFileMissing(id);
+      }
+      copied.push(id);
       return id;
     },
   );
-  if (errors.length === 0) return;
+  const settling = promotions.settlePublications(copied);
+  if (errors.length === 0) return settling;
+  await settling.catch(() => {});
   const settled = new Set(results);
   const pending = ids.filter((id) => !settled.has(id));
   if (errors.every((err) => err instanceof PublicationUnconfirmed)) {
@@ -206,6 +231,15 @@ async function promoteEach(pending: readonly string[], promoter: Promoter) {
     if (!stored) continue;
     const result = await promotions.promoteDocument(id);
     if (result === "promoted" || result === "public") await publishKept([id], promoter);
+  }
+}
+
+async function publishOwed(promoter: Promoter) {
+  const { promotions, signal } = promoter;
+  while (!signal.aborted) {
+    const owed = await promotions.owedPublications(PROMOTION_PAGE);
+    if (owed.length === 0) return;
+    await publishKept(owed, promoter);
   }
 }
 
@@ -504,6 +538,7 @@ export function runSource(entry: ReadySource, options: RunOptions): Promise<Coll
   };
   const publishStored = (ids: readonly string[]) => publishKept(ids, promoter);
   return entry.use(async (adapter) => {
+    await publishOwed(promoter);
     await promoteKeptCopies(promoter);
     const runs: CollectionRun[] = [];
     const collections = options.collections ?? (await adapter.collections(options.context));

@@ -789,6 +789,39 @@ describe("publishing a file kept privately", () => {
     expect(keys()).toEqual([`private/documents/${id}.docx`]);
   });
 
+  test("keeps owing a file whose copy failed, and publishes it on the next run", async () => {
+    const { memory, run, keys } = harness({ failCopies: 4 });
+    await run("c2").catch(() => {});
+    expect(await memory.owedPublications(10)).toEqual([id]);
+    expect(await run("c1").catch((err: unknown) => err)).toBeInstanceOf(PublicationFailed);
+    expect(await memory.owedPublications(10)).toEqual([id]);
+
+    await run("c1");
+    expect(await memory.owedPublications(10)).toEqual([]);
+    expect(keys()).toEqual([`documents/${id}.docx`, `private/documents/${id}.docx`]);
+  });
+
+  test("keeps owing a file that is missing under both keys, and says so", async () => {
+    const { files, memory, run } = harness({ failCopies: 2 });
+    await run("c2").catch(() => {});
+    await files.delete(documentKeys(id, "private").document);
+
+    const failed = await run("c1").catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(PublicationFailed);
+    expect(String(failed)).toContain("restore the file or take the document down");
+    expect(await memory.owedPublications(10)).toEqual([id]);
+  });
+
+  test("stops owing a file once its document is no longer public", async () => {
+    const { memory, run, keys } = harness({ failCopies: 2 });
+    await run("c2").catch(() => {});
+    memory.remove({ kind: "content", value: id, reason: "Owner request" });
+
+    await run("c1");
+    expect(await memory.owedPublications(10)).toEqual([]);
+    expect(keys()).toEqual([`private/documents/${id}.docx`]);
+  });
+
   test("deletes the public copies and stops the run when the database never confirms them", async () => {
     const { files, memory, keys } = harness();
     let asked = 0;

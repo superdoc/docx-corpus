@@ -99,8 +99,10 @@ migration 025 adds. Every file is stored first in private/documents/, outside
 what a public bucket should serve. It is copied to documents/ only
 after the database records it as public, when its capture or a later capture of
 the same bytes may be published, and the copy is deleted again if the document
-stopped being public meanwhile. 'corpus publish --repair --apply' copies what a
-crash left behind; 'corpus publish --repair' only previews what it would change.
+stopped being public meanwhile. Each run first copies the files an earlier run
+of the source left unpublished when it stopped (migration 040).
+'corpus publish --repair' previews anything else that differs from the
+database, and --apply copies it.
 For Common Crawl, use 'corpus scrape' and 'corpus backfill'.
 
 Environment Variables
@@ -297,7 +299,7 @@ export async function openPostgresStore(
     state = "held";
     timer = setTimeout(check, heartbeat.intervalMs);
   };
-  const store = postgresCaptureStore(databaseUrl);
+  const store = postgresCaptureStore(databaseUrl, source);
   const opening = setTimeout(
     () => void lockSession.close({ timeout: 0 }),
     heartbeat.openMs ?? LOCK_OPEN_MS,
@@ -324,7 +326,7 @@ export async function openPostgresStore(
     const missing = await store.missingTables();
     if (missing.length > 0) {
       throw new ConfigError(
-        `corpus run records captures in the tables of migration 025, and the database has no ` +
+        `corpus run needs the tables of migrations 025 and 040, and the database has no ` +
           `${missing.join(", ")}. Run 'corpus db migrate'.`,
       );
     }

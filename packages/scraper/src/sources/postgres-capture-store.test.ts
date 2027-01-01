@@ -55,7 +55,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
   describeCaptureStore("the PostgreSQL capture store", async () => {
     await reset();
-    const store = postgresCaptureStore(scratchUrl(), { max: 2 });
+    const store = postgresCaptureStore(scratchUrl(), "pmc", { max: 2 });
     const removal = async (match: string, source: string | null, value: string, reason: string) => {
       await db`INSERT INTO removals (match, source, value, reason) VALUES (${match}, ${source}, ${value}, ${reason})`;
     };
@@ -74,7 +74,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
     beforeEach(async () => {
       await reset();
       await store?.close();
-      store = postgresCaptureStore(scratchUrl(), { max: 2 });
+      store = postgresCaptureStore(scratchUrl(), "pmc", { max: 2 });
     });
 
     afterAll(async () => {
@@ -143,7 +143,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
       test("rechecks publication on a fresh connection when a reply disappears", async () => {
         const proxy = cuttableProxy(scratchUrl());
-        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 100 });
+        const flaky = postgresCaptureStore(proxy.url, "pmc", { max: 1, publicationReadMs: 100 });
         const files = createMemoryStorage();
         try {
           await db`INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
@@ -172,7 +172,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
       test("closes with the last read still unanswered when authorization expires", async () => {
         const proxy = cuttableProxy(scratchUrl());
-        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 500 });
+        const flaky = postgresCaptureStore(proxy.url, "pmc", { max: 1, publicationReadMs: 500 });
         try {
           expect(await flaky.isPublic(id)).toBe(false);
           const lost = proxy.dropReplies();
@@ -195,7 +195,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
       test("retries a lost extraction read and gets the latest committed hashes", async () => {
         const proxy = cuttableProxy(scratchUrl());
-        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 150 });
+        const flaky = postgresCaptureStore(proxy.url, "pmc", { max: 1, publicationReadMs: 150 });
         try {
           await db`INSERT INTO documents (id, source_url, crawl_id, status, served_sha256)
                    VALUES (${id}, 'https://example.org/a', 'example', 'uploaded', ${id})`;
@@ -222,7 +222,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
       test("a fresh confirmation removes all copies if access changed during a lost reply", async () => {
         const proxy = cuttableProxy(scratchUrl());
-        const flaky = postgresCaptureStore(proxy.url, { max: 1, publicationReadMs: 150 });
+        const flaky = postgresCaptureStore(proxy.url, "pmc", { max: 1, publicationReadMs: 150 });
         const files = createMemoryStorage();
         const extraction = { text: hex("a"), json: hex("b") };
         const copies = promotionCopies(id, extraction);
@@ -434,7 +434,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
     });
 
     test("lets two runs record the same items at once, keeping one row per item and every attempt", async () => {
-      const other = postgresCaptureStore(scratchUrl(), { max: 2 });
+      const other = postgresCaptureStore(scratchUrl(), "pmc", { max: 2 });
       try {
         await legacyDocument(hex("a"), "uploaded");
         const keys = Array.from({ length: 10 }, (_, i) => `k${i}`);
@@ -693,13 +693,32 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
       expect(Object.fromEntries(found)).toEqual({ x: { match: "url", reason: "Owner request" } });
     });
 
-    test("names the tables migration 025 adds when the database lacks them", async () => {
+    test("names the tables a run needs when the database lacks them", async () => {
       expect(await store.missingTables()).toEqual([]);
       await db.unsafe("ALTER TABLE source_collections RENAME TO source_collections_gone");
       try {
         expect(await store.missingTables()).toEqual(["source_collections"]);
       } finally {
         await db.unsafe("ALTER TABLE source_collections_gone RENAME TO source_collections");
+      }
+    });
+
+    test("owes each source only what its own run made public", async () => {
+      const other = postgresCaptureStore(scratchUrl(), "zenodo", { max: 1 });
+      try {
+        await store.insertDocument({
+          id: hex("a"),
+          source: "pmc",
+          collection: "c1",
+          sizeBytes: 1,
+          sourceUrl: "https://example.org/a",
+        });
+        await store.recordCaptures([stored(hex("a"))]);
+        expect(await other.owedPublications(10)).toEqual([]);
+        await other.settlePublications([hex("a")]);
+        expect(await store.owedPublications(10)).toEqual([hex("a")]);
+      } finally {
+        await other.close();
       }
     });
 
@@ -731,12 +750,18 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
         pendingPromotions: (s) => s.pendingPromotions(10),
         pendingAmong: (s) => s.pendingAmong([hex("a")]),
         promoteDocument: (s) => s.promoteDocument(hex("a")),
+        owedPublications: (s) => s.owedPublications(10),
+        settlePublications: (s) => s.settlePublications([hex("a")]),
         missingTables: (s) => s.missingTables(),
       };
       const gaveUp = await Promise.all(
         Object.entries(calls).map(async ([name, call]) => {
           const proxy = cuttableProxy(scratchUrl());
-          const silent = postgresCaptureStore(proxy.url, { max: 1, queryMs: 300, searchMs: 300 });
+          const silent = postgresCaptureStore(proxy.url, "pmc", {
+            max: 1,
+            queryMs: 300,
+            searchMs: 300,
+          });
           try {
             void proxy.dropReplies();
             const outcome = await Promise.race([
@@ -761,7 +786,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
     test("closes once a query still waiting on a silent database reaches its limit", async () => {
       const proxy = cuttableProxy(scratchUrl());
-      const silent = postgresCaptureStore(proxy.url, { max: 1, queryMs: 500 });
+      const silent = postgresCaptureStore(proxy.url, "pmc", { max: 1, queryMs: 500 });
       try {
         expect(await silent.interruptedCount("pmc", "C1")).toBe(0);
         const lost = proxy.dropReplies();
@@ -780,7 +805,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
     test("saves once on a fresh connection after the database goes silent", async () => {
       const proxy = cuttableProxy(scratchUrl());
-      const flaky = postgresCaptureStore(proxy.url, { max: 1, queryMs: 300 });
+      const flaky = postgresCaptureStore(proxy.url, "pmc", { max: 1, queryMs: 300 });
       const guard = createDbGuard({ attempts: 2, sleep: async () => proxy.resumeReplies() });
       const guarded = guardCaptureStore(flaky, guard);
       try {
@@ -803,7 +828,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
     test("keeps one document when the database saves it but its reply is lost", async () => {
       const proxy = cuttableProxy(scratchUrl());
-      const flaky = postgresCaptureStore(proxy.url, { max: 1, queryMs: 300 });
+      const flaky = postgresCaptureStore(proxy.url, "pmc", { max: 1, queryMs: 300 });
       const guard = createDbGuard({ attempts: 2, sleep: async () => proxy.resumeReplies() });
       const guarded = guardCaptureStore(flaky, guard);
       const document = (id: string) => ({
@@ -834,7 +859,11 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
     });
 
     test("lets the search for waiting documents take longer than other queries", async () => {
-      const patient = postgresCaptureStore(scratchUrl(), { max: 2, queryMs: 200, searchMs: 5000 });
+      const patient = postgresCaptureStore(scratchUrl(), "pmc", {
+        max: 2,
+        queryMs: 200,
+        searchMs: 5000,
+      });
       const blocker = new SQL({ url: scratchUrl(), max: 1 });
       const locked = Promise.withResolvers<void>();
       try {
@@ -855,7 +884,7 @@ describe.skipIf(!url)("the PostgreSQL capture store", () => {
 
     test("reconnects after the database drops the connection", async () => {
       const proxy = cuttableProxy(scratchUrl());
-      const flaky = postgresCaptureStore(proxy.url, { max: 1 });
+      const flaky = postgresCaptureStore(proxy.url, "pmc", { max: 1 });
       try {
         expect(await flaky.interruptedCount("pmc", "c1")).toBe(0);
         proxy.cut();

@@ -497,7 +497,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
   });
 
   test("corpus run writes rows, captures, removals and collections of its own", async () => {
-    const store = postgresCaptureStore(legacyUrl, { max: 1 });
+    const store = postgresCaptureStore(legacyUrl, "pmc", { max: 1 });
     const client = await createDb(legacyUrl);
     const write = (
       source: "zenodo" | "dataverse" | "commoncrawl",
@@ -698,7 +698,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
   });
 
   test("the runner retries the crawl and URL pairs the parity check says it retries", async () => {
-    const store = postgresCaptureStore(legacyUrl, { max: 1 });
+    const store = postgresCaptureStore(legacyUrl, "pmc", { max: 1 });
     const urlSkip = commonCrawlUrlSkip();
     try {
       const keys = rows(
@@ -727,7 +727,7 @@ describe.skipIf(!url)("corpus captures backfill", () => {
 
   test("a record refused twice is left in its crawl and fetched in the next, by the legacy scraper and the runner", async () => {
     const client = await createDb(legacyUrl);
-    const store = postgresCaptureStore(legacyUrl, { max: 1 });
+    const store = postgresCaptureStore(legacyUrl, "pmc", { max: 1 });
     try {
       expect(
         await db<{ source_url: string; failure_reason: string }[]>`

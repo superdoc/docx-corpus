@@ -142,6 +142,8 @@ export interface DocumentPromotions {
   pendingPromotions(limit: number, after?: string): Promise<string[]>;
   pendingAmong(ids: readonly string[]): Promise<string[]>;
   promoteDocument(id: string): Promise<PromotionResult>;
+  owedPublications(limit: number): Promise<string[]>;
+  settlePublications(ids: readonly string[]): Promise<void>;
   isPublic(id: string): Promise<boolean>;
   committedExtraction(id: string): Promise<ExtractionHashes | null>;
   committedPublication(id: string): Promise<CommittedPublication>;
@@ -187,6 +189,11 @@ export function memoryCaptureStore(): MemoryCaptureStore {
   const collections = new Map<string, CollectionState>();
   const removals = new Map<string, Removal>();
   const visibility = new Map<string, Visibility>();
+  const owed = new Set<string>();
+  const makePublic = (id: string) => {
+    visibility.set(id, "public");
+    owed.add(id);
+  };
   const removalKey = (kind: Removal["match"], value: string, source = "") =>
     JSON.stringify([kind, source, value]);
   const publishable = (id: string) =>
@@ -290,8 +297,14 @@ export function memoryCaptureStore(): MemoryCaptureStore {
       if (seen === undefined) return "gone";
       if (seen === "public") return "public";
       if (!publishable(id)) return "unpublishable";
-      visibility.set(id, "public");
+      makePublic(id);
       return "promoted";
+    },
+    async owedPublications(limit) {
+      return [...owed].sort().slice(0, limit);
+    },
+    async settlePublications(ids) {
+      for (const id of ids) owed.delete(id);
     },
     async interruptedCount(source, collection) {
       return [...captures.values()].filter(
@@ -310,7 +323,7 @@ export function memoryCaptureStore(): MemoryCaptureStore {
         captures.set(key, { ...write, attempts });
       }
       for (const id of storedPublicly(writes)) {
-        if (visibility.get(id) === "private" && publishable(id)) visibility.set(id, "public");
+        if (visibility.get(id) === "private" && publishable(id)) makePublic(id);
       }
     },
   };

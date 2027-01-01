@@ -130,6 +130,10 @@ export interface Fetcher<L extends Locator> {
 
 export type Preparation = { ready: true } | { ready: false; reason: string };
 
+export interface UpstreamDeletions<L extends Locator> {
+  reasonFor(itemKey: string, listed?: L): string | undefined;
+}
+
 export type UrlSkip = "collection" | "source";
 
 export interface SourceAdapter<L extends Locator> {
@@ -143,6 +147,7 @@ export interface SourceAdapter<L extends Locator> {
   parseLocator(value: unknown): L | null;
   collections(ctx: SourceContext): Promise<readonly string[]>;
   prepare?(collection: string, ctx: SourceContext): Promise<Preparation>;
+  deletions?(ctx: SourceContext): Promise<UpstreamDeletions<L> | null>;
   enumerate(collection: string, cursor: string | null, ctx: SourceContext): AsyncIterable<Page<L>>;
   open(ctx: SourceContext): Fetcher<L>;
 }

@@ -27,6 +27,9 @@ Crawl uses document status and discovery or upload time because its backfill
 writes documents directly. These counts do not indicate worker liveness.
 Unlisted captures were interrupted and then left out of the next complete
 listing. They are fetched again only if the source lists them again.
+Deleted files are stored ones their source has since deleted. Review each,
+then run 'corpus takedown --item <source>:<itemKey> --reason <text>', which
+only prints what it would remove until you add --delete.
 Only tracked collections are counted. Upstream totals are unknown here.
 Use 'corpus audit dataverse' to count newly listed keys.
 

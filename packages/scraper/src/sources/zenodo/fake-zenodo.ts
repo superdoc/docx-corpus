@@ -6,8 +6,10 @@ import { DELETIONS_DUMP, EXPORTER, RECORDS_DUMP } from "./dump";
 
 export const DUMP_VERSION = "6e2e62dc-aa5d-4f9b-abe8-50c0ab2248f9";
 export const DELETIONS_VERSION = "c5970bf2-517f-4a60-a40f-7f0addfd8863";
-export const DUMP_URL = `${EXPORTER}/${RECORDS_DUMP}/${DUMP_VERSION}`;
-export const DELETIONS_URL = `${EXPORTER}/${DELETIONS_DUMP}/${DELETIONS_VERSION}`;
+const dumpUrl = (version: string) => `${EXPORTER}/${RECORDS_DUMP}/${version}`;
+export const deletionsUrl = (version: string) => `${EXPORTER}/${DELETIONS_DUMP}/${version}`;
+export const DUMP_URL = dumpUrl(DUMP_VERSION);
+export const DELETIONS_URL = deletionsUrl(DELETIONS_VERSION);
 export const CREATED = "2026-11-15T17:55:13.709681+00:00";
 
 const fixture = (name: string) => Bun.file(new URL(`fixtures/${name}`, import.meta.url));
@@ -119,6 +121,8 @@ export interface FakeZenodoOptions {
   deletions?: Uint8Array;
   files?: Readonly<Record<string, Uint8Array>>;
   dumpMd5?: string;
+  dumpVersion?: string;
+  deletionsVersion?: string;
   onRequest?: (url: string, at: number, range: string | null) => Reply;
   headers?: (url: string) => Record<string, string>;
 }
@@ -172,17 +176,19 @@ export function fakeZenodo({
   deletions,
   files = {},
   dumpMd5 = md5(dump),
+  dumpVersion = DUMP_VERSION,
+  deletionsVersion = DELETIONS_VERSION,
   onRequest,
   headers = () => ({}),
 }: FakeZenodoOptions): FakeZenodo {
   const requests: FakeZenodo["requests"] = [];
   const listing = {
-    [RECORDS_DUMP]: [exportEntry(RECORDS_DUMP, DUMP_VERSION, dump, dumpMd5)],
+    [RECORDS_DUMP]: [exportEntry(RECORDS_DUMP, dumpVersion, dump, dumpMd5)],
     ...(deletions === undefined
       ? {}
       : {
           [DELETIONS_DUMP]: [
-            exportEntry(DELETIONS_DUMP, DELETIONS_VERSION, deletions, md5(deletions)),
+            exportEntry(DELETIONS_DUMP, deletionsVersion, deletions, md5(deletions)),
           ],
         }),
   };
@@ -194,8 +200,9 @@ export function fakeZenodo({
     if (reply !== undefined) return reply;
     const extra = headers(url);
     if (url === EXPORTER) return Response.json(listing, { headers: extra });
-    if (url === DUMP_URL) return ranged(dump, range, extra);
-    if (url === DELETIONS_URL && deletions !== undefined) return ranged(deletions, range, extra);
+    if (url === dumpUrl(dumpVersion)) return ranged(dump, range, extra);
+    if (url === deletionsUrl(deletionsVersion) && deletions !== undefined)
+      return ranged(deletions, range, extra);
     const bytes = files[url];
     return bytes === undefined
       ? new Response('{"status": 404, "message": "not found"}', { status: 404, headers: extra })

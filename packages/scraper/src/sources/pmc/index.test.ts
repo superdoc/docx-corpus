@@ -20,7 +20,6 @@ import { candidateFor, type PmcLocator } from "./articles";
 import { BASE, HOST, INVENTORY_PREFIX } from "./bucket";
 import { type FakeArticle, type FakePmcOptions, fakePmc } from "./fake-pmc";
 import { type PmcOptions, pmcAdapter, XML_HEAD_BYTES } from "./index";
-import { loadRemovals, withRemovals } from "./removals";
 import {
   articlesOf,
   decodeRemoved,
@@ -28,10 +27,12 @@ import {
   encodeShard,
   formatCursor,
   INDEX_HELP,
+  loadRemovals,
   memoryIndex,
   type PmcIndex,
   parseCursor,
   parseSnapshot,
+  relistedName,
   removedName,
   shardName,
 } from "./snapshot";
@@ -339,20 +340,92 @@ describe("the PMC source", () => {
     expect(await loadRemovals(index)).toEqual(new Map());
   });
 
-  test("lets the runner record files of removed article versions as removed", async () => {
-    const run = await prepared();
+  test("resumes an older inventory without the versions removed since, and lists the stored ones", async () => {
+    const index = memoryIndex();
+    const articles: FakeArticle[] = [
+      { pmcid: 99, version: 1, licenseUrls: [BY_4], files: [file("stored.docx")] },
+      { pmcid: 100, version: 1, licenseUrls: [BY_4], files: [file("waiting.docx")] },
+      ...ARTICLES,
+    ];
+    const before = ["PMC99.1", ...EARLIER];
     const store = memoryCaptureStore();
-    const removals = new Map([["PMC103.1", DATE]]);
-    await runSource(defineSource(run.adapter), {
-      store: { ...store, ...withRemovals(store, removals) },
-      context: run.ctx,
+    const controller = new AbortController();
+    const first = await setup({
+      index,
+      now: Date.parse("2026-12-06T12:00:00Z"),
+      options: { shardSize: 1 },
+      server: { articles, inventories: { [OLD]: before } },
     });
-    const removed = [...store.captures.values()].find((c) => c.itemKey === "PMC103.1/cc0.docx");
-    expect(removed).toMatchObject({
-      outcome: "removed",
-      detail: `removed from the PMC bucket: its article version is not in the ${DATE} inventory`,
+    await runSource(defineSource(first.adapter), {
+      store,
+      context: { ...first.ctx, signal: controller.signal },
+      onProgress: () => controller.abort(),
     });
-    expect(run.fake.requests.some((r) => r.url.endsWith("/cc0.docx"))).toBe(false);
+    expect([...store.captures.values()].map((c) => c.itemKey)).toEqual(["PMC99.1/stored.docx"]);
+
+    const second = await setup({
+      index,
+      server: { articles, inventories: { [OLD]: before, [DATE]: LATEST } },
+    });
+    const [resumed] = await runSource(defineSource(second.adapter), {
+      store,
+      context: second.ctx,
+    });
+    expect(resumed).toMatchObject({ status: "complete", deletedUpstream: 1 });
+    const reason = `removed from the PMC bucket: its article version is not in the ${DATE} inventory`;
+    const removed = [...store.captures.values()].filter((c) => c.outcome === "skipped");
+    expect(removed).toMatchObject([{ itemKey: "PMC100.1/waiting.docx", detail: reason }]);
+    expect(second.fake.requests.some((r) => r.url.endsWith("/waiting.docx"))).toBe(false);
+    expect(Object.fromEntries(store.upstreamDeletions)).toEqual({
+      "pmc:PMC99.1/stored.docx": reason,
+    });
+  });
+
+  test("still fetches an article version an inventory lists again after its removal", async () => {
+    const index = memoryIndex();
+    await prepared(await setup({ index, server: { inventories: { [DATE]: LATEST } } }));
+    index.files.set(removedName(DATE), encodeRemoved([103 * 65_536 + 1]));
+    const manifest = parseSnapshot(index.files.get(`${DATE}/manifest.json`) ?? null);
+    await index.write(`${DATE}/manifest.json`, JSON.stringify({ ...manifest, removed: 1 }));
+    const run = await setup({ index });
+    const deletions = await run.adapter.deletions?.(run.ctx);
+    const relisted = await candidateOf(run, "PMC103.1/cc0.docx");
+    expect(deletions?.reasonFor(relisted.itemKey)).toContain("removed from the PMC bucket");
+    expect(deletions?.reasonFor(relisted.itemKey, relisted.locator)).toBeUndefined();
+
+    const store = memoryCaptureStore();
+    await runSource(defineSource(run.adapter), { store, context: run.ctx });
+    const capture = [...store.captures.values()].find((c) => c.itemKey === relisted.itemKey);
+    expect(capture?.outcome).toBe("stored");
+    expect(run.fake.requests.some((r) => r.url.endsWith("/cc0.docx"))).toBe(true);
+  });
+
+  test("stops calling an article version removed once a later inventory lists it again", async () => {
+    const index = memoryIndex();
+    const middle = "2026-12-09T01-00Z";
+    const kept = Array.from({ length: 30 }, (_, at) => `PMC${200 + at}.1`);
+    const all = ["PMC99.1", "PMC100.1", ...kept];
+    const inventories = { [OLD]: all, [middle]: kept, [DATE]: all.slice(1) };
+    for (const date of [OLD, middle, DATE]) {
+      const listed = Object.entries(inventories).filter(([name]) => name <= date);
+      await prepared(
+        await setup({
+          index,
+          now: Date.parse(`${date.slice(0, 10)}T12:00:00Z`),
+          options: { maxAgeDays: 1 },
+          server: { inventories: Object.fromEntries(listed) },
+        }),
+      );
+      const removals = Object.fromEntries(await loadRemovals(index));
+      if (date === middle) expect(removals).toEqual({ "PMC99.1": middle, "PMC100.1": middle });
+      if (date === DATE) expect(removals).toEqual({ "PMC99.1": middle });
+    }
+    const run = await setup({ index });
+    const deletions = await run.adapter.deletions?.(run.ctx);
+    expect(deletions?.reasonFor("PMC99.1/a.docx")).toContain("removed from the PMC bucket");
+    expect(deletions?.reasonFor("PMC100.1/a.docx")).toBeUndefined();
+    index.files.delete(relistedName(DATE));
+    await expect(loadRemovals(index)).rejects.toThrow("counts 1 relisted article versions");
   });
 
   test("is not ready, and publishes no manifest, when an inventory file's MD5 does not match", async () => {

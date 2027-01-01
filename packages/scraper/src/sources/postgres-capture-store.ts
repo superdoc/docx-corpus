@@ -32,6 +32,7 @@ const TABLES = [
   "removals.match",
   "source_collections.cursor",
   "pending_publications.source",
+  "upstream_deletions.item_key",
 ];
 
 interface ExistingCapture {
@@ -687,6 +688,51 @@ export function postgresCaptureStore(
     interruptedCount: (source, collection) => unsettledCount(source, collection, false),
 
     unlistedCount: (source, collection) => unsettledCount(source, collection, true),
+
+    async heldItems(source, collection, limit, after = "") {
+      const held = rows(
+        "held items",
+        { item_key: text },
+        await onPool(
+          (db) => db`
+            SELECT DISTINCT c.item_key
+            FROM captures c JOIN documents d ON d.id = c.document_id
+            WHERE c.source = ${source} AND c.collection = ${collection} AND c.item_key > ${after}
+              AND c.outcome IN ('stored', 'duplicate') AND d.status <> 'removed'
+              AND NOT EXISTS (
+                SELECT FROM removals r
+                WHERE (r.match = 'item' AND r.source = c.source AND r.value = c.item_key)
+                   OR (r.match = 'content' AND r.source IS NULL AND r.value = c.document_id)
+              )
+            ORDER BY c.item_key LIMIT ${limit}
+          `,
+        ),
+      );
+      return held.map((row) => row.item_key);
+    },
+
+    async recordDeletionChecks(source, checks) {
+      if (checks.length === 0) return;
+      await onPool((db) =>
+        db.begin(async (tx) => {
+          const listed = tx`
+            SELECT item_key, reason FROM jsonb_to_recordset(${JSON.stringify(
+              checks.map(({ itemKey, reason }) => ({ item_key: itemKey, reason })),
+            )}::text::jsonb) AS checked(item_key text, reason text)
+          `;
+          await tx`
+            DELETE FROM upstream_deletions u USING (${listed}) checked
+            WHERE u.source = ${source} AND u.item_key = checked.item_key AND checked.reason IS NULL
+          `;
+          await tx`
+            INSERT INTO upstream_deletions (source, item_key, reason)
+            SELECT ${source}, item_key, reason FROM (${listed}) checked WHERE reason IS NOT NULL
+            ON CONFLICT (source, item_key) DO UPDATE SET reason = EXCLUDED.reason
+            WHERE upstream_deletions.reason <> EXCLUDED.reason
+          `;
+        }),
+      );
+    },
 
     async missingTables() {
       const found = rows(

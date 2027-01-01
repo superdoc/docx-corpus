@@ -8,6 +8,7 @@ import {
   headDate,
   INDEX_HELP,
   latestVersion,
+  loadRemovals,
   parseCursor,
   type PmcIndex,
   prepareSnapshot,
@@ -25,6 +26,7 @@ import {
 } from "./articles";
 import { HOST, InventoryError, metadataKey, objectUrl, readSmallObject } from "./bucket";
 import { possibleSupplements } from "./listings";
+import { reasonOf, versionOfKey } from "./removals";
 import { accessDateOf, licenseUrlIn, needsLicenseUrl } from "./license";
 
 export type { PmcLocator } from "./articles";
@@ -156,6 +158,17 @@ export function pmcAdapter({
         if (err instanceof InventoryError) return { ready: false, reason: err.message };
         throw err;
       }
+    },
+    async deletions(ctx) {
+      const removals = await loadRemovals(requireIndex(indexOf(ctx)));
+      return {
+        reasonFor(itemKey, listed) {
+          const date = removals.get(versionOfKey(itemKey));
+          const listedSince =
+            listed !== undefined && date !== undefined && listed.inventory_date >= date;
+          return date === undefined || listedSince ? undefined : reasonOf(date);
+        },
+      };
     },
     async *enumerate(collection, cursor, ctx) {
       if (collection !== COLLECTION) throw new Error(`PMC has no collection ${collection}`);

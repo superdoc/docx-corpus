@@ -20,6 +20,7 @@ import {
   readInventoryManifest,
   readRows,
   VERSION_LIMIT,
+  versionKey,
   VersionList,
   versionName,
   versionOf,
@@ -77,6 +78,8 @@ export const manifestName = (date: string): string => `${date}/manifest.json`;
 
 export const removedName = (date: string): string => `${date}/removed.txt.gz`;
 
+export const relistedName = (date: string): string => `${date}/relisted.txt.gz`;
+
 export interface Snapshot {
   inventory_date: string;
   inventory_created: string;
@@ -88,6 +91,7 @@ export interface Snapshot {
   unreadable: number;
   previous: string | null;
   removed: number;
+  relisted: number;
   prepared_at: string;
 }
 
@@ -132,12 +136,13 @@ export function parseSnapshot(bytes: Uint8Array | null): Snapshot | null {
   const value = jsonOf(bytes);
   if (!isRecord(value)) return null;
   const { inventory_date, inventory_created, shard_size, shards, articles, versions } = value;
-  const { unreadable, previous, removed, prepared_at } = value;
+  const { unreadable, previous, removed, relisted = 0, prepared_at } = value;
   const inventoryFiles = filesOf(value["inventory_files"]);
   if (!isDate(inventory_date) || typeof inventory_created !== "string") return null;
   if (inventoryFiles === null || !count(shard_size) || shard_size < 1 || !count(shards))
     return null;
   if (!count(articles) || !count(versions) || !count(unreadable) || !count(removed)) return null;
+  if (!count(relisted)) return null;
   if (!(previous === null || isDate(previous)) || typeof prepared_at !== "string") return null;
   return {
     inventory_date,
@@ -150,6 +155,7 @@ export function parseSnapshot(bytes: Uint8Array | null): Snapshot | null {
     unreadable,
     previous,
     removed,
+    relisted,
     prepared_at,
   };
 }
@@ -256,6 +262,45 @@ export function decodeRemoved(bytes: Uint8Array): string[] {
     .filter((line) => /^PMC[1-9]\d{0,8}\.[1-9]\d{0,4}$/.test(line));
 }
 
+async function savedVersions(index: PmcIndex, name: string, expected: number, what: string) {
+  const bytes = await index.read(name);
+  const versions = bytes === null ? [] : decodeRemoved(bytes);
+  if (versions.length !== expected) {
+    const found = bytes === null ? "is missing" : `lists ${versions.length}`;
+    throw new Error(
+      `${name} ${found}, but its manifest counts ${expected} ${what} article versions`,
+    );
+  }
+  return versions;
+}
+
+export async function loadRemovals(index: PmcIndex): Promise<Map<string, string>> {
+  const removals = new Map<string, string>();
+  const relisted = new Set<string>();
+  const seen = new Set<string>();
+  for (let date = await headDate(index); date !== null && !seen.has(date);) {
+    seen.add(date);
+    const snapshot = await snapshotOf(index, date);
+    if (snapshot === null) throw new Error(`PMC inventory ${date} has no readable manifest`);
+    const gone = await savedVersions(index, removedName(date), snapshot.removed, "removed");
+    for (const version of gone) {
+      if (!removals.has(version) && !relisted.has(version)) removals.set(version, date);
+    }
+    if (snapshot.relisted > 0) {
+      const back = await savedVersions(index, relistedName(date), snapshot.relisted, "relisted");
+      for (const version of back) relisted.add(version);
+    }
+    date = snapshot.previous;
+  }
+  return removals;
+}
+
+async function relistedVersions(index: PmcIndex, listed: Iterable<number>): Promise<number[]> {
+  const gone = [...(await loadRemovals(index)).keys()].map(versionKey).sort((a, b) => a - b);
+  const still = new Set(await removedVersions(gone, listed));
+  return gone.filter((key) => !still.has(key));
+}
+
 export interface PrepareOptions {
   shardSize: number;
   maxAgeDays: number;
@@ -333,6 +378,8 @@ export async function prepareSnapshot(
   const removed =
     previous === null ? [] : await removedVersions(versionsOf(index, previous), list.unique());
   await index.write(removedName(date), encodeRemoved(removed));
+  const relisted = previous === null ? [] : await relistedVersions(index, list.unique());
+  if (relisted.length > 0) await index.write(relistedName(date), encodeRemoved(relisted));
   const snapshot: Snapshot = {
     inventory_date: date,
     inventory_created: manifest.created,
@@ -344,6 +391,7 @@ export async function prepareSnapshot(
     unreadable,
     previous: previous?.inventory_date ?? null,
     removed: removed.length,
+    relisted: relisted.length,
     prepared_at: new Date(now()).toISOString(),
   };
   await index.write(manifestName(date), `${JSON.stringify(snapshot)}\n`);

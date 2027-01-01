@@ -571,7 +571,7 @@ describe.skipIf(!testDatabaseUrl())("corpus run's capture store", () => {
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await admin.unsafe(`CREATE DATABASE ${name}`);
       await expect(openPostgresStore("pmc", bare.toString())).rejects.toThrow(
-        "the database has no captures, removals, source_collections, pending_publications. Run 'corpus db migrate'.",
+        "the database has no captures, removals, source_collections, pending_publications, upstream_deletions. Run 'corpus db migrate'.",
       );
     } finally {
       await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

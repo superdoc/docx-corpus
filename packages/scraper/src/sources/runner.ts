@@ -65,6 +65,7 @@ export interface CollectionRun {
   detail?: string;
   tally: RunTally;
   unlisted?: number;
+  deletedUpstream?: number;
 }
 
 const emptyTally = (): RunTally => ({
@@ -108,6 +109,7 @@ interface Pooled<R> {
 const CAPTURE_BATCH = 100;
 const PUBLICATION_CONCURRENCY = 4;
 const PROMOTION_PAGE = 100;
+const DELETION_PAGE = 5000;
 
 export class PublicationUnconfirmed extends Error {
   override name = "PublicationUnconfirmed";
@@ -296,6 +298,27 @@ async function pooled<T, R>(
   return { results, errors };
 }
 
+async function checkHeldItems(
+  store: CaptureStore,
+  source: SourceAdapter<Locator>["id"],
+  collection: string,
+  reasonFor: (itemKey: string) => string | undefined,
+  signal: AbortSignal,
+): Promise<number> {
+  let deleted = 0;
+  let after = "";
+  while (!signal.aborted) {
+    const held = await store.heldItems(source, collection, DELETION_PAGE, after);
+    const last = held.at(-1);
+    if (last === undefined) break;
+    const checks = held.map((itemKey) => ({ itemKey, reason: reasonFor(itemKey) ?? null }));
+    await store.recordDeletionChecks(source, checks);
+    deleted += checks.filter((check) => check.reason !== null).length;
+    after = last;
+  }
+  return deleted;
+}
+
 async function collectionRun<L extends Locator>(
   adapter: SourceAdapter<L>,
   collection: string,
@@ -325,6 +348,22 @@ async function collectionRun<L extends Locator>(
   }
   const prepared = (await adapter.prepare?.(collection, ctx)) ?? { ready: true };
   if (!prepared.ready) return { collection, status: "not-ready", detail: prepared.reason, tally };
+  const deletions = await adapter.deletions?.(ctx);
+  const deletedUpstream = deletions
+    ? await checkHeldItems(
+        store,
+        adapter.id,
+        collection,
+        (itemKey) => deletions.reasonFor(itemKey),
+        ctx.signal,
+      )
+    : 0;
+  const notes = {
+    ...(deletedUpstream === 0 ? {} : { deletedUpstream }),
+    ...(deletions === null
+      ? { detail: "The source listed no deletions, so stored files were not checked for them" }
+      : {}),
+  };
   if (completed) await store.saveCursor(adapter.id, collection, version, state.cursor);
 
   const base = (candidate: Candidate<L>) => ({
@@ -455,8 +494,16 @@ async function collectionRun<L extends Locator>(
     );
     const fetchable = todo.filter((candidate) => {
       const removal = removed.get(candidate.itemKey);
-      if (removal) writes.push({ ...base(candidate), outcome: "removed", detail: removal.reason });
-      return removal === undefined;
+      if (removal !== undefined) {
+        writes.push({ ...base(candidate), outcome: "removed", detail: removal.reason });
+        return false;
+      }
+      const deletion = deletions?.reasonFor(candidate.itemKey, candidate.locator);
+      if (deletion !== undefined) {
+        writes.push({ ...base(candidate), outcome: "skipped", detail: deletion });
+        return false;
+      }
+      return true;
     });
     const { results, errors } = await pooled(
       fetchable,
@@ -489,7 +536,7 @@ async function collectionRun<L extends Locator>(
         next = await pages.next();
       } catch (err) {
         if (ctx.signal.aborted && err === ctx.signal.reason) {
-          return { collection, status: "stopped", tally };
+          return { collection, status: "stopped", tally, ...notes };
         }
         throw err;
       }
@@ -522,7 +569,7 @@ async function collectionRun<L extends Locator>(
         progress();
       }
       if (aborted && !(finished && page.cursor === null)) {
-        return { collection, status: "stopped", tally };
+        return { collection, status: "stopped", tally, ...notes };
       }
     }
   } finally {
@@ -531,11 +578,17 @@ async function collectionRun<L extends Locator>(
   }
   if ((await store.interruptedCount(adapter.id, collection)) > 0) {
     await store.saveCursor(adapter.id, collection, version, null);
-    return { collection, status: "incomplete", tally };
+    return { collection, status: "incomplete", tally, ...notes };
   }
   const unlisted = await store.unlistedCount(adapter.id, collection);
   await store.completeCollection(adapter.id, collection, version);
-  return { collection, status: "complete", tally, ...(unlisted === 0 ? {} : { unlisted }) };
+  return {
+    collection,
+    status: "complete",
+    tally,
+    ...notes,
+    ...(unlisted === 0 ? {} : { unlisted }),
+  };
 }
 
 export function runSource(entry: ReadySource, options: RunOptions): Promise<CollectionRun[]> {

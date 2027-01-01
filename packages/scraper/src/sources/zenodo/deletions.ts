@@ -1,8 +1,7 @@
 import type { TextWriter } from "@docx-corpus/shared";
 import { isRecord } from "@docx-corpus/shared/is-record";
-import type { CaptureStore, Removal } from "../capture-store";
 import { csvRows, DumpError } from "./dump";
-import { deletionsName, type ZenodoIndex } from "./shards";
+import { deletionsName, type Manifest, type ZenodoIndex } from "./shards";
 
 export interface Deletion {
   recid: string;
@@ -10,8 +9,6 @@ export interface Deletion {
   reason: string | null;
   date: string | null;
 }
-
-export type Deletions = ReadonlyMap<string, Deletion>;
 
 const ID = /^\d+$/;
 const COLUMNS = ["record_id", "parent_id", "removal_reason", "removal_date"] as const;
@@ -127,46 +124,58 @@ function parseDeletion(line: string): Deletion | null {
   return { recid, parent_id, reason, date };
 }
 
-export async function loadDeletions(index: ZenodoIndex, version: string): Promise<Deletions> {
-  const text = (await index.read(deletionsName(version))) ?? "";
-  const deletions = new Map<string, Deletion>();
-  for (const line of text.split("\n")) {
-    const deletion = line === "" ? null : parseDeletion(line);
-    if (deletion) deletions.set(deletion.recid, deletion);
+export interface DeletionReasons {
+  readonly records: number;
+  reasonFor(recid: string): string | undefined;
+}
+
+export function deletionReasons(text: string): DeletionReasons {
+  const phrases = new Map<string, string>();
+  const reasons = new Map<string, string>();
+  for (let start = 0; start < text.length;) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    const deletion = parseDeletion(text.slice(start, end));
+    start = end + 1;
+    if (deletion === null) continue;
+    const phrase = phraseOf(deletion);
+    const shared = phrases.get(phrase) ?? phrase;
+    phrases.set(phrase, shared);
+    reasons.set(deletion.recid, shared);
   }
-  return deletions;
+  return { records: reasons.size, reasonFor: (recid) => reasons.get(recid) };
 }
 
-export function removalOf(deletion: Deletion): Removal {
-  const why = deletion.reason ?? "no reason given";
-  const when = deletion.date === null ? "" : ` on ${deletion.date}`;
-  return { match: "item", reason: `deleted from Zenodo (${why})${when}` };
+export async function loadDeletions(
+  index: ZenodoIndex,
+  { version_id, deletions }: Pick<Manifest, "version_id" | "deletions">,
+): Promise<DeletionReasons | null> {
+  if (deletions === null) return null;
+  const name = deletionsName(version_id);
+  const text = await index.read(name);
+  const loaded = text === null ? null : deletionReasons(text);
+  if (loaded?.records !== deletions.records) {
+    const found = loaded === null ? "is missing" : `lists ${loaded.records}`;
+    throw new Error(
+      `${name} ${found}, but its manifest counts ${deletions.records} deleted records`,
+    );
+  }
+  return loaded;
 }
 
-export function withDeletions(store: CaptureStore, deletions: Deletions): CaptureStore {
-  return {
-    collectionState: (source, collection) => store.collectionState(source, collection),
-    saveCursor: (source, collection, version, cursor) =>
-      store.saveCursor(source, collection, version, cursor),
-    completeCollection: (source, collection, version) =>
-      store.completeCollection(source, collection, version),
-    priorCaptures: (source, collection, itemKeys) =>
-      store.priorCaptures(source, collection, itemKeys),
-    removedContent: (sha256) => store.removedContent(sha256),
-    findDocument: (sha256) => store.findDocument(sha256),
-    insertDocument: (document) => store.insertDocument(document),
-    recordCaptures: (writes) => store.recordCaptures(writes),
-    startListing: (source, collection) => store.startListing(source, collection),
-    interruptedCount: (source, collection) => store.interruptedCount(source, collection),
-    unlistedCount: (source, collection) => store.unlistedCount(source, collection),
-    async removedItems(source, probes) {
-      const found = await store.removedItems(source, probes);
-      if (source !== "zenodo") return found;
-      for (const { itemKey } of probes) {
-        const deletion = deletions.get(itemKey.split(":")[0] ?? "");
-        if (deletion && !found.has(itemKey)) found.set(itemKey, removalOf(deletion));
-      }
-      return found;
-    },
-  };
+export async function carryDeletions(
+  index: ZenodoIndex,
+  from: Pick<Manifest, "version_id" | "deletions">,
+  version: string,
+): Promise<DeletionReasons | null> {
+  const loaded = await loadDeletions(index, from);
+  if (loaded === null) return null;
+  const text = await index.read(deletionsName(from.version_id));
+  if (text === null) throw new Error(`${deletionsName(from.version_id)} is missing`);
+  await index.write(deletionsName(version), text);
+  return loaded;
+}
+
+function phraseOf({ reason, date }: Deletion): string {
+  return `deleted from Zenodo (${reason ?? "no reason given"})${date === null ? "" : ` on ${date}`}`;
 }

@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { gzipSync } from "node:zlib";
-import { memoryCaptureStore } from "../capture-store";
 import { VersionList, versionName } from "./bucket";
-import { loadRemovals, versionOfKey, withRemovals } from "./removals";
+import { versionOfKey } from "./removals";
 import {
   articlesOf,
   decodeRemoved,
@@ -12,6 +11,7 @@ import {
   formatCursor,
   HEAD,
   latestVersion,
+  loadRemovals,
   manifestName,
   memoryIndex,
   parseCursor,
@@ -40,6 +40,7 @@ const snapshot = (date: string, previous: string | null, removed = 0): Snapshot 
   unreadable: 0,
   previous,
   removed,
+  relisted: 0,
   prepared_at: "2026-12-14T00:00:00.000Z",
 });
 
@@ -139,18 +140,7 @@ describe("PMC snapshots", () => {
     expect(await loadRemovals(await chain(0, true))).toEqual(new Map());
   });
 
-  test("marks items of removed versions for pmc only, keeping removals the store knows", async () => {
-    const store = memoryCaptureStore();
-    store.removeItem("pmc", "PMC2.1/b.docx", "takedown request");
-    const wrapped = withRemovals(store, new Map([["PMC1.1", "2026-12-13T01-00Z"]]));
-    const probes = ["PMC1.1/a.docx", "PMC2.1/b.docx", "PMC1.10/c.docx"].map((itemKey) => ({
-      itemKey,
-      urls: [],
-    }));
-    const found = await wrapped.removedItems("pmc", probes);
-    expect([...found.keys()].sort()).toEqual(["PMC1.1/a.docx", "PMC2.1/b.docx"]);
-    expect(found.get("PMC2.1/b.docx")?.reason).toBe("takedown request");
-    expect(await wrapped.removedItems("zenodo", probes)).toEqual(new Map());
+  test("reads the article version an item key names", () => {
     expect(versionOfKey("PMC1.10/c.docx")).toBe("PMC1.10");
   });
 });

@@ -440,6 +440,26 @@ describe.skipIf(!url)("takedown across captures and documents", () => {
       expect(output).toContain(`  https://docxcorp.us/documents/${SECOND}.docx`);
     });
 
+    test("a rerun finishes the deletions and withdrawals that failed", async () => {
+      const files = createMemoryStorage();
+      for (const id of [FIRST, SECOND]) await files.write(`documents/${id}.docx`, id);
+      const refusing = {
+        ...files,
+        delete: async () => {
+          throw new Error("access denied");
+        },
+      };
+
+      await expect(takedown(["--id", FIRST, "--delete"], refusing)).rejects.toThrow(
+        `  documents/${SECOND}.docx`,
+      );
+      expect([...files.objects.keys()]).toContain(`documents/${SECOND}.docx`);
+
+      const { output } = await takedown(["--id", FIRST, "--delete"], files);
+      expect([...files.objects.keys()]).toEqual([`private/documents/${SECOND}.docx`]);
+      expect(output).toContain(`  https://docxcorp.us/documents/${SECOND}.docx`);
+    });
+
     test("a takedown by the URL, or by its Common Crawl item, takes every file from it", async () => {
       const byUrl = await db.getTakedownPlan({ ids: [], urls: [URL_A] });
       expect(byUrl.fileIds).toEqual([FIRST, SECOND, LATER]);

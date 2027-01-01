@@ -225,20 +225,28 @@ export const supersedes = (published: number | null, kept: number | null): boole
 export async function withdraw(
   id: string,
   storage: Pick<Storage, "copy" | "delete"> & KeyAges,
-  { keepPrivately }: { keepPrivately: boolean },
+  {
+    keepPrivately,
+    attempt = (_key, work) => work(),
+  }: {
+    keepPrivately: boolean;
+    attempt?: (key: string, work: () => Promise<void>) => Promise<void>;
+  },
 ): Promise<void> {
   const keptKeys = documentKeys(id, "private");
   const publishedKeys = documentKeys(id, "public");
   for (const name of ["document", "text", "json"] as const) {
     const kept = keptKeys[name];
     const published = publishedKeys[name];
-    if (keepPrivately) {
-      const [publishedAt, keptAt] = await Promise.all([
-        storage.modified(published),
-        storage.modified(kept),
-      ]);
-      if (supersedes(publishedAt, keptAt)) await storage.copy(published, kept);
-    }
-    await storage.delete(published);
+    await attempt(published, async () => {
+      if (keepPrivately) {
+        const [publishedAt, keptAt] = await Promise.all([
+          storage.modified(published),
+          storage.modified(kept),
+        ]);
+        if (supersedes(publishedAt, keptAt)) await storage.copy(published, kept);
+      }
+      await storage.delete(published);
+    });
   }
 }

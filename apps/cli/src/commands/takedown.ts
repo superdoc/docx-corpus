@@ -18,7 +18,6 @@ import {
 } from "@docx-corpus/shared";
 import { createStoreGuard, type RetryGuard } from "@docx-corpus/scraper";
 import {
-  documentKeys,
   everyDocumentKey,
   keptExtractionPrefix,
   PRIVATE_PREFIX,
@@ -72,8 +71,8 @@ running scrapes before passing --delete: a scrape already past its removal
 check can store the file again after it is deleted.
 
 A file R2 fails to delete is tried again, and the rest are still deleted. The
-command then lists what is left, with what to run next, and exits nonzero.
-Until that has run, those files may still be downloadable.
+command then lists what is left and exits nonzero: run it again to finish.
+Until then, those files may still be downloadable.
 
 --sweep deletes those files for every document already marked removed,
 and for its corrected bytes unless an uploaded document still serves them, in
@@ -141,19 +140,17 @@ const servedKeys = (ids: string[]) => served(ids.flatMap(everyDocumentKey));
 const patientGuard = (): RetryGuard =>
   createStoreGuard({ breakerThreshold: Number.POSITIVE_INFINITY });
 
-type Attempt = <T>(names: readonly string[], work: () => Promise<T>) => Promise<T | undefined>;
+type Attempt = <T>(name: string, work: () => Promise<T>) => Promise<T | undefined>;
 
 function trackFailures(guard: RetryGuard, log: (line: string) => void) {
   const failed: string[] = [];
-  const attempt: Attempt = async (names, work) => {
+  const attempt: Attempt = async (name, work) => {
     try {
       return await guard.run(work);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      for (const name of names) {
-        log(`Failed: ${name}: ${detail}`);
-        failed.push(name);
-      }
+      log(`Failed: ${name}: ${detail}`);
+      failed.push(name);
       return undefined;
     }
   };
@@ -167,7 +164,7 @@ async function deleteFiles(
 ): Promise<number> {
   let deleted = 0;
   const remove = async (key: string) => {
-    const done = await attempt([key], async () => {
+    const done = await attempt(key, async () => {
       await storage.delete(key);
       return true;
     });
@@ -176,7 +173,7 @@ async function deleteFiles(
   for (const key of ids.flatMap(everyDocumentKey)) await remove(key);
   for (const id of ids) {
     const prefix = keptExtractionPrefix(id);
-    const kept = await attempt([`every file under ${prefix}`], async () => {
+    const kept = await attempt(`every file under ${prefix}`, async () => {
       const keys: string[] = [];
       for await (const { key } of storage.list(prefix)) keys.push(key);
       return keys;
@@ -186,9 +183,14 @@ async function deleteFiles(
   return deleted;
 }
 
-const unfinished = (failed: readonly string[], next: string) =>
-  `${failed.length} ${failed.length === 1 ? "file is" : "files are"} not done:\n` +
-  `${failed.map((name) => `  ${name}`).join("\n")}\n${next}`;
+function requireFinished(failed: readonly string[]) {
+  if (failed.length === 0) return;
+  throw new ConfigError(
+    `some files may still be public. Not done (${failed.length}):\n` +
+      `${failed.map((name) => `  ${name}`).join("\n")}\n` +
+      "Run the same command again to finish, then purge the URLs it prints.",
+  );
+}
 
 const logKeptExtractions = (log: (line: string) => void, ids: readonly string[]) => {
   log(`Kept extractions to delete, every file under (${ids.length}):`);
@@ -288,17 +290,12 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
       plan.removals,
     );
     const unpublished = othersThan(marked.unpublished, plan.fileIds);
-    const guard = deps.storeGuard ?? patientGuard();
-    const deletions = trackFailures(guard, log);
-    const deleted = await deleteFiles(storage, plan.fileIds, deletions.attempt);
-    const withdrawals = trackFailures(guard, log);
+    const { failed, attempt } = trackFailures(deps.storeGuard ?? patientGuard(), log);
+    const deleted = await deleteFiles(storage, plan.fileIds, attempt);
     for (const { id, stored } of unpublished) {
-      await withdrawals.attempt(Object.values(documentKeys(id, "public")), () =>
-        withdraw(id, storage, { keepPrivately: stored }),
-      );
+      await withdraw(id, storage, { keepPrivately: stored, attempt });
     }
-    const manifest = trackFailures(guard, log);
-    const listed = await manifest.attempt([MANIFEST_KEY], deps.publishManifest);
+    const listed = await attempt(MANIFEST_KEY, deps.publishManifest);
 
     log("");
     log(
@@ -306,9 +303,10 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
         `and deleted ${deleted} files.`,
     );
     const withdrawn = servedKeys(unpublished.map(({ id }) => id));
-    if (unpublished.length > 0 && withdrawals.failed.length === 0) {
-      log(`Withdrew the public files of ${unpublished.length} documents left private:`);
-      for (const { id } of unpublished) log(`  ${id}`);
+    const done = unpublished.filter(({ id }) => !servedKeys([id]).some((k) => failed.includes(k)));
+    if (done.length > 0) {
+      log(`Withdrew the public files of ${done.length} documents left private:`);
+      for (const { id } of done) log(`  ${id}`);
     }
     if (listed !== undefined) log(`Rewrote ${MANIFEST_KEY} with ${listed} documents.`);
     log("Purge these URLs from the CDN cache:");
@@ -316,22 +314,7 @@ export async function runTakedown(args: string[], deps: TakedownDeps = defaultDe
     log(
       "If you publish a dataset or a website that lists these documents, drop them from its next version and rebuild the site.",
     );
-    const problems = [
-      deletions.failed.length > 0 &&
-        unfinished(deletions.failed, "Run the same takedown again to delete them."),
-      withdrawals.failed.length > 0 &&
-        unfinished(
-          withdrawals.failed,
-          "Run 'corpus publish --repair --apply' to withdraw them: a second takedown does not.",
-        ),
-      manifest.failed.length > 0 &&
-        unfinished(manifest.failed, "Run 'corpus manifest' to rewrite it."),
-    ].filter((problem) => problem !== false);
-    if (problems.length > 0) {
-      throw new ConfigError(
-        `the takedown is recorded, but some files may still be public. ${problems.join("\n")}`,
-      );
-    }
+    requireFinished(failed);
   } finally {
     await db.close();
   }
@@ -351,18 +334,11 @@ async function sweep(apply: boolean, deps: TakedownDeps) {
       logKeptExtractions(log, ids);
       return;
     }
-    const deletions = trackFailures(deps.storeGuard ?? patientGuard(), log);
-    log(`Deleted ${await deleteFiles(storage, ids, deletions.attempt)} files.`);
+    const { failed, attempt } = trackFailures(deps.storeGuard ?? patientGuard(), log);
+    log(`Deleted ${await deleteFiles(storage, ids, attempt)} files.`);
     log("Purge these URLs from the CDN cache:");
     for (const key of served(keys)) log(`  ${publicUrl(key)}`);
-    if (deletions.failed.length > 0) {
-      throw new ConfigError(
-        unfinished(
-          deletions.failed,
-          "Run 'corpus takedown --sweep --delete' again to delete them.",
-        ),
-      );
-    }
+    requireFinished(failed);
   } finally {
     await db.close();
   }

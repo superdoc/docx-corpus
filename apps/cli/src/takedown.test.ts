@@ -232,7 +232,7 @@ describe("corpus takedown", () => {
     const { deps, calls, output } = fakeDeps(plan, { failDelete: "extracted/clean.txt" });
     const failed = await takeDown(deps);
     expect(failed).toBeInstanceOf(ConfigError);
-    expect(String(failed)).toContain("  extracted/clean.txt\nRun the same takedown again");
+    expect(String(failed)).toContain("  extracted/clean.txt\nRun the same command again");
     expect(calls).toEqual([
       "mark dup-1,raw (Owner request) 3 URLs",
       ...keys.filter((k) => k !== "extracted/clean.txt").map((k) => `delete ${k}`),
@@ -256,29 +256,34 @@ describe("corpus takedown", () => {
     );
   });
 
-  test("says which command withdraws the files another takedown would not", async () => {
-    const { deps, calls } = fakeDeps(plan, {
+  test("withdraws every other file when one fails, then names it and fails", async () => {
+    const { deps, calls, output } = fakeDeps(plan, {
       failDelete: "documents/kept.docx",
       unpublished: [
         { id: "kept", stored: true },
         { id: "later", stored: false },
       ],
     });
-    expect(String(await takeDown(deps))).toContain("Run 'corpus publish --repair --apply'");
+    expect(String(await takeDown(deps))).toContain(
+      "Not done (1):\n  documents/kept.docx\nRun the same command again",
+    );
+    expect(calls).toContain("delete extracted/kept.txt");
+    expect(calls).toContain("delete extracted/kept.json");
     expect(calls).toContain("delete documents/later.docx");
+    expect(output).toContain("Withdrew the public files of 1 documents left private:");
     expect(calls).toContain("manifest");
   });
 
   test("reports a manifest it could not rewrite", async () => {
     const { deps, output } = fakeDeps(plan, { failManifest: true });
-    expect(String(await takeDown(deps))).toContain("  manifest.txt\nRun 'corpus manifest'");
+    expect(String(await takeDown(deps))).toContain("  manifest.txt\nRun the same command again");
     expect(output.some((line) => line.startsWith("Rewrote"))).toBe(false);
   });
 
   test("--sweep deletes every other file when one fails, then fails", async () => {
     const { deps, calls, output } = fakeDeps(plan, { failDelete: "documents/gone.docx" });
     await expect(runTakedown(["--sweep", "--delete"], deps)).rejects.toThrow(
-      "  documents/gone.docx\nRun 'corpus takedown --sweep --delete' again",
+      "  documents/gone.docx\nRun the same command again",
     );
     expect(calls).toContain("delete extracted/gone.json");
     expect(output).toContain("Deleted 6 files.");

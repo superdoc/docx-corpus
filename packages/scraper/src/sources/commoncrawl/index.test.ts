@@ -4,7 +4,7 @@ import { FAILURE_REASONS, failureReasonOf } from "@docx-corpus/shared/failure-re
 import type { CdxRecord } from "../../commoncrawl/cdx-filter-protocol";
 import { fetchWarcRecord } from "../../commoncrawl/warc";
 import { httpsSource } from "../../source";
-import { docxBytes } from "../../test-zip";
+import { declaringInflatedBytes, docxBytes } from "../../test-zip";
 import { computeHash } from "../../validation";
 import { warcRecord } from "../../warc/test-record";
 import { memoryCaptureStore } from "../capture-store";
@@ -27,6 +27,7 @@ const BODIES: Record<string, Uint8Array | number> = {
   ]),
   "notzip.warc.gz": new TextEncoder().encode("<html>not a docx</html>".repeat(10)),
   "notzip2.warc.gz": new TextEncoder().encode("<html>not a docx</html>".repeat(10)),
+  "inflating.warc.gz": declaringInflatedBytes(docxBytes("inflating"), 60_000),
   "missing.warc.gz": 404,
   "forbidden.warc.gz": 403,
 };
@@ -371,6 +372,12 @@ describe("the Common Crawl adapter", () => {
       reason: "invalid_too_large",
       detail: `WARC record from https://data.commoncrawl.org/crawl-data/${CRAWL}/warc/docx.warc.gz inflates past the 20 byte limit`,
     });
+
+    expect(
+      await fetchOne("https://a.example/1.docx", "inflating.warc.gz", {
+        limits: { maxInflatedBytes: 50_000 },
+      }),
+    ).toMatchObject({ kind: "invalid", reason: "invalid_inflate_limit" });
   });
 
   test("keeps the archived response's Content-Disposition", async () => {

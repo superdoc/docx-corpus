@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import type { CdxRecord } from "./commoncrawl/cdx-filter-protocol";
 import { CommonCrawlRefusing } from "./commoncrawl/warc";
 import type { RateLimiter } from "./rate-limiter";
 import { type FetchWarcRecord, httpsSource, SourceError } from "./source";
 import { computeHash } from "./validation";
-import { docxBytes } from "./test-zip";
+import { declaringInflatedBytes, docxBytes } from "./test-zip";
 
 const DOCX = docxBytes();
 
@@ -125,6 +126,17 @@ describe("httpsSource", () => {
       error: "File too small to be valid docx",
       contentDisposition: undefined,
     });
+  });
+
+  test("rejects a docx that inflates past the limit, as the other sources do", async () => {
+    const content = declaringInflatedBytes(DOCX, 600 * 1024 * 1024);
+    const source = httpsSource({ writeIfNotExists: async () => true }, 1, async () => ({
+      content,
+      contentLength: content.length,
+    }));
+    const fetched = await source.fetch(record, { crawlId: "C" });
+    if (fetched.kind !== "invalid") throw new Error(`expected a rejection, got ${fetched.kind}`);
+    expect(failureReasonOf(fetched.error, false)).toBe("invalid_inflate_limit");
   });
 
   test("never stores a docx Common Crawl cut short", async () => {

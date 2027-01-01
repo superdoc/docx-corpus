@@ -7,6 +7,7 @@ invalid_bad_central_directory false File is corrupt: unreadable central director
 invalid_integrity             false File is corrupt: zip integrity check failed
 invalid_no_content_types      false Missing [Content_Types].xml - not a valid Office document
 invalid_no_document           false Missing word/document.xml - not a valid Word document
+invalid_inflate_limit         false File inflates past the decompression limit
 invalid_integrity             false File is corrupt: zip integrity check failed (word/document.xml)
 invalid_warc_truncated        false File is truncated: Common Crawl cut the record short (WARC-Truncated: length)
 invalid_not_zip               false Not a valid ZIP (wrong magic bytes)

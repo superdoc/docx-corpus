@@ -4,12 +4,7 @@ import { parseRetryAfter } from "../pacing";
 import { readResponseCapped } from "../read-capped";
 import { jitteredBackoff, sleep as realSleep } from "../retry";
 import type { Candidate, Checksum, FetchOutcome, Locator, SourceContext } from "../sources/types";
-import {
-  declaredInflatedBytes,
-  GENERIC_ARCHIVE,
-  inspectDocx,
-  type ArchiveProfile,
-} from "../validation";
+import { GENERIC_ARCHIVE, inspectDocx, type ArchiveProfile } from "../validation";
 
 export type ObjectResponse =
   | { kind: "bytes"; bytes: Uint8Array; contentDisposition?: string }
@@ -137,18 +132,9 @@ export async function docxOutcome(
       detail: `the ${expected.checksum.algorithm} checksum does not match the published one`,
     };
   }
-  const inflated = declaredInflatedBytes(bytes);
-  if (inflated !== null && inflated > ctx.limits.maxInflatedBytes) {
-    return {
-      kind: "invalid",
-      reason: "invalid_inflate_limit",
-      detail: `the archive inflates to ${inflated} bytes, over the ${ctx.limits.maxInflatedBytes} byte limit`,
-      sizeBytes: bytes.length,
-      ...disposition,
-    };
-  }
   const check = await inspectDocx(bytes, {
     archive,
+    maxInflatedBytes: ctx.limits.maxInflatedBytes,
     ...(warcTruncated === undefined ? {} : { warcTruncated }),
   });
   if (!check.valid) {

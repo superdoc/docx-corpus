@@ -8,7 +8,7 @@ import {
 } from "@docx-corpus/scraper/core";
 import { type FailureReason, failureReasonOf } from "@docx-corpus/shared/failure-reasons";
 import { awsDeps, createHandler, type Deps } from "./index";
-import { docxBytes } from "@docx-corpus/scraper/test-zip";
+import { declaringInflatedBytes, docxBytes } from "@docx-corpus/scraper/test-zip";
 
 function first<T>(items: T[]): T {
   const [item] = items;
@@ -226,6 +226,17 @@ describe("cc-fetch", () => {
         reason: "invalid_truncated",
       },
     ]);
+    expect(calls.puts).toEqual([]);
+  });
+
+  test("reports a docx that inflates past the limit as invalid and uploads nothing", async () => {
+    const bomb = declaringInflatedBytes(DOCX, 600 * 1024 * 1024);
+    const { deps, calls } = fakeDeps({ getRange: async () => gzippedWarc(bomb) });
+    expect(first((await run(deps)).results)).toMatchObject({
+      status: "invalid",
+      sizeBytes: bomb.length,
+      reason: "invalid_inflate_limit",
+    });
     expect(calls.puts).toEqual([]);
   });
 

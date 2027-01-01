@@ -1,7 +1,7 @@
 import type { R2Config, Storage } from "@docx-corpus/shared";
 import type { FailureReason } from "@docx-corpus/shared/failure-reasons";
 import type { HostPacer, HostRate } from "../pacing";
-import type { DocxRepair } from "../validation";
+import { type DocxRepair, MAX_INFLATED_BYTES } from "../validation";
 
 export const SOURCE_IDS = [
   "commoncrawl",
@@ -100,7 +100,7 @@ export interface DownloadLimits {
 
 export const DEFAULT_LIMITS: DownloadLimits = {
   maxDownloadBytes: 100 * 1024 * 1024,
-  maxInflatedBytes: 512 * 1024 * 1024,
+  maxInflatedBytes: MAX_INFLATED_BYTES,
   timeoutMs: 120_000,
 };
 

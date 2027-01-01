@@ -6,6 +6,8 @@ export { INVALID_DOCX };
 
 export const COMMON_CRAWL_TRUNCATION_BYTES = 5 * 1024 * 1024;
 
+export const MAX_INFLATED_BYTES = 512 * 1024 * 1024;
+
 export interface ArchiveProfile {
   name: string;
   truncationCapBytes?: number;
@@ -513,8 +515,18 @@ export async function inspectDocx(
   {
     warcTruncated,
     archive = GENERIC_ARCHIVE,
-  }: { warcTruncated?: string; archive?: ArchiveProfile } = {},
+    maxInflatedBytes = MAX_INFLATED_BYTES,
+  }: { warcTruncated?: string; archive?: ArchiveProfile; maxInflatedBytes?: number } = {},
 ): Promise<DocxCheck> {
+  const inflated = declaredInflatedBytes(content);
+  if (inflated !== null && inflated > maxInflatedBytes) {
+    return {
+      valid: false,
+      sizeBytes: content.length,
+      code: "invalid_inflate_limit",
+      error: `${INVALID_DOCX.invalid_inflate_limit} (${inflated} bytes, over ${maxInflatedBytes})`,
+    };
+  }
   const validation = await validateDocx(content, { archive });
   if (!validation.isValid && warcTruncated !== undefined) {
     return {

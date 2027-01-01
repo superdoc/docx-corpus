@@ -110,7 +110,8 @@ database, and --apply copies it.
 
 Zenodo and PubMed Central say what they deleted. A run of either downloads
 nothing they deleted, and lists the stored items they have deleted since in
-'corpus status --sources' (migration 042). It never withdraws a file. Review
+'corpus status --sources' (migration 042). Once a collection is complete, only
+--refresh or --retry-failed checks it again. It never withdraws a file. Review
 each one, then use 'corpus takedown --item <source>:<item key>'.
 
 For Common Crawl, use 'corpus scrape' and 'corpus backfill'.

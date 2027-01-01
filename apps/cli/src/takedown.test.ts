@@ -6,7 +6,7 @@ import {
   type TakedownPlan,
   type UnpublishedDocument,
 } from "@docx-corpus/shared";
-import { postgresCaptureStore } from "@docx-corpus/scraper";
+import { createStoreGuard, postgresCaptureStore } from "@docx-corpus/scraper";
 import { SQL } from "bun";
 import { runTakedown, type TakedownDeps } from "./commands/takedown";
 import { nullable, rows, text } from "@docx-corpus/shared/rows";
@@ -26,11 +26,20 @@ function fakeDeps(
   {
     r2 = true,
     failDelete = "",
+    hiccups = 0,
     unpublished = [],
-  }: { r2?: boolean; failDelete?: string; unpublished?: UnpublishedDocument[] } = {},
+    failManifest = false,
+  }: {
+    r2?: boolean;
+    failDelete?: string;
+    hiccups?: number;
+    unpublished?: UnpublishedDocument[];
+    failManifest?: boolean;
+  } = {},
 ) {
   const calls: string[] = [];
   const output: string[] = [];
+  let transient = hiccups;
   const deps: TakedownDeps = {
     openDb: async () => ({
       getTakedownPlan: async () => plan,
@@ -51,7 +60,8 @@ function fakeDeps(
       if (!r2) throw new ConfigError("no R2");
       return {
         delete: async (key) => {
-          if (key === failDelete) throw new Error(`could not delete ${key}`);
+          if (key === failDelete) throw new Error("access denied");
+          if (transient-- > 0) throw Object.assign(new Error("try again"), { name: "SlowDown" });
           calls.push(`delete ${key}`);
         },
         modified: async (key) => {
@@ -70,9 +80,11 @@ function fakeDeps(
     },
     publishManifest: async () => {
       calls.push("manifest");
+      if (failManifest) throw new Error("database gone");
       return 41;
     },
     log: (line) => output.push(line),
+    storeGuard: createStoreGuard({ attempts: 3, sleep: async () => {} }),
   };
   return { deps, calls, output };
 }
@@ -211,17 +223,65 @@ describe("corpus takedown", () => {
     expect(output).toContain(`  ${publicUrl("extracted/failed.json")}`);
   });
 
-  test("still rewrites the manifest when a file fails to delete, then reports the failure", async () => {
-    const { deps, calls } = fakeDeps(plan, { failDelete: "extracted/clean.txt" });
-    await expect(
-      runTakedown(["--id", "raw", "--reason", "Owner request", "--delete"], deps),
-    ).rejects.toThrow("could not delete extracted/clean.txt");
+  const takeDown = (deps: TakedownDeps) =>
+    runTakedown(["--id", "raw", "--reason", "Owner request", "--delete"], deps).catch(
+      (err: unknown) => err,
+    );
+
+  test("deletes every other file when one fails, then names it and fails", async () => {
+    const { deps, calls, output } = fakeDeps(plan, { failDelete: "extracted/clean.txt" });
+    const failed = await takeDown(deps);
+    expect(failed).toBeInstanceOf(ConfigError);
+    expect(String(failed)).toContain("  extracted/clean.txt\nRun the same takedown again");
     expect(calls).toEqual([
       "mark dup-1,raw (Owner request) 3 URLs",
-      "delete documents/clean.docx",
+      ...keys.filter((k) => k !== "extracted/clean.txt").map((k) => `delete ${k}`),
+      ...keptExtraction("clean"),
+      ...keptExtraction("raw"),
       "manifest",
       "close",
     ]);
+    expect(output).toContain("Failed: extracted/clean.txt: access denied");
+    expect(output).toContain(
+      "Marked 2 rows removed, recorded 3 new removals and deleted 13 files.",
+    );
+    expect(output).toContain(`  ${publicUrl("extracted/clean.txt")}`);
+  });
+
+  test("tries a file again after a temporary storage error", async () => {
+    const { deps, output } = fakeDeps(plan, { hiccups: 2 });
+    expect(await takeDown(deps)).toBeUndefined();
+    expect(output).toContain(
+      "Marked 2 rows removed, recorded 3 new removals and deleted 14 files.",
+    );
+  });
+
+  test("says which command withdraws the files another takedown would not", async () => {
+    const { deps, calls } = fakeDeps(plan, {
+      failDelete: "documents/kept.docx",
+      unpublished: [
+        { id: "kept", stored: true },
+        { id: "later", stored: false },
+      ],
+    });
+    expect(String(await takeDown(deps))).toContain("Run 'corpus publish --repair --apply'");
+    expect(calls).toContain("delete documents/later.docx");
+    expect(calls).toContain("manifest");
+  });
+
+  test("reports a manifest it could not rewrite", async () => {
+    const { deps, output } = fakeDeps(plan, { failManifest: true });
+    expect(String(await takeDown(deps))).toContain("  manifest.txt\nRun 'corpus manifest'");
+    expect(output.some((line) => line.startsWith("Rewrote"))).toBe(false);
+  });
+
+  test("--sweep deletes every other file when one fails, then fails", async () => {
+    const { deps, calls, output } = fakeDeps(plan, { failDelete: "documents/gone.docx" });
+    await expect(runTakedown(["--sweep", "--delete"], deps)).rejects.toThrow(
+      "  documents/gone.docx\nRun 'corpus takedown --sweep --delete' again",
+    );
+    expect(calls).toContain("delete extracted/gone.json");
+    expect(output).toContain("Deleted 6 files.");
   });
 
   test("changes nothing when --delete has no R2 credentials", async () => {

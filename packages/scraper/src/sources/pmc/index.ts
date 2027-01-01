@@ -8,6 +8,7 @@ import {
   headDate,
   INDEX_HELP,
   latestVersion,
+  loadRemovals,
   parseCursor,
   type PmcIndex,
   prepareSnapshot,
@@ -25,7 +26,7 @@ import {
 } from "./articles";
 import { HOST, InventoryError, metadataKey, objectUrl, readSmallObject } from "./bucket";
 import { possibleSupplements } from "./listings";
-import { loadRemovals, reasonOf, versionOfKey } from "./removals";
+import { reasonOf, versionOfKey } from "./removals";
 import { accessDateOf, licenseUrlIn, needsLicenseUrl } from "./license";
 
 export type { PmcLocator } from "./articles";

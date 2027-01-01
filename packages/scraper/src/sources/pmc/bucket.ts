@@ -162,6 +162,10 @@ export class VersionList {
 export const pmcidOf = (key: number): number => Math.floor(key / VERSION_LIMIT);
 export const versionOf = (key: number): number => key % VERSION_LIMIT;
 export const versionName = (key: number): string => `PMC${pmcidOf(key)}.${versionOf(key)}`;
+export function versionKey(name: string): number {
+  const [pmcid, version] = name.slice("PMC".length).split(".").map(Number);
+  return (pmcid ?? Number.NaN) * VERSION_LIMIT + (version ?? Number.NaN);
+}
 
 function readRow(line: string, into: VersionList): boolean {
   const row = line.endsWith("\r") ? line.slice(0, -1) : line;

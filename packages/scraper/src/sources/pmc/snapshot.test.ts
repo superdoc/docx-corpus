@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { gzipSync } from "node:zlib";
 import { VersionList, versionName } from "./bucket";
-import { loadRemovals, versionOfKey } from "./removals";
+import { versionOfKey } from "./removals";
 import {
   articlesOf,
   decodeRemoved,
@@ -11,6 +11,7 @@ import {
   formatCursor,
   HEAD,
   latestVersion,
+  loadRemovals,
   manifestName,
   memoryIndex,
   parseCursor,
@@ -39,6 +40,7 @@ const snapshot = (date: string, previous: string | null, removed = 0): Snapshot 
   unreadable: 0,
   previous,
   removed,
+  relisted: 0,
   prepared_at: "2026-12-14T00:00:00.000Z",
 });
 

@@ -35,7 +35,7 @@ test.skipIf(!testDatabaseUrl())(
         await db`
         INSERT INTO source_collections (source,collection,version,cursor,completed_at)
         VALUES ('pmc','a',1,'private cursor',NULL), ('pmc','b',1,NULL,now()),
-               ('zenodo','a',1,NULL,now())
+               ('zenodo','a',1,NULL,now()), ('commoncrawl','CC',1,NULL,now())
       `;
         await db`
         INSERT INTO captures (source, collection, item_key, outcome, failure_reason, publishable,
